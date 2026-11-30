@@ -1,7 +1,7 @@
 # TrackLedger development progress
 
 **Current release:** 0.1.0 — Foundation / deployment proof
-**Status:** In development — work items W1–W4 complete, W5 next
+**Status:** In development — work items W1–W5 complete, W6 next
 **Last updated:** 2026-11-30
 
 > This document is the durable record of project state. It is maintained so that a developer or agent
@@ -38,8 +38,8 @@ exclusion list is in §7.
 | W2 | Backend skeleton, configuration and logging | ✅ **Complete** |
 | W3 | Database models, migrations, persistence | ✅ **Complete** |
 | W4 | Durable job queue, worker and heartbeat | ✅ **Complete** |
-| W5 | API: health, readiness, system status, job control | ⬜ Next |
-| W6 | Frontend: Coming Soon page with genuine system status | ⬜ Not started |
+| W5 | API: health, readiness, system status, job control | ✅ **Complete** |
+| W6 | Frontend: Coming Soon page with genuine system status | ⬜ Next |
 | W7 | Containers and local development stack | ⬜ Not started |
 | W8 | Production Compose and Portainer contract | ⬜ Not started |
 | W9 | CI workflow | ⬜ Not started |
@@ -162,13 +162,41 @@ Things worth knowing before changing this code:
 6. **The music probe never writes.** It reports a detected access mode from kernel mount flags
    ([ADR-0007](adr/0007-library-access-mode-detection.md)). A test asserts it creates and modifies nothing.
 
-### W5 — API: health, readiness, system status, job control — next
+### W5 — API: health, readiness, system status, job control ✅ Complete
 
-Not started. Scope and acceptance criteria: [`RELEASE_0.1_PLAN.md`](RELEASE_0.1_PLAN.md) §4, W5.
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/v1/health` | Liveness; touches no dependency |
+| `GET /api/v1/ready` | 503 until database reachable **and** schema current |
+| `GET /api/v1/system/status` | Every probe, computed per request |
+| `POST /api/v1/system/jobs/synthetic` | Enqueue the synthetic no-op job |
+| `GET /api/v1/jobs/{id}` | State plus full lifecycle history |
+| `GET /api/v1/jobs` | Recent jobs |
+| `GET /api/v1/version` | Backend image version |
 
-Adds the `api` CLI subcommand. The probes and queue it surfaces already exist; W5 exposes them over HTTP and
-adds the endpoint that enqueues a synthetic job. The music mount probe must report a detected access mode,
-not a boolean.
+Things worth knowing before changing this code:
+
+1. **Dependencies must stay in `api/deps.py` at module level.** The package uses
+   `from __future__ import annotations`, so FastAPI resolves annotations against the *module* namespace. A
+   dependency alias defined inside a function is invisible, and FastAPI silently degrades the parameter to a
+   query parameter. This actually happened: every `POST /system/jobs/synthetic` failed with
+   "query.session: Field required" until it was moved. The file carries a comment saying so.
+2. **`/health` must never touch a dependency.** It is the container health check. A liveness probe that
+   fails during a database outage turns a recoverable outage into a restart loop.
+3. **Status checks report failure, never raise it.** A 500 from the status endpoint tells an operator
+   nothing. `unknown` ranks above `ok` in aggregation, deliberately.
+4. **Release policy lives in `api/status.py`, detection in `jobs/probes.py`.** `REQUIRED_MUSIC_ACCESS` is
+   the only thing that changes when a writable deployment becomes legitimate
+   ([ADR-0007](adr/0007-library-access-mode-detection.md)).
+5. **No tests.** See [`TEST_DEBT.md`](TEST_DEBT.md) for the full list of untested paths.
+
+### W6 — Frontend: Coming Soon page with genuine system status — next
+
+Not started. Scope and acceptance criteria: [`RELEASE_0.1_PLAN.md`](RELEASE_0.1_PLAN.md) §4, W6.
+
+Consumes `GET /api/v1/system/status` and the job endpoints. Must use relative `/api` paths only, so no
+hostname or port is compiled into the bundle. Status indicators must not rely on colour alone, and must be
+able to render `unknown` as a distinct state rather than collapsing it into a pass or a failure.
 
 ---
 
@@ -342,6 +370,13 @@ results** from each work item as it completes, and must not be filled in with ex
 | W4 | Stale lease token on completion | ✅ Rejected; job left in `running`, result discarded | 2026-11-30 |
 | W4 | Expired lease | ✅ Requeued with backoff; failed once attempts exhausted | 2026-11-30 |
 | W4 | Music probe writes nothing | ✅ Directory contents byte-identical before and after | 2026-11-30 |
+| W5 | `ruff` / `mypy` strict | ✅ Passed — clean, 36 source files | 2026-11-30 |
+| W5 | `pytest` (pre-existing suite) | ✅ **242 passed** — no new tests written for W5 by direction | 2026-11-30 |
+| W5 | Real stack: API + 2 workers + PostgreSQL | ✅ `/health` alive; `/ready` 200 `revision=0001` | 2026-11-30 |
+| W5 | `/system/status` against the live stack | ✅ database ok (2.7 ms), migrations ok, workers ok (both pools, 1.2 s heartbeat age), installation ok, assets ok via worker write probe, music_mount **unknown** — correct on macOS, which has no `/proc/self/mountinfo` | 2026-11-30 |
+| W5 | Synthetic job through the API | ✅ `queued` → `running` 0/4 → 2/4 → 3/4 → `succeeded` 4/4; events `enqueued`/`claimed`/`succeeded` | 2026-11-30 |
+| W5 | Error handling | ✅ 404 unknown job with structured body + correlation ID; 422 for `steps=9999`; 422 for `pool=execution` | 2026-11-30 |
+| W5 | Credential leak check | ✅ `devpass` appears 0 times in API and worker logs, and the status response redacts the DSN | 2026-11-30 |
 
 ### Notable test coverage in W2
 
