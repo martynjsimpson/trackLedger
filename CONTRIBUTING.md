@@ -43,7 +43,12 @@ These are not negotiable, and reviewers will reject changes that breach them.
   fixtures, always. If you need to prove a mount is read-only, read the kernel mount flags from
   `/proc/self/mountinfo`, or assert `EROFS` against a fixture.
 - **Never grant a container write access to music.** Until release 0.7 no service mounts the library
-  writable, and automated tests assert this by parsing the Compose files.
+  writable, and automated tests assert this by parsing the Compose files. From 0.7 a read/write deployment
+  becomes an opt-in for the executor alone; read-only remains a permanently supported mode, so no feature may
+  *require* write access to function.
+- **Treat library access as detected, never assumed.** Report the effective access mode rather than encoding
+  "the library is read-only" as an invariant. See
+  [ADR-0007](docs/adr/0007-library-access-mode-detection.md).
 - **Never log or expose a secret.** Not in logs, exceptions, health endpoints, API responses or the
   frontend. Tests assert the database password appears in none of them.
 - **Never commit credentials.** `.env` is git-ignored; [`.env.example`](.env.example) carries placeholders

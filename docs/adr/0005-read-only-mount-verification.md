@@ -1,10 +1,18 @@
 # 0005. Verifying the read-only music mount without writing to it
 
-**Status:** Accepted
+**Status:** Accepted — extended by [ADR-0007](0007-library-access-mode-detection.md)
 **Date:** 2026-11-30
 **Deviates from specification:** No — resolves an open item. `PRD.md` §8.1 requires verifying that the music
 mount "exists and is readable, is mounted read-only, and fixture bytes remain unchanged", without specifying
 how, and `TECHNICAL_ARCHITECTURE.md` §13 lists "NAS filesystem semantics" as requiring an implementation spike.
+
+> **Extended by [ADR-0007](0007-library-access-mode-detection.md) (2026-11-30).** The decision below —
+> determine the mount's access by reading kernel mount flags, never by attempting a write — is unchanged and
+> remains correct. What ADR-0007 changes is the *shape of the result*: this ADR framed read-only as a safety
+> assertion to pass or fail, which encodes "the library is always read-only" as an invariant. The owner has
+> since confirmed that a read/write deployment will be a supported option in a future release, so the outcome
+> is modelled as a detected access mode (`read_only` / `read_write` / `unknown`) with the release-scoped
+> policy applied separately. Release 0.1 still requires `read_only`.
 
 ## Context
 

@@ -123,6 +123,7 @@ Adds the `migrate` CLI subcommand. Four tables only: `deployment_marker`, `worke
 | [0004](adr/0004-single-database-role-in-0-1.md) | Single application database role in 0.1 | **Yes** — owner approved |
 | [0005](adr/0005-read-only-mount-verification.md) | Read-only mount verified via kernel mount flags, never by writing | No |
 | [0006](adr/0006-synchronous-database-access.md) | Synchronous SQLAlchemy throughout | No |
+| [0007](adr/0007-library-access-mode-detection.md) | Library access is a detected mode, not a fixed assumption | No |
 
 ### Owner decisions, confirmed 2026-11-30
 
@@ -132,6 +133,29 @@ Adds the `migrate` CLI subcommand. Four tables only: `deployment_marker`, `worke
 | GHCR package visibility | **Public** — no registry credentials needed on the NAS; requires one manual package-visibility step after the first release |
 | Database credential contract | Discrete variables canonical ([ADR-0003](adr/0003-database-credential-contract.md)) |
 | Database roles | Single role in 0.1 ([ADR-0004](adr/0004-single-database-role-in-0-1.md)) |
+
+### Owner direction, 2026-11-30 — library access mode
+
+Received mid-development and incorporated. **No 0.1 scope change.**
+
+Release 0.1 must still deploy with the music library strictly read-only, and that remains a mandatory
+acceptance criterion. But the application must **not** be architected on the assumption that the library is
+always read-only:
+
+- A read/write deployment becomes an opt-in in a future release, for controlled execution of approved actions.
+- **Read-only remains a permanently supported operational mode.** Discovery, analysis, enrichment,
+  reconciliation, planning and approval must all work without write access, permanently. No feature may
+  *require* write access to function.
+- The application should eventually detect and report effective library access, and refuse execution when
+  write access is unavailable.
+
+Consequence for the design, recorded in [ADR-0007](adr/0007-library-access-mode-detection.md): the music
+mount check reports a detected access mode (`read_only` / `read_write` / `unknown`) with the release-scoped
+policy applied separately, rather than a boolean pass/fail that would encode read-only as a system invariant.
+The detection mechanism from [ADR-0005](adr/0005-read-only-mount-verification.md) is unchanged and is what the
+eventual capability needs.
+
+Still not implemented in 0.1, and not to be: write access, execution, any policy engine or enable flag.
 
 ### Target environment, as reported by the owner
 

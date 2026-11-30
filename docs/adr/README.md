@@ -15,8 +15,9 @@ the code later.
 | [0002](0002-apache-2-licence.md) | Apache-2.0 licence | Accepted | No — confirms the recommendation |
 | [0003](0003-database-credential-contract.md) | Database credential contract | Accepted | **Yes** — owner approved |
 | [0004](0004-single-database-role-in-0-1.md) | Single application database role in release 0.1 | Accepted | **Yes** — owner approved |
-| [0005](0005-read-only-mount-verification.md) | Verifying the read-only music mount without writing to it | Accepted | No — resolves an open item |
+| [0005](0005-read-only-mount-verification.md) | Verifying the read-only music mount without writing to it | Accepted — extended by [0007](0007-library-access-mode-detection.md) | No — resolves an open item |
 | [0006](0006-synchronous-database-access.md) | Synchronous database access throughout | Accepted | No — resolves an open item |
+| [0007](0007-library-access-mode-detection.md) | Library access is a detected mode, not a fixed assumption | Accepted | No — refines an open item |
 
 ## Status values
 
@@ -25,6 +26,7 @@ the code later.
 | Proposed | Written up, not yet agreed |
 | Accepted | Agreed and in force |
 | Superseded | Replaced by a later ADR, which it links to |
+| Extended | Still in force, but refined by a later ADR, which it links to |
 | Rejected | Considered and declined; kept because the reasoning is useful |
 
 An accepted ADR is not edited to reflect a change of mind. Write a new one and mark the old one superseded.
