@@ -1,0 +1,47 @@
+# Architecture decision records
+
+Material decisions are recorded here so that the reasoning survives the conversation it happened in.
+
+[`PRD.md`](../../PRD.md) and [`TECHNICAL_ARCHITECTURE.md`](../../TECHNICAL_ARCHITECTURE.md) are the agreed
+baseline. An ADR records a decision that **deviates from that baseline**, **resolves something the baseline
+left open**, or **chose between materially different options** where the rationale would not be obvious from
+the code later.
+
+## Index
+
+| # | Title | Status | Deviation? |
+|---|---|---|---|
+| [0001](0001-toolchain-and-runtime-versions.md) | Toolchain and runtime versions | Accepted | No — resolves an open item |
+| [0002](0002-apache-2-licence.md) | Apache-2.0 licence | Accepted | No — confirms the recommendation |
+| [0003](0003-database-credential-contract.md) | Database credential contract | Accepted | **Yes** — owner approved |
+| [0004](0004-single-database-role-in-0-1.md) | Single application database role in release 0.1 | Accepted | **Yes** — owner approved |
+| [0005](0005-read-only-mount-verification.md) | Verifying the read-only music mount without writing to it | Accepted | No — resolves an open item |
+
+## Status values
+
+| Status | Meaning |
+|---|---|
+| Proposed | Written up, not yet agreed |
+| Accepted | Agreed and in force |
+| Superseded | Replaced by a later ADR, which it links to |
+| Rejected | Considered and declined; kept because the reasoning is useful |
+
+An accepted ADR is not edited to reflect a change of mind. Write a new one and mark the old one superseded.
+
+## When to write one
+
+- Deviating from the PRD or the technical architecture. **These additionally require owner approval**, not
+  just an ADR.
+- Pinning or changing a dependency for a compatibility reason, rather than simply taking the latest version.
+- Choosing between approaches with materially different consequences.
+- Resolving an item the specifications left to be validated during implementation.
+
+Routine engineering choices do not need one. If the code makes the reasoning obvious, let the code speak.
+
+## Format
+
+Copy [`TEMPLATE.md`](TEMPLATE.md). Number sequentially, never reuse a number.
+
+Every ADR carries a **Verification** section, because this project does not accept decisions justified by
+assumption. If a decision rests on how a tool actually behaves, that behaviour must have been observed and
+the observation recorded — or the section must say plainly that it has not been.
