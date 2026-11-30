@@ -1,0 +1,335 @@
+"""Tests for runtime configuration.
+
+Covers the credential contract agreed in
+``docs/adr/0003-database-credential-contract.md``, whose Verification section
+names the behaviour that must be proven here, plus the fail-fast validation that
+keeps a misconfigured container from restarting forever with a misleading error.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING
+from urllib.parse import unquote, urlsplit
+
+import pytest
+
+from tests.conftest import AWKWARD_PASSWORD
+from trackledger.config import ConfigurationError, Settings, get_settings, load_settings
+from trackledger.redaction import PLACEHOLDER
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+type SettingsFactory = Callable[..., Settings]
+
+
+class TestDsnAssembly:
+    """Discrete DB_* variables are canonical; this module assembles the DSN."""
+
+    def test_assembles_from_discrete_variables(self, make_settings: SettingsFactory) -> None:
+        settings = make_settings(
+            DB_HOST="db",
+            DB_PORT="5432",
+            DB_NAME="trackledger",
+            DB_USER="trackledger",
+            DB_PASSWORD="simple",
+        )
+        assert settings.sqlalchemy_url.get_secret_value() == (
+            "postgresql+psycopg://trackledger:simple@db:5432/trackledger"
+        )
+
+    def test_percent_encodes_an_awkward_password(self, make_settings: SettingsFactory) -> None:
+        """The reason this ADR exists.
+
+        A generated password contains the characters that break a hand-written
+        URL. The assembled DSN must round-trip back to the original password, or
+        the operator gets an authentication failure that points at the host.
+        """
+        settings = make_settings(DB_PASSWORD=AWKWARD_PASSWORD)
+        url = settings.sqlalchemy_url.get_secret_value()
+
+        parsed = urlsplit(url)
+        assert parsed.password is not None
+        assert unquote(parsed.password) == AWKWARD_PASSWORD
+        # The structural parts must still be recoverable, which is exactly what
+        # an unencoded "p@ss/w:rd" would have destroyed.
+        assert parsed.hostname == "db"
+        assert parsed.port == 5432
+        assert parsed.path == "/trackledger"
+
+    @pytest.mark.parametrize(
+        "password",
+        ["p@ssword", "pa/ss", "pa:ss", "pa?ss", "pa#ss", "pa%ss", "p ass", "100%@/:#?"],
+    )
+    def test_round_trips_every_awkward_character(
+        self, make_settings: SettingsFactory, password: str
+    ) -> None:
+        settings = make_settings(DB_PASSWORD=password)
+        parsed = urlsplit(settings.sqlalchemy_url.get_secret_value())
+        assert parsed.password is not None
+        assert unquote(parsed.password) == password
+        assert parsed.hostname == "db"
+
+    def test_encodes_username_and_database_name(self, make_settings: SettingsFactory) -> None:
+        settings = make_settings(DB_USER="user@domain", DB_NAME="my db")
+        parsed = urlsplit(settings.sqlalchemy_url.get_secret_value())
+        assert parsed.username is not None
+        assert unquote(parsed.username) == "user@domain"
+        assert unquote(parsed.path) == "/my db"
+
+    def test_honours_non_default_host_and_port(self, make_settings: SettingsFactory) -> None:
+        settings = make_settings(DB_HOST="postgres.internal", DB_PORT="15432")
+        parsed = urlsplit(settings.sqlalchemy_url.get_secret_value())
+        assert parsed.hostname == "postgres.internal"
+        assert parsed.port == 15432
+
+
+class TestDatabaseUrlOverride:
+    """DATABASE_URL remains supported, and wins when set."""
+
+    def test_takes_precedence_over_discrete_variables(self, make_settings: SettingsFactory) -> None:
+        override = "postgresql+psycopg://other:other-pass@elsewhere:5433/otherdb"
+        settings = make_settings(DATABASE_URL=override, DB_PASSWORD="ignored-password")
+        assert settings.sqlalchemy_url.get_secret_value() == override
+        assert settings.database_url_is_override is True
+
+    def test_is_accepted_without_a_discrete_password(self, make_settings: SettingsFactory) -> None:
+        """An external database needs no DB_PASSWORD at all."""
+        settings = load_settings(
+            _env_file=None,
+            DATABASE_URL="postgresql+psycopg://u:p@external:5432/db",
+        )
+        assert settings.database_url_is_override is True
+
+    def test_discrete_variables_are_reported_as_the_source_by_default(
+        self, settings: Settings
+    ) -> None:
+        assert settings.database_url_is_override is False
+
+
+class TestMissingCredentials:
+    """Fail fast, naming the variable the operator would actually edit."""
+
+    def test_raises_when_no_credentials_are_configured(self) -> None:
+        with pytest.raises(ConfigurationError) as exc_info:
+            load_settings(_env_file=None)
+        message = str(exc_info.value)
+        assert "DB_PASSWORD" in message
+        assert "DATABASE_URL" in message
+        assert ".env.example" in message
+
+    def test_error_names_environment_variables_not_field_names(self) -> None:
+        with pytest.raises(ConfigurationError) as exc_info:
+            load_settings(_env_file=None, DB_PASSWORD="x", DB_PORT="99999")
+        message = str(exc_info.value)
+        assert "DB_PORT" in message
+        assert "db_port" not in message
+
+
+class TestCrossFieldValidation:
+    """Combinations that are individually valid but collectively broken."""
+
+    def test_rejects_staleness_threshold_below_heartbeat_interval(
+        self, make_settings: SettingsFactory
+    ) -> None:
+        """Otherwise every worker is reported stale between its own heartbeats."""
+        with pytest.raises(ConfigurationError) as exc_info:
+            make_settings(
+                TRACKLEDGER_WORKER_HEARTBEAT_SECONDS="30",
+                TRACKLEDGER_WORKER_HEARTBEAT_STALE_SECONDS="10",
+            )
+        assert "HEARTBEAT_STALE_SECONDS" in str(exc_info.value)
+
+    def test_rejects_equal_heartbeat_and_staleness(self, make_settings: SettingsFactory) -> None:
+        with pytest.raises(ConfigurationError):
+            make_settings(
+                TRACKLEDGER_WORKER_HEARTBEAT_SECONDS="10",
+                TRACKLEDGER_WORKER_HEARTBEAT_STALE_SECONDS="10",
+            )
+
+    def test_rejects_lease_shorter_than_heartbeat_interval(
+        self, make_settings: SettingsFactory
+    ) -> None:
+        """Otherwise a running job is retried while its worker still holds it."""
+        with pytest.raises(ConfigurationError) as exc_info:
+            make_settings(
+                TRACKLEDGER_WORKER_HEARTBEAT_SECONDS="30",
+                TRACKLEDGER_WORKER_HEARTBEAT_STALE_SECONDS="120",
+                TRACKLEDGER_JOB_LEASE_SECONDS="20",
+            )
+        assert "JOB_LEASE_SECONDS" in str(exc_info.value)
+
+    def test_accepts_sane_defaults(self, settings: Settings) -> None:
+        assert settings.worker_heartbeat_seconds < settings.worker_heartbeat_stale_seconds
+        assert settings.worker_heartbeat_seconds < settings.job_lease_seconds
+
+
+class TestFieldCoercion:
+    """Operators type values by hand; be forgiving about case."""
+
+    @pytest.mark.parametrize("value", ["debug", "DEBUG", "Debug"])
+    def test_log_level_is_case_insensitive(
+        self, make_settings: SettingsFactory, value: str
+    ) -> None:
+        assert make_settings(TRACKLEDGER_LOG_LEVEL=value).log_level == "DEBUG"
+
+    @pytest.mark.parametrize("value", ["console", "CONSOLE", "Console"])
+    def test_log_format_is_case_insensitive(
+        self, make_settings: SettingsFactory, value: str
+    ) -> None:
+        assert make_settings(TRACKLEDGER_LOG_FORMAT=value).log_format == "console"
+
+    def test_rejects_an_unknown_log_level(self, make_settings: SettingsFactory) -> None:
+        with pytest.raises(ConfigurationError) as exc_info:
+            make_settings(TRACKLEDGER_LOG_LEVEL="chatty")
+        assert "TRACKLEDGER_LOG_LEVEL" in str(exc_info.value)
+
+    def test_defaults_match_the_documented_contract(self, settings: Settings) -> None:
+        """These defaults are published in .env.example and must not drift."""
+        assert settings.db_host == "db"
+        assert settings.db_port == 5432
+        assert settings.db_name == "trackledger"
+        assert settings.db_user == "trackledger"
+        assert settings.log_level == "INFO"
+        assert settings.log_format == "json"
+        assert str(settings.music_dir) == "/music"
+        assert str(settings.assets_dir) == "/assets"
+        assert settings.job_max_attempts == 3
+
+
+class TestSecretHandling:
+    """Credentials must not be reachable by accident."""
+
+    def test_password_is_not_in_the_repr(self, settings: Settings) -> None:
+        assert AWKWARD_PASSWORD not in repr(settings)
+
+    def test_password_is_not_in_the_model_dump(self, settings: Settings) -> None:
+        assert AWKWARD_PASSWORD not in str(settings.model_dump())
+
+    def test_safe_database_url_is_redacted(self, settings: Settings) -> None:
+        safe = settings.safe_database_url
+        assert AWKWARD_PASSWORD not in safe
+        assert PLACEHOLDER in safe
+        # Still useful for diagnosis: host, port and database remain visible.
+        assert "db:5432/trackledger" in safe
+
+    def test_safe_database_url_redacts_an_override_too(
+        self, make_settings: SettingsFactory
+    ) -> None:
+        settings = make_settings(DATABASE_URL="postgresql+psycopg://u:override-secret@host:5432/db")
+        assert "override-secret" not in settings.safe_database_url
+
+    def test_sqlalchemy_url_is_wrapped_as_a_secret(self, settings: Settings) -> None:
+        """Reaching the real value must be a deliberate act at the call site."""
+        assert AWKWARD_PASSWORD not in str(settings.sqlalchemy_url)
+        # The real DSN carries the password percent-encoded, so decode before
+        # comparing rather than expecting the raw string to appear verbatim.
+        parsed = urlsplit(settings.sqlalchemy_url.get_secret_value())
+        assert parsed.password is not None
+        assert unquote(parsed.password) == AWKWARD_PASSWORD
+
+    def test_constructing_settings_registers_the_password_for_redaction(
+        self, settings: Settings
+    ) -> None:
+        """Registration happens on validation, so later logs are covered."""
+        from trackledger.redaction import redact
+
+        assert AWKWARD_PASSWORD not in redact(f"error with {AWKWARD_PASSWORD}")
+
+    def test_registers_an_override_password_for_redaction(
+        self, make_settings: SettingsFactory
+    ) -> None:
+        from trackledger.redaction import redact
+
+        make_settings(DATABASE_URL="postgresql://u:url-only-secret@h:5432/d")
+        assert "url-only-secret" not in redact("mentioning url-only-secret")
+
+
+class TestSafeSummary:
+    """The redacted summary used by config-check and operator diagnostics."""
+
+    def test_contains_no_credentials(self, settings: Settings) -> None:
+        rendered = json.dumps(settings.safe_summary())
+        assert AWKWARD_PASSWORD not in rendered
+        assert "p%40ss" not in rendered
+
+    def test_reports_the_credential_source(self, settings: Settings) -> None:
+        assert settings.safe_summary()["database"]["source"] == "DB_* variables"
+
+    def test_reports_override_as_the_source_when_set(self, make_settings: SettingsFactory) -> None:
+        settings = make_settings(DATABASE_URL="postgresql://u:p@h:5432/d")
+        assert settings.safe_summary()["database"]["source"] == "DATABASE_URL override"
+
+    def test_lists_only_the_release_0_1_worker_pools(self, settings: Settings) -> None:
+        """An 'execution' pool must not exist before release 0.7."""
+        pools = settings.safe_summary()["workers"]["pools"]
+        assert pools == ["analysis", "metadata"]
+        assert "execution" not in pools
+
+    def test_is_json_serialisable(self, settings: Settings) -> None:
+        json.dumps(settings.safe_summary())
+
+
+class TestGetSettings:
+    """Process-wide cached accessor."""
+
+    def test_returns_the_same_instance(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("DB_PASSWORD", "cached-password")
+        assert get_settings() is get_settings()
+
+    def test_cache_clear_reloads(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("DB_PASSWORD", "first-password")
+        first = get_settings()
+        get_settings.cache_clear()
+        monkeypatch.setenv("DB_NAME", "renamed")
+        assert get_settings() is not first
+        assert get_settings().db_name == "renamed"
+
+
+class TestEnvironmentSourcing:
+    """Settings must genuinely come from the environment, not only from kwargs."""
+
+    def test_reads_values_from_the_environment(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("DB_PASSWORD", "from-environment")
+        monkeypatch.setenv("DB_NAME", "env_db")
+        monkeypatch.setenv("TRACKLEDGER_LOG_FORMAT", "console")
+        settings = load_settings(_env_file=None)
+        assert settings.db_name == "env_db"
+        assert settings.log_format == "console"
+        assert "from-environment" in settings.sqlalchemy_url.get_secret_value()
+
+    def test_version_is_reported(self, settings: Settings) -> None:
+        from trackledger import __version__
+
+        assert settings.version == __version__
+
+
+class TestErrorMessagePresentation:
+    """The message an operator reads in container output.
+
+    Pydantic's own text is accurate but leaks internals: a field location of
+    ``()`` for model-level validators, and a ``Value error,`` prefix. Neither
+    helps someone looking at a Portainer log.
+    """
+
+    def test_strips_pydantic_boilerplate_prefixes(self) -> None:
+        message = str(_capture_config_error())
+        assert "Value error," not in message
+        assert "Assertion failed," not in message
+
+    def test_omits_an_empty_field_location(self) -> None:
+        message = str(_capture_config_error())
+        assert "(CONFIGURATION)" not in message
+        assert "(configuration)" not in message
+
+    def test_still_names_the_variables_to_set(self) -> None:
+        message = str(_capture_config_error())
+        assert "DB_PASSWORD" in message
+        assert "DATABASE_URL" in message
+
+
+def _capture_config_error() -> ConfigurationError:
+    with pytest.raises(ConfigurationError) as exc_info:
+        load_settings(_env_file=None)
+    return exc_info.value

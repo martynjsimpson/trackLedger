@@ -16,6 +16,7 @@ the code later.
 | [0003](0003-database-credential-contract.md) | Database credential contract | Accepted | **Yes** — owner approved |
 | [0004](0004-single-database-role-in-0-1.md) | Single application database role in release 0.1 | Accepted | **Yes** — owner approved |
 | [0005](0005-read-only-mount-verification.md) | Verifying the read-only music mount without writing to it | Accepted | No — resolves an open item |
+| [0006](0006-synchronous-database-access.md) | Synchronous database access throughout | Accepted | No — resolves an open item |
 
 ## Status values
 
