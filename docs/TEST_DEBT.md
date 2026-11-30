@@ -107,10 +107,19 @@ this immediately.
 
 ## W6 — Frontend
 
-- [ ] Status rendering for healthy, degraded, unknown and error states.
-- [ ] Version-mismatch warning between web and API images.
-- [ ] Polling backoff when the tab is inactive.
-- [ ] Accessibility: keyboard reachability and non-colour-only status indication.
+**No automated tests were written.** Verified by running the real stack and driving the page in a browser;
+results in `PROGRESS.md` §9. `tsc --noEmit`, `eslint` and `vite build` all pass, so type and lint errors are
+caught, but no behaviour is asserted.
+
+- [ ] Status rendering for each of ok / degraded / failed / unknown — only `ok` and `unknown` were observed.
+- [ ] The "cannot reach the API" alert path (API down while the page is served).
+- [ ] Version-mismatch warning between web and API images — **never exercised**: the dev build reports
+      version `dev`, which the mismatch check deliberately excludes, so this has only been reasoned about.
+- [ ] `asText` rendering of nested/structured detail values.
+- [ ] Polling stops once a job reaches a terminal state.
+- [ ] Polling backs off when the tab is inactive.
+- [ ] Accessibility: keyboard reachability, focus order, and contrast in both themes.
+- [ ] Job panel error path when enqueueing fails.
 
 ## W7/W8 — Containers and Compose
 
