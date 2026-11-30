@@ -40,14 +40,23 @@ class TestParser:
         assert parser.parse_args(["migrate"]).command == "migrate"
         assert parser.parse_args(["migrate", "--status"]).status is True
 
-    def test_does_not_yet_expose_unimplemented_commands(self) -> None:
-        """No stub subcommands: a command exists only once it does something.
+    def test_exposes_every_implemented_command(self) -> None:
+        parser = build_parser()
+        for command in ("config-check", "migrate", "worker", "api"):
+            args = parser.parse_args(
+                [command, "--pool", "analysis"] if command == "worker" else [command]
+            )
+            assert args.command == command
 
-        ``worker`` and ``api`` arrive in work items W4 and W5. ``execution`` is
-        release 0.7 and must never appear by accident.
+    def test_exposes_no_release_0_7_commands(self) -> None:
+        """``execution`` is release 0.7 and must never appear by accident.
+
+        ``scan`` belongs to release 0.2. Both are here as scope tripwires: this
+        test failing means functionality from a later release has started to
+        land.
         """
         parser = build_parser()
-        for command in ("api", "worker", "execution", "scan"):
+        for command in ("execution", "scan", "organise", "quarantine"):
             with pytest.raises(SystemExit):
                 parser.parse_args([command])
 
