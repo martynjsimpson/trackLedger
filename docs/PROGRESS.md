@@ -1,7 +1,7 @@
 # TrackLedger development progress
 
 **Current release:** 0.1.0 — Foundation / deployment proof
-**Status:** In development — work item W1 complete, W2 next
+**Status:** In development — work items W1 and W2 complete, W3 next
 **Last updated:** 2026-11-30
 
 > This document is the durable record of project state. It is maintained so that a developer or agent
@@ -35,8 +35,8 @@ exclusion list is in §7.
 | # | Work item | Status |
 |---|---|---|
 | W1 | Repository foundation and version control | ✅ **Complete** |
-| W2 | Backend skeleton, configuration and logging | ⬜ Next |
-| W3 | Database models, migrations, persistence | ⬜ Not started |
+| W2 | Backend skeleton, configuration and logging | ✅ **Complete** |
+| W3 | Database models, migrations, persistence | ⬜ Next |
 | W4 | Durable job queue, worker and heartbeat | ⬜ Not started |
 | W5 | API: health, readiness, system status, job control | ⬜ Not started |
 | W6 | Frontend: Coming Soon page with genuine system status | ⬜ Not started |
@@ -79,12 +79,37 @@ Delivered:
 negation was silently ineffective and synthetic fixtures could not have been committed. Anchored to
 `/music/`. This is why the rules are now verified by test rather than by reading.
 
-### W2 — Backend skeleton — next
+### W2 — Backend skeleton, configuration and logging ✅ Complete
 
-Not started. Scope and acceptance criteria: [`RELEASE_0.1_PLAN.md`](RELEASE_0.1_PLAN.md) §4, W2.
+On branch `feat/w2-backend-skeleton`. Delivered:
 
-Must deliver the DSN assembly and redaction behaviour specified in
-[ADR-0003](adr/0003-database-credential-contract.md), with the tests that ADR's Verification section names.
+- `backend/pyproject.toml` with committed `uv.lock`; ruff, mypy (strict) and pytest configuration.
+- `trackledger/config.py` — environment-only configuration, fail-fast validation, DSN assembly per
+  [ADR-0003](adr/0003-database-credential-contract.md).
+- `trackledger/redaction.py` — two-layer secret redaction.
+- `trackledger/logging.py` — structured UTC logging, stdlib loggers routed through structlog.
+- `trackledger/cli.py` — command dispatcher with `config-check`.
+- `backend/README.md`, and [ADR-0006](adr/0006-synchronous-database-access.md).
+
+**Verified by execution** (see §9 for the recorded results): ruff, ruff format, mypy strict and pytest all
+clean, 97 tests passing at 97% branch coverage, and the CLI exercised by hand for all three exit paths.
+
+Two design points worth knowing before touching this code:
+
+1. **Redaction is centralised deliberately.** The realistic way a credential reaches a log is not a careless
+   `logger.info(password)` — it is a `psycopg` connection error embedding the whole DSN, raised by the
+   driver and logged by SQLAlchemy, never passing through this project's logger at all. That is why the
+   stdlib root logger is routed through structlog and why redaction is the last processor before rendering.
+   A test asserts exactly this path (`test_redacts_output_from_foreign_stdlib_loggers`).
+2. **No stub subcommands.** `api`, `worker` and `migrate` do not exist yet, and a test asserts they do not.
+   They are added by W5, W4 and W3 respectively, when they do something.
+
+### W3 — Database models, migrations, persistence — next
+
+Not started. Scope and acceptance criteria: [`RELEASE_0.1_PLAN.md`](RELEASE_0.1_PLAN.md) §4, W3.
+
+Adds the `migrate` CLI subcommand. Four tables only: `deployment_marker`, `worker_heartbeat`, `job`,
+`job_event`. Nothing resembling the catalogue schema, which belongs to release 0.2.
 
 ---
 
@@ -97,6 +122,7 @@ Must deliver the DSN assembly and redaction behaviour specified in
 | [0003](adr/0003-database-credential-contract.md) | Discrete `DB_*` variables canonical, `DATABASE_URL` an override | **Yes** — owner approved |
 | [0004](adr/0004-single-database-role-in-0-1.md) | Single application database role in 0.1 | **Yes** — owner approved |
 | [0005](adr/0005-read-only-mount-verification.md) | Read-only mount verified via kernel mount flags, never by writing | No |
+| [0006](adr/0006-synchronous-database-access.md) | Synchronous SQLAlchemy throughout | No |
 
 ### Owner decisions, confirmed 2026-11-30
 
@@ -196,6 +222,25 @@ results** from each work item as it completes, and must not be filled in with ex
 |---|---|---|---|
 | W1 | Ignore-rule verification (`git add --dry-run`) | ✅ Passed — fixtures addable, stray audio and `music/` refused | 2026-11-30 |
 | W1 | Secret and private-data scan of committed documents | ✅ Passed — no email addresses or real LAN IPs | 2026-11-30 |
+| W2 | `ruff check` and `ruff format --check` | ✅ Passed — clean, 13 files | 2026-11-30 |
+| W2 | `mypy` strict | ✅ Passed — no issues in 12 source files | 2026-11-30 |
+| W2 | `pytest` | ✅ **97 passed**, 0 failed. Branch coverage 97% (config 98%, logging 94%, redaction 100%, cli 96%) | 2026-11-30 |
+| W2 | CLI exercised by hand | ✅ `--version` prints 0.1.0; `config-check` with no credentials exits 2 naming `DB_PASSWORD`; with an awkward password exits 0 with the password absent and host/port/database still shown | 2026-11-30 |
+
+### Notable test coverage in W2
+
+Worth knowing these exist, because they encode requirements rather than implementation detail:
+
+| Test | What it protects |
+|---|---|
+| `test_redacts_output_from_foreign_stdlib_loggers` | A DSN logged by SQLAlchemy, never touching our logger — the realistic credential leak path |
+| `test_redacts_secrets_inside_exception_tracebacks` | A password surviving in an expanded traceback |
+| `test_redact_url_works_without_the_password_being_registered` | Structural redaction of a `DATABASE_URL` override this process never registered |
+| `test_replaces_longer_secrets_first` | An overlapping shorter secret leaving a partial value behind |
+| `test_round_trips_every_awkward_character` | The percent-encoding that ADR-0003 exists for |
+| `test_rejects_lease_shorter_than_heartbeat_interval` | A configuration that would retry jobs while they are still running |
+| `test_lists_only_the_release_0_1_worker_pools` | An `execution` pool appearing before release 0.7 |
+| `test_does_not_yet_expose_unimplemented_commands` | Stub subcommands creeping in |
 
 ---
 
@@ -206,8 +251,8 @@ Tracked verbatim against `PRD.md` §8.1 and the owner's assignment. **None may b
 | Criterion | Status |
 |---|---|
 | Local repository correctly connected to the existing GitHub repository | ⬜ Remote configured; **push awaiting owner approval** |
-| Codebase appropriately structured and documented | ⬜ In progress |
-| All required automated tests pass | ⬜ No suite yet |
+| Codebase appropriately structured and documented | ⬜ In progress — backend foundation done (W2) |
+| All required automated tests pass | ⬜ Partial — 97 backend tests passing; no database, API or frontend suites yet |
 | Local development stack operates successfully | ⬜ W7 |
 | CI runs successfully in GitHub Actions | ⬜ W9 |
 | Versioned release workflow succeeds | ⬜ W10 |
