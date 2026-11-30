@@ -26,9 +26,11 @@ secrets/
 *.wav
 *.wma
 *.aiff
+/music/
+/library/
+
+# Synthetic fixtures are committed deliberately and must stay re-includable.
 !fixtures/**
-music/
-library/
 
 # ---------------------------------------------------------------------------
 # Persistent runtime state (must live in bind mounts, never in the repo)
