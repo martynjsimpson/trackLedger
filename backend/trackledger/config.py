@@ -134,6 +134,13 @@ class Settings(BaseSettings):
         default=3, ge=1, le=100, validation_alias="TRACKLEDGER_JOB_MAX_ATTEMPTS"
     )
 
+    # -- API server ----------------------------------------------------------
+    # Internal only. The production stack publishes no API port; the web
+    # container proxies /api over the private Compose network.
+
+    api_host: str = Field(default="0.0.0.0", validation_alias="TRACKLEDGER_API_HOST")  # noqa: S104
+    api_port: int = Field(default=8000, ge=1, le=65535, validation_alias="TRACKLEDGER_API_PORT")
+
     # -- Build traceability --------------------------------------------------
 
     build_sha: str | None = Field(
@@ -254,6 +261,7 @@ class Settings(BaseSettings):
                 "connect_timeout_seconds": self.db_connect_timeout_seconds,
             },
             "logging": {"level": self.log_level, "format": self.log_format},
+            "api": {"host": self.api_host, "port": self.api_port},
             "mounts": {
                 "music_dir": str(self.music_dir),
                 "assets_dir": str(self.assets_dir),
@@ -345,6 +353,8 @@ _ENV_VARIABLE_BY_FIELD: dict[str, str] = {
     "job_lease_seconds": "TRACKLEDGER_JOB_LEASE_SECONDS",
     "job_poll_interval_seconds": "TRACKLEDGER_JOB_POLL_INTERVAL_SECONDS",
     "job_max_attempts": "TRACKLEDGER_JOB_MAX_ATTEMPTS",
+    "api_host": "TRACKLEDGER_API_HOST",
+    "api_port": "TRACKLEDGER_API_PORT",
     "build_sha": "TRACKLEDGER_BUILD_SHA",
 }
 

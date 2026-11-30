@@ -10,7 +10,7 @@ stubs here that exit with "not implemented":
 - ``config-check`` — available (work item W2)
 - ``migrate`` — available (work item W3)
 - ``worker`` — available (work item W4)
-- ``api`` — work item W5
+- ``api`` — available (work item W5)
 """
 
 from __future__ import annotations
@@ -129,6 +129,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     worker.set_defaults(handler=_handle_worker)
 
+    api = subcommands.add_parser(
+        "api",
+        help="Run the HTTP API server",
+        description=(
+            "Run the FastAPI application with uvicorn. The production stack "
+            "publishes no API port: the web container proxies /api over the "
+            "private Compose network. Release 0.1 has no authentication, so "
+            "deploy it on a trusted private network or behind an "
+            "authenticating reverse proxy."
+        ),
+    )
+    api.add_argument("--host", default=None, help="Bind address (default: TRACKLEDGER_API_HOST)")
+    api.add_argument(
+        "--port", type=int, default=None, help="Bind port (default: TRACKLEDGER_API_PORT)"
+    )
+    api.add_argument(
+        "--reload", action="store_true", help="Reload on code changes (development only)"
+    )
+    api.set_defaults(handler=_handle_api)
+
     return parser
 
 
@@ -192,6 +212,40 @@ def _handle_worker(args: argparse.Namespace) -> int:
     from trackledger.jobs.worker import run_worker
 
     return run_worker(settings, args.pool)
+
+
+def _handle_api(args: argparse.Namespace) -> int:
+    """Run the HTTP API server."""
+    try:
+        settings = load_settings()
+    except ConfigurationError as exc:
+        sys.stderr.write(f"{exc}\n")
+        return EXIT_CONFIG_ERROR
+
+    configure_logging(level=settings.log_level, log_format=settings.log_format)
+
+    import uvicorn
+
+    from trackledger.api.app import create_app
+
+    host = args.host or settings.api_host
+    port = args.port or settings.api_port
+
+    if args.reload:
+        # The reloader needs an import string rather than an instance.
+        uvicorn.run(
+            "trackledger.api.factory:app",
+            host=host,
+            port=port,
+            reload=True,
+            log_config=None,
+        )
+        return EXIT_OK
+
+    # log_config=None so uvicorn does not replace the structured logging
+    # configured above; its records are routed through structlog instead.
+    uvicorn.run(create_app(settings), host=host, port=port, log_config=None, access_log=True)
+    return EXIT_OK
 
 
 def main(argv: Sequence[str] | None = None) -> int:

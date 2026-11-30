@@ -75,12 +75,35 @@ concurrency bugs do not show up in single-threaded tests.
 
 ## W5 — API
 
-- [ ] Every status probe's degraded and failing paths.
-- [ ] `/ready` returns 503 while migrations are pending.
-- [ ] `/system/status` degrades rather than returning 500 when the database is down.
-- [ ] Music mount probe reports `read_only`, `read_write` and `unknown` correctly
-      ([ADR-0007](adr/0007-library-access-mode-detection.md)).
-- [ ] The music mount probe writes nothing, in any configuration — assert via a read-only fixture.
+**No automated tests were written for W5 at all.** Per the owner's direction of 2026-11-30, the API was
+verified by running the real stack and exercising every endpoint by hand; those results are recorded in
+`PROGRESS.md` §9. Everything below is therefore outstanding.
+
+- [ ] Every status probe's degraded and failing paths (only the all-healthy path was exercised).
+- [ ] `/ready` returns 503 while migrations are pending — **verified only for the ready case**.
+- [ ] `/ready` returns 503 when the database is unreachable.
+- [ ] `/system/status` degrades rather than returning 500 when the database is down — the code path exists
+      and is written for it, but it has not been exercised.
+- [ ] Music mount probe reports `read_only` and `read_write` correctly. Only `unknown` was observed
+      locally, because macOS has no `/proc/self/mountinfo`; `read_only` was verified separately in a
+      container during the ADR-0005 experiment but not through the status endpoint.
+- [ ] `assets_storage` reports `unknown` when no worker has reported a probe yet, and `failed` when a
+      worker reports the mount unwritable.
+- [ ] `workers` check reports `failed` when a pool has no live worker, and distinguishes stale from absent.
+- [ ] Overall state aggregation: `failed` dominating `degraded` dominating `unknown`.
+- [ ] Correlation ID is propagated from a supplied `x-correlation-id` header.
+- [ ] The unhandled-exception handler returns a generic body and leaks no exception text.
+- [ ] `GET /jobs` pagination bound (`limit` clamped to 100).
+- [ ] No endpoint mutates the filesystem — asserted by inspection only, not by test.
+
+### Bug this cost us
+
+A latent bug reached the smoke test because there were no tests: the session dependency was defined inside
+`_install_routes`, and since the module uses `from __future__ import annotations`, FastAPI could not resolve
+the alias at module scope and silently treated `session` as a *query parameter*. Every `POST
+/system/jobs/synthetic` failed with "query.session: Field required". Dependencies now live in
+`api/deps.py` at module level, with a comment saying why. A single request-level test would have caught
+this immediately.
 
 ## W6 — Frontend
 

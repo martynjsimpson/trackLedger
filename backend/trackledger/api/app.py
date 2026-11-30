@@ -1,0 +1,375 @@
+"""FastAPI application.
+
+Release 0.1 exposes health, readiness, a genuine system-status report, and the
+ability to run a synthetic background job. **No endpoint here mutates the
+filesystem**, and none reads the music library's contents.
+
+Endpoints are declared ``def`` rather than ``async def`` so they run in
+Starlette's threadpool, which is what makes synchronous SQLAlchemy safe here —
+see ``docs/adr/0006-synchronous-database-access.md``.
+
+There is no authentication in release 0.1 (it arrives in 0.2). The deployment
+guidance is therefore a trusted private network or an authenticating reverse
+proxy, and every response is written on the assumption it may be read by anyone
+who can reach the port: no credentials, no host paths, no environment dumps.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import TYPE_CHECKING, Annotated, Any
+
+from fastapi import FastAPI, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from trackledger.__about__ import __version__
+from trackledger.api.deps import SessionDep
+from trackledger.api.status import assemble_status
+from trackledger.jobs import queue
+from trackledger.logging import bind_context, clear_context, get_logger
+from trackledger.persistence.engine import create_database_engine, ping
+from trackledger.persistence.models import WORKER_POOLS, Job, JobEvent, JobKind
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from sqlalchemy.engine import Engine
+
+    from trackledger.config import Settings
+
+__all__ = ["create_app"]
+
+_logger = get_logger(__name__)
+
+API_PREFIX = "/api/v1"
+
+
+# ---------------------------------------------------------------------------
+# Request and response models
+# ---------------------------------------------------------------------------
+
+
+class SyntheticJobRequest(BaseModel):
+    """Parameters for the synthetic job.
+
+    Bounded, because this endpoint is unauthenticated in release 0.1 and an
+    unbounded step count would be a trivial way to occupy a worker indefinitely.
+    """
+
+    steps: Annotated[int, Field(ge=1, le=20)] = 5
+    step_seconds: Annotated[float, Field(gt=0, le=2.0)] = 0.4
+    pool: str = "analysis"
+
+
+class ErrorBody(BaseModel):
+    """Structured error, per ``TECHNICAL_ARCHITECTURE.md`` §10."""
+
+    code: str
+    message: str
+    correlation_id: str | None = None
+    details: dict[str, Any] | None = None
+
+
+# ---------------------------------------------------------------------------
+# Application
+# ---------------------------------------------------------------------------
+
+
+def create_app(settings: Settings, *, engine: Engine | None = None) -> FastAPI:
+    """Build the application.
+
+    ``engine`` is injectable so a caller can supply its own; otherwise one is
+    created and disposed with the app's lifespan.
+    """
+    from contextlib import asynccontextmanager
+
+    owns_engine = engine is None
+    resolved_engine = engine if engine is not None else create_database_engine(settings)
+    factory = _session_factory(resolved_engine)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> Any:
+        _logger.info(
+            "api_starting",
+            version=settings.version,
+            build_sha=settings.build_sha,
+            database_url=settings.safe_database_url,
+        )
+        yield
+        if owns_engine:
+            resolved_engine.dispose()
+        _logger.info("api_stopped")
+
+    app = FastAPI(
+        title="TrackLedger",
+        version=__version__,
+        summary="Self-hosted music library reconciliation — release 0.1 (deployment proof)",
+        description=(
+            "Release 0.1 performs no music processing. It exposes health, "
+            "readiness, system connectivity status, and a synthetic background "
+            "job used to prove the stack works end to end."
+        ),
+        docs_url=f"{API_PREFIX}/docs",
+        openapi_url=f"{API_PREFIX}/openapi.json",
+        redoc_url=None,
+        lifespan=lifespan,
+    )
+
+    app.state.settings = settings
+    app.state.engine = resolved_engine
+    app.state.session_factory = factory
+
+    _install_middleware(app)
+    _install_exception_handlers(app)
+    _install_routes(app, settings, resolved_engine, factory)
+    return app
+
+
+def _session_factory(engine: Engine) -> Callable[[], Session]:
+    from sqlalchemy.orm import sessionmaker
+
+    maker = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
+    return maker
+
+
+def _install_middleware(app: FastAPI) -> None:
+    @app.middleware("http")
+    async def correlation_id(request: Request, call_next: Any) -> Response:
+        """Attach a correlation ID to every request and to its log lines.
+
+        ``TECHNICAL_ARCHITECTURE.md`` §10 requires a ``correlation_id`` in
+        structured errors; §11 requires it in logs. One value, both places, so a
+        reported error can be found in the logs.
+        """
+        correlation = request.headers.get("x-correlation-id") or uuid.uuid4().hex[:16]
+        request.state.correlation_id = correlation
+        bind_context(correlation_id=correlation)
+        try:
+            response: Response = await call_next(request)
+        finally:
+            clear_context()
+        response.headers["x-correlation-id"] = correlation
+        return response
+
+
+def _install_exception_handlers(app: FastAPI) -> None:
+    @app.exception_handler(HTTPException)
+    async def http_error(request: Request, exc: HTTPException) -> JSONResponse:
+        correlation = getattr(request.state, "correlation_id", None)
+        detail = exc.detail if isinstance(exc.detail, str) else "Request failed."
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=ErrorBody(
+                code=f"http_{exc.status_code}", message=detail, correlation_id=correlation
+            ).model_dump(),
+        )
+
+    @app.exception_handler(Exception)
+    async def unhandled_error(request: Request, exc: Exception) -> JSONResponse:  # noqa: ARG001
+        """Return a generic message, and log the detail.
+
+        The exception text could embed anything, including a DSN. Logs are
+        redacted centrally; a response body is not, so it gets a correlation ID
+        and nothing else.
+        """
+        correlation = getattr(request.state, "correlation_id", None)
+        _logger.exception("api_unhandled_exception", path=request.url.path)  # noqa: LOG004
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content=ErrorBody(
+                code="internal_error",
+                message=(
+                    "An unexpected error occurred. The detail has been logged "
+                    "against this correlation ID."
+                ),
+                correlation_id=correlation,
+            ).model_dump(),
+        )
+
+
+def _install_routes(
+    app: FastAPI,
+    settings: Settings,
+    engine: Engine,
+    factory: Callable[[], Session],
+) -> None:
+    # -- liveness and readiness ---------------------------------------------
+
+    @app.get(f"{API_PREFIX}/health", tags=["health"])
+    def health() -> dict[str, Any]:
+        """Liveness. Deliberately touches no dependency.
+
+        Used as the container health check, so it must answer while the database
+        is down: a liveness probe that fails on a dependency outage turns a
+        recoverable outage into a restart loop.
+        """
+        return {"status": "alive", "version": settings.version}
+
+    @app.get(f"{API_PREFIX}/ready", tags=["health"])
+    def ready(response: Response) -> dict[str, Any]:
+        """Readiness: database reachable and schema at the expected revision.
+
+        The schema-version gate from ``TECHNICAL_ARCHITECTURE.md`` §3. Returns
+        503 when not ready, so an orchestrator holds traffic back rather than
+        routing it to a container that cannot serve.
+        """
+        from trackledger.persistence.schema import migration_status
+
+        if not ping(engine):
+            response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+            return {"ready": False, "reason": "database_unreachable"}
+
+        migrations = migration_status(engine)
+        if not migrations.is_ready:
+            response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+            return {
+                "ready": False,
+                "reason": "migrations_not_current",
+                "migration_state": migrations.state.value,
+                "current_revision": migrations.current,
+                "expected_revision": migrations.expected,
+            }
+        return {"ready": True, "revision": migrations.current}
+
+    # -- system status -------------------------------------------------------
+
+    @app.get(f"{API_PREFIX}/system/status", tags=["system"])
+    def system_status() -> dict[str, Any]:
+        """Genuine runtime connectivity report for the status page.
+
+        Degrades rather than failing: when the database is unreachable the
+        affected checks report that, and the response still describes the rest of
+        the system. A 500 here would tell an operator nothing.
+        """
+        session: Session | None = None
+        try:
+            if ping(engine):
+                session = factory()
+            report = assemble_status(settings, engine, session)
+        finally:
+            if session is not None:
+                session.close()
+        return report.as_dict()
+
+    # -- synthetic job -------------------------------------------------------
+
+    @app.post(
+        f"{API_PREFIX}/system/jobs/synthetic",
+        tags=["system"],
+        status_code=status.HTTP_202_ACCEPTED,
+    )
+    def enqueue_synthetic_job(body: SyntheticJobRequest, session: SessionDep) -> dict[str, Any]:
+        """Enqueue the synthetic no-op job.
+
+        The mechanism the assignment asks for: start a harmless background job
+        and observe its lifecycle. It sleeps in checkpointed steps and touches no
+        files.
+        """
+        if body.pool not in WORKER_POOLS:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Unknown pool '{body.pool}'. Expected one of: {', '.join(WORKER_POOLS)}.",
+            )
+
+        with session.begin():
+            job = queue.enqueue(
+                session,
+                kind=JobKind.SYNTHETIC_NOOP.value,
+                pool=body.pool,
+                payload={"steps": body.steps, "step_seconds": body.step_seconds},
+            )
+            job_id = job.id
+
+        return {"job_id": str(job_id), "state": "queued", "pool": body.pool}
+
+    # -- job inspection ------------------------------------------------------
+
+    @app.get(f"{API_PREFIX}/jobs/{{job_id}}", tags=["jobs"])
+    def get_job(job_id: uuid.UUID, session: SessionDep) -> dict[str, Any]:
+        """A job's current state and its full lifecycle history."""
+        from sqlalchemy import select
+
+        job = session.execute(select(Job).where(Job.id == job_id)).scalar_one_or_none()
+        if job is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such job.")
+
+        events = (
+            session.execute(select(JobEvent).where(JobEvent.job_id == job_id).order_by(JobEvent.id))
+            .scalars()
+            .all()
+        )
+
+        return {
+            "job_id": str(job.id),
+            "kind": job.kind,
+            "pool": job.pool,
+            "state": job.state,
+            "attempts": job.attempts,
+            "max_attempts": job.max_attempts,
+            "progress": {
+                "current": job.progress_current,
+                "total": job.progress_total,
+                "stage": job.progress_stage,
+            },
+            "error": job.error,
+            "created_at": job.created_at.isoformat(),
+            "started_at": job.started_at.isoformat() if job.started_at else None,
+            "finished_at": job.finished_at.isoformat() if job.finished_at else None,
+            "events": [
+                {
+                    "event": event.event,
+                    "at": event.created_at.isoformat(),
+                    "detail": event.detail,
+                }
+                for event in events
+            ],
+        }
+
+    @app.get(f"{API_PREFIX}/jobs", tags=["jobs"])
+    def list_recent_jobs(session: SessionDep, limit: int = 20) -> dict[str, Any]:
+        """The most recent jobs, newest first."""
+        from sqlalchemy import select
+
+        bounded = max(1, min(limit, 100))
+        jobs = (
+            session.execute(select(Job).order_by(Job.created_at.desc()).limit(bounded))
+            .scalars()
+            .all()
+        )
+        return {
+            "jobs": [
+                {
+                    "job_id": str(job.id),
+                    "kind": job.kind,
+                    "pool": job.pool,
+                    "state": job.state,
+                    "attempts": job.attempts,
+                    "progress": {
+                        "current": job.progress_current,
+                        "total": job.progress_total,
+                        "stage": job.progress_stage,
+                    },
+                    "created_at": job.created_at.isoformat(),
+                    "finished_at": job.finished_at.isoformat() if job.finished_at else None,
+                }
+                for job in jobs
+            ]
+        }
+
+    # -- version -------------------------------------------------------------
+
+    @app.get(f"{API_PREFIX}/version", tags=["system"])
+    def version() -> dict[str, Any]:
+        """Version of the backend image.
+
+        The frontend compares this with the web image's own version and warns on
+        a mismatch: ``TECHNICAL_ARCHITECTURE.md`` §3.1 requires both images to be
+        the same release.
+        """
+        return {
+            "version": settings.version,
+            "build_sha": settings.build_sha,
+            "component": "backend",
+        }
