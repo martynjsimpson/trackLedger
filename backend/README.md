@@ -42,7 +42,7 @@ uv run trackledger --help
 |---|---|---|
 | `config-check` | Validate configuration and print a redacted summary | W2 |
 | `migrate` | Apply database migrations | W3 |
-| `worker --pool <name>` | Run a worker in the given pool | W4 |
+| `worker --pool analysis\|metadata` | Run a background worker | W4 |
 | `api` | Run the HTTP API | W5 |
 
 `config-check` is the first diagnostic step when a deployment will not start. It validates configuration
@@ -53,7 +53,21 @@ DB_PASSWORD=example uv run trackledger config-check
 ```
 
 Exit codes are distinct so a restart loop can be diagnosed from the status alone: `0` success, `1` usage
-error, `2` invalid configuration.
+error, `2` invalid configuration, `3` database unreachable, `4` database newer than this build (refused),
+`5` migrations incomplete, `6` schema not current (`migrate --status`).
+
+### Running a worker
+
+```bash
+uv run trackledger worker --pool analysis
+```
+
+Waits for the database and for the schema to reach the revision the build expects before claiming work, so
+container start order does not matter. Shuts down co-operatively on `SIGTERM` — what `docker stop` sends —
+finishing the item it is on, then removing its heartbeat row and exiting.
+
+Release 0.1 implements one job kind, `synthetic_noop`, which sleeps in checkpointed steps and touches no
+files.
 
 ## Checks
 

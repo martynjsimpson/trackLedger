@@ -9,7 +9,7 @@ stubs here that exit with "not implemented":
 
 - ``config-check`` — available (work item W2)
 - ``migrate`` — available (work item W3)
-- ``worker`` — work item W4
+- ``worker`` — available (work item W4)
 - ``api`` — work item W5
 """
 
@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING
 from trackledger.__about__ import __version__
 from trackledger.config import ConfigurationError, load_settings, settings_as_json
 from trackledger.logging import configure_logging, get_logger
+from trackledger.persistence.models import WORKER_POOLS
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -108,6 +109,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     migrate.set_defaults(handler=_handle_migrate)
 
+    worker = subcommands.add_parser(
+        "worker",
+        help="Run a background worker",
+        description=(
+            "Run a worker for one job pool. Waits for the database and for the "
+            "schema to reach the revision this build expects before claiming "
+            "work, so container start order does not matter. Shuts down "
+            "co-operatively on SIGTERM: it finishes the item it is on, then "
+            "exits. Release 0.1 implements one job kind, a synthetic no-op that "
+            "touches no files."
+        ),
+    )
+    worker.add_argument(
+        "--pool",
+        required=True,
+        choices=list(WORKER_POOLS),
+        help="Which job pool this worker serves",
+    )
+    worker.set_defaults(handler=_handle_worker)
+
     return parser
 
 
@@ -156,6 +177,21 @@ def _handle_migrate(args: argparse.Namespace) -> int:
     if args.status:
         return report_status(settings)
     return apply_migrations(settings, wait_seconds=args.wait_seconds)
+
+
+def _handle_worker(args: argparse.Namespace) -> int:
+    """Run a worker for the requested pool."""
+    try:
+        settings = load_settings()
+    except ConfigurationError as exc:
+        sys.stderr.write(f"{exc}\n")
+        return EXIT_CONFIG_ERROR
+
+    configure_logging(level=settings.log_level, log_format=settings.log_format)
+
+    from trackledger.jobs.worker import run_worker
+
+    return run_worker(settings, args.pool)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

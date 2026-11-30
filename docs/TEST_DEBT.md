@@ -1,0 +1,97 @@
+# Test debt
+
+Tests that are **not** written, recorded deliberately so they can be picked up later.
+
+**Why this file exists.** From 2026-11-30 the owner's direction is to prioritise getting a working stack up
+over test coverage. Gaps are logged here as one-liners rather than closed as they appear. This keeps the
+omissions visible instead of letting them become invisible absences nobody remembers.
+
+**How to use it.** When you write one of these, delete the line. When you knowingly skip a test, add one.
+Keep entries to a single line. Group by work item.
+
+**Scope limit.** This file is for *coverage* debt. It is not a place to defer a test that a safety
+requirement depends on. Anything in the "Must not be deferred" section below stays mandatory regardless of
+this direction, because the cost of being wrong is damage to the owner's library rather than a bug report.
+
+---
+
+## Must not be deferred
+
+These are required before release 0.1 is accepted, whatever the coverage priority:
+
+- [ ] W12: writes to the synthetic music fixture mount fail with `EROFS`, and fixture bytes are unchanged
+      before and after a full stack run.
+- [ ] W12: no service in `docker-compose.yml` mounts the music library writable.
+- [ ] W12: no `execution` worker service exists in the production Compose file.
+- [ ] W12: no API endpoint mutates the filesystem.
+- [ ] W12: the database password appears in no API response, log line, or status payload.
+- [ ] W12: containers run as a non-root user with capabilities dropped.
+- [ ] W10: the release smoke gate fails, and publication is prevented, when any check fails.
+
+---
+
+## W2 — Configuration, logging, CLI
+
+- [ ] `logging.py`: the `console` renderer's colour selection when attached to a TTY (lines 68, 76).
+- [ ] `logging.py`: redaction depth limit actually caps recursion on a deeply nested structure.
+- [ ] `config.py`: `settings_as_json` output shape is asserted only indirectly, through the CLI.
+- [ ] `cli.py`: `__main__` entry path (line 181) is not exercised.
+
+## W3 — Database, migrations, persistence
+
+- [ ] `migrations/env.py`: offline mode (`--sql`) is never exercised; the documented upgrade procedure
+      recommends reviewing generated SQL, so this path is user-facing.
+- [ ] `migrations/env.py`: the fallback that configures logging when application settings are absent.
+- [ ] `engine.py`: `session_scope` commit and rollback paths (tested indirectly via plain `Session` instead).
+- [ ] `engine.py`: `dispose_engine` and the `get_engine` / `get_sessionmaker` caches.
+- [ ] `engine.py`: `pool_pre_ping` genuinely recovers a connection the server closed while idle.
+- [ ] `schema.py`: `expected_head` raising on a branched history — the branch-detection code is unexercised
+      because no branched history exists to test against.
+- [ ] `base.py`: `pk_uuid_column` helper is unused and untested; delete it if it stays unused.
+- [ ] Concurrency: two migration containers racing to apply the same migration.
+
+## W4 — Job queue, worker, heartbeat
+
+These are the ones most worth coming back to. The queue's correctness claims are concurrency claims, and
+concurrency bugs do not show up in single-threaded tests.
+
+- [ ] **Two concurrent workers never claim the same job** (`FOR UPDATE SKIP LOCKED` under real contention).
+- [ ] **A completion presented with a stale lease token is rejected** — `TECHNICAL_ARCHITECTURE.md` §5
+      requires that "stale workers cannot commit results".
+- [ ] **A killed worker's job is retried after lease expiry and completes** on another worker.
+- [ ] A worker whose lease expired mid-run cannot overwrite the retry that replaced it.
+- [ ] Lease renewal keeps a long-running job from being reaped.
+- [ ] `reap_expired_leases` marks a job failed rather than retrying once `max_attempts` is reached.
+- [ ] Retry backoff grows and includes jitter; `not_before` is respected by the claim query.
+- [ ] Cancellation takes effect at a safe item boundary, not mid-step.
+- [ ] Cancelling a `queued` job transitions straight to `cancelled` without a worker involved.
+- [ ] `enqueue` with a duplicate idempotency key returns the existing job rather than raising.
+- [ ] The claim query actually uses `ix_job_claimable` (`EXPLAIN` assertion).
+- [ ] Priority ordering: a higher-priority job is claimed before an older lower-priority one.
+- [ ] Heartbeat pruning removes stale rows without removing live ones.
+- [ ] Graceful shutdown on `SIGTERM` finishes the current item and removes the heartbeat row.
+- [ ] The assets write probe reports failure (rather than raising) on a read-only or absent mount.
+- [ ] `job_event` history is complete and correctly ordered across a full retry cycle.
+
+## W5 — API
+
+- [ ] Every status probe's degraded and failing paths.
+- [ ] `/ready` returns 503 while migrations are pending.
+- [ ] `/system/status` degrades rather than returning 500 when the database is down.
+- [ ] Music mount probe reports `read_only`, `read_write` and `unknown` correctly
+      ([ADR-0007](adr/0007-library-access-mode-detection.md)).
+- [ ] The music mount probe writes nothing, in any configuration — assert via a read-only fixture.
+
+## W6 — Frontend
+
+- [ ] Status rendering for healthy, degraded, unknown and error states.
+- [ ] Version-mismatch warning between web and API images.
+- [ ] Polling backoff when the tab is inactive.
+- [ ] Accessibility: keyboard reachability and non-colour-only status indication.
+
+## W7/W8 — Containers and Compose
+
+- [ ] Persistent data survives `down` then `up` against the same host paths.
+- [ ] Non-default `WEB_PORT` and `BIND_ADDRESS` work.
+- [ ] Non-default storage paths work.
+- [ ] The migration container runs exactly once and gates the others.
