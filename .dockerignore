@@ -1,0 +1,56 @@
+# Root build-context exclusions. Service-specific contexts (backend/, frontend/)
+# carry their own .dockerignore files; this one guards the repository root.
+
+.git
+.github
+.gitignore
+.dockerignore
+.editorconfig
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+secrets/
+*.pem
+*.key
+
+# Documentation and specifications are not needed inside images
+docs/
+*.md
+LICENSE
+NOTICE
+
+# Compose definitions are not build inputs
+docker-compose.yml
+compose.*.yaml
+compose.*.yml
+
+# Dependency and build artefacts
+**/node_modules
+**/dist
+**/build
+**/.venv
+**/venv
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
+**/.vite
+**/*.tsbuildinfo
+**/coverage
+**/htmlcov
+
+# Persistent runtime state and fixtures
+/data
+/assets
+/vault
+fixtures/
+
+# OS and editor noise
+**/.DS_Store
+**/._*
+.idea
+.vscode
+**/*.swp

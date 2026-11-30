@@ -1,0 +1,18 @@
+TrackLedger
+Copyright 2026 Martyn Simpson
+
+This product includes software developed as part of the TrackLedger project
+(https://github.com/martynjsimpson/trackLedger).
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use
+this file except in compliance with the License. You may obtain a copy of the
+License at:
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+TrackLedger reads and reconciles music metadata. Metadata, artwork and other
+content retrieved from third-party providers is NOT covered by this project's
+licence and remains subject to the terms of its respective provider. See
+docs/ for provider terms and attribution requirements as integrations are added.
+
+Third-party dependency licences are inventoried as part of the release process.

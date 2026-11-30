@@ -1,0 +1,110 @@
+# ---------------------------------------------------------------------------
+# Secrets and deployment-specific configuration
+# ---------------------------------------------------------------------------
+# .env is local-only and must never be committed. Use .env.example as the
+# template. Production configuration lives in Portainer environment variables.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+!**/testdata/**/*.key
+secrets/
+*.secret
+
+# ---------------------------------------------------------------------------
+# Music and user data — never commit real library content
+# ---------------------------------------------------------------------------
+# Only synthetic or redistributable fixtures belong in fixtures/, and they are
+# added explicitly. Any audio outside that tree is accidental.
+*.mp3
+*.flac
+*.m4a
+*.aac
+*.ogg
+*.opus
+*.wav
+*.wma
+*.aiff
+!fixtures/**
+music/
+library/
+
+# ---------------------------------------------------------------------------
+# Persistent runtime state (must live in bind mounts, never in the repo)
+# ---------------------------------------------------------------------------
+/data/
+/assets/
+/vault/
+*.sqlite
+*.sqlite3
+*.db
+
+# ---------------------------------------------------------------------------
+# Python
+# ---------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+.eggs/
+.venv/
+venv/
+env/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.tox/
+.hypothesis/
+
+# ---------------------------------------------------------------------------
+# Node / frontend
+# ---------------------------------------------------------------------------
+node_modules/
+frontend/dist/
+.vite/
+*.tsbuildinfo
+.eslintcache
+npm-debug.log*
+yarn-error.log*
+.pnpm-store/
+coverage/
+playwright-report/
+test-results/
+blob-report/
+.playwright/
+
+# ---------------------------------------------------------------------------
+# Editors and OS
+# ---------------------------------------------------------------------------
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+desktop.ini
+.idea/
+*.swp
+*.swo
+*~
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.shared.json
+
+# ---------------------------------------------------------------------------
+# Build, tooling and local scratch
+# ---------------------------------------------------------------------------
+*.log
+.cache/
+tmp/
+.scratch/
+sbom/
