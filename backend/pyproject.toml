@@ -67,6 +67,9 @@ path = "trackledger/__about__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["trackledger"]
+# Alembic's env.py, template and versions/ live inside the package so they
+# ship in the wheel and are present in the container image.
+artifacts = ["trackledger/migrations/**/*.mako"]
 
 # ---------------------------------------------------------------------------
 # Ruff — linting and formatting
@@ -107,8 +110,9 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Tests may assert, use hardcoded credentials in fixtures, and import privately.
 "tests/**" = ["S101", "S105", "S106", "S108", "ARG001", "ARG002"]
-# Alembic generates its own style; migrations are append-only history.
-"alembic/**" = ["I001", "N999"]
+# Alembic generates these; migrations are append-only history and are not
+# reformatted after the fact. env.py follows Alembic's expected shape.
+"trackledger/migrations/**" = ["I001", "N999", "W291", "ARG001", "E501"]
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "parents"

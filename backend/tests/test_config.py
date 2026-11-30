@@ -333,3 +333,19 @@ def _capture_config_error() -> ConfigurationError:
     with pytest.raises(ConfigurationError) as exc_info:
         load_settings(_env_file=None)
     return exc_info.value
+
+
+class TestSqlalchemyUrlRobustness:
+    """The DSN property must not rely on an assert for its invariant."""
+
+    def test_raises_when_credentials_were_removed_after_validation(
+        self, settings: Settings
+    ) -> None:
+        """``model_copy`` bypasses validators, so the guard must be a real check.
+
+        An ``assert`` would also be stripped by ``python -O``, turning this into
+        an unhandled ``TypeError`` deep inside URL assembly.
+        """
+        stripped = settings.model_copy(update={"database_url": None, "db_password": None})
+        with pytest.raises(ConfigurationError, match="No database credentials"):
+            _ = stripped.sqlalchemy_url

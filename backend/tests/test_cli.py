@@ -35,13 +35,19 @@ class TestParser:
         args = parser.parse_args(["config-check"])
         assert args.command == "config-check"
 
+    def test_exposes_migrate(self) -> None:
+        parser = build_parser()
+        assert parser.parse_args(["migrate"]).command == "migrate"
+        assert parser.parse_args(["migrate", "--status"]).status is True
+
     def test_does_not_yet_expose_unimplemented_commands(self) -> None:
         """No stub subcommands: a command exists only once it does something.
 
-        ``api``, ``worker`` and ``migrate`` arrive in work items W5, W4 and W3.
+        ``worker`` and ``api`` arrive in work items W4 and W5. ``execution`` is
+        release 0.7 and must never appear by accident.
         """
         parser = build_parser()
-        for command in ("api", "worker", "migrate", "execution"):
+        for command in ("api", "worker", "execution", "scan"):
             with pytest.raises(SystemExit):
                 parser.parse_args([command])
 

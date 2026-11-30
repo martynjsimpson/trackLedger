@@ -20,16 +20,28 @@ import os
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from alembic import command as alembic_command
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from trackledger.config import Settings, get_settings, load_settings
+from trackledger.persistence.engine import create_database_engine
+from trackledger.persistence.schema import alembic_config
 from trackledger.redaction import clear_secrets
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
+    from sqlalchemy.engine import Engine
+
 #: Prefixes and exact names owned by TrackLedger's configuration.
 _OWNED_PREFIXES = ("TRACKLEDGER_", "DB_")
 _OWNED_NAMES = ("DATABASE_URL",)
+
+#: Names the isolation fixture must NOT strip. TRACKLEDGER_TEST_DATABASE_URL
+#: matches the owned prefix but is test harness configuration, not application
+#: configuration — stripping it would silently skip every integration test.
+_PRESERVED_NAMES = frozenset({"TRACKLEDGER_TEST_DATABASE_URL"})
 
 #: A password containing every character that breaks a naively assembled
 #: connection URL. Used throughout so that percent-encoding is exercised by
@@ -41,6 +53,8 @@ AWKWARD_PASSWORD = "p@ss/w:rd?#%&=+ 1"
 def isolate_environment(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Strip TrackLedger configuration from the environment for every test."""
     for name in list(os.environ):
+        if name in _PRESERVED_NAMES:
+            continue
         if name.startswith(_OWNED_PREFIXES) or name in _OWNED_NAMES:
             monkeypatch.delenv(name, raising=False)
     clear_secrets()
@@ -69,3 +83,79 @@ def make_settings() -> Callable[..., Settings]:
 def settings(make_settings: Callable[..., Settings]) -> Settings:
     """Valid default settings, with an awkward password already registered."""
     return make_settings()
+
+
+# ---------------------------------------------------------------------------
+# Integration-test database fixtures
+# ---------------------------------------------------------------------------
+#
+# Integration tests need a real PostgreSQL: the queue relies on
+# `FOR UPDATE SKIP LOCKED`, partial indexes and JSONB, none of which SQLite can
+# stand in for. Testing against a substitute would prove nothing about what runs
+# in production.
+#
+# Set TRACKLEDGER_TEST_DATABASE_URL to point at a disposable database. Tests skip
+# with an explanatory message when it is unset, rather than failing silently.
+
+
+TEST_DATABASE_URL_VAR = "TRACKLEDGER_TEST_DATABASE_URL"
+
+_SKIP_REASON = (
+    f"{TEST_DATABASE_URL_VAR} is not set. Integration tests need a real "
+    "PostgreSQL; see backend/README.md. Start a disposable one with "
+    "`make dev-db` from the repository root."
+)
+
+
+@pytest.fixture(scope="session")
+def test_database_url() -> str:
+    """The disposable test database URL, or skip the test."""
+    url = os.environ.get(TEST_DATABASE_URL_VAR)
+    if not url:
+        pytest.skip(_SKIP_REASON)
+    return url
+
+
+@pytest.fixture(scope="session")
+def integration_settings(test_database_url: str) -> Settings:
+    """Settings pointed at the disposable test database."""
+    return load_settings(_env_file=None, DATABASE_URL=test_database_url)
+
+
+@pytest.fixture
+def clean_engine(integration_settings: Settings) -> Iterator[Engine]:
+    """An engine against an empty database, with the public schema reset.
+
+    For tests that drive migrations themselves and therefore need to control the
+    schema. Resetting the schema rather than dropping the database keeps this
+    usable against a database the test runner does not own.
+    """
+    engine = create_database_engine(integration_settings)
+    _reset_schema(engine)
+    try:
+        yield engine
+    finally:
+        engine.dispose()
+
+
+@pytest.fixture
+def migrated_engine(clean_engine: Engine, integration_settings: Settings) -> Engine:
+    """An engine against a database migrated to the expected head."""
+    config = alembic_config(integration_settings.sqlalchemy_url.get_secret_value())
+    alembic_command.upgrade(config, "head")
+    return clean_engine
+
+
+@pytest.fixture
+def db_session(migrated_engine: Engine) -> Iterator[Session]:
+    """A session against a freshly migrated database, rolled back afterwards."""
+    with Session(migrated_engine) as session:
+        yield session
+        session.rollback()
+
+
+def _reset_schema(engine: Engine) -> None:
+    """Drop and recreate the public schema, leaving a genuinely empty database."""
+    with engine.begin() as connection:
+        connection.execute(text("DROP SCHEMA public CASCADE"))
+        connection.execute(text("CREATE SCHEMA public"))

@@ -51,7 +51,14 @@ _NOISY_LOGGERS: dict[str, int] = {
     "sqlalchemy.pool": logging.WARNING,
     "sqlalchemy.dialects": logging.WARNING,
     "sqlalchemy.orm": logging.WARNING,
-    "alembic.runtime.migration": logging.INFO,
+    # Alembic narrates "Context impl PostgresqlImpl." and "Will assume
+    # transactional DDL." on every context it creates, several times per run.
+    # trackledger.migrate emits migration_starting and migration_complete with
+    # the revisions, which is the information an operator actually needs.
+    "alembic.runtime.migration": logging.WARNING,
+    "alembic.runtime.plugins": logging.WARNING,
+    "alembic.autogenerate": logging.WARNING,
+    "alembic.ddl": logging.WARNING,
 }
 
 

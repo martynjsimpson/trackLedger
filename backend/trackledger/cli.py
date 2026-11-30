@@ -7,8 +7,8 @@ dispatcher.
 Subcommands are added as the work they drive is implemented, so there are no
 stubs here that exit with "not implemented":
 
-- ``config-check`` — available now (work item W2)
-- ``migrate`` — work item W3
+- ``config-check`` — available (work item W2)
+- ``migrate`` — available (work item W3)
 - ``worker`` — work item W4
 - ``api`` — work item W5
 """
@@ -33,6 +33,14 @@ __all__ = ["build_parser", "main"]
 EXIT_OK = 0
 EXIT_ERROR = 1
 EXIT_CONFIG_ERROR = 2
+#: Database unreachable within the wait timeout.
+EXIT_DATABASE_UNAVAILABLE = 3
+#: Database is at a revision this build does not know about; refused.
+EXIT_SCHEMA_AHEAD = 4
+#: Migrations ran but did not reach the expected head.
+EXIT_MIGRATION_INCOMPLETE = 5
+#: Schema is not current (reported by `migrate --status`).
+EXIT_SCHEMA_NOT_CURRENT = 6
 
 _DESCRIPTION = """\
 TrackLedger backend.
@@ -72,6 +80,34 @@ def build_parser() -> argparse.ArgumentParser:
     )
     check.set_defaults(handler=_handle_config_check)
 
+    migrate = subcommands.add_parser(
+        "migrate",
+        help="Apply database migrations",
+        description=(
+            "Bring the database schema to the revision this build expects, then "
+            "ensure the installation marker exists. Idempotent: running it "
+            "against an already current database applies nothing and succeeds. "
+            "Waits for the database to accept connections before starting, so a "
+            "cold stack start is not mistaken for a failure. Exit codes: 0 "
+            "success, 2 invalid configuration, 3 database unreachable, 4 "
+            "database newer than this build (refused), 5 migrations did not "
+            "reach the expected revision."
+        ),
+    )
+    migrate.add_argument(
+        "--status",
+        action="store_true",
+        help="Report migration state without applying anything (exit 6 if not current)",
+    )
+    migrate.add_argument(
+        "--wait-seconds",
+        type=float,
+        default=60.0,
+        metavar="SECONDS",
+        help="How long to wait for the database before giving up (default: 60)",
+    )
+    migrate.set_defaults(handler=_handle_migrate)
+
     return parser
 
 
@@ -100,6 +136,26 @@ def _handle_config_check(_args: argparse.Namespace) -> int:
         ),
     )
     return EXIT_OK
+
+
+def _handle_migrate(args: argparse.Namespace) -> int:
+    """Apply migrations, or report migration state."""
+    try:
+        settings = load_settings()
+    except ConfigurationError as exc:
+        sys.stderr.write(f"{exc}\n")
+        return EXIT_CONFIG_ERROR
+
+    configure_logging(level=settings.log_level, log_format=settings.log_format)
+
+    # Imported here rather than at module scope so that `config-check` and
+    # `--help` do not require the database stack to be importable. A broken
+    # persistence import must not stop an operator from inspecting configuration.
+    from trackledger.migrate import apply_migrations, report_status
+
+    if args.status:
+        return report_status(settings)
+    return apply_migrations(settings, wait_seconds=args.wait_seconds)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

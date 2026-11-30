@@ -61,7 +61,7 @@ class UtcDateTime(TypeDecorator[datetime]):
     impl = DateTime(timezone=True)
     cache_ok = True
 
-    def process_bind_param(self, value: datetime | None, dialect: Any) -> datetime | None:
+    def process_bind_param(self, value: datetime | None, _dialect: Any) -> datetime | None:
         if value is None:
             return None
         if value.tzinfo is None:
@@ -71,7 +71,7 @@ class UtcDateTime(TypeDecorator[datetime]):
             )
         return value.astimezone(UTC)
 
-    def process_result_value(self, value: datetime | None, dialect: Any) -> datetime | None:
+    def process_result_value(self, value: datetime | None, _dialect: Any) -> datetime | None:
         if value is None:
             return None
         # psycopg returns an aware datetime for timestamptz; normalise the zone
@@ -119,7 +119,7 @@ class Base(DeclarativeBase):
         logs avoids leaking them by accident.
         """
         mapper = self.__class__.__mapper__
-        keys = [column.key for column in mapper.primary_key]
+        keys = [column.key for column in mapper.primary_key if column.key is not None]
         identity = ", ".join(f"{key}={getattr(self, key, None)!r}" for key in keys)
         return f"<{self.__class__.__name__} {identity}>"
 

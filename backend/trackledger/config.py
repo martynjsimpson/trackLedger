@@ -209,8 +209,14 @@ class Settings(BaseSettings):
         """
         if self.database_url is not None:
             return self.database_url
-        # _require_database_credentials guarantees one of the two is set.
-        assert self.db_password is not None  # noqa: S101
+        if self.db_password is None:
+            # Validation normally guarantees one of the two is set, but
+            # model_copy() bypasses validators, so this stays a real check
+            # rather than an assert that `python -O` would strip.
+            raise ConfigurationError(
+                "No database credentials configured. Set DB_PASSWORD, or set "
+                "DATABASE_URL to a complete connection URL."
+            )
         user = quote(self.db_user, safe="")
         password = quote(self.db_password.get_secret_value(), safe="")
         name = quote(self.db_name, safe="")
