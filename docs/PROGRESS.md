@@ -1,7 +1,7 @@
 # TrackLedger development progress
 
 **Current release:** 0.1.0 — Foundation / deployment proof
-**Status:** In development — work items W1–W3 complete, W4 next
+**Status:** In development — work items W1–W4 complete, W5 next
 **Last updated:** 2026-11-30
 
 > This document is the durable record of project state. It is maintained so that a developer or agent
@@ -37,8 +37,8 @@ exclusion list is in §7.
 | W1 | Repository foundation and version control | ✅ **Complete** |
 | W2 | Backend skeleton, configuration and logging | ✅ **Complete** |
 | W3 | Database models, migrations, persistence | ✅ **Complete** |
-| W4 | Durable job queue, worker and heartbeat | ⬜ Next |
-| W5 | API: health, readiness, system status, job control | ⬜ Not started |
+| W4 | Durable job queue, worker and heartbeat | ✅ **Complete** |
+| W5 | API: health, readiness, system status, job control | ⬜ Next |
 | W6 | Frontend: Coming Soon page with genuine system status | ⬜ Not started |
 | W7 | Containers and local development stack | ⬜ Not started |
 | W8 | Production Compose and Portainer contract | ⬜ Not started |
@@ -135,14 +135,40 @@ Things worth knowing before changing this code:
    older image against a newer schema, where `upgrade head` would succeed having done nothing while the
    application queried columns it believes exist. Exit code 4.
 
-### W4 — Durable job queue, worker and heartbeat — next
+### W4 — Durable job queue, worker and heartbeat ✅ Complete
 
-Not started. Scope and acceptance criteria: [`RELEASE_0.1_PLAN.md`](RELEASE_0.1_PLAN.md) §4, W4.
+| Module | Purpose |
+|---|---|
+| `jobs/queue.py` | Claim, lease fencing, checkpoint, complete, fail, retry, reap, cancel, heartbeat |
+| `jobs/worker.py` | Worker loop, schema gate, heartbeat, maintenance, graceful shutdown |
+| `jobs/handlers.py` | `synthetic_noop` and the handler registry |
+| `jobs/probes.py` | Assets write probe and music mount access-mode detection |
 
-The schema is already in place; W4 implements the claim protocol on top of it. Adds the `worker` CLI
-subcommand and the `synthetic_noop` handler. The acceptance criteria that matter are concurrency: two
-workers must never double-claim, a killed worker's job must be retried after lease expiry, and a completion
-presented with a stale lease token must be rejected.
+Things worth knowing before changing this code:
+
+1. **Lease fencing is the load-bearing property.** Every worker write — checkpoint, renewal, completion,
+   failure — is conditional on its lease token still being current. A worker can lose its lease without
+   knowing, another worker retries and finishes the job, and an unfenced write would overwrite the retry's
+   result. Failure here is silent, not visible.
+2. **`_fenced_update` takes an explicit mapping, not `**kwargs`.** It previously took keyword arguments, so a
+   caller clearing `lease_token` collided with the function's own parameter of that name. mypy caught it.
+   Do not revert that signature.
+3. **Transactions never span a job's work.** Claim commits, the handler runs outside any transaction, each
+   checkpoint is its own short transaction. `TECHNICAL_ARCHITECTURE.md` §5 forbids otherwise.
+4. **The worker waits for the schema rather than exiting.** This is the mitigation for known issue K1: the
+   stack converges even if the NAS's Portainer ignores the Compose dependency condition.
+5. **The assets write probe lives in the worker, not the API.** The API mounts assets read-only by design,
+   so it cannot demonstrate writability. The worker records the result with its heartbeat.
+6. **The music probe never writes.** It reports a detected access mode from kernel mount flags
+   ([ADR-0007](adr/0007-library-access-mode-detection.md)). A test asserts it creates and modifies nothing.
+
+### W5 — API: health, readiness, system status, job control — next
+
+Not started. Scope and acceptance criteria: [`RELEASE_0.1_PLAN.md`](RELEASE_0.1_PLAN.md) §4, W5.
+
+Adds the `api` CLI subcommand. The probes and queue it surfaces already exist; W5 exposes them over HTTP and
+adds the endpoint that enqueues a synthetic job. The music mount probe must report a detected access mode,
+not a boolean.
 
 ---
 
@@ -233,6 +259,23 @@ Base images, all with `linux/amd64` + `linux/arm64`: `python:3.13-slim-trixie`, 
 
 ---
 
+## 5a. Testing approach from 2026-11-30
+
+**Owner direction:** do not over-focus on test coverage for now; the priority is getting a working stack up.
+Missing tests are recorded as one-liners in [`TEST_DEBT.md`](TEST_DEBT.md) to return to later.
+
+Applied from W4 onward. Two things this does *not* change:
+
+- The safety tests listed under "Must not be deferred" in [`TEST_DEBT.md`](TEST_DEBT.md) remain mandatory
+  before release 0.1 is accepted — read-only mount enforcement, no writable music mount in Compose, no
+  execution worker, no secret exposure. Their failure cost is damage to a 20,000-file library, not a bug
+  report.
+- Results recorded in §9 remain **executed** results only. Writing fewer tests does not mean reporting
+  unverified ones.
+
+The largest known gap is concurrency testing of the job queue: two workers racing for one job, and a killed
+worker's job being retried. Single-threaded tests cannot demonstrate either.
+
 ## 6. Known issues and open questions
 
 | # | Issue | Impact | Status |
@@ -293,6 +336,12 @@ results** from each work item as it completes, and must not be filled in with ex
 | W3 | `trackledger migrate --status` | ✅ Exit 6 `not_initialised` on empty DB; exit 0 `up_to_date` after | 2026-11-30 |
 | W3 | Singleton marker constraint | ✅ Second row refused by `uq_deployment_marker_singleton` | 2026-11-30 |
 | W3 | Integration tests with no database | ✅ Skip with an actionable message naming `make dev-db` | 2026-11-30 |
+| W4 | `ruff` / `ruff format` / `mypy` strict | ✅ Passed — clean, 31 source files | 2026-11-30 |
+| W4 | `pytest` | ✅ **241 passed**, 0 failed. Coverage 85% | 2026-11-30 |
+| W4 | Worker as a real OS process | ✅ Waited for schema, claimed, completed a synthetic job in 0.95s, exited cleanly on `SIGTERM` with its heartbeat row removed | 2026-11-30 |
+| W4 | Stale lease token on completion | ✅ Rejected; job left in `running`, result discarded | 2026-11-30 |
+| W4 | Expired lease | ✅ Requeued with backoff; failed once attempts exhausted | 2026-11-30 |
+| W4 | Music probe writes nothing | ✅ Directory contents byte-identical before and after | 2026-11-30 |
 
 ### Notable test coverage in W2
 
