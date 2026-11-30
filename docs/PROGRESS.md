@@ -1,7 +1,7 @@
 # TrackLedger development progress
 
 **Current release:** 0.1.0 — Foundation / deployment proof
-**Status:** In development — work items W1 and W2 complete, W3 next
+**Status:** In development — work items W1–W3 complete, W4 next
 **Last updated:** 2026-11-30
 
 > This document is the durable record of project state. It is maintained so that a developer or agent
@@ -36,8 +36,8 @@ exclusion list is in §7.
 |---|---|---|
 | W1 | Repository foundation and version control | ✅ **Complete** |
 | W2 | Backend skeleton, configuration and logging | ✅ **Complete** |
-| W3 | Database models, migrations, persistence | ⬜ Next |
-| W4 | Durable job queue, worker and heartbeat | ⬜ Not started |
+| W3 | Database models, migrations, persistence | ✅ **Complete** |
+| W4 | Durable job queue, worker and heartbeat | ⬜ Next |
 | W5 | API: health, readiness, system status, job control | ⬜ Not started |
 | W6 | Frontend: Coming Soon page with genuine system status | ⬜ Not started |
 | W7 | Containers and local development stack | ⬜ Not started |
@@ -104,12 +104,45 @@ Two design points worth knowing before touching this code:
 2. **No stub subcommands.** `api`, `worker` and `migrate` do not exist yet, and a test asserts they do not.
    They are added by W5, W4 and W3 respectively, when they do something.
 
-### W3 — Database models, migrations, persistence — next
+### W3 — Database models, migrations, persistence ✅ Complete
 
-Not started. Scope and acceptance criteria: [`RELEASE_0.1_PLAN.md`](RELEASE_0.1_PLAN.md) §4, W3.
+Four tables, one migration, the schema-version readiness gate, and the `migrate` CLI subcommand.
+All acceptance criteria verified against real PostgreSQL 16.16 (see §9).
 
-Adds the `migrate` CLI subcommand. Four tables only: `deployment_marker`, `worker_heartbeat`, `job`,
-`job_event`. Nothing resembling the catalogue schema, which belongs to release 0.2.
+| Module | Purpose |
+|---|---|
+| `persistence/base.py` | Declarative base, constraint naming convention, `UtcDateTime` |
+| `persistence/models.py` | `deployment_marker`, `worker_heartbeat`, `job`, `job_event` |
+| `persistence/engine.py` | Engine, session scope, `ping`, `server_version` |
+| `persistence/schema.py` | `expected_head`, `current_revision`, `migration_status` |
+| `persistence/markers.py` | Installation identity — the persistence proof |
+| `migrate.py` | Wait-for-database, apply, report status |
+| `migrations/` | Alembic env and revision `0001`, **inside the package** |
+
+Things worth knowing before changing this code:
+
+1. **Alembic lives inside the package** (`trackledger/migrations/`), not at `backend/alembic/`, so it ships
+   in the wheel and is present in the container whatever the working directory. The CLI resolves it relative
+   to the module.
+2. **Migrations import only SQLAlchemy, never `trackledger`.** A `render_item` hook renders the custom
+   `UtcDateTime` as `sa.DateTime(timezone=True)`. A migration is history: it must keep working after the
+   module it was generated against is refactored away. A test asserts this.
+3. **`env.py` honours an explicitly configured URL** before falling back to application configuration. This
+   lets migrations be driven against a specific database without a full application configuration.
+4. **Pool and state are text with `CHECK` constraints, not native enums**, so release 0.7 can add an
+   `execution` pool and the `paused` states in a one-line migration.
+5. **`migrate` refuses to run when the database is at an unknown revision.** That means a rollback to an
+   older image against a newer schema, where `upgrade head` would succeed having done nothing while the
+   application queried columns it believes exist. Exit code 4.
+
+### W4 — Durable job queue, worker and heartbeat — next
+
+Not started. Scope and acceptance criteria: [`RELEASE_0.1_PLAN.md`](RELEASE_0.1_PLAN.md) §4, W4.
+
+The schema is already in place; W4 implements the claim protocol on top of it. Adds the `worker` CLI
+subcommand and the `synthetic_noop` handler. The acceptance criteria that matter are concurrency: two
+workers must never double-claim, a killed worker's job must be retried after lease expiry, and a completion
+presented with a stale lease token must be rejected.
 
 ---
 
@@ -250,6 +283,16 @@ results** from each work item as it completes, and must not be filled in with ex
 | W2 | `mypy` strict | ✅ Passed — no issues in 12 source files | 2026-11-30 |
 | W2 | `pytest` | ✅ **97 passed**, 0 failed. Branch coverage 97% (config 98%, logging 94%, redaction 100%, cli 96%) | 2026-11-30 |
 | W2 | CLI exercised by hand | ✅ `--version` prints 0.1.0; `config-check` with no credentials exits 2 naming `DB_PASSWORD`; with an awkward password exits 0 with the password absent and host/port/database still shown | 2026-11-30 |
+| W3 | `ruff check` / `ruff format --check` | ✅ Passed — clean | 2026-11-30 |
+| W3 | `mypy` strict | ✅ Passed — no issues in 25 source files | 2026-11-30 |
+| W3 | `pytest` (unit + integration) | ✅ **209 passed**, 0 failed. Branch coverage 93%. 36 integration tests ran against real PostgreSQL 16.16 | 2026-11-30 |
+| W3 | `alembic upgrade head` on empty database | ✅ Creates `deployment_marker`, `job`, `job_event`, `worker_heartbeat` + `alembic_version` | 2026-11-30 |
+| W3 | `alembic check` (model/migration drift) | ✅ "No new upgrade operations detected" | 2026-11-30 |
+| W3 | `downgrade base` → `upgrade head` | ✅ Repeatable; schema fully removed then rebuilt | 2026-11-30 |
+| W3 | `trackledger migrate` | ✅ Exit 0; re-run idempotent with **same** installation id and created_at | 2026-11-30 |
+| W3 | `trackledger migrate --status` | ✅ Exit 6 `not_initialised` on empty DB; exit 0 `up_to_date` after | 2026-11-30 |
+| W3 | Singleton marker constraint | ✅ Second row refused by `uq_deployment_marker_singleton` | 2026-11-30 |
+| W3 | Integration tests with no database | ✅ Skip with an actionable message naming `make dev-db` | 2026-11-30 |
 
 ### Notable test coverage in W2
 
@@ -266,6 +309,21 @@ Worth knowing these exist, because they encode requirements rather than implemen
 | `test_lists_only_the_release_0_1_worker_pools` | An `execution` pool appearing before release 0.7 |
 | `test_does_not_yet_expose_unimplemented_commands` | Stub subcommands creeping in |
 
+### Notable test coverage in W3
+
+| Test | What it protects |
+|---|---|
+| `test_refuses_when_the_database_is_ahead` | Migrating on top of a newer schema, where `upgrade head` succeeds having done nothing |
+| `test_is_idempotent_and_preserves_the_original_identity` | The marker minting a new id on restart, which would make it prove nothing |
+| `test_no_drift_between_models_and_migrations` | A model change shipped without a migration |
+| `test_migrations_do_not_import_application_code` | A migration breaking when the module it referenced is refactored |
+| `test_history_has_exactly_one_head` | A branched history making `upgrade head` ambiguous |
+| `test_rejects_a_half_set_lease` | Broken lease fencing, which would let a stale worker commit results |
+| `test_defines_only_the_four_expected_tables` | Release 0.2 catalogue schema creeping in |
+| `test_rejects_an_unknown_pool` | An `execution` pool appearing before release 0.7 |
+| `test_claim_index_is_actually_partial` | The claim index silently spanning all job history |
+| `test_naive_datetimes_are_refused_by_the_column_type` | Timestamps meaning different instants depending on who wrote them |
+
 ---
 
 ## 10. Release 0.1 acceptance criteria
@@ -276,7 +334,7 @@ Tracked verbatim against `PRD.md` §8.1 and the owner's assignment. **None may b
 |---|---|
 | Local repository correctly connected to the existing GitHub repository | ⬜ Remote configured; **push awaiting owner approval** |
 | Codebase appropriately structured and documented | ⬜ In progress — backend foundation done (W2) |
-| All required automated tests pass | ⬜ Partial — 97 backend tests passing; no database, API or frontend suites yet |
+| All required automated tests pass | ⬜ Partial — 209 backend tests passing (93% coverage), including 36 against real PostgreSQL; no API or frontend suites yet |
 | Local development stack operates successfully | ⬜ W7 |
 | CI runs successfully in GitHub Actions | ⬜ W9 |
 | Versioned release workflow succeeds | ⬜ W10 |
@@ -285,7 +343,7 @@ Tracked verbatim against `PRD.md` §8.1 and the owner's assignment. **None may b
 | Frontend reports genuine system connectivity | ⬜ W6 |
 | Backend, database and workers communicate successfully | ⬜ W5, W7 |
 | Synthetic background job completes successfully | ⬜ W4, W5 |
-| Database migrations execute correctly | ⬜ W3 |
+| Database migrations execute correctly | ✅ Verified locally against PostgreSQL 16.16 — **not yet verified on the NAS** (W13) |
 | Persistent data survives container replacement and stack recreation | ⬜ W8, W13 |
 | Non-default host ports and storage paths work | ⬜ W8, W13 |
 | Music directory remains strictly read-only | ⬜ W12, W13 |
