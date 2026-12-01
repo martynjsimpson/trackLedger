@@ -1,6 +1,6 @@
 # 0009. No FFmpeg in release 0.2
 
-**Status:** Proposed — awaiting owner approval
+**Status:** Accepted — owner approved 2026-12-01
 **Date:** 2026-12-01
 **Deviates from specification:** **Yes** — `TECHNICAL_ARCHITECTURE.md` v0.3 §6.2 says "Parse via Mutagen and
 FFprobe". This proposes Mutagen alone for release 0.2.

@@ -35,10 +35,24 @@ x-backend-env: &backend-env
   DB_NAME: ${DB_NAME:-trackledger}
   DB_USER: ${DB_USER:-trackledger}
   DB_PASSWORD: ${DB_PASSWORD:-devpassword}
+  # Least-privilege runtime roles, matching production. Defaulted here so the
+  # local stack starts with one command; production requires them explicitly.
+  DB_API_USER: ${DB_API_USER:-trackledger_api}
+  DB_API_PASSWORD: ${DB_API_PASSWORD:-dev-api-password}
+  DB_WORKER_USER: ${DB_WORKER_USER:-trackledger_worker}
+  DB_WORKER_PASSWORD: ${DB_WORKER_PASSWORD:-dev-worker-password}
   TRACKLEDGER_LOG_LEVEL: ${TRACKLEDGER_LOG_LEVEL:-INFO}
   TRACKLEDGER_LOG_FORMAT: ${TRACKLEDGER_LOG_FORMAT:-console}
   TRACKLEDGER_MUSIC_DIR: /music
   TRACKLEDGER_ASSETS_DIR: /assets
+  # Single-owner authentication (release 0.2). Defaulted here so the local
+  # stack starts with one command; production requires them explicitly.
+  TRACKLEDGER_OWNER_USERNAME: ${TRACKLEDGER_OWNER_USERNAME:-owner}
+  TRACKLEDGER_OWNER_PASSWORD: ${TRACKLEDGER_OWNER_PASSWORD:-devpassword}
+  TRACKLEDGER_SESSION_LIFETIME_SECONDS: ${TRACKLEDGER_SESSION_LIFETIME_SECONDS:-604800}
+  # The local stack is plain HTTP on loopback, so a Secure cookie would be
+  # dropped by the browser and login would appear to do nothing.
+  TRACKLEDGER_ALLOW_INSECURE_COOKIES: "true"
 
 # Every service runs unprivileged with no added capabilities. The settings are
 # shared so a new service cannot quietly be added without them.
@@ -94,7 +108,9 @@ services:
     image: trackledger-backend:dev
     restart: "no"
     command: ["migrate"]
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      TRACKLEDGER_DB_ROLE: owner
     depends_on:
       db:
         condition: service_healthy
@@ -105,6 +121,7 @@ services:
     command: ["api"]
     environment:
       <<: *backend-env
+      TRACKLEDGER_DB_ROLE: api
       TRACKLEDGER_API_HOST: 0.0.0.0
       TRACKLEDGER_API_PORT: 8000
     volumes:
@@ -124,7 +141,9 @@ services:
     <<: [*backend-build, *hardening, *backend-user]
     image: trackledger-backend:dev
     command: ["worker", "--pool", "analysis"]
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      TRACKLEDGER_DB_ROLE: worker
     # The backend image's HEALTHCHECK probes the API's HTTP endpoint. A worker
     # serves no HTTP, so inheriting it would mark the container permanently
     # unhealthy and hide a real problem behind a false one. Worker liveness is
@@ -148,7 +167,9 @@ services:
     <<: [*backend-build, *hardening, *backend-user]
     image: trackledger-backend:dev
     command: ["worker", "--pool", "metadata"]
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      TRACKLEDGER_DB_ROLE: worker
     # The backend image's HEALTHCHECK probes the API's HTTP endpoint. A worker
     # serves no HTTP, so inheriting it would mark the container permanently
     # unhealthy and hide a real problem behind a false one. Worker liveness is

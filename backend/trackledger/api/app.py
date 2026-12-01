@@ -25,7 +25,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from trackledger.__about__ import __version__
-from trackledger.api.deps import SessionDep
+from trackledger.api.auth import (
+    SESSION_COOKIE,
+    AuthenticationError,
+    SessionManager,
+    owner_password_hash,
+)
+from trackledger.api.catalogue_routes import catalogue_router
+from trackledger.api.deps import OwnerDep, SessionDep
 from trackledger.api.status import assemble_status
 from trackledger.jobs import queue
 from trackledger.logging import bind_context, clear_context, get_logger
@@ -49,6 +56,13 @@ API_PREFIX = "/api/v1"
 # ---------------------------------------------------------------------------
 # Request and response models
 # ---------------------------------------------------------------------------
+
+
+class LoginRequest(BaseModel):
+    """Owner credentials. There is one owner and no account setup UI."""
+
+    username: Annotated[str, Field(min_length=1, max_length=128)]
+    password: Annotated[str, Field(min_length=1, max_length=512)]
 
 
 class SyntheticJobRequest(BaseModel):
@@ -120,10 +134,17 @@ def create_app(settings: Settings, *, engine: Engine | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.engine = resolved_engine
     app.state.session_factory = factory
+    # Hashing the owner password is deliberately slow (Argon2id), so it happens
+    # once here rather than on every login.
+    app.state.sessions = SessionManager(settings, owner_password_hash(settings))
 
     _install_middleware(app)
+    _install_csrf(app)
     _install_exception_handlers(app)
     _install_routes(app, settings, resolved_engine, factory)
+    # Catalogue routes live in their own module; every one of them carries
+    # the owner dependency, which the route-enumeration test verifies.
+    app.include_router(catalogue_router, prefix=API_PREFIX)
     return app
 
 
@@ -151,6 +172,36 @@ def _install_middleware(app: FastAPI) -> None:
         finally:
             clear_context()
         response.headers["x-correlation-id"] = correlation
+        return response
+
+
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+def _install_csrf(app: FastAPI) -> None:
+    @app.middleware("http")
+    async def validate_origin(request: Request, call_next: Any) -> Response:
+        """Reject cross-origin state changes.
+
+        Cookies are SameSite=Lax, which stops the common cases, but
+        TECHNICAL_ARCHITECTURE.md §10 asks for origin validation as well. A
+        state-changing request must come from this host, or carry no Origin at
+        all (a direct API client rather than a browser).
+        """
+        if request.method not in _SAFE_METHODS:
+            origin = request.headers.get("origin")
+            if origin is not None:
+                host = request.headers.get("host", "")
+                expected = {f"http://{host}", f"https://{host}"}
+                if origin not in expected:
+                    return JSONResponse(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        content=ErrorBody(
+                            code="cross_origin_rejected",
+                            message="Cross-origin state-changing requests are refused.",
+                        ).model_dump(),
+                    )
+        response: Response = await call_next(request)
         return response
 
 
@@ -233,10 +284,58 @@ def _install_routes(
             }
         return {"ready": True, "revision": migrations.current}
 
+    # -- authentication ------------------------------------------------------
+
+    @app.post(f"{API_PREFIX}/auth/login", tags=["auth"])
+    def login(body: LoginRequest, request: Request, response: Response) -> dict[str, Any]:
+        """Exchange owner credentials for a session cookie."""
+        manager: SessionManager = request.app.state.sessions
+        try:
+            token = manager.authenticate(body.username, body.password)
+        except AuthenticationError as exc:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+
+        response.set_cookie(
+            SESSION_COOKIE,
+            token,
+            max_age=manager.lifetime_seconds,
+            httponly=True,
+            samesite="lax",
+            # Secure unless the operator has explicitly allowed plain HTTP on a
+            # trusted LAN. A Secure cookie over HTTP is silently dropped, which
+            # presents as "login appears to work but nothing is logged in".
+            secure=not settings.allow_insecure_cookies,
+            path="/",
+        )
+        return {"authenticated": True, "username": body.username}
+
+    @app.post(f"{API_PREFIX}/auth/logout", tags=["auth"])
+    def logout(response: Response) -> dict[str, Any]:
+        """Clear the session cookie."""
+        response.delete_cookie(SESSION_COOKIE, path="/")
+        return {"authenticated": False}
+
+    @app.get(f"{API_PREFIX}/auth/session", tags=["auth"])
+    def session_info(request: Request) -> dict[str, Any]:
+        """Report whether this request carries a valid session.
+
+        Unauthenticated on purpose: the frontend calls it before login to decide
+        whether to show the login form, so a 401 here would be the normal case.
+        """
+        manager: SessionManager = request.app.state.sessions
+        session = manager.validate(request.cookies.get(SESSION_COOKIE))
+        if session is None:
+            return {"authenticated": False}
+        return {
+            "authenticated": True,
+            "username": session.username,
+            "expires_in_seconds": session.expires_in_seconds,
+        }
+
     # -- system status -------------------------------------------------------
 
     @app.get(f"{API_PREFIX}/system/status", tags=["system"])
-    def system_status() -> dict[str, Any]:
+    def system_status(_owner: OwnerDep) -> dict[str, Any]:
         """Genuine runtime connectivity report for the status page.
 
         Degrades rather than failing: when the database is unreachable the
@@ -260,7 +359,9 @@ def _install_routes(
         tags=["system"],
         status_code=status.HTTP_202_ACCEPTED,
     )
-    def enqueue_synthetic_job(body: SyntheticJobRequest, session: SessionDep) -> dict[str, Any]:
+    def enqueue_synthetic_job(
+        body: SyntheticJobRequest, session: SessionDep, _owner: OwnerDep
+    ) -> dict[str, Any]:
         """Enqueue the synthetic no-op job.
 
         The mechanism the assignment asks for: start a harmless background job
@@ -287,7 +388,7 @@ def _install_routes(
     # -- job inspection ------------------------------------------------------
 
     @app.get(f"{API_PREFIX}/jobs/{{job_id}}", tags=["jobs"])
-    def get_job(job_id: uuid.UUID, session: SessionDep) -> dict[str, Any]:
+    def get_job(job_id: uuid.UUID, session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
         """A job's current state and its full lifecycle history."""
         from sqlalchemy import select
 
@@ -328,7 +429,7 @@ def _install_routes(
         }
 
     @app.get(f"{API_PREFIX}/jobs", tags=["jobs"])
-    def list_recent_jobs(session: SessionDep, limit: int = 20) -> dict[str, Any]:
+    def list_recent_jobs(session: SessionDep, _owner: OwnerDep, limit: int = 20) -> dict[str, Any]:
         """The most recent jobs, newest first."""
         from sqlalchemy import select
 

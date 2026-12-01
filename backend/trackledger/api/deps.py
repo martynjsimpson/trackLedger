@@ -19,10 +19,13 @@ from typing import TYPE_CHECKING, Annotated
 from fastapi import Depends, Request
 from sqlalchemy.orm import Session
 
+from trackledger.api.auth import Session as Session_
+from trackledger.api.auth import SessionManager
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-__all__ = ["SessionDep", "get_session"]
+__all__ = ["OwnerDep", "SessionDep", "get_session", "require_owner"]
 
 
 def get_session(request: Request) -> Iterator[Session]:
@@ -36,3 +39,28 @@ def get_session(request: Request) -> Iterator[Session]:
 
 
 SessionDep = Annotated[Session, Depends(get_session)]
+
+
+def require_owner(request: Request) -> Session_:
+    """Require an authenticated owner session.
+
+    ``PRD.md`` §8.2 requires protecting catalogue, artwork, settings and job
+    data as well as state-changing endpoints — so this guards reads too, not
+    only mutations.
+    """
+    from fastapi import HTTPException, status
+
+    from trackledger.api.auth import SESSION_COOKIE
+
+    manager: SessionManager = request.app.state.sessions
+    session: Session_ | None = manager.validate(request.cookies.get(SESSION_COOKIE))
+    if session is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required.",
+            headers={"WWW-Authenticate": "Cookie"},
+        )
+    return session
+
+
+OwnerDep = Annotated["Session_", Depends(require_owner)]

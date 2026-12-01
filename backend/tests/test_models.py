@@ -27,8 +27,25 @@ from trackledger.persistence.models import (
     WorkerHeartbeat,
 )
 
-#: Every table release 0.1 is allowed to define.
-EXPECTED_TABLES = {"deployment_marker", "worker_heartbeat", "job", "job_event"}
+#: Every table release 0.2 is allowed to define.
+#:
+#: This is a scope tripwire, not bookkeeping. Adding a table here should be a
+#: deliberate act recorded in the release plan, not something noticed later.
+EXPECTED_TABLES = {
+    # release 0.1 — deployment proof
+    "deployment_marker",
+    "worker_heartbeat",
+    "job",
+    "job_event",
+    # release 0.2 — catalogue
+    "library",
+    "scan_run",
+    "file",
+    "file_revision",
+    "file_tags",
+    "asset",
+    "file_artwork",
+}
 
 
 class TestReleaseScope:
@@ -42,31 +59,38 @@ class TestReleaseScope:
         """
         assert set(Base.metadata.tables) == EXPECTED_TABLES
 
-    def test_defines_no_catalogue_tables(self) -> None:
-        """Catalogue schema belongs to release 0.2 (PRD.md §8)."""
+    def test_defines_no_release_0_3_plus_tables(self) -> None:
+        """Duplicates, planning and execution belong to later releases.
+
+        PRD.md §8.2 is explicit that 0.2 contains no duplicate grouping, no
+        fingerprints, no provider data and no proposals. Any of these tables
+        appearing would mean that boundary has been crossed.
+        """
         forbidden = {
-            "file",
-            "file_revision",
-            "file_tags",
-            "library",
-            "scan_run",
-            "audio_analysis",
-            "recording",
-            "release",
-            "release_track",
-            "asset",
-            "file_artwork",
-            "metadata_candidate",
-            "field_decision",
+            # 0.3 analysis
             "duplicate_edge",
             "duplicate_group",
+            "duplicate_group_member",
+            "audio_analysis",
+            "recording",
+            "recording_file",
+            # 0.4 planning
             "policy",
             "action",
+            "action_dependency",
             "batch",
+            "batch_action",
+            # 0.5 metadata
+            "metadata_candidate",
+            "field_decision",
+            "release",
+            "release_track",
+            "provider_cache",
+            "provider_throttle",
+            # 0.7 execution
             "operation_journal",
             "backup",
             "quarantine_entry",
-            "provider_cache",
         }
         assert not forbidden & set(Base.metadata.tables)
 
@@ -75,9 +99,9 @@ class TestReleaseScope:
         assert "execution" not in WORKER_POOLS
         assert set(WORKER_POOLS) == {"analysis", "metadata"}
 
-    def test_defines_only_the_synthetic_job_kind(self) -> None:
-        """0.1 runs one handler, and it does nothing but sleep."""
-        assert {kind.value for kind in JobKind} == {"synthetic_noop"}
+    def test_defines_only_the_expected_job_kinds(self) -> None:
+        """0.2 adds library_scan. Anything beyond these is later-release work."""
+        assert {kind.value for kind in JobKind} == {"synthetic_noop", "library_scan"}
 
     def test_no_column_references_music_file_mutation(self) -> None:
         """A column implying a planned file mutation would be 0.4+ scope."""

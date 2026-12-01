@@ -2,17 +2,16 @@
  * API client.
  *
  * Every request uses a **relative** `/api` path. That is a deployment
- * requirement, not a style choice: the production web container proxies `/api`
- * to the backend over the private Compose network, so no hostname or port may
- * be compiled into the bundle. It is what lets the published host port change
- * through a Portainer environment variable with no image rebuild
- * (TECHNICAL_ARCHITECTURE.md §3.1).
+ * requirement, not a style choice: the web container proxies `/api` to the
+ * backend over the private Compose network, so no hostname or port may be
+ * compiled into the bundle. It is what lets the published host port change
+ * through a Portainer variable with no image rebuild.
  */
 
 const BASE = '/api/v1';
 
-/** Outcome of one status check. Mirrors `trackledger.api.status.CheckState`. */
 export type CheckState = 'ok' | 'degraded' | 'failed' | 'unknown';
+export type MetricStateValue = 'ok' | 'not_analysed' | 'in_progress' | 'unavailable';
 
 export interface StatusCheck {
   name: string;
@@ -28,16 +27,94 @@ export interface SystemStatus {
   checks: StatusCheck[];
 }
 
-export interface JobProgress {
-  current: number | null;
-  total: number | null;
-  stage: string | null;
+export interface Metric {
+  key: string;
+  label: string;
+  state: MetricStateValue;
+  count: number | null;
+  detail: string | null;
+  filter: string | null;
 }
 
-export interface JobEvent {
-  event: string;
-  at: string;
-  detail: Record<string, unknown> | null;
+export interface LibraryInfo {
+  id: string;
+  name: string;
+  root_path: string;
+  quarantine_path: string;
+  exclusions: string[];
+}
+
+export interface ScanSummary {
+  id: string;
+  mode: string;
+  status: string;
+  coverage_complete: boolean;
+  files_seen: number;
+  files_added: number;
+  files_updated: number;
+  files_unchanged: number;
+  files_missing: number;
+  errors: number;
+  started_at: string;
+  finished_at: string | null;
+  inaccessible_paths?: { path: string; error: string }[];
+}
+
+export interface Overview {
+  library: LibraryInfo | null;
+  last_scan: ScanSummary | null;
+  metrics: Metric[];
+}
+
+export interface CatalogueFile {
+  id: string;
+  path: string;
+  state: string;
+  artist: string | null;
+  title: string | null;
+  album: string | null;
+  genre: string | null;
+  year: string | null;
+  track_number: string | null;
+  bpm: string | null;
+  musical_key: string | null;
+  has_tags: boolean;
+  size_bytes: number | null;
+  duration_seconds: number | null;
+  bitrate_bps: number | null;
+  bitrate_mode: string | null;
+  sample_rate_hz: number | null;
+  channels: number | null;
+  parse_status: string | null;
+  parse_error: string | null;
+  sha256: string | null;
+}
+
+export interface FileDetail extends CatalogueFile {
+  normalised_path: string;
+  first_seen_at: string;
+  raw_frames: { id: string; key: string; value?: string; kind?: string }[];
+  tag_versions: string[];
+  artwork: {
+    sha256: string;
+    mime_type: string | null;
+    width: number | null;
+    height: number | null;
+    size_bytes: number;
+    picture_type: number | null;
+    description: string | null;
+    has_thumbnail: boolean;
+    thumbnail_error: string | null;
+  }[];
+  revisions: { id: string; sha256: string; size_bytes: number; observed_at: string; is_current: boolean }[];
+}
+
+export interface FilePage {
+  total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+  files: CatalogueFile[];
 }
 
 export interface Job {
@@ -46,22 +123,21 @@ export interface Job {
   pool: string;
   state: string;
   attempts: number;
-  max_attempts: number;
-  progress: JobProgress;
-  error: string | null;
+  progress: { current: number | null; total: number | null; stage: string | null };
   created_at: string;
-  started_at: string | null;
   finished_at: string | null;
-  events: JobEvent[];
 }
 
-export interface BackendVersion {
-  version: string;
-  build_sha: string | null;
-  component: string;
+export interface CatalogueFilter {
+  search?: string;
+  state?: string;
+  issue?: string;
+  sort?: string;
+  direction?: 'asc' | 'desc';
+  page?: number;
+  page_size?: number;
 }
 
-/** Job states from which a job will not transition again. */
 export const TERMINAL_JOB_STATES = ['succeeded', 'failed', 'cancelled'] as const;
 
 export function isTerminal(state: string): boolean {
@@ -77,17 +153,25 @@ export class ApiError extends Error {
     super(message);
     this.name = 'ApiError';
   }
+
+  get isUnauthorised(): boolean {
+    return this.status === 401;
+  }
 }
 
 interface ErrorBody {
   code?: string;
   message?: string;
   correlation_id?: string;
+  detail?: string | { msg?: string }[];
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${BASE}${path}`, {
-    headers: { accept: 'application/json', ...(init?.body ? { 'content-type': 'application/json' } : {}) },
+    headers: {
+      accept: 'application/json',
+      ...(init?.body ? { 'content-type': 'application/json' } : {}),
+    },
     ...init,
   });
 
@@ -97,30 +181,61 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     try {
       const body = (await response.json()) as ErrorBody;
       if (body.message) message = body.message;
+      else if (typeof body.detail === 'string') message = body.detail;
+      else if (Array.isArray(body.detail) && body.detail[0]?.msg) message = body.detail[0].msg;
       correlationId = body.correlation_id;
     } catch {
-      // A non-JSON error body (a proxy error page, say) is still an error; the
-      // HTTP status above is the useful part.
+      // A non-JSON body (a proxy error page) is still an error; the status above is the useful part.
     }
     throw new ApiError(message, response.status, correlationId);
   }
 
+  if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
 
+function query(filter: CatalogueFilter): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filter)) {
+    if (value !== undefined && value !== null && value !== '') params.set(key, String(value));
+  }
+  const rendered = params.toString();
+  return rendered ? `?${rendered}` : '';
+}
+
 export const api = {
-  systemStatus: () => request<SystemStatus>('/system/status'),
-  backendVersion: () => request<BackendVersion>('/version'),
-  job: (id: string) => request<Job>(`/jobs/${id}`),
-  enqueueSyntheticJob: (steps: number, stepSeconds: number) =>
-    request<{ job_id: string; state: string; pool: string }>('/system/jobs/synthetic', {
+  session: () => request<{ authenticated: boolean; username?: string }>('/auth/session'),
+  login: (username: string, password: string) =>
+    request<{ authenticated: boolean; username: string }>('/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ steps, step_seconds: stepSeconds, pool: 'analysis' }),
+      body: JSON.stringify({ username, password }),
     }),
+  logout: () => request<{ authenticated: boolean }>('/auth/logout', { method: 'POST' }),
+
+  systemStatus: () => request<SystemStatus>('/system/status'),
+  backendVersion: () => request<{ version: string; build_sha: string | null }>('/version'),
+
+  overview: () => request<Overview>('/catalogue/overview'),
+  files: (filter: CatalogueFilter) => request<FilePage>(`/catalogue/files${query(filter)}`),
+  file: (id: string) => request<FileDetail>(`/catalogue/files/${id}`),
+  selection: (filter: Pick<CatalogueFilter, 'search' | 'state' | 'issue'>) =>
+    request<{ count: number; truncated: boolean; file_ids: string[] }>('/catalogue/selection', {
+      method: 'POST',
+      body: JSON.stringify(filter),
+    }),
+
+  scans: () => request<{ scans: ScanSummary[] }>('/catalogue/scans'),
+  startScan: (mode: 'incremental' | 'full') =>
+    request<{ job_id: string; mode: string }>('/catalogue/scans', {
+      method: 'POST',
+      body: JSON.stringify({ mode }),
+    }),
+
+  jobs: () => request<{ jobs: Job[] }>('/jobs'),
+  job: (id: string) => request<Job & { events: { event: string; at: string }[] }>(`/jobs/${id}`),
+
+  artworkUrl: (sha256: string, thumbnail = true) =>
+    `${BASE}/catalogue/artwork/${sha256}?thumbnail=${String(thumbnail)}`,
 };
 
-/** Version of the web image itself, baked in at build time. */
-export const webVersion = {
-  version: __WEB_VERSION__,
-  buildSha: __WEB_BUILD_SHA__,
-};
+export const webVersion = { version: __WEB_VERSION__, buildSha: __WEB_BUILD_SHA__ };

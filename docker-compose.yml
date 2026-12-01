@@ -52,6 +52,14 @@ x-backend-env: &backend-env
   DB_NAME: ${DB_NAME:-trackledger}
   DB_USER: ${DB_USER:-trackledger}
   DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+  # Least-privilege runtime roles, required from release 0.2
+  # (ADR-0004). Each service declares which role it connects as via
+  # TRACKLEDGER_DB_ROLE below; only the migration task uses the owner role, and
+  # it is the only role with DDL.
+  DB_API_USER: ${DB_API_USER:-trackledger_api}
+  DB_API_PASSWORD: ${DB_API_PASSWORD:?set DB_API_PASSWORD}
+  DB_WORKER_USER: ${DB_WORKER_USER:-trackledger_worker}
+  DB_WORKER_PASSWORD: ${DB_WORKER_PASSWORD:?set DB_WORKER_PASSWORD}
   # Optional override for an external PostgreSQL. Normally unset.
   DATABASE_URL: ${DATABASE_URL:-}
   TRACKLEDGER_LOG_LEVEL: ${TRACKLEDGER_LOG_LEVEL:-INFO}
@@ -63,6 +71,11 @@ x-backend-env: &backend-env
   TRACKLEDGER_JOB_LEASE_SECONDS: ${TRACKLEDGER_JOB_LEASE_SECONDS:-60}
   TRACKLEDGER_JOB_POLL_INTERVAL_SECONDS: ${TRACKLEDGER_JOB_POLL_INTERVAL_SECONDS:-2}
   TRACKLEDGER_JOB_MAX_ATTEMPTS: ${TRACKLEDGER_JOB_MAX_ATTEMPTS:-3}
+  # Single-owner authentication (release 0.2). No default password.
+  TRACKLEDGER_OWNER_USERNAME: ${TRACKLEDGER_OWNER_USERNAME:-owner}
+  TRACKLEDGER_OWNER_PASSWORD: ${TRACKLEDGER_OWNER_PASSWORD:?set TRACKLEDGER_OWNER_PASSWORD}
+  TRACKLEDGER_SESSION_LIFETIME_SECONDS: ${TRACKLEDGER_SESSION_LIFETIME_SECONDS:-604800}
+  TRACKLEDGER_ALLOW_INSECURE_COOKIES: ${TRACKLEDGER_ALLOW_INSECURE_COOKIES:-false}
   TZ: ${TZ:-UTC}
 
 # Applied to every application container. Shared so a service cannot be added
@@ -140,7 +153,10 @@ services:
   migrate:
     <<: *backend-image
     command: ["migrate"]
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      # The only service with DDL. It also creates the two runtime roles.
+      TRACKLEDGER_DB_ROLE: owner
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -165,6 +181,9 @@ services:
     command: ["api"]
     environment:
       <<: *backend-env
+      # Reads the catalogue, enqueues and cancels jobs. Cannot execute DDL and
+      # cannot write catalogue data.
+      TRACKLEDGER_DB_ROLE: api
       TRACKLEDGER_API_HOST: 0.0.0.0
       TRACKLEDGER_API_PORT: 8000
     volumes:
@@ -190,7 +209,10 @@ services:
   analysis:
     <<: [*backend-image, *hardening]
     command: ["worker", "--pool", "analysis"]
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      # Reads and writes catalogue and operational data. Cannot execute DDL.
+      TRACKLEDGER_DB_ROLE: worker
     volumes:
       - *music-mount
       - type: bind
@@ -212,7 +234,10 @@ services:
   metadata:
     <<: [*backend-image, *hardening]
     command: ["worker", "--pool", "metadata"]
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      # Reads and writes catalogue and operational data. Cannot execute DDL.
+      TRACKLEDGER_DB_ROLE: worker
     # No music mount at all. The metadata worker has no business reading the
     # library, so it is not given the opportunity.
     volumes:

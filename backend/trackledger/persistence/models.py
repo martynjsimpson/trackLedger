@@ -82,13 +82,14 @@ class JobState(StrEnum):
 
 
 class JobKind(StrEnum):
-    """Job handlers implemented in release 0.1.
+    """Job handlers implemented so far."""
 
-    Exactly one, and it does nothing but sleep in checkpointed steps. It exists
-    to prove the queue, the worker and the UI agree about a job's lifecycle.
-    """
-
+    #: Release 0.1. Sleeps in checkpointed steps; touches nothing. Retained
+    #: because it is the quickest way to prove a deployment's whole chain works.
     SYNTHETIC_NOOP = "synthetic_noop"
+
+    #: Release 0.2. Walks the library read-only and records what is there.
+    LIBRARY_SCAN = "library_scan"
 
 
 class JobEventKind(StrEnum):

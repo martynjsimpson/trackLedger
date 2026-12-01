@@ -1,6 +1,6 @@
 # Release 0.2 — Catalogue: Implementation Plan
 
-**Status:** Proposed, awaiting owner review
+**Status:** Approved by the owner, 2026-12-01
 **Specifications:** PRD v0.7 §5.1, §8.2 · Technical architecture v0.3 §6, §12
 **Prerequisite:** Release 0.1 accepted on the NAS ✅ (2026-12-01)
 **Date:** 2026-12-01
@@ -174,16 +174,12 @@ Per your standing direction, not coverage-driven. Concentrated where failure is 
 
 ---
 
-## 5. Decisions needed from you
+## 5. Decisions — settled 2026-12-01
 
-1. **Omit FFmpeg from 0.2** (§2.1). Saves ~100 MB and defers the licensing question to 0.6, where it is
-   actually needed. Mutagen covers CAT-04 — verified, not assumed.
-2. **Database role migration on a live deployment.** Your NAS is running 0.1 with a single role. V1 changes
-   that. I will make it upgrade in place, but it is the first change to touch a database holding your data,
-   so I would rather you knew before I wrote it than after.
-3. **Scan the real library during development?** PRD §8.2 asks for a small representative copy, then the
-   full collection read-only. I will work against synthetic fixtures throughout and only ask you to point it
-   at real files at V13 — unless you would rather see it earlier.
+1. **Omit FFmpeg from 0.2.** Approved. [ADR-0009](adr/0009-no-ffmpeg-in-release-0-2.md) accepted.
+2. **Database role migration on the live deployment.** Approved; must upgrade in place without data loss.
+3. **Synthetic fixtures only.** The owner's real library is **not** to be used during development. V13
+   acceptance is the owner's own, on their own terms.
 
 ---
 

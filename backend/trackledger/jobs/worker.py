@@ -34,10 +34,12 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from trackledger.jobs import queue
-from trackledger.jobs.handlers import JobAborted, handler_for
+from trackledger.jobs.handlers import HANDLERS, JobAborted, handler_for
 from trackledger.jobs.probes import probe_assets_writable, probe_music_mount
+from trackledger.jobs.scan_handler import make_scan_handler
 from trackledger.logging import bind_context, clear_context, get_logger
 from trackledger.persistence.engine import create_database_engine
+from trackledger.persistence.models import JobKind
 from trackledger.persistence.schema import migration_status
 
 if TYPE_CHECKING:
@@ -124,6 +126,12 @@ class Worker:
             bind=self._engine, expire_on_commit=False, autoflush=False
         )
         self._heartbeats = 0
+
+        # The scan handler needs a session factory and the assets path, which
+        # the handler protocol deliberately does not provide. Registering it
+        # here keeps that dependency with the worker that owns both.
+        self._handlers = dict(HANDLERS)
+        self._handlers[JobKind.LIBRARY_SCAN.value] = make_scan_handler(settings, self._factory)
 
     # -- lifecycle ----------------------------------------------------------
 
@@ -248,7 +256,7 @@ class Worker:
 
     def _execute(self, job: ClaimedJob) -> None:
         """Run a claimed job's handler and record the outcome."""
-        handler = handler_for(job.kind)
+        handler = self._handlers.get(job.kind) or handler_for(job.kind)
         if handler is None:
             # Retrying cannot help: this image has no handler for this kind.
             _logger.error("job_kind_unknown", kind=job.kind)

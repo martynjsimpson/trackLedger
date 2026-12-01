@@ -1,7 +1,7 @@
 # TrackLedger development progress
 
-**Current release:** 0.1.1 | **Specifications:** PRD v0.7, architecture v0.3
-**Status:** Release 0.1 **complete, released and accepted**. Planning release 0.2 (catalogue)
+**Current release:** 0.2.0 | **Specifications:** PRD v0.7, architecture v0.3
+**Status:** Release 0.1 accepted. Release 0.2 (catalogue) **implemented, awaiting NAS acceptance**
 **Last updated:** 2026-12-01
 
 > This document is the durable record of project state. It is maintained so that a developer or agent
@@ -28,6 +28,53 @@
 an agreed plan.
 
 ---
+
+## 1a. Release 0.2 — implemented, awaiting acceptance
+
+| # | Work item | Status |
+|---|---|---|
+| V1 | Per-service database roles | ✅ Complete |
+| V2 | Single-owner authentication | ✅ Complete |
+| V3 | Catalogue schema | ✅ Complete |
+| V4 | Scan traversal, containment, exclusions | ✅ Complete |
+| V5 | File observation: hash, tags, technical properties | ✅ Complete |
+| V6 | Embedded artwork and thumbnails | ✅ Complete |
+| V7 | Catalogue API | ✅ Complete |
+| V8 | Issue-driven Overview | ✅ Complete |
+| V9 | Scan orchestration and job control | ✅ Complete |
+| V10 | Dark-only frontend shell and catalogue | ✅ Complete |
+| V11 | Safety, smoke gate, performance | ✅ Gate extended; **performance not yet measured on real hardware** |
+| V12 | Documentation and release 0.2.0 | ✅ Complete |
+| V13 | **NAS acceptance — human gate, owner only** | ⬜ **Outstanding** |
+
+### Verified for 0.2, by execution
+
+| Check | Result |
+|---|---|
+| Database role separation | API cannot `CREATE TABLE` or `UPDATE deployment_marker`; worker cannot `DROP TABLE`. Asked of PostgreSQL, not inferred from grants |
+| Role migration in place | 0.1 database upgraded with installation identity and data intact |
+| Authentication | Every route either carries the owner dependency or is in an explicit public list, asserted by enumerating the app's real routes |
+| CSRF | Cross-origin POST with a valid cookie refused; same-origin accepted |
+| Quarantine containment | `_quarantine/must-never-be-catalogued.mp3` is visible to the container and absent from the catalogue |
+| Symlink containment | A symlink out of the library is not followed; a loop terminates |
+| Partial coverage | An unreadable directory sets `coverage_complete=false` and nothing is marked missing |
+| Artwork deduplication | Two tracks sharing a cover produce one asset and two links |
+| Thumbnails | 600×600 PNG → 1,822-byte WebP; decode limits enforced |
+| Malformed file | Catalogued with "can't sync to MPEG frame", not dropped |
+| Incremental rescan | No new revisions for unchanged files |
+| **Library bytes unchanged** | SHA-256 identical before and after a full scan |
+| Overview honesty | Before any scan every metric reads `not_analysed`, never zero |
+| Count/filter agreement | "Missing title 7" opens a view headed "7 files matching Missing title" |
+| Smoke gate | All 10 sections pass, including the new catalogue scan section |
+| Suite | 312 tests pass; ruff, mypy strict, eslint, tsc, vite build all clean |
+
+### Known gaps in 0.2
+
+- **Performance is unmeasured.** No 50,000-file benchmark has been run. The PRD's 1 s p95 target is a
+  target, not a measurement, and the plan's V11 acceptance criterion for it is not met.
+- Bulk *operations* do not exist; the frozen selection mechanism does, because getting it wrong in 0.4
+  would mean acting on files nobody reviewed.
+- Settings is read-only. Configuration comes from the environment, so an editable form would be a lie.
 
 ## 2. Release 0.1 — complete
 
@@ -217,12 +264,13 @@ immediately afterwards.
 |---|---|---|
 | K1 | Compose feature support behind Portainer on DSM | **Resolved.** `service_completed_successfully` and `create_host_path: false` both work on Portainer CE 2.45.3 |
 | K2 | amd64 images cannot be natively verified on the arm64 development machine | Accepted. CI builds and smoke-tests on amd64 runners |
-| ~~K3~~ | ~~Audio dependencies for 0.2–0.6 untested on Python 3.13~~ | **Resolved 2026-12-01** for 0.2: mutagen 1.48.1 and pillow 13.0.0 install and import on Python 3.13.1. Essentia (0.6) remains untested under K4 |
+| ~~K3~~ | ~~Audio dependencies untested on Python 3.13~~ | **Resolved for 0.2**: mutagen 1.48.1 and pillow 13.0.0 verified in production use. Essentia (0.6) remains untested under K4 |
+| K9 | **0.2 performance is unmeasured.** No 50,000-file benchmark has been run | Open. Measure at V13 on the owner's hardware |
 | K4 | Essentia (AGPL-3.0) and FFmpeg build licensing vs Apache-2.0 | Open. Neither is a dependency yet; assess before 0.3 and 0.6 |
 | K5 | Owner's host paths, bind address and port | Resolved at deployment |
 | K6 | **GHCR package visibility not confirmed.** An anonymous manifest request returns 404, which is what GHCR returns for a private package. The NAS pull succeeded, so either the packages are public and the probe is misleading, or Portainer holds registry credentials | **Open — needs the owner to check** `github.com/users/martynjsimpson/packages`. If private, either make them public or document registry authentication |
 | K7 | `make verify` fails rather than skips when the test database URL is set but unreachable | Open, P1 in `TEST_DEBT.md` |
-| K8 | Per-service least-privilege database roles deferred to 0.2 | Open, required for 0.2 ([ADR-0004](adr/0004-single-database-role-in-0-1.md)) |
+| ~~K8~~ | ~~Per-service least-privilege database roles~~ | **Resolved in 0.2** |
 
 ---
 
@@ -230,7 +278,7 @@ immediately afterwards.
 
 | # | Debt | Due | Source |
 |---|---|---|---|
-| D1 | Per-service database roles. One role is shared, so **the API can execute DDL** | **0.2 — required** | [ADR-0004](adr/0004-single-database-role-in-0-1.md) |
+| ~~D1~~ | ~~Per-service database roles~~ | **Resolved in 0.2 (V1)** — three roles, enforced by PostgreSQL | [ADR-0004](adr/0004-single-database-role-in-0-1.md) |
 | D2 | TypeScript pinned to 6.0.3 pending `typescript-eslint` support for 7 | When upstream ships | [ADR-0001](adr/0001-toolchain-and-runtime-versions.md) |
 | D3 | Docker secrets instead of environment variables for the database password | Unscheduled | [ADR-0003](adr/0003-database-credential-contract.md) |
 | D4 | `linux/arm64` image publication | Post-0.1 | Specification §3.1 |
@@ -244,6 +292,7 @@ immediately afterwards.
 | Version | Date | Notes |
 |---|---|---|
 | 0.1.0 | 2026-12-01 | Foundation release. Deployed and accepted on the owner's DS1621+ |
+| 0.2.0 | 2026-12-01 | Catalogue release. Database role separation, single-owner authentication, read-only scanning, tags, technical properties, artwork and thumbnails, issue-driven Overview, searchable catalogue, dark-only UI |
 | 0.1.1 | 2026-12-01 | **Released.** Deployment fixes formalised (`PUID`/`PGID`), documentation completed, safety gate failure path verified, test debt triaged. No functional change to the application |
 
 ## 11. Specifications

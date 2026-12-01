@@ -1,0 +1,75 @@
+import { Card, Group, Stack, Text, Tooltip } from '@mantine/core';
+import type { Metric } from '../api';
+
+/**
+ * One Overview number.
+ *
+ * The states are the point. `not_analysed` and `unavailable` must look
+ * obviously different from a measured zero, because "0 problems" and "not
+ * looked yet" lead to opposite decisions. CAT-08 requires the distinction and
+ * it is easy to lose by rendering `count ?? 0`.
+ */
+export function MetricCard({
+  metric,
+  onOpen,
+}: {
+  metric: Metric;
+  onOpen?: (filter: string) => void;
+}) {
+  const clickable = metric.state === 'ok' && metric.filter !== null && (metric.count ?? 0) > 0;
+
+  const body = () => {
+    switch (metric.state) {
+      case 'ok':
+        return (
+          <Text fz={32} fw={700} lh={1}>
+            {metric.count?.toLocaleString() ?? '—'}
+          </Text>
+        );
+      case 'in_progress':
+        return (
+          <Text fz="sm" c="blue">
+            Scanning…
+          </Text>
+        );
+      case 'not_analysed':
+        return (
+          <Text fz="sm" c="dimmed">
+            Not analysed
+          </Text>
+        );
+      case 'unavailable':
+        return (
+          <Text fz="sm" c="dimmed">
+            Not in this release
+          </Text>
+        );
+    }
+  };
+
+  return (
+    <Tooltip label={metric.detail} disabled={!metric.detail} multiline w={240} withArrow>
+      <Card
+        withBorder
+        radius="md"
+        padding="md"
+        onClick={clickable && onOpen ? () => onOpen(metric.filter as string) : undefined}
+        style={clickable ? { cursor: 'pointer' } : undefined}
+      >
+        <Stack gap={6}>
+          <Group justify="space-between" wrap="nowrap" gap="xs">
+            <Text size="xs" c="dimmed" tt="uppercase" fw={600} lh={1.2}>
+              {metric.label}
+            </Text>
+          </Group>
+          {body()}
+          {clickable && (
+            <Text size="xs" c="indigo">
+              View these files →
+            </Text>
+          )}
+        </Stack>
+      </Card>
+    </Tooltip>
+  );
+}

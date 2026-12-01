@@ -1,78 +1,112 @@
-import {
-  ActionIcon,
-  Alert,
-  Anchor,
-  Container,
-  Group,
-  List,
-  Stack,
-  Text,
-  Title,
-  useMantineColorScheme,
-} from '@mantine/core';
-import { JobPanel } from './components/JobPanel';
-import { StatusPanel } from './components/StatusPanel';
-import { VersionPanel } from './components/VersionPanel';
+import { useState } from 'react';
+import { AppShell, Burger, Group, NavLink, ScrollArea, Stack, Text, UnstyledButton } from '@mantine/core';
+import { useDisclosure } from '@mantine/hooks';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api } from './api';
+import { LoginPage } from './pages/LoginPage';
+import { OverviewPage } from './pages/OverviewPage';
+import { CataloguePage } from './pages/CataloguePage';
+import { JobsPage } from './pages/JobsPage';
+import { SettingsPage } from './pages/SettingsPage';
+
+/**
+ * Application shell.
+ *
+ * Navigation lists only what exists. PRD §8.2 specifies Overview, Catalogue,
+ * Jobs and Settings for release 0.2; the rest arrives as the functionality
+ * does, rather than sitting there disabled.
+ */
+
+type Page = 'overview' | 'catalogue' | 'jobs' | 'settings';
+
+const PAGES: { key: Page; label: string; description: string }[] = [
+  { key: 'overview', label: 'Overview', description: 'Issues and scan status' },
+  { key: 'catalogue', label: 'Catalogue', description: 'Browse and filter files' },
+  { key: 'jobs', label: 'Jobs', description: 'Background work and scan history' },
+  { key: 'settings', label: 'Settings', description: 'Library and system status' },
+];
 
 export function App() {
-  const { colorScheme, toggleColorScheme } = useMantineColorScheme();
+  const client = useQueryClient();
+  const [opened, { toggle }] = useDisclosure();
+  const [page, setPage] = useState<Page>('overview');
+  const [catalogueIssue, setCatalogueIssue] = useState('');
+
+  const session = useQuery({ queryKey: ['session'], queryFn: api.session, retry: false });
+  const logout = useMutation({
+    mutationFn: api.logout,
+    onSuccess: () => {
+      client.clear();
+      void session.refetch();
+    },
+  });
+
+  if (session.isPending) return null;
+
+  if (!session.data?.authenticated) {
+    return <LoginPage onSuccess={() => void session.refetch()} />;
+  }
+
+  const openIssue = (issue: string) => {
+    setCatalogueIssue(issue);
+    setPage('catalogue');
+  };
 
   return (
-    <Container size="md" py="xl">
-      <Stack gap="xl">
-        <Group justify="space-between" align="flex-start" wrap="nowrap">
-          <Stack gap={4}>
-            <Title order={1}>TrackLedger</Title>
-            <Text c="dimmed">Self-hosted music library reconciliation</Text>
-          </Stack>
-          <ActionIcon
-            variant="default"
-            size="lg"
-            onClick={toggleColorScheme}
-            aria-label={`Switch to ${colorScheme === 'dark' ? 'light' : 'dark'} theme`}
-          >
-            <span aria-hidden="true">{colorScheme === 'dark' ? '☀' : '☾'}</span>
-          </ActionIcon>
-        </Group>
-
-        <Alert color="blue" variant="light" title="Coming soon">
-          <Stack gap="xs">
-            <Text size="sm">
-              This release is a <strong>deployment proof</strong>. It verifies that the whole stack
-              builds, publishes, deploys and communicates correctly — so that later releases are
-              built on a pipeline already known to work.
+    <AppShell
+      header={{ height: 56 }}
+      navbar={{ width: 240, breakpoint: 'sm', collapsed: { mobile: !opened } }}
+      padding="lg"
+    >
+      <AppShell.Header>
+        <Group h="100%" px="md" justify="space-between">
+          <Group gap="sm">
+            <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" />
+            <Text fw={700} size="lg">
+              TrackLedger
             </Text>
-            <Text size="sm" fw={500}>
-              It deliberately does no music processing at all.
+            <Text size="xs" c="dimmed" visibleFrom="sm">
+              read-only catalogue
             </Text>
-            <Text size="sm">Not yet implemented:</Text>
-            <List size="sm" spacing={2}>
-              <List.Item>Library scanning and cataloguing</List.Item>
-              <List.Item>Tag reading or writing</List.Item>
-              <List.Item>Duplicate detection and audio fingerprinting</List.Item>
-              <List.Item>Metadata providers and artwork retrieval</List.Item>
-              <List.Item>File organisation, and any filesystem write capability</List.Item>
-              <List.Item>Authentication</List.Item>
-            </List>
+          </Group>
+          <Group gap="sm">
             <Text size="sm" c="dimmed">
-              Your music library is mounted read-only, and no container in this release can write to
-              it.
+              {session.data.username}
             </Text>
+            <UnstyledButton onClick={() => logout.mutate()}>
+              <Text size="sm" c="indigo">
+                Sign out
+              </Text>
+            </UnstyledButton>
+          </Group>
+        </Group>
+      </AppShell.Header>
+
+      <AppShell.Navbar p="sm">
+        <ScrollArea>
+          <Stack gap={2}>
+            {PAGES.map((item) => (
+              <NavLink
+                key={item.key}
+                active={page === item.key}
+                label={item.label}
+                description={item.description}
+                onClick={() => {
+                  if (item.key !== 'catalogue') setCatalogueIssue('');
+                  setPage(item.key);
+                }}
+              />
+            ))}
           </Stack>
-        </Alert>
+        </ScrollArea>
+      </AppShell.Navbar>
 
-        <StatusPanel />
-        <JobPanel />
-        <VersionPanel />
-
-        <Text size="xs" c="dimmed" ta="center">
-          TrackLedger ·{' '}
-          <Anchor href="https://github.com/martynjsimpson/trackLedger" size="xs">
-            github.com/martynjsimpson/trackLedger
-          </Anchor>{' '}
-          · Apache-2.0
-        </Text>
-      </Stack>
-    </Container>
+      <AppShell.Main>
+        {page === 'overview' && <OverviewPage onOpenFilter={openIssue} />}
+        {page === 'catalogue' && <CataloguePage key={catalogueIssue} initialIssue={catalogueIssue} />}
+        {page === 'jobs' && <JobsPage />}
+        {page === 'settings' && <SettingsPage />}
+      </AppShell.Main>
+    </AppShell>
   );
 }
