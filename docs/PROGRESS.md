@@ -1,11 +1,11 @@
 # TrackLedger development progress
 
-**Current release:** 0.2.5 (published) | **Prepared, not released:** 0.2.6 | **Specifications:** PRD v0.8, architecture v0.4
+**Current release:** 0.2.6 (released) | **In progress:** 0.3.0 | **Specifications:** PRD v0.8, architecture v0.4
 **Status:** Release 0.1 accepted. Release 0.2 (catalogue) feature-complete, awaiting NAS acceptance.
-Release 0.2.5 (native FLAC and M4A) **published 2026-12-01, awaiting NAS acceptance**. 0.2.6 fixes the
-Jobs page's live progress line, which reported a promotion scan as "0 new", and records the first measured
-scan performance on the owner's library (§6). **0.2.6 is not released**: the version is bumped so `main`
-stays releasable, and tagging is the owner's call.
+Release 0.2.5 (native FLAC and M4A) published 2026-12-01, awaiting NAS acceptance. **0.2.6 is released**
+— the owner confirms it complete, and the release evidence was re-verified independently on 2026-12-01
+(§1c). Release 0.3 (duplicate discovery and review) is being implemented to
+[`RELEASE_0.3_PLAN.md`](RELEASE_0.3_PLAN.md).
 **Last updated:** 2026-12-01
 
 > This document is the durable record of project state. It is maintained so that a developer or agent
@@ -199,6 +199,36 @@ stack, as the owner's bind mount will be.
   size-derived figure would be a different measurement wearing the same name.
 - Everything still open from 0.2 below remains open: `library.mount_identity`, configurable columns, and
   bulk operations.
+
+## 1c. Release 0.2.6 — released, and re-verified independently
+
+The owner confirms 0.2.6 complete. This section records what was checked rather than taking the earlier
+note at its word, because the earlier note said the opposite: it claimed "**0.2.6 is not released**: the
+version is bumped so `main` stays releasable, and tagging is the owner's call". That was true when it was
+written and had gone stale.
+
+Re-verified on 2026-12-01 by querying git and GitHub directly:
+
+| Claim | Checked by | Result |
+|---|---|---|
+| The tag exists and is pushed | `git ls-remote --tags origin` | `refs/tags/v0.2.6` → `e583663e3a12`, the same commit as `main` |
+| The release workflow ran and succeeded | `gh run list --workflow=release.yml` | Run 46692316279, `success`, 4 m 41 s |
+| The exact images passed the smoke gate | `gh run view 46692316279 --log` | "All smoke tests passed" in the verification gates, and "Image IDs are unchanged since the smoke gate" before publication |
+| The images were published | the same run's log | Both pushed after the gate, and the run's registry verification step succeeded |
+| A GitHub release exists | `gh release view v0.2.6` | Published 2026-12-01, with `sbom-backend.spdx.json` and `sbom-web.spdx.json` attached |
+| CI on `main` | `gh run list` | Run 46692219588, green |
+| The suite still passes here | `make test` | **478 passed** against PostgreSQL 16.16 |
+
+**Not verified, and not claimed:** GHCR package visibility. An anonymous manifest request still returns
+HTTP 401, exactly as it did at 0.1.0. That is **K6**, unchanged, and it is the owner's to check.
+
+**Not verified, and not claimed:** NAS acceptance of 0.2, 0.2.5 or 0.2.6. Those remain the owner's gates.
+Nothing in this session deployed to the NAS or observed the owner's collection.
+
+## 1d. Release 0.3 — duplicate discovery and review, in progress
+
+Plan: [`RELEASE_0.3_PLAN.md`](RELEASE_0.3_PLAN.md). Work items and their verified state are recorded there
+and here as they land.
 
 ## 2. Release 0.1 — complete
 
@@ -488,6 +518,7 @@ immediately afterwards.
 
 | Version | Date | Notes |
 |---|---|---|
+| 0.2.6 | 2026-12-01 | **Released.** The Jobs page's live progress line reported a promotion scan as "0 new", because it listed added and unchanged only — complete when it was written, and no longer complete once 0.2.5 added promotion. The one screen showing live progress was hiding the number the upgrade is about. Also records the first measured scan performance on the owner's library (§6): 131 ms per MP3 on a full scan, 37 ms per file on an incremental that finds nothing. Release evidence re-verified in §1c |
 | 0.2.5 | 2026-12-01 | **Released.** Native FLAC and M4A. Three formats are read through their own metadata vocabularies — ID3 frames, Vorbis comments, MP4 atoms — with container and codec recorded separately, so AAC and ALAC are distinguished although both are `.m4a`. Three Mutagen behaviours found by probing changed the design: an ALAC file's declared bitrate is the *decoded* PCM rate (1,411,200 bps for a file storing ~139 kbps), AAC's reported bit depth is meaningless, and FLAC picture dimensions of 0 mean undeclared. So every bitrate carries its source, the below-192-kbps filter is scoped to MP3, bit depth is lossless-only, and there is no cross-codec quality figure. Reader versions are per format, so the owner's 43,502 MP3 observations stay valid and no MP3 is re-read on upgrade; migration `0003` backfills their new columns in SQL. Previously unsupported FLAC and M4A entries are promoted by the next incremental scan — verified on a real upgrade from v0.2.4 with zero id or history drift. Also fixes a re-read that never converged, and a smoke gate that could pass against a stale scan run |
 | 0.2.4 | 2026-12-01 | **Released.** 0.2 closeout. Issue counts restricted to audio (ADR-0013); scan cancellation, artist/album browsing and format/bitrate distribution shipped |
 | 0.2.3 | 2026-12-01 | **Released.** First real-library fixes. A `PRIV` frame carrying a UTF-16 payload produces a mutagen frame key containing NUL, which PostgreSQL refuses; that `DataError` escaped the scanner's per-file handler and stopped the owner's 20,000-file scan at 50 catalogued files, discarding the uncommitted batch. Tag text is now cleaned and fitted to its column, every file is written inside its own savepoint, a failed scan no longer claims complete coverage, and job and scan failures are returned by the API and shown in the interface |

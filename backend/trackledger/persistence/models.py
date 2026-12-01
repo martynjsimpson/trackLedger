@@ -91,6 +91,12 @@ class JobKind(StrEnum):
     #: Release 0.2. Walks the library read-only and records what is there.
     LIBRARY_SCAN = "library_scan"
 
+    #: Release 0.3. Derives duplicate evidence from catalogued revisions,
+    #: groups the equality relations, compares candidate pairs and recommends
+    #: keepers. Owner-initiated only, like the scan, and separate from it: a
+    #: scan records what exists, and this interprets it.
+    DUPLICATE_ANALYSIS = "duplicate_analysis"
+
 
 class JobEventKind(StrEnum):
     """Lifecycle events recorded against a job."""

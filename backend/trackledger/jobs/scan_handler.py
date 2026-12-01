@@ -18,8 +18,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+from trackledger.analysis import reservations
 from trackledger.catalogue.scanner import Scanner
 from trackledger.logging import get_logger
+from trackledger.persistence.analysis import OperationKind
 from trackledger.persistence.catalogue import ScanMode, ScanStatus
 
 if TYPE_CHECKING:
@@ -90,10 +92,28 @@ def make_scan_handler(settings: Settings, factory: sessionmaker[Session]) -> Any
 
         requested = str(payload.get("mode", ScanMode.INCREMENTAL.value))
         mode = ScanMode.FULL if requested == ScanMode.FULL.value else ScanMode.INCREMENTAL
+        resolved_library = UUID(str(library_id))
+
+        # Release 0.3 gives scans the same exclusive reservation analysis takes,
+        # so the two cannot run together. A scan replacing revisions underneath
+        # a running analysis is how evidence ends up attributed to bytes that
+        # are no longer there — and before this, nothing prevented it.
+        with factory() as session, session.begin():
+            reservation = reservations.acquire(
+                session,
+                resolved_library,
+                OperationKind.SCAN,
+                holder="scan worker",
+                lease_seconds=settings.job_lease_seconds,
+            )
 
         def report(progress: ScanProgress) -> None:
             # Checkpointing renews the lease as well as reporting progress, so a
-            # scan that is making progress cannot be reaped as abandoned.
+            # scan that is making progress cannot be reaped as abandoned. The
+            # library reservation is renewed from the same call, so the two
+            # leases cannot drift apart.
+            with factory() as renewal, renewal.begin():
+                reservations.renew(renewal, reservation, lease_seconds=settings.job_lease_seconds)
             context.checkpoint(current=progress.files_seen, stage=describe_progress(progress))
 
         scanner = Scanner(
@@ -102,7 +122,11 @@ def make_scan_handler(settings: Settings, factory: sessionmaker[Session]) -> Any
             should_stop=context.should_stop,
             on_progress=report,
         )
-        result = scanner.scan(UUID(str(library_id)), mode=mode)
+        try:
+            result = scanner.scan(resolved_library, mode=mode)
+        finally:
+            with factory() as session, session.begin():
+                reservations.release(session, reservation)
 
         if result.status is ScanStatus.FAILED:
             raise RuntimeError(f"Scan failed: {'; '.join(result.errors) or 'no detail recorded'}")

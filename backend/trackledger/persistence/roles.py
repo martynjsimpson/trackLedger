@@ -41,11 +41,32 @@ __all__ = ["ensure_roles", "verify_role_privileges"]
 _logger = get_logger(__name__)
 
 #: Tables the API may write to, and the operations it may perform. Everything
-#: else is read-only to it. The API enqueues jobs and requests cancellation; it
-#: never writes catalogue data, which is the workers' job.
+#: else is read-only to it.
+#:
+#: The line this draws is between **observations** and **decisions**. The API
+#: never writes catalogue data — files, revisions, tags, artwork, assets, or any
+#: of release 0.3's derived evidence. Those are observations of the library, the
+#: workers make them, and an API that could rewrite them could rewrite the
+#: record of what is actually on disk.
+#:
+#: What the API does write is the owner's own decisions, because they arrive
+#: from a click and have to be saved while the owner is still looking at the
+#: page. A review decision is not an observation of anything; it is what the
+#: owner wants. Routing it through the job queue would add seconds of latency to
+#: a checkbox for no security benefit, since the API is the only thing an
+#: authenticated owner can reach anyway.
+#:
+#: ``keeper_recommendation`` is included for one narrow case: confirming a pair
+#: equivalent creates a review group of two, and the keeper question for it is
+#: answered immediately rather than at the next analysis run.
 _API_WRITE_GRANTS: dict[str, str] = {
     "job": "INSERT, UPDATE",
     "job_event": "INSERT",
+    # Release 0.3 — the owner's review decisions.
+    "review_decision": "INSERT, UPDATE",
+    "pair_decision": "INSERT, UPDATE",
+    "inheritance_suggestion": "UPDATE",
+    "keeper_recommendation": "INSERT, UPDATE",
 }
 
 
