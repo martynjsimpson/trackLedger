@@ -36,10 +36,13 @@ not regress. All are now covered by automation that runs on every CI run and eve
 - [x] ~~W12: no `execution` worker service exists in the production Compose file.~~ **Done** — same file.
 - [x] ~~The database password appears in no API response, log line, or status payload.~~ **Done** —
       `scripts/smoke-test.sh` §8, plus unit tests in `test_redaction.py` and `test_logging.py`.
+- [x] ~~Containers run as non-root with capabilities dropped.~~ **Done 2026-12-01** — six assertions in
+      `test_compose_safety.py` cover capabilities, privilege escalation, read-only root filesystem, the
+      Docker socket and privileged mode.
+- [x] ~~Quarantine containment.~~ **Done** — `test_traversal.py`, plus the smoke gate asserts it against a
+      real tagged MP3 deliberately placed in `fixtures/music/_quarantine`.
 - [ ] **P0** No API endpoint mutates the filesystem. Asserted by inspection only. There is no such endpoint,
-      but nothing fails if one is added.
-- [ ] **P0** Containers run as non-root with capabilities dropped. Verified manually in W7 and on the NAS;
-      not asserted by any automated check. Would be a short addition to `test_compose_safety.py`.
+      but nothing fails if one is added. Worth a route-enumeration test like the auth one.
 - [x] ~~The release smoke gate fails, and publication is prevented, when a check fails.~~ **Verified
       2026-12-01** by deliberately mounting the music fixture read-write: the status page reported
       `OVERALL: FAILED` with `music_mount: failed`, and `scripts/smoke-test.sh` exited 1. Publication would
@@ -178,3 +181,33 @@ need to become automated checks in the release smoke gate (W10), where they are 
       looks the user up by name; worth a test before anything starts doing so.
 - [ ] **P2** The version-mismatch warning between web and API images. Still never exercised: a dev build
       reports `dev`, which the check deliberately excludes.
+
+
+---
+
+## Added 2026-12-01 — release 0.2
+
+The 0.2 work was built under the "minimal tests" direction. What exists: traversal safety (14 tests),
+authentication including the route-enumeration guard (18), database role privileges asked of PostgreSQL
+(8), and Compose safety (30). What does not:
+
+- [ ] **P1** `trackledger/catalogue/scanner.py` has no unit tests at all. It was verified end to end
+      against a fixture library and through the API, and the smoke gate exercises it on every release, but
+      no test isolates its branches — incremental skip, revision reuse, missing-file marking, the commit
+      batching boundary.
+- [ ] **P1** `trackledger/catalogue/observer.py` likewise. Verified by running it against real tagged,
+      untagged and malformed MP3s; not unit tested. The `_positive_int` zero-is-not-None behaviour matters
+      for CAT-04 and is untested.
+- [ ] **P1** The artwork store's decompression-bomb path. The limit is set and Pillow's guard is enabled,
+      but nothing asserts a bomb is actually refused.
+- [ ] **P1** Catalogue API filter/sort allowlisting is verified by hand (422 for `sort=evil`), not by test.
+- [ ] **P2** Frozen selection: no test that the ids returned match the ids a subsequent listing would show.
+- [ ] **P2** The Overview's four metric states. Only `not_analysed` and `ok` have been observed.
+- [ ] **P2** Frontend: no component tests at all. Verified in a browser.
+- [ ] **P2** Scan cancellation mid-run, and resume after a worker restart.
+- [ ] **P2** `ensure_roles` when a role exists with a different password (rotation).
+
+### Not a test gap, but tracked with them
+
+- [ ] **K9 — performance is unmeasured.** No 50,000-file benchmark exists. The PRD's 1 s p95 target is a
+      target. This is the single largest unknown going into 0.3.
