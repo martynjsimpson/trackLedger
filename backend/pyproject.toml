@@ -39,6 +39,11 @@ dependencies = [
   "structlog>=26.1,<27",
   # Password hashing. Argon2id is specified by TECHNICAL_ARCHITECTURE.md §10.
   "argon2-cffi>=25.1,<26",
+  # Audio metadata and technical properties, read from MPEG frame headers.
+  # FFmpeg is deliberately absent; see docs/adr/0009-no-ffmpeg-in-release-0-2.md.
+  "mutagen>=1.47,<2",
+  # Artwork thumbnails, with decode limits.
+  "pillow>=11,<14",
 ]
 
 [project.urls]
