@@ -186,6 +186,33 @@ class Settings(BaseSettings):
         default=3, ge=1, le=100, validation_alias="TRACKLEDGER_JOB_MAX_ATTEMPTS"
     )
 
+    # -- Single-owner authentication (release 0.2) ---------------------------
+    # PRD.md §8.2: deployment-configured credentials, no account setup UI, no
+    # defaults. A default password on a NAS application is a vulnerability, not
+    # a convenience, so there is deliberately none.
+
+    owner_username: str = Field(
+        default="owner",
+        min_length=1,
+        max_length=64,
+        validation_alias="TRACKLEDGER_OWNER_USERNAME",
+    )
+    owner_password: Annotated[SecretStr | None, BeforeValidator(_empty_to_none)] = Field(
+        default=None, validation_alias="TRACKLEDGER_OWNER_PASSWORD"
+    )
+    session_lifetime_seconds: int = Field(
+        default=60 * 60 * 24 * 7,
+        ge=300,
+        le=60 * 60 * 24 * 90,
+        validation_alias="TRACKLEDGER_SESSION_LIFETIME_SECONDS",
+    )
+    #: Set only when the deployment terminates TLS elsewhere and the browser
+    #: reaches TrackLedger over plain HTTP on a trusted LAN. The session cookie
+    #: is marked Secure unless this is true.
+    allow_insecure_cookies: bool = Field(
+        default=False, validation_alias="TRACKLEDGER_ALLOW_INSECURE_COOKIES"
+    )
+
     # -- API server ----------------------------------------------------------
     # Internal only. The production stack publishes no API port; the web
     # container proxies /api over the private Compose network.
@@ -245,7 +272,12 @@ class Settings(BaseSettings):
         line by an unexpected route — a driver error embedding the DSN, say — is
         still redacted.
         """
-        for secret in (self.db_password, self.db_api_password, self.db_worker_password):
+        for secret in (
+            self.db_password,
+            self.db_api_password,
+            self.db_worker_password,
+            self.owner_password,
+        ):
             if secret is not None:
                 register_secret(secret.get_secret_value())
         if self.database_url is not None:
@@ -343,6 +375,12 @@ class Settings(BaseSettings):
             },
             "logging": {"level": self.log_level, "format": self.log_format},
             "api": {"host": self.api_host, "port": self.api_port},
+            "auth": {
+                "owner_username": self.owner_username,
+                "configured": self.owner_password is not None,
+                "session_lifetime_seconds": self.session_lifetime_seconds,
+                "secure_cookies": not self.allow_insecure_cookies,
+            },
             "mounts": {
                 "music_dir": str(self.music_dir),
                 "assets_dir": str(self.assets_dir),
@@ -439,6 +477,10 @@ _ENV_VARIABLE_BY_FIELD: dict[str, str] = {
     "job_lease_seconds": "TRACKLEDGER_JOB_LEASE_SECONDS",
     "job_poll_interval_seconds": "TRACKLEDGER_JOB_POLL_INTERVAL_SECONDS",
     "job_max_attempts": "TRACKLEDGER_JOB_MAX_ATTEMPTS",
+    "owner_username": "TRACKLEDGER_OWNER_USERNAME",
+    "owner_password": "TRACKLEDGER_OWNER_PASSWORD",
+    "session_lifetime_seconds": "TRACKLEDGER_SESSION_LIFETIME_SECONDS",
+    "allow_insecure_cookies": "TRACKLEDGER_ALLOW_INSECURE_COOKIES",
     "api_host": "TRACKLEDGER_API_HOST",
     "api_port": "TRACKLEDGER_API_PORT",
     "build_sha": "TRACKLEDGER_BUILD_SHA",
