@@ -19,6 +19,7 @@ the code later.
 | [0006](0006-synchronous-database-access.md) | Synchronous database access throughout | Accepted | No — resolves an open item |
 | [0007](0007-library-access-mode-detection.md) | Library access is a detected mode, not a fixed assumption | Accepted | No — refines an open item |
 | [0008](0008-configurable-container-uid-gid.md) | Configurable container UID and GID (PUID/PGID) | Accepted | No — implements a requirement |
+| [0009](0009-no-ffmpeg-in-release-0-2.md) | No FFmpeg in release 0.2 | **Proposed** | **Yes** — awaiting owner approval |
 
 ## Status values
 

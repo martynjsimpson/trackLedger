@@ -1,7 +1,7 @@
 # TrackLedger development progress
 
 **Current release:** 0.1.1 | **Specifications:** PRD v0.7, architecture v0.3
-**Status:** Release 0.1 **complete and accepted** — deployed and verified on the owner's Synology DS1621+
+**Status:** Release 0.1 **complete, released and accepted**. Planning release 0.2 (catalogue)
 **Last updated:** 2026-12-01
 
 > This document is the durable record of project state. It is maintained so that a developer or agent
@@ -217,7 +217,7 @@ immediately afterwards.
 |---|---|---|
 | K1 | Compose feature support behind Portainer on DSM | **Resolved.** `service_completed_successfully` and `create_host_path: false` both work on Portainer CE 2.45.3 |
 | K2 | amd64 images cannot be natively verified on the arm64 development machine | Accepted. CI builds and smoke-tests on amd64 runners |
-| K3 | Audio dependencies for 0.2–0.6 untested on Python 3.13 | Open. Address in 0.2 planning |
+| ~~K3~~ | ~~Audio dependencies for 0.2–0.6 untested on Python 3.13~~ | **Resolved 2026-12-01** for 0.2: mutagen 1.48.1 and pillow 13.0.0 install and import on Python 3.13.1. Essentia (0.6) remains untested under K4 |
 | K4 | Essentia (AGPL-3.0) and FFmpeg build licensing vs Apache-2.0 | Open. Neither is a dependency yet; assess before 0.3 and 0.6 |
 | K5 | Owner's host paths, bind address and port | Resolved at deployment |
 | K6 | **GHCR package visibility not confirmed.** An anonymous manifest request returns 404, which is what GHCR returns for a private package. The NAS pull succeeded, so either the packages are public and the probe is misleading, or Portainer holds registry credentials | **Open — needs the owner to check** `github.com/users/martynjsimpson/packages`. If private, either make them public or document registry authentication |
@@ -244,7 +244,7 @@ immediately afterwards.
 | Version | Date | Notes |
 |---|---|---|
 | 0.1.0 | 2026-12-01 | Foundation release. Deployed and accepted on the owner's DS1621+ |
-| 0.1.1 | 2026-12-01 | Deployment fixes formalised (`PUID`/`PGID`), documentation completed, safety gate failure path verified, test debt triaged. No functional change to the application |
+| 0.1.1 | 2026-12-01 | **Released.** Deployment fixes formalised (`PUID`/`PGID`), documentation completed, safety gate failure path verified, test debt triaged. No functional change to the application |
 
 ## 11. Specifications
 
