@@ -1,6 +1,6 @@
 # TrackLedger development progress
 
-**Current release:** 0.2.0 | **Specifications:** PRD v0.7, architecture v0.3
+**Current release:** 0.2.1 | **Specifications:** PRD v0.7, architecture v0.3
 **Status:** Release 0.1 accepted. Release 0.2 (catalogue) **implemented, awaiting NAS acceptance**
 **Last updated:** 2026-12-01
 
@@ -292,7 +292,8 @@ immediately afterwards.
 | Version | Date | Notes |
 |---|---|---|
 | 0.1.0 | 2026-12-01 | Foundation release. Deployed and accepted on the owner's DS1621+ |
-| 0.2.0 | 2026-12-01 | Catalogue release. Database role separation, single-owner authentication, read-only scanning, tags, technical properties, artwork and thumbnails, issue-driven Overview, searchable catalogue, dark-only UI |
+| 0.2.1 | 2026-12-01 | Release-pipeline fix: the persistence gate still called the status endpoint without authenticating, which 0.2 requires. The gate caught it and refused to publish, so v0.2.0 was tagged but never released |
+| 0.2.0 | 2026-12-01 | *Tagged but not published* — see 0.2.1. Catalogue release. Database role separation, single-owner authentication, read-only scanning, tags, technical properties, artwork and thumbnails, issue-driven Overview, searchable catalogue, dark-only UI |
 | 0.1.1 | 2026-12-01 | **Released.** Deployment fixes formalised (`PUID`/`PGID`), documentation completed, safety gate failure path verified, test debt triaged. No functional change to the application |
 
 ## 11. Specifications
