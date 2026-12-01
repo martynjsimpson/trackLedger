@@ -1,0 +1,12 @@
+node_modules
+dist
+coverage
+.vite
+*.tsbuildinfo
+.eslintcache
+npm-debug.log*
+.env
+.env.*
+!.env.example
+.DS_Store
+README.md

@@ -123,7 +123,18 @@ caught, but no behaviour is asserted.
 
 ## W7/W8 — Containers and Compose
 
-- [ ] Persistent data survives `down` then `up` against the same host paths.
-- [ ] Non-default `WEB_PORT` and `BIND_ADDRESS` work.
-- [ ] Non-default storage paths work.
-- [ ] The migration container runs exactly once and gates the others.
+Verified manually against the running dev stack (results in `PROGRESS.md` §9), but **not automated**. These
+need to become automated checks in the release smoke gate (W10), where they are the gate's whole purpose.
+
+- [x] ~~Persistent data survives `down` then `up`~~ — verified manually; automate in W10.
+- [x] ~~Non-default `WEB_PORT`~~ — verified manually on port 9443; automate in W10.
+- [x] ~~Music mount reports `read_only` from kernel flags in a real container~~ — verified manually.
+- [x] ~~No app container can write to music (EROFS)~~ — verified manually; **must be automated (see
+      "Must not be deferred")**.
+- [ ] Non-default storage paths (`DB_DATA_PATH`, `ASSETS_PATH`) work.
+- [ ] Non-default `BIND_ADDRESS` works.
+- [ ] The migration container runs exactly once and gates the others — observed, not asserted.
+- [ ] A worker that cannot reach the database waits rather than crash-looping.
+- [ ] The stack converges when the migration dependency condition is ignored (the K1 fallback).
+- [ ] `docker compose config` validation of the production file in CI.
+- [ ] Image labels carry the expected version and revision.
