@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 from trackledger.logging import get_logger
 from trackledger.persistence.engine import create_database_engine, ping
 from trackledger.persistence.markers import ensure_deployment_marker
+from trackledger.persistence.roles import ensure_roles
 from trackledger.persistence.schema import (
     MigrationState,
     alembic_config,
@@ -148,6 +149,24 @@ def apply_migrations(settings: Settings, *, wait_seconds: float = _DEFAULT_WAIT_
                 state=after.state.value,
             )
             return 5
+
+        # Runtime roles, after the schema exists so the grants have something to
+        # apply to. Skipped when credentials are absent, so a 0.1-style
+        # single-role deployment keeps working rather than failing to start -
+        # but the API and workers will refuse to run as a non-owner role without
+        # their own credentials, so the separation cannot be half-applied
+        # silently.
+        if settings.db_api_password is not None and settings.db_worker_password is not None:
+            ensure_roles(engine, settings)
+        else:
+            _logger.warning(
+                "database_roles_not_configured",
+                detail=(
+                    "DB_API_PASSWORD and DB_WORKER_PASSWORD are not both set, so the "
+                    "least-privilege roles were not created. The stack will run with a "
+                    "single shared role, as in release 0.1. See .env.example section 4."
+                ),
+            )
 
         # The marker is created here rather than by the API, so the installation
         # identity exists from the first successful migration onward — before

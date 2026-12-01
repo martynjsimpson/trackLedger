@@ -40,6 +40,18 @@ __all__ = [
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 LogFormat = Literal["json", "console"]
 
+#: Which database role this process connects as.
+#:
+#: ``TECHNICAL_ARCHITECTURE.md`` §3 requires separate least-privilege roles from
+#: release 0.2. Each container declares its own role rather than the code
+#: threading a role argument through every call site, so the Compose file is
+#: where the mapping is visible and auditable.
+#:
+#: ``owner``   migrations and role bootstrap. The only role with DDL.
+#: ``api``     reads the catalogue; enqueues and cancels jobs. No DDL.
+#: ``worker``  reads and writes catalogue and operational tables. No DDL.
+DatabaseRole = Literal["owner", "api", "worker"]
+
 #: Worker pools that exist in release 0.1. Both are placeholders that run the
 #: synthetic job handler; neither performs music processing. The ``execution``
 #: pool is deliberately absent and must not be added before release 0.7.
@@ -112,6 +124,21 @@ class Settings(BaseSettings):
     db_user: str = Field(default="trackledger", min_length=1, validation_alias="DB_USER")
     db_password: Annotated[SecretStr | None, BeforeValidator(_empty_to_none)] = Field(
         default=None, validation_alias="DB_PASSWORD"
+    )
+
+    #: Role this process connects as. Set per service in the Compose files.
+    db_role: DatabaseRole = Field(default="owner", validation_alias="TRACKLEDGER_DB_ROLE")
+
+    #: Credentials for the least-privilege runtime roles. Required from 0.2 when
+    #: the corresponding role is in use; the owner role's credentials are never
+    #: a fallback, because silently falling back would defeat the separation.
+    db_api_user: str = Field(default="trackledger_api", validation_alias="DB_API_USER")
+    db_api_password: Annotated[SecretStr | None, BeforeValidator(_empty_to_none)] = Field(
+        default=None, validation_alias="DB_API_PASSWORD"
+    )
+    db_worker_user: str = Field(default="trackledger_worker", validation_alias="DB_WORKER_USER")
+    db_worker_password: Annotated[SecretStr | None, BeforeValidator(_empty_to_none)] = Field(
+        default=None, validation_alias="DB_WORKER_PASSWORD"
     )
 
     #: Explicit override. When set it wins, and the caller owns the encoding.
@@ -218,8 +245,9 @@ class Settings(BaseSettings):
         line by an unexpected route — a driver error embedding the DSN, say — is
         still redacted.
         """
-        if self.db_password is not None:
-            register_secret(self.db_password.get_secret_value())
+        for secret in (self.db_password, self.db_api_password, self.db_worker_password):
+            if secret is not None:
+                register_secret(secret.get_secret_value())
         if self.database_url is not None:
             register_secret(_password_from_url(self.database_url.get_secret_value()))
         return self
@@ -231,9 +259,43 @@ class Settings(BaseSettings):
         """Application version, baked in at image build time."""
         return __version__
 
+    def credentials_for(self, role: DatabaseRole) -> tuple[str, SecretStr]:
+        """Return the username and password for ``role``.
+
+        Raises:
+            ConfigurationError: If the role's password is not configured. The
+                owner role is deliberately not a fallback: silently connecting
+                with full privileges because a password was missing would defeat
+                the separation while appearing to work.
+        """
+        if role == "api":
+            if self.db_api_password is None:
+                raise ConfigurationError(
+                    "DB_API_PASSWORD is not set, but this process runs as the 'api' "
+                    "database role. Set DB_API_PASSWORD, or set TRACKLEDGER_DB_ROLE=owner "
+                    "to use the single-role configuration from release 0.1. "
+                    "See .env.example section 4."
+                )
+            return self.db_api_user, self.db_api_password
+        if role == "worker":
+            if self.db_worker_password is None:
+                raise ConfigurationError(
+                    "DB_WORKER_PASSWORD is not set, but this process runs as the 'worker' "
+                    "database role. Set DB_WORKER_PASSWORD, or set TRACKLEDGER_DB_ROLE=owner "
+                    "to use the single-role configuration from release 0.1. "
+                    "See .env.example section 4."
+                )
+            return self.db_worker_user, self.db_worker_password
+        if self.db_password is None:
+            raise ConfigurationError(
+                "No database credentials configured. Set DB_PASSWORD, or set "
+                "DATABASE_URL to a complete connection URL."
+            )
+        return self.db_user, self.db_password
+
     @property
     def sqlalchemy_url(self) -> SecretStr:
-        """The database URL, as a secret.
+        """The database URL for this process's role, as a secret.
 
         Returned wrapped so that reaching the raw value is always a deliberate
         ``.get_secret_value()`` at the call site, and never an accidental
@@ -241,19 +303,12 @@ class Settings(BaseSettings):
         """
         if self.database_url is not None:
             return self.database_url
-        if self.db_password is None:
-            # Validation normally guarantees one of the two is set, but
-            # model_copy() bypasses validators, so this stays a real check
-            # rather than an assert that `python -O` would strip.
-            raise ConfigurationError(
-                "No database credentials configured. Set DB_PASSWORD, or set "
-                "DATABASE_URL to a complete connection URL."
-            )
-        user = quote(self.db_user, safe="")
-        password = quote(self.db_password.get_secret_value(), safe="")
-        name = quote(self.db_name, safe="")
+
+        user, password = self.credentials_for(self.db_role)
         return SecretStr(
-            f"postgresql+psycopg://{user}:{password}@{self.db_host}:{self.db_port}/{name}"
+            "postgresql+psycopg://"
+            f"{quote(user, safe='')}:{quote(password.get_secret_value(), safe='')}"
+            f"@{self.db_host}:{self.db_port}/{quote(self.db_name, safe='')}"
         )
 
     @property
@@ -278,6 +333,7 @@ class Settings(BaseSettings):
             "version": self.version,
             "build_sha": self.build_sha,
             "database": {
+                "role": self.db_role,
                 "url": self.safe_database_url,
                 "source": "DATABASE_URL override"
                 if self.database_url_is_override
@@ -366,6 +422,11 @@ _ENV_VARIABLE_BY_FIELD: dict[str, str] = {
     "db_name": "DB_NAME",
     "db_user": "DB_USER",
     "db_password": "DB_PASSWORD",
+    "db_role": "TRACKLEDGER_DB_ROLE",
+    "db_api_user": "DB_API_USER",
+    "db_api_password": "DB_API_PASSWORD",
+    "db_worker_user": "DB_WORKER_USER",
+    "db_worker_password": "DB_WORKER_PASSWORD",
     "database_url": "DATABASE_URL",
     "db_pool_size": "TRACKLEDGER_DB_POOL_SIZE",
     "db_connect_timeout_seconds": "TRACKLEDGER_DB_CONNECT_TIMEOUT_SECONDS",
