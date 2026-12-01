@@ -271,16 +271,40 @@ jobs:
           npm audit --audit-level=high
 
       - name: No committed audio outside fixtures
-        # The .gitignore guards this, but a `git add -f` would bypass it. The
+        # The .gitignore guards this, but `git add -f` would bypass it. The
         # owner's library must never reach a public repository.
         run: |
-          offenders=$(git ls-files | grep -iE '\.(mp3|flac|m4a|aac|ogg|opus|wma|aiff)$' || true)
+          offenders=$(git ls-files \
+            | grep -iE '\.(mp3|flac|m4a|aac|ogg|opus|wma|aiff)$' \
+            | grep -v '^fixtures/' || true)
           if [ -n "$offenders" ]; then
             echo "::error::Audio files committed outside fixtures/:"
             echo "$offenders"
             exit 1
           fi
           echo "No audio files committed outside fixtures/."
+
+      - name: Fixture audio is small enough to be synthetic
+        # "It is in fixtures/" must not become a blanket exemption. Synthetic
+        # fixtures are a few tens of kilobytes; a real track is megabytes, so a
+        # size ceiling catches a real file committed by mistake even when it
+        # lands in the right directory.
+        run: |
+          limit=262144   # 256 KiB
+          oversized=""
+          while IFS= read -r file; do
+            [ -n "$file" ] || continue
+            size=$(wc -c < "$file")
+            if [ "$size" -gt "$limit" ]; then
+              oversized="${oversized}  ${file} (${size} bytes)\n"
+            fi
+          done <<< "$(git ls-files 'fixtures/**' | grep -iE '\.(mp3|flac|m4a|aac|ogg|opus|wma|aiff|wav)$' || true)"
+          if [ -n "$oversized" ]; then
+            echo "::error::Fixture audio over 256 KiB. Fixtures must be synthetic, not real tracks:"
+            printf "%b" "$oversized"
+            exit 1
+          fi
+          echo "All fixture audio is within the synthetic size limit."
 
       - name: Version consistency
         # VERSION, the backend package and package.json must agree, or a release

@@ -169,13 +169,24 @@ class TestPrivilegesAreEnforced:
 
 
 def _drop_roles(engine: Engine) -> None:
+    """Remove the runtime roles so a test starts from a known state.
+
+    Checks existence first rather than catching the failure. Dropping a role
+    that does not exist aborts the transaction, and the next statement then
+    raises InFailedSqlTransaction - an InternalError, not a ProgrammingError -
+    which escapes a narrow except clause. That passed locally, where the roles
+    already existed, and failed in CI, where they did not.
+    """
     with engine.begin() as connection:
-        for role in ("trackledger_api", "trackledger_worker"):
-            connection.execute(
-                text(f"REASSIGN OWNED BY {role} TO CURRENT_USER" if False else "SELECT 1")
-            )
-            try:
-                connection.execute(text(f'DROP OWNED BY "{role}"'))
-                connection.execute(text(f'DROP ROLE "{role}"'))
-            except Exception:  # noqa: S110 - absent is the normal case
-                pass
+        present = [
+            row
+            for row in ("trackledger_api", "trackledger_worker")
+            if connection.execute(
+                text("SELECT 1 FROM pg_roles WHERE rolname = :name"), {"name": row}
+            ).scalar()
+        ]
+
+    for role in present:
+        with engine.begin() as connection:
+            connection.execute(text(f'DROP OWNED BY "{role}"'))
+            connection.execute(text(f'DROP ROLE "{role}"'))
