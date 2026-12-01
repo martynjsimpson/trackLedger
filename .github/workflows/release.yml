@@ -237,8 +237,21 @@ jobs:
       - name: Verify persistence across container replacement
         run: |
           set -euo pipefail
-          before=$(curl -fsS http://127.0.0.1:8099/api/v1/system/status \
-            | python3 -c 'import json,sys; print([c["detail"]["installation_id"] for c in json.load(sys.stdin)["checks"] if c["name"]=="installation"][0])')
+          # The status endpoint requires authentication from release 0.2. A
+          # bare curl returns 401 and aborts this step under `set -e`.
+          cookies=$(mktemp)
+          login() {
+            curl -fsS -c "$cookies" -X POST http://127.0.0.1:8099/api/v1/auth/login \
+              -H 'content-type: application/json' \
+              -d '{"username":"owner","password":"release-smoke-owner-only"}' >/dev/null
+          }
+          installation_id() {
+            curl -fsS -b "$cookies" http://127.0.0.1:8099/api/v1/system/status \
+              | python3 -c 'import json,sys; c=[x for x in json.load(sys.stdin)["checks"] if x["name"]=="installation"]; v=c[0]["detail"].get("installation_id") if c else None; sys.exit("no installation marker in the status response") if not v else print(v)'
+          }
+
+          login
+          before=$(installation_id)
           echo "Installation before: ${before}"
 
           docker compose --env-file /tmp/release-test.env \
@@ -251,8 +264,10 @@ jobs:
             sleep 2
           done
 
-          after=$(curl -fsS http://127.0.0.1:8099/api/v1/system/status \
-            | python3 -c 'import json,sys; print([c["detail"]["installation_id"] for c in json.load(sys.stdin)["checks"] if c["name"]=="installation"][0])')
+          # A fresh login: the containers were replaced, and the session
+          # signing key is derived from the owner password hash.
+          login
+          after=$(installation_id)
           echo "Installation after:  ${after}"
 
           if [ "${before}" != "${after}" ]; then
