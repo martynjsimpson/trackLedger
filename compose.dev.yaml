@@ -1,0 +1,186 @@
+# TrackLedger — local development stack.
+#
+# Builds images from source and runs the full production topology locally.
+# Production deployment uses docker-compose.yml, which pulls published images
+# from GHCR and builds nothing on the NAS.
+#
+#   docker compose -f compose.dev.yaml up --build --wait
+#   open http://localhost:8080
+#
+# Differences from production, all deliberate:
+#   - Images are built here, not pulled.
+#   - PostgreSQL publishes a host port, so psql and GUI clients can connect.
+#   - Storage lives under ./.scratch (git-ignored) rather than absolute NAS paths.
+#   - The music mount is the synthetic fixture directory. **Never point this at
+#     a real music library.** It is still mounted :ro.
+
+name: trackledger-dev
+
+x-backend-build: &backend-build
+  build:
+    context: ./backend
+    dockerfile: Dockerfile
+    args:
+      TRACKLEDGER_VERSION: ${TRACKLEDGER_VERSION:-0.1.0-dev}
+      TRACKLEDGER_BUILD_SHA: ${TRACKLEDGER_BUILD_SHA:-}
+
+x-backend-env: &backend-env
+  DB_HOST: db
+  DB_PORT: 5432
+  DB_NAME: ${DB_NAME:-trackledger}
+  DB_USER: ${DB_USER:-trackledger}
+  DB_PASSWORD: ${DB_PASSWORD:-devpassword}
+  TRACKLEDGER_LOG_LEVEL: ${TRACKLEDGER_LOG_LEVEL:-INFO}
+  TRACKLEDGER_LOG_FORMAT: ${TRACKLEDGER_LOG_FORMAT:-console}
+  TRACKLEDGER_MUSIC_DIR: /music
+  TRACKLEDGER_ASSETS_DIR: /assets
+
+# Every service runs unprivileged with no added capabilities. The settings are
+# shared so a new service cannot quietly be added without them.
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  restart: unless-stopped
+
+services:
+  db:
+    image: postgres:16
+    security_opt:
+      - no-new-privileges:true
+    # PostgreSQL's entrypoint starts as root and drops to the postgres user, so
+    # it needs these five to chown its data directory and switch user. Dropping
+    # ALL without them leaves it in a restart loop with
+    # "failed switching to 'postgres': operation not permitted".
+    # Still least-privilege: everything else is dropped.
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-trackledger}
+      POSTGRES_USER: ${DB_USER:-trackledger}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-devpassword}
+      # Deterministic collation, so ordering matches production regardless of
+      # the developer's host locale.
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+    volumes:
+      - ./.scratch/postgres:/var/lib/postgresql/data
+    ports:
+      # Development only. The production stack never publishes this port.
+      - "127.0.0.1:${DEV_DB_PORT:-55432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-trackledger} -d ${DB_NAME:-trackledger}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  # One-shot. Runs to completion before anything else starts, and must not be
+  # restarted: `unless-stopped` here would loop forever once it succeeded.
+  migrate:
+    <<: [*backend-build, *hardening]
+    image: trackledger-backend:dev
+    restart: "no"
+    command: ["migrate"]
+    environment: *backend-env
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: [*backend-build, *hardening]
+    image: trackledger-backend:dev
+    command: ["api"]
+    environment:
+      <<: *backend-env
+      TRACKLEDGER_API_HOST: 0.0.0.0
+      TRACKLEDGER_API_PORT: 8000
+    volumes:
+      # Read-only, exactly as in production. The API never writes to either.
+      - ./fixtures/music:/music:ro
+      - ./.scratch/assets:/assets:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  analysis:
+    <<: [*backend-build, *hardening]
+    image: trackledger-backend:dev
+    command: ["worker", "--pool", "analysis"]
+    environment: *backend-env
+    # The backend image's HEALTHCHECK probes the API's HTTP endpoint. A worker
+    # serves no HTTP, so inheriting it would mark the container permanently
+    # unhealthy and hide a real problem behind a false one. Worker liveness is
+    # observed through the heartbeat it writes to the database, which is what
+    # the status page reports and what TECHNICAL_ARCHITECTURE.md §11 specifies.
+    healthcheck:
+      disable: true
+    volumes:
+      - ./fixtures/music:/music:ro
+      - ./.scratch/assets:/assets:rw
+    read_only: true
+    tmpfs:
+      - /tmp
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  metadata:
+    <<: [*backend-build, *hardening]
+    image: trackledger-backend:dev
+    command: ["worker", "--pool", "metadata"]
+    environment: *backend-env
+    # The backend image's HEALTHCHECK probes the API's HTTP endpoint. A worker
+    # serves no HTTP, so inheriting it would mark the container permanently
+    # unhealthy and hide a real problem behind a false one. Worker liveness is
+    # observed through the heartbeat it writes to the database, which is what
+    # the status page reports and what TECHNICAL_ARCHITECTURE.md §11 specifies.
+    healthcheck:
+      disable: true
+    # No music mount at all: the metadata worker has no business reading the
+    # library, so it is not given the opportunity.
+    volumes:
+      - ./.scratch/assets:/assets:rw
+    read_only: true
+    tmpfs:
+      - /tmp
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        TRACKLEDGER_VERSION: ${TRACKLEDGER_VERSION:-0.1.0-dev}
+        TRACKLEDGER_BUILD_SHA: ${TRACKLEDGER_BUILD_SHA:-}
+    image: trackledger-web:dev
+    <<: *hardening
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8080}:8080"
+    read_only: true
+    tmpfs:
+      - /tmp
+    depends_on:
+      api:
+        condition: service_healthy
+
+# No executor service. Release 0.7 introduces it, behind a separate opt-in
+# profile. Its absence here is deliberate and is asserted by an automated test.

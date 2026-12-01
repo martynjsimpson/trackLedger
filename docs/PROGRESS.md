@@ -1,7 +1,7 @@
 # TrackLedger development progress
 
 **Current release:** 0.1.0 — Foundation / deployment proof
-**Status:** In development — work item W1 complete, W2 next
+**Status:** In development — work items W1–W5 complete, W6 next
 **Last updated:** 2026-11-30
 
 > This document is the durable record of project state. It is maintained so that a developer or agent
@@ -35,11 +35,11 @@ exclusion list is in §7.
 | # | Work item | Status |
 |---|---|---|
 | W1 | Repository foundation and version control | ✅ **Complete** |
-| W2 | Backend skeleton, configuration and logging | ⬜ Next |
-| W3 | Database models, migrations, persistence | ⬜ Not started |
-| W4 | Durable job queue, worker and heartbeat | ⬜ Not started |
-| W5 | API: health, readiness, system status, job control | ⬜ Not started |
-| W6 | Frontend: Coming Soon page with genuine system status | ⬜ Not started |
+| W2 | Backend skeleton, configuration and logging | ✅ **Complete** |
+| W3 | Database models, migrations, persistence | ✅ **Complete** |
+| W4 | Durable job queue, worker and heartbeat | ✅ **Complete** |
+| W5 | API: health, readiness, system status, job control | ✅ **Complete** |
+| W6 | Frontend: Coming Soon page with genuine system status | ⬜ Next |
 | W7 | Containers and local development stack | ⬜ Not started |
 | W8 | Production Compose and Portainer contract | ⬜ Not started |
 | W9 | CI workflow | ⬜ Not started |
@@ -79,12 +79,124 @@ Delivered:
 negation was silently ineffective and synthetic fixtures could not have been committed. Anchored to
 `/music/`. This is why the rules are now verified by test rather than by reading.
 
-### W2 — Backend skeleton — next
+### W2 — Backend skeleton, configuration and logging ✅ Complete
 
-Not started. Scope and acceptance criteria: [`RELEASE_0.1_PLAN.md`](RELEASE_0.1_PLAN.md) §4, W2.
+On branch `feat/w2-backend-skeleton`. Delivered:
 
-Must deliver the DSN assembly and redaction behaviour specified in
-[ADR-0003](adr/0003-database-credential-contract.md), with the tests that ADR's Verification section names.
+- `backend/pyproject.toml` with committed `uv.lock`; ruff, mypy (strict) and pytest configuration.
+- `trackledger/config.py` — environment-only configuration, fail-fast validation, DSN assembly per
+  [ADR-0003](adr/0003-database-credential-contract.md).
+- `trackledger/redaction.py` — two-layer secret redaction.
+- `trackledger/logging.py` — structured UTC logging, stdlib loggers routed through structlog.
+- `trackledger/cli.py` — command dispatcher with `config-check`.
+- `backend/README.md`, and [ADR-0006](adr/0006-synchronous-database-access.md).
+
+**Verified by execution** (see §9 for the recorded results): ruff, ruff format, mypy strict and pytest all
+clean, 97 tests passing at 97% branch coverage, and the CLI exercised by hand for all three exit paths.
+
+Two design points worth knowing before touching this code:
+
+1. **Redaction is centralised deliberately.** The realistic way a credential reaches a log is not a careless
+   `logger.info(password)` — it is a `psycopg` connection error embedding the whole DSN, raised by the
+   driver and logged by SQLAlchemy, never passing through this project's logger at all. That is why the
+   stdlib root logger is routed through structlog and why redaction is the last processor before rendering.
+   A test asserts exactly this path (`test_redacts_output_from_foreign_stdlib_loggers`).
+2. **No stub subcommands.** `api`, `worker` and `migrate` do not exist yet, and a test asserts they do not.
+   They are added by W5, W4 and W3 respectively, when they do something.
+
+### W3 — Database models, migrations, persistence ✅ Complete
+
+Four tables, one migration, the schema-version readiness gate, and the `migrate` CLI subcommand.
+All acceptance criteria verified against real PostgreSQL 16.16 (see §9).
+
+| Module | Purpose |
+|---|---|
+| `persistence/base.py` | Declarative base, constraint naming convention, `UtcDateTime` |
+| `persistence/models.py` | `deployment_marker`, `worker_heartbeat`, `job`, `job_event` |
+| `persistence/engine.py` | Engine, session scope, `ping`, `server_version` |
+| `persistence/schema.py` | `expected_head`, `current_revision`, `migration_status` |
+| `persistence/markers.py` | Installation identity — the persistence proof |
+| `migrate.py` | Wait-for-database, apply, report status |
+| `migrations/` | Alembic env and revision `0001`, **inside the package** |
+
+Things worth knowing before changing this code:
+
+1. **Alembic lives inside the package** (`trackledger/migrations/`), not at `backend/alembic/`, so it ships
+   in the wheel and is present in the container whatever the working directory. The CLI resolves it relative
+   to the module.
+2. **Migrations import only SQLAlchemy, never `trackledger`.** A `render_item` hook renders the custom
+   `UtcDateTime` as `sa.DateTime(timezone=True)`. A migration is history: it must keep working after the
+   module it was generated against is refactored away. A test asserts this.
+3. **`env.py` honours an explicitly configured URL** before falling back to application configuration. This
+   lets migrations be driven against a specific database without a full application configuration.
+4. **Pool and state are text with `CHECK` constraints, not native enums**, so release 0.7 can add an
+   `execution` pool and the `paused` states in a one-line migration.
+5. **`migrate` refuses to run when the database is at an unknown revision.** That means a rollback to an
+   older image against a newer schema, where `upgrade head` would succeed having done nothing while the
+   application queried columns it believes exist. Exit code 4.
+
+### W4 — Durable job queue, worker and heartbeat ✅ Complete
+
+| Module | Purpose |
+|---|---|
+| `jobs/queue.py` | Claim, lease fencing, checkpoint, complete, fail, retry, reap, cancel, heartbeat |
+| `jobs/worker.py` | Worker loop, schema gate, heartbeat, maintenance, graceful shutdown |
+| `jobs/handlers.py` | `synthetic_noop` and the handler registry |
+| `jobs/probes.py` | Assets write probe and music mount access-mode detection |
+
+Things worth knowing before changing this code:
+
+1. **Lease fencing is the load-bearing property.** Every worker write — checkpoint, renewal, completion,
+   failure — is conditional on its lease token still being current. A worker can lose its lease without
+   knowing, another worker retries and finishes the job, and an unfenced write would overwrite the retry's
+   result. Failure here is silent, not visible.
+2. **`_fenced_update` takes an explicit mapping, not `**kwargs`.** It previously took keyword arguments, so a
+   caller clearing `lease_token` collided with the function's own parameter of that name. mypy caught it.
+   Do not revert that signature.
+3. **Transactions never span a job's work.** Claim commits, the handler runs outside any transaction, each
+   checkpoint is its own short transaction. `TECHNICAL_ARCHITECTURE.md` §5 forbids otherwise.
+4. **The worker waits for the schema rather than exiting.** This is the mitigation for known issue K1: the
+   stack converges even if the NAS's Portainer ignores the Compose dependency condition.
+5. **The assets write probe lives in the worker, not the API.** The API mounts assets read-only by design,
+   so it cannot demonstrate writability. The worker records the result with its heartbeat.
+6. **The music probe never writes.** It reports a detected access mode from kernel mount flags
+   ([ADR-0007](adr/0007-library-access-mode-detection.md)). A test asserts it creates and modifies nothing.
+
+### W5 — API: health, readiness, system status, job control ✅ Complete
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/v1/health` | Liveness; touches no dependency |
+| `GET /api/v1/ready` | 503 until database reachable **and** schema current |
+| `GET /api/v1/system/status` | Every probe, computed per request |
+| `POST /api/v1/system/jobs/synthetic` | Enqueue the synthetic no-op job |
+| `GET /api/v1/jobs/{id}` | State plus full lifecycle history |
+| `GET /api/v1/jobs` | Recent jobs |
+| `GET /api/v1/version` | Backend image version |
+
+Things worth knowing before changing this code:
+
+1. **Dependencies must stay in `api/deps.py` at module level.** The package uses
+   `from __future__ import annotations`, so FastAPI resolves annotations against the *module* namespace. A
+   dependency alias defined inside a function is invisible, and FastAPI silently degrades the parameter to a
+   query parameter. This actually happened: every `POST /system/jobs/synthetic` failed with
+   "query.session: Field required" until it was moved. The file carries a comment saying so.
+2. **`/health` must never touch a dependency.** It is the container health check. A liveness probe that
+   fails during a database outage turns a recoverable outage into a restart loop.
+3. **Status checks report failure, never raise it.** A 500 from the status endpoint tells an operator
+   nothing. `unknown` ranks above `ok` in aggregation, deliberately.
+4. **Release policy lives in `api/status.py`, detection in `jobs/probes.py`.** `REQUIRED_MUSIC_ACCESS` is
+   the only thing that changes when a writable deployment becomes legitimate
+   ([ADR-0007](adr/0007-library-access-mode-detection.md)).
+5. **No tests.** See [`TEST_DEBT.md`](TEST_DEBT.md) for the full list of untested paths.
+
+### W6 — Frontend: Coming Soon page with genuine system status — next
+
+Not started. Scope and acceptance criteria: [`RELEASE_0.1_PLAN.md`](RELEASE_0.1_PLAN.md) §4, W6.
+
+Consumes `GET /api/v1/system/status` and the job endpoints. Must use relative `/api` paths only, so no
+hostname or port is compiled into the bundle. Status indicators must not rely on colour alone, and must be
+able to render `unknown` as a distinct state rather than collapsing it into a pass or a failure.
 
 ---
 
@@ -97,6 +209,8 @@ Must deliver the DSN assembly and redaction behaviour specified in
 | [0003](adr/0003-database-credential-contract.md) | Discrete `DB_*` variables canonical, `DATABASE_URL` an override | **Yes** — owner approved |
 | [0004](adr/0004-single-database-role-in-0-1.md) | Single application database role in 0.1 | **Yes** — owner approved |
 | [0005](adr/0005-read-only-mount-verification.md) | Read-only mount verified via kernel mount flags, never by writing | No |
+| [0006](adr/0006-synchronous-database-access.md) | Synchronous SQLAlchemy throughout | No |
+| [0007](adr/0007-library-access-mode-detection.md) | Library access is a detected mode, not a fixed assumption | No |
 
 ### Owner decisions, confirmed 2026-11-30
 
@@ -106,6 +220,29 @@ Must deliver the DSN assembly and redaction behaviour specified in
 | GHCR package visibility | **Public** — no registry credentials needed on the NAS; requires one manual package-visibility step after the first release |
 | Database credential contract | Discrete variables canonical ([ADR-0003](adr/0003-database-credential-contract.md)) |
 | Database roles | Single role in 0.1 ([ADR-0004](adr/0004-single-database-role-in-0-1.md)) |
+
+### Owner direction, 2026-11-30 — library access mode
+
+Received mid-development and incorporated. **No 0.1 scope change.**
+
+Release 0.1 must still deploy with the music library strictly read-only, and that remains a mandatory
+acceptance criterion. But the application must **not** be architected on the assumption that the library is
+always read-only:
+
+- A read/write deployment becomes an opt-in in a future release, for controlled execution of approved actions.
+- **Read-only remains a permanently supported operational mode.** Discovery, analysis, enrichment,
+  reconciliation, planning and approval must all work without write access, permanently. No feature may
+  *require* write access to function.
+- The application should eventually detect and report effective library access, and refuse execution when
+  write access is unavailable.
+
+Consequence for the design, recorded in [ADR-0007](adr/0007-library-access-mode-detection.md): the music
+mount check reports a detected access mode (`read_only` / `read_write` / `unknown`) with the release-scoped
+policy applied separately, rather than a boolean pass/fail that would encode read-only as a system invariant.
+The detection mechanism from [ADR-0005](adr/0005-read-only-mount-verification.md) is unchanged and is what the
+eventual capability needs.
+
+Still not implemented in 0.1, and not to be: write access, execution, any policy engine or enable flag.
 
 ### Target environment, as reported by the owner
 
@@ -149,6 +286,23 @@ Base images, all with `linux/amd64` + `linux/arm64`: `python:3.13-slim-trixie`, 
 | `nginx:1.29-alpine` runs unprivileged with a read-only root filesystem | **Confirmed.** `uid=101`, `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges`, tmpfs `/tmp`, serving and health-checking on port 8080 via busybox `wget`. |
 
 ---
+
+## 5a. Testing approach from 2026-11-30
+
+**Owner direction:** do not over-focus on test coverage for now; the priority is getting a working stack up.
+Missing tests are recorded as one-liners in [`TEST_DEBT.md`](TEST_DEBT.md) to return to later.
+
+Applied from W4 onward. Two things this does *not* change:
+
+- The safety tests listed under "Must not be deferred" in [`TEST_DEBT.md`](TEST_DEBT.md) remain mandatory
+  before release 0.1 is accepted — read-only mount enforcement, no writable music mount in Compose, no
+  execution worker, no secret exposure. Their failure cost is damage to a 20,000-file library, not a bug
+  report.
+- Results recorded in §9 remain **executed** results only. Writing fewer tests does not mean reporting
+  unverified ones.
+
+The largest known gap is concurrency testing of the job queue: two workers racing for one job, and a killed
+worker's job being retried. Single-threaded tests cannot demonstrate either.
 
 ## 6. Known issues and open questions
 
@@ -196,6 +350,63 @@ results** from each work item as it completes, and must not be filled in with ex
 |---|---|---|---|
 | W1 | Ignore-rule verification (`git add --dry-run`) | ✅ Passed — fixtures addable, stray audio and `music/` refused | 2026-11-30 |
 | W1 | Secret and private-data scan of committed documents | ✅ Passed — no email addresses or real LAN IPs | 2026-11-30 |
+| W2 | `ruff check` and `ruff format --check` | ✅ Passed — clean, 13 files | 2026-11-30 |
+| W2 | `mypy` strict | ✅ Passed — no issues in 12 source files | 2026-11-30 |
+| W2 | `pytest` | ✅ **97 passed**, 0 failed. Branch coverage 97% (config 98%, logging 94%, redaction 100%, cli 96%) | 2026-11-30 |
+| W2 | CLI exercised by hand | ✅ `--version` prints 0.1.0; `config-check` with no credentials exits 2 naming `DB_PASSWORD`; with an awkward password exits 0 with the password absent and host/port/database still shown | 2026-11-30 |
+| W3 | `ruff check` / `ruff format --check` | ✅ Passed — clean | 2026-11-30 |
+| W3 | `mypy` strict | ✅ Passed — no issues in 25 source files | 2026-11-30 |
+| W3 | `pytest` (unit + integration) | ✅ **209 passed**, 0 failed. Branch coverage 93%. 36 integration tests ran against real PostgreSQL 16.16 | 2026-11-30 |
+| W3 | `alembic upgrade head` on empty database | ✅ Creates `deployment_marker`, `job`, `job_event`, `worker_heartbeat` + `alembic_version` | 2026-11-30 |
+| W3 | `alembic check` (model/migration drift) | ✅ "No new upgrade operations detected" | 2026-11-30 |
+| W3 | `downgrade base` → `upgrade head` | ✅ Repeatable; schema fully removed then rebuilt | 2026-11-30 |
+| W3 | `trackledger migrate` | ✅ Exit 0; re-run idempotent with **same** installation id and created_at | 2026-11-30 |
+| W3 | `trackledger migrate --status` | ✅ Exit 6 `not_initialised` on empty DB; exit 0 `up_to_date` after | 2026-11-30 |
+| W3 | Singleton marker constraint | ✅ Second row refused by `uq_deployment_marker_singleton` | 2026-11-30 |
+| W3 | Integration tests with no database | ✅ Skip with an actionable message naming `make dev-db` | 2026-11-30 |
+| W4 | `ruff` / `ruff format` / `mypy` strict | ✅ Passed — clean, 31 source files | 2026-11-30 |
+| W4 | `pytest` | ✅ **241 passed**, 0 failed. Coverage 85% | 2026-11-30 |
+| W4 | Worker as a real OS process | ✅ Waited for schema, claimed, completed a synthetic job in 0.95s, exited cleanly on `SIGTERM` with its heartbeat row removed | 2026-11-30 |
+| W4 | Stale lease token on completion | ✅ Rejected; job left in `running`, result discarded | 2026-11-30 |
+| W4 | Expired lease | ✅ Requeued with backoff; failed once attempts exhausted | 2026-11-30 |
+| W4 | Music probe writes nothing | ✅ Directory contents byte-identical before and after | 2026-11-30 |
+| W5 | `ruff` / `mypy` strict | ✅ Passed — clean, 36 source files | 2026-11-30 |
+| W5 | `pytest` (pre-existing suite) | ✅ **242 passed** — no new tests written for W5 by direction | 2026-11-30 |
+| W5 | Real stack: API + 2 workers + PostgreSQL | ✅ `/health` alive; `/ready` 200 `revision=0001` | 2026-11-30 |
+| W5 | `/system/status` against the live stack | ✅ database ok (2.7 ms), migrations ok, workers ok (both pools, 1.2 s heartbeat age), installation ok, assets ok via worker write probe, music_mount **unknown** — correct on macOS, which has no `/proc/self/mountinfo` | 2026-11-30 |
+| W5 | Synthetic job through the API | ✅ `queued` → `running` 0/4 → 2/4 → 3/4 → `succeeded` 4/4; events `enqueued`/`claimed`/`succeeded` | 2026-11-30 |
+| W5 | Error handling | ✅ 404 unknown job with structured body + correlation ID; 422 for `steps=9999`; 422 for `pool=execution` | 2026-11-30 |
+| W5 | Credential leak check | ✅ `devpass` appears 0 times in API and worker logs, and the status response redacts the DSN | 2026-11-30 |
+
+### Notable test coverage in W2
+
+Worth knowing these exist, because they encode requirements rather than implementation detail:
+
+| Test | What it protects |
+|---|---|
+| `test_redacts_output_from_foreign_stdlib_loggers` | A DSN logged by SQLAlchemy, never touching our logger — the realistic credential leak path |
+| `test_redacts_secrets_inside_exception_tracebacks` | A password surviving in an expanded traceback |
+| `test_redact_url_works_without_the_password_being_registered` | Structural redaction of a `DATABASE_URL` override this process never registered |
+| `test_replaces_longer_secrets_first` | An overlapping shorter secret leaving a partial value behind |
+| `test_round_trips_every_awkward_character` | The percent-encoding that ADR-0003 exists for |
+| `test_rejects_lease_shorter_than_heartbeat_interval` | A configuration that would retry jobs while they are still running |
+| `test_lists_only_the_release_0_1_worker_pools` | An `execution` pool appearing before release 0.7 |
+| `test_does_not_yet_expose_unimplemented_commands` | Stub subcommands creeping in |
+
+### Notable test coverage in W3
+
+| Test | What it protects |
+|---|---|
+| `test_refuses_when_the_database_is_ahead` | Migrating on top of a newer schema, where `upgrade head` succeeds having done nothing |
+| `test_is_idempotent_and_preserves_the_original_identity` | The marker minting a new id on restart, which would make it prove nothing |
+| `test_no_drift_between_models_and_migrations` | A model change shipped without a migration |
+| `test_migrations_do_not_import_application_code` | A migration breaking when the module it referenced is refactored |
+| `test_history_has_exactly_one_head` | A branched history making `upgrade head` ambiguous |
+| `test_rejects_a_half_set_lease` | Broken lease fencing, which would let a stale worker commit results |
+| `test_defines_only_the_four_expected_tables` | Release 0.2 catalogue schema creeping in |
+| `test_rejects_an_unknown_pool` | An `execution` pool appearing before release 0.7 |
+| `test_claim_index_is_actually_partial` | The claim index silently spanning all job history |
+| `test_naive_datetimes_are_refused_by_the_column_type` | Timestamps meaning different instants depending on who wrote them |
 
 ---
 
@@ -206,8 +417,8 @@ Tracked verbatim against `PRD.md` §8.1 and the owner's assignment. **None may b
 | Criterion | Status |
 |---|---|
 | Local repository correctly connected to the existing GitHub repository | ⬜ Remote configured; **push awaiting owner approval** |
-| Codebase appropriately structured and documented | ⬜ In progress |
-| All required automated tests pass | ⬜ No suite yet |
+| Codebase appropriately structured and documented | ⬜ In progress — backend foundation done (W2) |
+| All required automated tests pass | ⬜ Partial — 209 backend tests passing (93% coverage), including 36 against real PostgreSQL; no API or frontend suites yet |
 | Local development stack operates successfully | ⬜ W7 |
 | CI runs successfully in GitHub Actions | ⬜ W9 |
 | Versioned release workflow succeeds | ⬜ W10 |
@@ -216,7 +427,7 @@ Tracked verbatim against `PRD.md` §8.1 and the owner's assignment. **None may b
 | Frontend reports genuine system connectivity | ⬜ W6 |
 | Backend, database and workers communicate successfully | ⬜ W5, W7 |
 | Synthetic background job completes successfully | ⬜ W4, W5 |
-| Database migrations execute correctly | ⬜ W3 |
+| Database migrations execute correctly | ✅ Verified locally against PostgreSQL 16.16 — **not yet verified on the NAS** (W13) |
 | Persistent data survives container replacement and stack recreation | ⬜ W8, W13 |
 | Non-default host ports and storage paths work | ⬜ W8, W13 |
 | Music directory remains strictly read-only | ⬜ W12, W13 |

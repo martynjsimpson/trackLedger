@@ -1,0 +1,23 @@
+# CI-only override for the pre-publication smoke gate.
+#
+# Forces Compose to use the images already loaded into the local daemon by the
+# release build, so the smoke test exercises the EXACT artefacts that will be
+# published. Without this, Compose could pull a different image from the
+# registry and the gate would be testing something other than what ships.
+#
+# TECHNICAL_ARCHITECTURE.md §3.1: "Use a CI-only override for local image
+# resolution (pull_policy: never) ... do not rebuild or pull replacements."
+#
+# Never used in production.
+
+services:
+  migrate:
+    pull_policy: never
+  api:
+    pull_policy: never
+  analysis:
+    pull_policy: never
+  metadata:
+    pull_policy: never
+  web:
+    pull_policy: never

@@ -1,0 +1,238 @@
+# TrackLedger — production stack.
+#
+# Deployed through Portainer's Git repository stack mechanism, using published
+# images from GHCR. Nothing is built on the NAS: there are no `build:`
+# directives here, and no compiler, Node or Python toolchain is needed.
+#
+#   Portainer → Stacks → Add stack → Git repository
+#     Repository URL   https://github.com/martynjsimpson/trackLedger
+#     Reference        refs/tags/v0.1.0        (a published release tag)
+#     Compose path     docker-compose.yml
+#     Environment      see .env.example, or README.md
+#
+# TRACKLEDGER_VERSION must match the Git tag, without the leading "v".
+# Leave automatic GitOps updates DISABLED: upgrades are explicit.
+#
+# ---------------------------------------------------------------------------
+# What this stack does NOT contain, deliberately
+# ---------------------------------------------------------------------------
+# There is no executor service. Release 0.1 implements no execution and no
+# filesystem write capability, so no container here has write access to the
+# music library. That omission is the primary deployment safety gate
+# (TECHNICAL_ARCHITECTURE.md §3), and an automated test asserts it.
+#
+# Release 0.1 performs no music processing of any kind: no scanning, no tag
+# reading, no fingerprinting. It is a deployment proof.
+
+name: trackledger
+
+# ---------------------------------------------------------------------------
+# Shared fragments
+# ---------------------------------------------------------------------------
+
+x-backend-image: &backend-image
+  # Lowercase registry path, regardless of the repository's capitalisation:
+  # GHCR rejects uppercase names, and the repository is "trackLedger".
+  image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER}/trackledger-backend:${TRACKLEDGER_VERSION:?set TRACKLEDGER_VERSION}
+  pull_policy: missing
+
+x-backend-env: &backend-env
+  # Discrete credentials are canonical; the backend assembles the DSN and
+  # percent-encodes the password, so special characters need no escaping here.
+  # See docs/adr/0003-database-credential-contract.md.
+  DB_HOST: db
+  DB_PORT: 5432
+  DB_NAME: ${DB_NAME:-trackledger}
+  DB_USER: ${DB_USER:-trackledger}
+  DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+  # Optional override for an external PostgreSQL. Normally unset.
+  DATABASE_URL: ${DATABASE_URL:-}
+  TRACKLEDGER_LOG_LEVEL: ${TRACKLEDGER_LOG_LEVEL:-INFO}
+  TRACKLEDGER_LOG_FORMAT: ${TRACKLEDGER_LOG_FORMAT:-json}
+  TRACKLEDGER_MUSIC_DIR: /music
+  TRACKLEDGER_ASSETS_DIR: /assets
+  TRACKLEDGER_WORKER_HEARTBEAT_SECONDS: ${TRACKLEDGER_WORKER_HEARTBEAT_SECONDS:-10}
+  TRACKLEDGER_WORKER_HEARTBEAT_STALE_SECONDS: ${TRACKLEDGER_WORKER_HEARTBEAT_STALE_SECONDS:-45}
+  TRACKLEDGER_JOB_LEASE_SECONDS: ${TRACKLEDGER_JOB_LEASE_SECONDS:-60}
+  TRACKLEDGER_JOB_POLL_INTERVAL_SECONDS: ${TRACKLEDGER_JOB_POLL_INTERVAL_SECONDS:-2}
+  TRACKLEDGER_JOB_MAX_ATTEMPTS: ${TRACKLEDGER_JOB_MAX_ATTEMPTS:-3}
+  TZ: ${TZ:-UTC}
+
+# Applied to every application container. Shared so a service cannot be added
+# later without them by accident.
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  read_only: true
+  tmpfs:
+    - /tmp
+  restart: unless-stopped
+
+# The music library, mounted strictly read-only. `create_host_path: false` makes
+# a missing or mistyped path fail the deployment instead of silently creating an
+# empty directory — which would otherwise look like an empty library.
+x-music-mount: &music-mount
+  type: bind
+  source: ${MUSIC_PATH:?set MUSIC_PATH}
+  target: /music
+  read_only: true
+  bind:
+    create_host_path: false
+
+services:
+  # -------------------------------------------------------------------------
+  # PostgreSQL
+  # -------------------------------------------------------------------------
+  db:
+    image: postgres:16
+    security_opt:
+      - no-new-privileges:true
+    # PostgreSQL's entrypoint starts as root and drops to the postgres user, so
+    # it needs these five. Dropping ALL without them leaves it restart-looping
+    # on "failed switching to 'postgres': operation not permitted". Everything
+    # else is still dropped.
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    environment:
+      POSTGRES_DB: ${DB_NAME:-trackledger}
+      POSTGRES_USER: ${DB_USER:-trackledger}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+      TZ: ${TZ:-UTC}
+    volumes:
+      - type: bind
+        source: ${DB_DATA_PATH:?set DB_DATA_PATH}
+        target: /var/lib/postgresql/data
+        bind:
+          create_host_path: false
+    # No published port. The database is reachable only on this stack's private
+    # network, and must stay that way.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-trackledger} -d ${DB_NAME:-trackledger}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  # -------------------------------------------------------------------------
+  # Migration task — runs once, before anything else serves
+  # -------------------------------------------------------------------------
+  migrate:
+    <<: *backend-image
+    command: ["migrate"]
+    environment: *backend-env
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    # Must NOT be `unless-stopped`: this container is expected to exit, and a
+    # restart policy would loop it forever once it succeeded. `no` also means a
+    # genuine failure stays visible as a stopped container rather than being
+    # hidden behind retries.
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # -------------------------------------------------------------------------
+  # API
+  # -------------------------------------------------------------------------
+  api:
+    <<: [*backend-image, *hardening]
+    command: ["api"]
+    environment:
+      <<: *backend-env
+      TRACKLEDGER_API_HOST: 0.0.0.0
+      TRACKLEDGER_API_PORT: 8000
+    volumes:
+      - *music-mount
+      # Read-only: the API reads assets but never writes them. Writability is
+      # proven by the workers, which hold it read-write.
+      - type: bind
+        source: ${ASSETS_PATH:?set ASSETS_PATH}
+        target: /assets
+        read_only: true
+        bind:
+          create_host_path: false
+    # No published port. The web container proxies /api over the private network.
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  # -------------------------------------------------------------------------
+  # Workers
+  # -------------------------------------------------------------------------
+  analysis:
+    <<: [*backend-image, *hardening]
+    command: ["worker", "--pool", "analysis"]
+    environment: *backend-env
+    volumes:
+      - *music-mount
+      - type: bind
+        source: ${ASSETS_PATH:?set ASSETS_PATH}
+        target: /assets
+        bind:
+          create_host_path: false
+    # The backend image's HEALTHCHECK probes the API's HTTP endpoint; a worker
+    # serves no HTTP and would be permanently "unhealthy", masking real
+    # problems. Worker liveness is the heartbeat shown on the status page.
+    healthcheck:
+      disable: true
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  metadata:
+    <<: [*backend-image, *hardening]
+    command: ["worker", "--pool", "metadata"]
+    environment: *backend-env
+    # No music mount at all. The metadata worker has no business reading the
+    # library, so it is not given the opportunity.
+    volumes:
+      - type: bind
+        source: ${ASSETS_PATH:?set ASSETS_PATH}
+        target: /assets
+        bind:
+          create_host_path: false
+    healthcheck:
+      disable: true
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  # -------------------------------------------------------------------------
+  # Web — the only service that publishes a port
+  # -------------------------------------------------------------------------
+  web:
+    image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER}/trackledger-web:${TRACKLEDGER_VERSION:?set TRACKLEDGER_VERSION}
+    pull_policy: missing
+    <<: *hardening
+    environment:
+      TZ: ${TZ:-UTC}
+    ports:
+      # BIND_ADDRESS is required with no default, so exposure is always an
+      # explicit decision. Use the NAS LAN IP for direct access, 127.0.0.1 for a
+      # reverse proxy on the NAS itself, or 0.0.0.0 for every interface.
+      # Release 0.1 has no authentication: do not expose it to the internet.
+      - "${BIND_ADDRESS:?set BIND_ADDRESS}:${WEB_PORT:-8080}:8080"
+    depends_on:
+      api:
+        condition: service_healthy

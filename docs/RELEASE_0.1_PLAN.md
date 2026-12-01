@@ -185,7 +185,7 @@ displayable outcome.
 | Migration status | Alembic current revision compared to the head bundled in the image. |
 | Worker availability / heartbeat | Per-pool heartbeat rows with computed staleness age against a threshold. |
 | Synthetic background job | A real job enqueued, claimed, checkpointed and completed by a worker; UI polls its lifecycle. |
-| Music directory | Exists, readable, entry count, and `ro` flag read from `/proc/self/mountinfo`. No writes attempted. |
+| Music directory | Exists, readable, entry count, and the effective access mode (`read_only` / `read_write` / `unknown`) read from `/proc/self/mountinfo`. No writes attempted. Release 0.1 policy requires `read_only`. See ADR-0007. |
 | Persistent app storage | Worker-recorded write/fsync/read-back/delete probe result, plus API read probe. |
 | Version agreement | Web image version vs API image version; mismatch is surfaced as a warning. |
 
@@ -358,6 +358,33 @@ filesystem write capability, and any execution worker.
 - Intended absolute host paths for PostgreSQL data, assets and the music library.
 - The NAS LAN IP, or the bind address appropriate to your reverse-proxy topology.
 - The published web port to use — a non-default port is itself an acceptance criterion.
+
+---
+
+## 7.3 Owner clarification, 2026-11-30 — library access mode
+
+Received after this plan was approved, and incorporated.
+
+Release 0.1 must still deploy with the music library strictly read-only, and that remains a mandatory
+acceptance criterion. What changed is the *modelling*: the application must not be architected on the
+assumption that the library is always read-only. A read/write deployment becomes an opt-in in a future
+release, **read-only remains a permanently supported mode**, and the application should eventually detect and
+report effective library access and refuse execution when write access is unavailable.
+
+No 0.1 scope changes. No write access or execution functionality is implemented. The effect on this plan:
+
+- The music mount check reports a detected access mode (`read_only` / `read_write` / `unknown`) rather than a
+  boolean pass/fail, with the release-scoped policy applied separately. Recorded as
+  [ADR-0007](adr/0007-library-access-mode-detection.md).
+- The detection mechanism already chosen in [ADR-0005](adr/0005-read-only-mount-verification.md) is unchanged,
+  and is in fact what the eventual "detect and report effective library access" capability needs. A
+  write-probe design would have had to be discarded once writable mounts became legitimate.
+- Schema choices that keep this cheap were already made for other reasons and are now also justified by this:
+  the `job` table stores pool and state as text columns with `CHECK` constraints rather than native
+  PostgreSQL enums, so adding an `execution` pool, or the `paused` states execution needs, is a one-line
+  migration.
+- Documentation no longer states read-only as a permanent property of the system. README, SECURITY.md and
+  CONTRIBUTING.md were corrected.
 
 ---
 

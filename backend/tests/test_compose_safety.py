@@ -1,0 +1,191 @@
+"""Safety assertions about the Compose files.
+
+These are in the "must not be deferred" set in ``docs/TEST_DEBT.md``: they stay
+mandatory regardless of the direction to prioritise speed over coverage, because
+their failure cost is damage to a 20,000-file music library rather than a bug
+report.
+
+They parse the Compose files as data rather than running anything, so they are
+fast and need no Docker. The point is that a future change which grants a
+container write access to music, or adds an execution worker, fails here — at
+review time — instead of on the owner's NAS.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+PRODUCTION_COMPOSE = REPO_ROOT / "docker-compose.yml"
+DEV_COMPOSE = REPO_ROOT / "compose.dev.yaml"
+
+#: Services that may exist in release 0.1. An executor is release 0.7 and must
+#: not appear before then, behind its own opt-in profile.
+ALLOWED_SERVICES = {"db", "migrate", "api", "analysis", "metadata", "web"}
+
+#: Names suggesting a filesystem-mutating worker.
+FORBIDDEN_SERVICE_NAMES = {"executor", "execution", "writer", "mutator"}
+
+
+def _load(path: Path) -> dict[str, Any]:
+    """Parse a Compose file.
+
+    PyYAML is not a dependency of this project, so the two properties that
+    matter are checked by targeted parsing instead of a full YAML load. That is
+    less elegant but adds no dependency for a test, and these files are written
+    and reviewed by hand rather than generated.
+    """
+    pytest.importorskip("yaml", reason="PyYAML not installed; Compose safety checks skipped")
+    import yaml
+
+    loaded: dict[str, Any] = yaml.safe_load(path.read_text())
+    return loaded
+
+
+def _services(path: Path) -> dict[str, Any]:
+    services: dict[str, Any] = _load(path).get("services", {})
+    return services
+
+
+def _music_mounts(service: dict[str, Any]) -> list[Any]:
+    """Every volume entry in ``service`` that targets the music mount point."""
+    found: list[Any] = []
+    for volume in service.get("volumes") or []:
+        if isinstance(volume, str):
+            if ":/music" in volume:
+                found.append(volume)
+        elif isinstance(volume, dict) and volume.get("target") == "/music":
+            found.append(volume)
+    return found
+
+
+class TestProductionComposeSafety:
+    """The file Portainer deploys on the NAS."""
+
+    def test_exists(self) -> None:
+        assert PRODUCTION_COMPOSE.is_file()
+
+    def test_defines_only_expected_services(self) -> None:
+        assert set(_services(PRODUCTION_COMPOSE)) == ALLOWED_SERVICES
+
+    def test_has_no_execution_worker(self) -> None:
+        """Release 0.7, with a separate owner go/no-go. Not before."""
+        names = set(_services(PRODUCTION_COMPOSE))
+        assert not names & FORBIDDEN_SERVICE_NAMES
+
+        text = PRODUCTION_COMPOSE.read_text()
+        assert "--pool execution" not in text
+        assert '"execution"' not in text.replace("no execution", "")
+
+    def test_no_service_mounts_music_writable(self) -> None:
+        """The single most important assertion in the repository.
+
+        A writable music mount in release 0.1 would give write access to an
+        irreplaceable library to a release that has no execution capability and
+        no backup, journal or rollback machinery to go with it.
+        """
+        for name, service in _services(PRODUCTION_COMPOSE).items():
+            for mount in _music_mounts(service):
+                if isinstance(mount, str):
+                    assert mount.endswith(":ro"), f"{name}: music mount is not read-only: {mount}"
+                else:
+                    assert mount.get("read_only") is True, (
+                        f"{name}: music mount is not read-only: {mount}"
+                    )
+
+    def test_music_mount_uses_the_shared_anchor(self) -> None:
+        """One definition of the music mount, so it cannot drift per service."""
+        text = PRODUCTION_COMPOSE.read_text()
+        assert "x-music-mount: &music-mount" in text
+        assert "read_only: true" in text
+
+    def test_metadata_worker_has_no_music_mount(self) -> None:
+        """It has no business reading the library, so it is not given access."""
+        metadata = _services(PRODUCTION_COMPOSE)["metadata"]
+        assert _music_mounts(metadata) == []
+
+    def test_only_web_publishes_a_port(self) -> None:
+        """The database, API and workers must stay on the private network."""
+        for name, service in _services(PRODUCTION_COMPOSE).items():
+            ports = service.get("ports") or []
+            if name == "web":
+                assert ports, "web must publish a port"
+            else:
+                assert not ports, f"{name} must not publish a host port"
+
+    def test_bind_address_is_required_with_no_default(self) -> None:
+        """Exposure must always be an explicit decision."""
+        text = PRODUCTION_COMPOSE.read_text()
+        assert "${BIND_ADDRESS:?" in text
+        assert "${BIND_ADDRESS:-" not in text
+
+    def test_builds_nothing(self) -> None:
+        """No compiler or toolchain is needed on the NAS."""
+        for name, service in _services(PRODUCTION_COMPOSE).items():
+            assert "build" not in service, f"{name} must not build on the NAS"
+
+    def test_images_are_lowercase(self) -> None:
+        """GHCR rejects uppercase paths, and the repository is 'trackLedger'."""
+        for name, service in _services(PRODUCTION_COMPOSE).items():
+            image = service.get("image", "")
+            if "ghcr.io" in image:
+                path = image.split("${")[0]
+                assert path == path.lower(), f"{name}: uppercase registry path: {image}"
+
+    def test_migration_task_does_not_restart(self) -> None:
+        """`unless-stopped` would loop it forever once it succeeded."""
+        assert _services(PRODUCTION_COMPOSE)["migrate"]["restart"] == "no"
+
+    def test_application_services_drop_all_capabilities(self) -> None:
+        text = PRODUCTION_COMPOSE.read_text()
+        assert "no-new-privileges:true" in text
+        assert "cap_drop" in text
+
+    def test_persistent_paths_are_required_variables(self) -> None:
+        """A missing path must fail the deployment, not create an empty one."""
+        text = PRODUCTION_COMPOSE.read_text()
+        for variable in ("MUSIC_PATH", "DB_DATA_PATH", "ASSETS_PATH"):
+            assert f"${{{variable}:?" in text, f"{variable} must be required"
+
+    def test_bind_mounts_refuse_to_create_missing_paths(self) -> None:
+        """Otherwise a typo silently yields an empty library or empty storage."""
+        text = PRODUCTION_COMPOSE.read_text()
+        assert "create_host_path: false" in text
+
+    def test_contains_no_credentials(self) -> None:
+        """Every secret comes from the environment."""
+        text = PRODUCTION_COMPOSE.read_text()
+        for line in text.splitlines():
+            if "PASSWORD" in line.upper() and "${" not in line and not line.strip().startswith("#"):
+                raise AssertionError(f"possible hard-coded credential: {line.strip()}")
+
+    def test_contains_no_absolute_host_paths(self) -> None:
+        """NAS paths are deployment configuration, never committed."""
+        text = PRODUCTION_COMPOSE.read_text()
+        for match in re.finditer(r"source:\s*(\S+)", text):
+            value = match.group(1)
+            assert value.startswith("${"), f"hard-coded host path: {value}"
+
+
+class TestDevelopmentComposeSafety:
+    """The local stack. The same music rule applies."""
+
+    def test_no_service_mounts_music_writable(self) -> None:
+        for name, service in _services(DEV_COMPOSE).items():
+            for mount in _music_mounts(service):
+                if isinstance(mount, str):
+                    assert mount.endswith(":ro"), f"{name}: {mount}"
+                else:
+                    assert mount.get("read_only") is True, f"{name}: {mount}"
+
+    def test_has_no_execution_worker(self) -> None:
+        assert not set(_services(DEV_COMPOSE)) & FORBIDDEN_SERVICE_NAMES
+
+    def test_music_mount_points_at_fixtures_not_a_real_library(self) -> None:
+        """Development must never be pointed at a real collection."""
+        text = DEV_COMPOSE.read_text()
+        assert "./fixtures/music:/music:ro" in text

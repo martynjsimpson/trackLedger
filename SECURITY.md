@@ -64,9 +64,13 @@ Please give a reasonable opportunity to fix the issue before publishing details.
 
 Given what TrackLedger is for, these carry more weight than their usual severity suggests:
 
-1. **Anything granting write access to a music library.** The library is mounted read-only and no container
-   in the current release can write to it. A path by which any component could modify, move, rename or delete
-   a music file is the most serious class of bug this project can have.
+1. **Any unapproved or unintended modification of a music library.** A path by which a music file could be
+   modified, moved, renamed or deleted without having been explicitly approved and confirmed by the owner is
+   the most serious class of bug this project can have. In release 0.1 that means *any* write at all: the
+   library is mounted read-only and no container can write to it. From release 0.7, a read/write deployment
+   becomes an opt-in, and the concern becomes any write that bypasses approval, batch confirmation, the
+   journal or the backup requirement. Read-only deployment remains permanently supported, and a bug that
+   produces a write in a read-only deployment is in the same most-serious class.
 2. **Path traversal or containment escape.** Anything escaping the configured library root, or the assets or
    vault directories.
 3. **Credential exposure.** Database passwords or provider credentials appearing in logs, API responses,
@@ -84,7 +88,8 @@ Given what TrackLedger is for, these carry more weight than their usual severity
 
 Verified as part of release 0.1:
 
-- Music library mounted strictly read-only, with the kernel's own mount flags checked at runtime.
+- Music library mounted strictly read-only, with the effective access mode read from the kernel's own
+  mount flags at runtime and reported rather than assumed.
 - No execution worker exists; no code path mutates the filesystem.
 - Containers run as a non-root user, with all capabilities dropped, `no-new-privileges`, and a read-only root
   filesystem.

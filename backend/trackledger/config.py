@@ -1,0 +1,400 @@
+"""Environment-based runtime configuration.
+
+Every setting is supplied by the environment, so the same image runs in local
+development, CI and production with no rebuild (``TECHNICAL_ARCHITECTURE.md``
+§3.1). Configuration is validated once at startup and fails fast with an
+actionable message, because the alternative on a NAS is a container that restarts
+forever with a connection timeout that names the wrong cause.
+
+Database credentials follow the contract in
+``docs/adr/0003-database-credential-contract.md``: the discrete ``DB_*``
+variables are canonical and this module assembles the DSN, percent-encoding the
+password so that generated passwords containing ``@``, ``/``, ``:``, ``?``, ``#``
+or ``%`` work without the operator knowing what percent-encoding is.
+``DATABASE_URL`` remains supported as an explicit override.
+"""
+
+from __future__ import annotations
+
+import json
+from functools import lru_cache
+from pathlib import Path
+from typing import Annotated, Any, Literal
+from urllib.parse import quote, urlsplit
+
+from pydantic import BeforeValidator, Field, SecretStr, ValidationError, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from trackledger.__about__ import __version__
+from trackledger.redaction import redact_url, register_secret
+
+__all__ = [
+    "ConfigurationError",
+    "LogFormat",
+    "LogLevel",
+    "Settings",
+    "get_settings",
+    "load_settings",
+]
+
+LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+LogFormat = Literal["json", "console"]
+
+#: Worker pools that exist in release 0.1. Both are placeholders that run the
+#: synthetic job handler; neither performs music processing. The ``execution``
+#: pool is deliberately absent and must not be added before release 0.7.
+WorkerPool = Literal["analysis", "metadata"]
+
+
+def _upper(value: Any) -> Any:
+    return value.upper() if isinstance(value, str) else value
+
+
+def _empty_to_none(value: Any) -> Any:
+    """Treat a blank value as absent.
+
+    Compose turns ``${DATABASE_URL:-}`` into an empty string rather than
+    omitting the variable, and Portainer makes blank variables trivially easy to
+    create. Without this, an optional setting left blank is parsed as a real
+    value — which surfaced as "Could not parse SQLAlchemy URL from given URL
+    string" when the production stack first started.
+    """
+    if isinstance(value, str) and not value.strip():
+        return None
+    return value
+
+
+def _lower(value: Any) -> Any:
+    return value.lower() if isinstance(value, str) else value
+
+
+class ConfigurationError(RuntimeError):
+    """Configuration is missing or invalid.
+
+    Carries a message intended to be read by whoever is deploying the stack, not
+    only by a developer with the source to hand.
+    """
+
+
+class Settings(BaseSettings):
+    """Validated runtime configuration.
+
+    Construct through :func:`load_settings`, which turns validation failures into
+    a :class:`ConfigurationError` carrying an operator-readable message.
+    """
+
+    model_config = SettingsConfigDict(
+        # Both locations are read so that the backend works when run from the
+        # repository root or from backend/. Absent files are ignored, which is
+        # the normal case in a container.
+        env_file=(".env", "../.env"),
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+        # An empty environment variable means "not set", not "set to an empty
+        # string". Compose turns `${DATABASE_URL:-}` into an empty value rather
+        # than omitting it, and Portainer makes blank variables trivially easy
+        # to create, so without this an optional setting left blank is parsed as
+        # a real value. For DATABASE_URL that surfaced as
+        # "Could not parse SQLAlchemy URL from given URL string" on startup.
+        env_ignore_empty=True,
+    )
+
+    # -- Database: discrete variables are canonical (ADR-0003) ---------------
+
+    db_host: str = Field(
+        default="db",
+        validation_alias="DB_HOST",
+        description="Database hostname on the internal Compose network.",
+    )
+    db_port: int = Field(default=5432, ge=1, le=65535, validation_alias="DB_PORT")
+    db_name: str = Field(default="trackledger", min_length=1, validation_alias="DB_NAME")
+    db_user: str = Field(default="trackledger", min_length=1, validation_alias="DB_USER")
+    db_password: Annotated[SecretStr | None, BeforeValidator(_empty_to_none)] = Field(
+        default=None, validation_alias="DB_PASSWORD"
+    )
+
+    #: Explicit override. When set it wins, and the caller owns the encoding.
+    database_url: Annotated[SecretStr | None, BeforeValidator(_empty_to_none)] = Field(
+        default=None, validation_alias="DATABASE_URL"
+    )
+
+    db_pool_size: int = Field(default=5, ge=1, le=50, validation_alias="TRACKLEDGER_DB_POOL_SIZE")
+    db_connect_timeout_seconds: int = Field(
+        default=10, ge=1, le=120, validation_alias="TRACKLEDGER_DB_CONNECT_TIMEOUT_SECONDS"
+    )
+
+    # -- Logging -------------------------------------------------------------
+
+    log_level: Annotated[LogLevel, BeforeValidator(_upper)] = Field(
+        default="INFO", validation_alias="TRACKLEDGER_LOG_LEVEL"
+    )
+    log_format: Annotated[LogFormat, BeforeValidator(_lower)] = Field(
+        default="json", validation_alias="TRACKLEDGER_LOG_FORMAT"
+    )
+
+    # -- Container mount points ----------------------------------------------
+    # Paths inside the container. The music directory is mounted read-only and
+    # release 0.1 never reads its contents: it only confirms the mount exists,
+    # is readable and is genuinely read-only. See ADR-0005.
+
+    music_dir: Path = Field(default=Path("/music"), validation_alias="TRACKLEDGER_MUSIC_DIR")
+    assets_dir: Path = Field(default=Path("/assets"), validation_alias="TRACKLEDGER_ASSETS_DIR")
+
+    # -- Workers and jobs ----------------------------------------------------
+
+    worker_heartbeat_seconds: float = Field(
+        default=10.0, gt=0, le=3600, validation_alias="TRACKLEDGER_WORKER_HEARTBEAT_SECONDS"
+    )
+    worker_heartbeat_stale_seconds: float = Field(
+        default=45.0, gt=0, le=86400, validation_alias="TRACKLEDGER_WORKER_HEARTBEAT_STALE_SECONDS"
+    )
+    job_lease_seconds: float = Field(
+        default=60.0, gt=0, le=86400, validation_alias="TRACKLEDGER_JOB_LEASE_SECONDS"
+    )
+    job_poll_interval_seconds: float = Field(
+        default=2.0, gt=0, le=3600, validation_alias="TRACKLEDGER_JOB_POLL_INTERVAL_SECONDS"
+    )
+    job_max_attempts: int = Field(
+        default=3, ge=1, le=100, validation_alias="TRACKLEDGER_JOB_MAX_ATTEMPTS"
+    )
+
+    # -- API server ----------------------------------------------------------
+    # Internal only. The production stack publishes no API port; the web
+    # container proxies /api over the private Compose network.
+
+    api_host: str = Field(default="0.0.0.0", validation_alias="TRACKLEDGER_API_HOST")  # noqa: S104
+    api_port: int = Field(default=8000, ge=1, le=65535, validation_alias="TRACKLEDGER_API_PORT")
+
+    # -- Build traceability --------------------------------------------------
+
+    build_sha: Annotated[str | None, BeforeValidator(_empty_to_none)] = Field(
+        default=None,
+        max_length=64,
+        validation_alias="TRACKLEDGER_BUILD_SHA",
+        description="Commit SHA baked in at image build time, for traceability.",
+    )
+
+    # -- Validation ----------------------------------------------------------
+
+    @model_validator(mode="after")
+    def _require_database_credentials(self) -> Settings:
+        if self.database_url is None and self.db_password is None:
+            raise ValueError(
+                "No database credentials configured. Set DB_PASSWORD (recommended), "
+                "or set DATABASE_URL to a complete connection URL. "
+                "See .env.example section 4."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _heartbeat_staleness_exceeds_interval(self) -> Settings:
+        if self.worker_heartbeat_stale_seconds <= self.worker_heartbeat_seconds:
+            raise ValueError(
+                "TRACKLEDGER_WORKER_HEARTBEAT_STALE_SECONDS "
+                f"({self.worker_heartbeat_stale_seconds}) must be greater than "
+                f"TRACKLEDGER_WORKER_HEARTBEAT_SECONDS ({self.worker_heartbeat_seconds}), "
+                "otherwise every worker is reported stale between heartbeats. "
+                "A multiple of three to five times the interval is a reasonable margin."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _lease_outlives_heartbeat(self) -> Settings:
+        if self.job_lease_seconds <= self.worker_heartbeat_seconds:
+            raise ValueError(
+                f"TRACKLEDGER_JOB_LEASE_SECONDS ({self.job_lease_seconds}) must be greater "
+                f"than TRACKLEDGER_WORKER_HEARTBEAT_SECONDS ({self.worker_heartbeat_seconds}), "
+                "otherwise a job's lease expires before its worker can renew it and the job "
+                "is retried while still running."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _register_secrets_for_redaction(self) -> Settings:
+        """Register credentials so they are scrubbed from all log output.
+
+        Done here rather than at each call site, so that a secret reaching a log
+        line by an unexpected route — a driver error embedding the DSN, say — is
+        still redacted.
+        """
+        if self.db_password is not None:
+            register_secret(self.db_password.get_secret_value())
+        if self.database_url is not None:
+            register_secret(_password_from_url(self.database_url.get_secret_value()))
+        return self
+
+    # -- Derived values ------------------------------------------------------
+
+    @property
+    def version(self) -> str:
+        """Application version, baked in at image build time."""
+        return __version__
+
+    @property
+    def sqlalchemy_url(self) -> SecretStr:
+        """The database URL, as a secret.
+
+        Returned wrapped so that reaching the raw value is always a deliberate
+        ``.get_secret_value()`` at the call site, and never an accidental
+        interpolation into a log message.
+        """
+        if self.database_url is not None:
+            return self.database_url
+        if self.db_password is None:
+            # Validation normally guarantees one of the two is set, but
+            # model_copy() bypasses validators, so this stays a real check
+            # rather than an assert that `python -O` would strip.
+            raise ConfigurationError(
+                "No database credentials configured. Set DB_PASSWORD, or set "
+                "DATABASE_URL to a complete connection URL."
+            )
+        user = quote(self.db_user, safe="")
+        password = quote(self.db_password.get_secret_value(), safe="")
+        name = quote(self.db_name, safe="")
+        return SecretStr(
+            f"postgresql+psycopg://{user}:{password}@{self.db_host}:{self.db_port}/{name}"
+        )
+
+    @property
+    def safe_database_url(self) -> str:
+        """The database URL with its password replaced. Safe to log or display."""
+        return redact_url(self.sqlalchemy_url.get_secret_value())
+
+    @property
+    def database_url_is_override(self) -> bool:
+        """Whether DATABASE_URL was set explicitly rather than assembled."""
+        return self.database_url is not None
+
+    def safe_summary(self) -> dict[str, Any]:
+        """A redacted summary of effective configuration.
+
+        Safe for logs, the ``config-check`` command and operator diagnostics. It
+        reports only the database URL with its password removed, and deliberately
+        excludes host paths, which are deployment-specific and belong to the
+        operator rather than in application output.
+        """
+        return {
+            "version": self.version,
+            "build_sha": self.build_sha,
+            "database": {
+                "url": self.safe_database_url,
+                "source": "DATABASE_URL override"
+                if self.database_url_is_override
+                else "DB_* variables",
+                "pool_size": self.db_pool_size,
+                "connect_timeout_seconds": self.db_connect_timeout_seconds,
+            },
+            "logging": {"level": self.log_level, "format": self.log_format},
+            "api": {"host": self.api_host, "port": self.api_port},
+            "mounts": {
+                "music_dir": str(self.music_dir),
+                "assets_dir": str(self.assets_dir),
+            },
+            "workers": {
+                "heartbeat_seconds": self.worker_heartbeat_seconds,
+                "heartbeat_stale_seconds": self.worker_heartbeat_stale_seconds,
+                "pools": ["analysis", "metadata"],
+            },
+            "jobs": {
+                "lease_seconds": self.job_lease_seconds,
+                "poll_interval_seconds": self.job_poll_interval_seconds,
+                "max_attempts": self.job_max_attempts,
+            },
+        }
+
+
+def _password_from_url(url: str) -> str | None:
+    """Extract the password from a URL's userinfo, if present.
+
+    Used only to register the value for redaction. Deliberately tolerant: a URL
+    this cannot parse yields ``None`` and is left to the driver to reject.
+    """
+    try:
+        return urlsplit(url).password
+    except ValueError:
+        return None
+
+
+def load_settings(**overrides: Any) -> Settings:
+    """Load and validate settings, or raise :class:`ConfigurationError`.
+
+    Pydantic's own error text is accurate but assumes the reader knows the field
+    names. This re-presents it in terms of the environment variables an operator
+    actually sets, which is what they have in front of them in Portainer.
+    """
+    try:
+        return Settings(**overrides)
+    except ValidationError as exc:
+        raise ConfigurationError(_format_validation_error(exc)) from exc
+
+
+#: Prefixes pydantic adds to messages raised from validators. Useful to a
+#: developer reading a stack trace, noise to an operator reading container output.
+_PYDANTIC_MESSAGE_PREFIXES = ("Value error, ", "Assertion failed, ")
+
+
+def _format_validation_error(exc: ValidationError) -> str:
+    lines = ["TrackLedger configuration is invalid:", ""]
+    for error in exc.errors():
+        message = str(error["msg"])
+        for prefix in _PYDANTIC_MESSAGE_PREFIXES:
+            if message.startswith(prefix):
+                message = message.removeprefix(prefix)
+                break
+        location = ".".join(str(part) for part in error["loc"])
+        if location:
+            variable = _ENV_VARIABLE_BY_FIELD.get(location, location.upper())
+            lines.append(f"  {variable}: {message}")
+        else:
+            # A model-level validator has no field location. Its message already
+            # names the variables involved, so a prefix would only get in the way.
+            lines.append(f"  {message}")
+    lines += [
+        "",
+        "Every setting is supplied by the environment. See .env.example for the",
+        "complete reference, including which variables are required.",
+    ]
+    return "\n".join(lines)
+
+
+#: Maps field names back to the environment variable an operator sets, so that
+#: error messages name what they would actually edit.
+_ENV_VARIABLE_BY_FIELD: dict[str, str] = {
+    "db_host": "DB_HOST",
+    "db_port": "DB_PORT",
+    "db_name": "DB_NAME",
+    "db_user": "DB_USER",
+    "db_password": "DB_PASSWORD",
+    "database_url": "DATABASE_URL",
+    "db_pool_size": "TRACKLEDGER_DB_POOL_SIZE",
+    "db_connect_timeout_seconds": "TRACKLEDGER_DB_CONNECT_TIMEOUT_SECONDS",
+    "log_level": "TRACKLEDGER_LOG_LEVEL",
+    "log_format": "TRACKLEDGER_LOG_FORMAT",
+    "music_dir": "TRACKLEDGER_MUSIC_DIR",
+    "assets_dir": "TRACKLEDGER_ASSETS_DIR",
+    "worker_heartbeat_seconds": "TRACKLEDGER_WORKER_HEARTBEAT_SECONDS",
+    "worker_heartbeat_stale_seconds": "TRACKLEDGER_WORKER_HEARTBEAT_STALE_SECONDS",
+    "job_lease_seconds": "TRACKLEDGER_JOB_LEASE_SECONDS",
+    "job_poll_interval_seconds": "TRACKLEDGER_JOB_POLL_INTERVAL_SECONDS",
+    "job_max_attempts": "TRACKLEDGER_JOB_MAX_ATTEMPTS",
+    "api_host": "TRACKLEDGER_API_HOST",
+    "api_port": "TRACKLEDGER_API_PORT",
+    "build_sha": "TRACKLEDGER_BUILD_SHA",
+}
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return the process-wide settings, loading them on first use.
+
+    Cached because configuration is immutable for a process's lifetime. Tests
+    that need different values should construct :class:`Settings` directly, or
+    call ``get_settings.cache_clear()``.
+    """
+    return load_settings()
+
+
+def settings_as_json(settings: Settings) -> str:
+    """Render a redacted configuration summary as indented JSON."""
+    return json.dumps(settings.safe_summary(), indent=2, sort_keys=True)

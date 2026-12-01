@@ -1,0 +1,29 @@
+# Build context for the backend image.
+# Only pyproject.toml, uv.lock, the package and README.md are needed.
+
+.venv
+venv
+__pycache__
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.coverage
+htmlcov
+dist
+build
+*.egg-info
+
+# Tests are not shipped in the runtime image.
+tests
+
+# Alembic's developer-facing config; migrations themselves live inside the
+# package and ARE shipped.
+alembic.ini
+
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store

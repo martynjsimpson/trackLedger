@@ -1,0 +1,2 @@
+Synthetic fixture directory for the read-only music mount.
+Release 0.1 does not read the contents of these files.

@@ -56,11 +56,13 @@ change plan.
 TrackLedger is designed around the assumption that it will eventually be pointed at a library of 20,000+
 irreplaceable files. Safety is architectural, not a setting.
 
-- **The music library is mounted strictly read-only.** Every container in this release mounts it `:ro`.
+- **The music library is mounted strictly read-only in release 0.1.** Every container mounts it `:ro`.
 - **No container in this release can write to music.** There is no execution worker, and no code path that
   modifies, moves, renames or deletes a music file.
-- **Read-only status is verified, not assumed.** The status page reads the kernel's own mount flags from
-  `/proc/self/mountinfo`. It never tests writability by attempting to write to your library.
+- **Effective access is detected and reported, not assumed.** The status page reads the kernel's own mount
+  flags from `/proc/self/mountinfo` and reports the actual access mode. It never tests writability by
+  attempting to write to your library — a probe that writes in order to prove it cannot write succeeds
+  precisely when the mount is misconfigured, which is the one case that matters.
 - **Tests never touch your library.** Automated tests use temporary directories and synthetic fixtures, and
   assert that writes to the fixture mount fail with `EROFS` and that fixture bytes are unchanged afterwards.
 - **No secrets are exposed.** Credentials never appear in logs, health endpoints, the API or the frontend,
@@ -68,8 +70,11 @@ irreplaceable files. Safety is architectural, not a setting.
 - **Least privilege.** Containers run as a non-root user with all Linux capabilities dropped,
   `no-new-privileges`, and a read-only root filesystem. Only the web port is published.
 
-> Filesystem writes arrive in release 0.7, behind an opt-in Compose profile, an in-app enable flag and
-> explicit per-batch confirmation — after backup and restore have been tested.
+> **Read-only is a permanently supported mode, not a temporary limitation.** Discovery, analysis, metadata
+> enrichment, reconciliation, planning and approval are all designed to work without write access, and will
+> continue to. A read/write deployment becomes available as an *opt-in* in release 0.7, behind a separate
+> Compose profile, an in-app enable flag and explicit per-batch confirmation — after backup and restore have
+> been tested. Choosing never to grant write access remains a fully supported way to run TrackLedger.
 
 ## Architecture
 

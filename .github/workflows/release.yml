@@ -1,0 +1,419 @@
+# Versioned release.
+#
+# Triggered by pushing a stable `vX.Y.Z` tag. The order matters and is the whole
+# point of this workflow:
+#
+#   verify → build → smoke test THOSE EXACT IMAGES → publish → release
+#
+# Images are never rebuilt between passing the smoke gate and being published.
+# A successful `docker build` is not evidence that the application deploys
+# (TECHNICAL_ARCHITECTURE.md §3.1), so nothing reaches GHCR until the real
+# production topology has started, migrated, served, run a job and proved the
+# music mount is read-only.
+#
+# A failing gate prevents publication. That is not a side effect; it is the
+# reason this workflow is shaped this way.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to release, e.g. v0.1.0"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  # Lowercase, explicitly. GHCR rejects uppercase paths and the repository is
+  # named "trackLedger", so deriving this from github.repository would break.
+  BACKEND_IMAGE: ghcr.io/martynjsimpson/trackledger-backend
+  WEB_IMAGE: ghcr.io/martynjsimpson/trackledger-web
+  PYTHON_VERSION: "3.13"
+  NODE_VERSION: "24"
+  UV_VERSION: "0.13.10"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  validate:
+    name: Validate the tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.parse.outputs.version }}
+      major: ${{ steps.parse.outputs.major }}
+      minor: ${{ steps.parse.outputs.minor }}
+      sha_short: ${{ steps.parse.outputs.sha_short }}
+
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Parse and check the version
+        id: parse
+        run: |
+          set -euo pipefail
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "Tag: ${tag}"
+
+          # Stable versions only. Prereleases need an explicit policy first
+          # (TECHNICAL_ARCHITECTURE.md §3.1), and publishing one by accident
+          # would move the mutable major/minor aliases to an unstable build.
+          if ! [[ "${tag}" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "::error::Tag '${tag}' is not a stable semantic version (vX.Y.Z). Prereleases are not supported."
+            exit 1
+          fi
+
+          version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
+          declared=$(tr -d '[:space:]' < VERSION)
+          if [ "${version}" != "${declared}" ]; then
+            echo "::error::Tag ${tag} does not match VERSION (${declared}). Update VERSION and re-tag."
+            exit 1
+          fi
+
+          backend=$(grep -oE '"[0-9]+\.[0-9]+\.[0-9]+"' backend/trackledger/__about__.py | tr -d '"')
+          frontend=$(node -p "require('./frontend/package.json').version")
+          if [ "${version}" != "${backend}" ] || [ "${version}" != "${frontend}" ]; then
+            echo "::error::Version mismatch — VERSION=${version} backend=${backend} frontend=${frontend}"
+            exit 1
+          fi
+
+          {
+            echo "version=${version}"
+            echo "major=${BASH_REMATCH[1]}"
+            echo "minor=${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+            echo "sha_short=$(git rev-parse --short=12 HEAD)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Refuse to overwrite a published version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${{ steps.parse.outputs.version }}"
+          # "Never silently overwrite a full released version"
+          # (TECHNICAL_ARCHITECTURE.md §3.1).
+          if gh release view "v${version}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "::error::Release v${version} already exists. Releasing it again would replace published content."
+            exit 1
+          fi
+          echo "v${version} has not been released before."
+
+  # ---------------------------------------------------------------------------
+  verify:
+    name: Required verification gates
+    needs: validate
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  # ---------------------------------------------------------------------------
+  release:
+    name: Build, smoke test, publish
+    needs: [validate, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write   # create the GitHub release
+      packages: write   # push to GHCR
+
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+      SHA_SHORT: ${{ needs.validate.outputs.sha_short }}
+
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      # -- build, load, do not push --------------------------------------------
+      # `load: true` with a single platform puts the image in the local daemon
+      # so the smoke gate can run it. Nothing is pushed yet.
+
+      - name: Build the backend image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: ${{ env.BACKEND_IMAGE }}:${{ env.VERSION }}
+          build-args: |
+            TRACKLEDGER_VERSION=${{ env.VERSION }}
+            TRACKLEDGER_BUILD_SHA=${{ github.sha }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,scope=backend,mode=max
+          provenance: false
+
+      - name: Build the web image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ./frontend
+          file: ./frontend/Dockerfile
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: ${{ env.WEB_IMAGE }}:${{ env.VERSION }}
+          build-args: |
+            TRACKLEDGER_VERSION=${{ env.VERSION }}
+            TRACKLEDGER_BUILD_SHA=${{ github.sha }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web,mode=max
+          provenance: false
+
+      - name: Record the image IDs that will be tested
+        id: built
+        run: |
+          set -euo pipefail
+          backend_id=$(docker image inspect "${BACKEND_IMAGE}:${VERSION}" --format '{{.Id}}')
+          web_id=$(docker image inspect "${WEB_IMAGE}:${VERSION}" --format '{{.Id}}')
+          echo "backend_id=${backend_id}" >> "$GITHUB_OUTPUT"
+          echo "web_id=${web_id}" >> "$GITHUB_OUTPUT"
+          echo "Backend image ID: ${backend_id}"
+          echo "Web image ID:     ${web_id}"
+
+      # -- the mandatory pre-publication gate ---------------------------------
+
+      - name: Start the production topology with the exact built images
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/release-test/db /tmp/release-test/assets
+          cat > /tmp/release-test.env <<EOF
+          GHCR_OWNER=martynjsimpson
+          TRACKLEDGER_VERSION=${VERSION}
+          BIND_ADDRESS=127.0.0.1
+          WEB_PORT=8099
+          MUSIC_PATH=${GITHUB_WORKSPACE}/fixtures/music
+          DB_DATA_PATH=/tmp/release-test/db
+          ASSETS_PATH=/tmp/release-test/assets
+          DB_PASSWORD=release-smoke-test-only
+          TRACKLEDGER_LOG_FORMAT=json
+          EOF
+          # A non-default published port, deliberately: it is an acceptance
+          # criterion, so the gate exercises it rather than assuming it.
+          docker compose --env-file /tmp/release-test.env \
+            -f docker-compose.yml -f compose.release-test.yaml \
+            up -d --wait --wait-timeout 300
+
+      - name: Smoke test the exact images
+        run: ./scripts/smoke-test.sh http://127.0.0.1:8099 fixtures/music
+
+      - name: Verify persistence across container replacement
+        run: |
+          set -euo pipefail
+          before=$(curl -fsS http://127.0.0.1:8099/api/v1/system/status \
+            | python3 -c 'import json,sys; print([c["detail"]["installation_id"] for c in json.load(sys.stdin)["checks"] if c["name"]=="installation"][0])')
+          echo "Installation before: ${before}"
+
+          docker compose --env-file /tmp/release-test.env \
+            -f docker-compose.yml -f compose.release-test.yaml down
+          docker compose --env-file /tmp/release-test.env \
+            -f docker-compose.yml -f compose.release-test.yaml up -d --wait --wait-timeout 300
+
+          for _ in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:8099/healthz >/dev/null 2>&1 && break
+            sleep 2
+          done
+
+          after=$(curl -fsS http://127.0.0.1:8099/api/v1/system/status \
+            | python3 -c 'import json,sys; print([c["detail"]["installation_id"] for c in json.load(sys.stdin)["checks"] if c["name"]=="installation"][0])')
+          echo "Installation after:  ${after}"
+
+          if [ "${before}" != "${after}" ]; then
+            echo "::error::Persistent data did NOT survive stack recreation. Installation identity changed."
+            exit 1
+          fi
+          echo "Persistent data survived stack recreation."
+
+      - name: Verify no container can write to the music library
+        run: |
+          set -euo pipefail
+          for service in api analysis; do
+            result=$(docker compose --env-file /tmp/release-test.env \
+              -f docker-compose.yml -f compose.release-test.yaml \
+              exec -T "${service}" python -c "
+          import os
+          try:
+              fd = os.open('/music/.release-probe', os.O_CREAT | os.O_WRONLY | os.O_EXCL)
+              os.close(fd); os.unlink('/music/.release-probe')
+              print('WRITABLE')
+          except OSError as exc:
+              print('BLOCKED', exc.errno)
+          ")
+            echo "${service}: ${result}"
+            case "${result}" in
+              BLOCKED\ 30) : ;;
+              *) echo "::error::${service} can write to the music library, or failed unexpectedly: ${result}"; exit 1 ;;
+            esac
+          done
+          echo "No container can write to the music library."
+
+      - name: Collect diagnostics on failure
+        if: failure()
+        run: |
+          echo "::group::Compose state"
+          docker compose --env-file /tmp/release-test.env \
+            -f docker-compose.yml -f compose.release-test.yaml ps -a || true
+          echo "::endgroup::"
+          echo "::group::Logs"
+          docker compose --env-file /tmp/release-test.env \
+            -f docker-compose.yml -f compose.release-test.yaml logs --no-color --tail 300 || true
+          echo "::endgroup::"
+
+      - name: Tear down the test environment
+        if: always()
+        run: |
+          docker compose --env-file /tmp/release-test.env \
+            -f docker-compose.yml -f compose.release-test.yaml down -v --remove-orphans || true
+          sudo rm -rf /tmp/release-test || true
+
+      # -- publish the images that passed -------------------------------------
+
+      - name: Confirm the images were not rebuilt
+        run: |
+          set -euo pipefail
+          backend_now=$(docker image inspect "${BACKEND_IMAGE}:${VERSION}" --format '{{.Id}}')
+          web_now=$(docker image inspect "${WEB_IMAGE}:${VERSION}" --format '{{.Id}}')
+          if [ "${backend_now}" != "${{ steps.built.outputs.backend_id }}" ] || \
+             [ "${web_now}" != "${{ steps.built.outputs.web_id }}" ]; then
+            echo "::error::Image IDs changed between the smoke gate and publication. Publishing untested images is not allowed."
+            exit 1
+          fi
+          echo "Image IDs are unchanged since the smoke gate."
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          # Repository-scoped, least-privilege. No personal credentials.
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag and push the tested images
+        id: push
+        run: |
+          set -euo pipefail
+          major="${{ needs.validate.outputs.major }}"
+          minor="${{ needs.validate.outputs.minor }}"
+
+          for image in "${BACKEND_IMAGE}" "${WEB_IMAGE}"; do
+            # Same image, several tags. No rebuild anywhere in here.
+            docker tag "${image}:${VERSION}" "${image}:${minor}"
+            docker tag "${image}:${VERSION}" "${image}:${major}"
+            docker tag "${image}:${VERSION}" "${image}:sha-${SHA_SHORT}"
+            for tag in "${VERSION}" "${minor}" "${major}" "sha-${SHA_SHORT}"; do
+              echo "Pushing ${image}:${tag}"
+              docker push "${image}:${tag}"
+            done
+          done
+
+          backend_digest=$(docker buildx imagetools inspect "${BACKEND_IMAGE}:${VERSION}" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          web_digest=$(docker buildx imagetools inspect "${WEB_IMAGE}:${VERSION}" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          echo "backend_digest=${backend_digest}" >> "$GITHUB_OUTPUT"
+          echo "web_digest=${web_digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify both images are in the registry
+        run: |
+          set -euo pipefail
+          # A partial push is not a successful release (§3.1). Portainer needs
+          # both images at matching versions or the stack is inconsistent.
+          for image in "${BACKEND_IMAGE}" "${WEB_IMAGE}"; do
+            docker buildx imagetools inspect "${image}:${VERSION}" >/dev/null \
+              || { echo "::error::${image}:${VERSION} is not retrievable from the registry"; exit 1; }
+          done
+          echo "Both images are published and retrievable."
+
+      - name: Generate SBOMs
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        with:
+          image: ${{ env.BACKEND_IMAGE }}:${{ env.VERSION }}
+          artifact-name: sbom-backend-${{ env.VERSION }}.spdx.json
+          output-file: ./sbom-backend.spdx.json
+
+      - name: Generate the web SBOM
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        with:
+          image: ${{ env.WEB_IMAGE }}:${{ env.VERSION }}
+          artifact-name: sbom-web-${{ env.VERSION }}.spdx.json
+          output-file: ./sbom-web.spdx.json
+
+      - name: Write the deployment notes
+        run: |
+          cat > RELEASE_NOTES.md <<EOF
+          ## Deploying ${VERSION}
+
+          Portainer → Stacks → Add stack → **Git repository**
+
+          | Field | Value |
+          |---|---|
+          | Repository URL | \`https://github.com/${{ github.repository }}\` |
+          | Reference | \`refs/tags/v${VERSION}\` |
+          | Compose path | \`docker-compose.yml\` |
+          | GitOps updates | **Disabled** |
+
+          Required environment variables — see [\`.env.example\`](.env.example) for the full reference:
+
+          \`\`\`
+          GHCR_OWNER=martynjsimpson
+          TRACKLEDGER_VERSION=${VERSION}
+          BIND_ADDRESS=<your NAS LAN IP>
+          WEB_PORT=8080
+          MUSIC_PATH=/volume1/music
+          DB_DATA_PATH=/volume1/docker/trackledger/postgres
+          ASSETS_PATH=/volume1/docker/trackledger/assets
+          DB_PASSWORD=<a strong password>
+          \`\`\`
+
+          Pre-create \`DB_DATA_PATH\` and \`ASSETS_PATH\` before deploying: the stack
+          deliberately refuses to create them, so a typo fails the deployment
+          instead of silently producing empty storage.
+
+          ### Images
+
+          | Image | Digest |
+          |---|---|
+          | \`${BACKEND_IMAGE}:${VERSION}\` | \`${{ steps.push.outputs.backend_digest }}\` |
+          | \`${WEB_IMAGE}:${VERSION}\` | \`${{ steps.push.outputs.web_digest }}\` |
+
+          Both images were started together, migrated a real database, served
+          traffic, ran a background job to completion and proved the music mount
+          read-only **before** being published. These are the exact images that
+          passed; nothing was rebuilt.
+
+          ### What this release does
+
+          Release 0.1 is a **deployment proof**. It performs no music processing:
+          no scanning, no tag reading, no fingerprinting, no file changes. Your
+          music library is mounted read-only and no container can write to it.
+
+          There is **no authentication** in this release. Deploy it on a trusted
+          private network or behind an authenticating reverse proxy.
+          EOF
+
+      - name: Create the GitHub release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: TrackLedger v${{ env.VERSION }}
+          body_path: RELEASE_NOTES.md
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+          files: |
+            sbom-backend.spdx.json
+            sbom-web.spdx.json
