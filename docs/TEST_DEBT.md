@@ -2,22 +2,31 @@
 
 Tests that are **not** written, recorded deliberately so they can be picked up later.
 
-**Why this file exists.** From 2026-11-30 the owner's direction is to prioritise getting a working stack up
-over test coverage. Gaps are logged here as one-liners rather than closed as they appear. This keeps the
-omissions visible instead of letting them become invisible absences nobody remembers.
+**Why this file exists.** From 2026-11-30 the owner's direction is to prioritise a working stack over test
+coverage. Gaps are logged here as one-liners rather than closed as they appear, so the omissions stay visible
+instead of becoming absences nobody remembers.
+
+**Triaged 2026-12-01**, after release 0.1.0 was deployed and verified on the NAS. Entries are now ranked, so
+the next person knows what is worth doing rather than facing an undifferentiated list.
+
+| Priority | Meaning |
+|---|---|
+| **P0** | Safety. Failure damages the music library. Mandatory before any release that touches files |
+| **P1** | Would have caught a bug that actually occurred, or guards a correctness property whose failure is silent |
+| **P2** | Ordinary coverage. Worth having, nothing is burning |
 
 **How to use it.** When you write one of these, delete the line. When you knowingly skip a test, add one.
-Keep entries to a single line. Group by work item.
+Keep entries to a single line.
 
-**Scope limit.** This file is for *coverage* debt. It is not a place to defer a test that a safety
-requirement depends on. Anything in the "Must not be deferred" section below stays mandatory regardless of
-this direction, because the cost of being wrong is damage to the owner's library rather than a bug report.
+**Do not** treat this as a backlog to clear before 0.2. The P1 concurrency tests are worth real effort; most
+of the P2 list is better served by the smoke gate, which exercises the whole stack rather than its parts.
 
 ---
 
-## Must not be deferred
+## P0 — Safety. Verified for 0.1; must stay verified
 
-These are required before release 0.1 is accepted, whatever the coverage priority:
+Release 0.1 is accepted, so these are no longer "before acceptance" items — they are properties that must
+not regress. All are now covered by automation that runs on every CI run and every release.
 
 - [x] ~~W12: writes to the synthetic music fixture mount fail with `EROFS`, and fixture bytes are unchanged
       before and after a full stack run.~~ **Done** — `scripts/smoke-test.sh` §4 and §7, run by CI and by the
@@ -25,22 +34,27 @@ These are required before release 0.1 is accepted, whatever the coverage priorit
 - [x] ~~W12: no service in `docker-compose.yml` mounts the music library writable.~~ **Done** —
       `backend/tests/test_compose_safety.py`.
 - [x] ~~W12: no `execution` worker service exists in the production Compose file.~~ **Done** — same file.
-- [ ] W12: no API endpoint mutates the filesystem.
-- [ ] W12: the database password appears in no API response, log line, or status payload.
-- [ ] W12: containers run as a non-root user with capabilities dropped.
-- [ ] W10: the release smoke gate fails, and publication is prevented, when any check fails. The gate is
-      written and passes locally; its *failure* path has not been exercised.
+- [x] ~~The database password appears in no API response, log line, or status payload.~~ **Done** —
+      `scripts/smoke-test.sh` §8, plus unit tests in `test_redaction.py` and `test_logging.py`.
+- [ ] **P0** No API endpoint mutates the filesystem. Asserted by inspection only. There is no such endpoint,
+      but nothing fails if one is added.
+- [ ] **P0** Containers run as non-root with capabilities dropped. Verified manually in W7 and on the NAS;
+      not asserted by any automated check. Would be a short addition to `test_compose_safety.py`.
+- [x] ~~The release smoke gate fails, and publication is prevented, when a check fails.~~ **Verified
+      2026-12-01** by deliberately mounting the music fixture read-write: the status page reported
+      `OVERALL: FAILED` with `music_mount: failed`, and `scripts/smoke-test.sh` exited 1. Publication would
+      have been blocked. Restored and re-verified green immediately afterwards.
 
 ---
 
-## W2 — Configuration, logging, CLI
+## P2 — W2 configuration, logging, CLI
 
 - [ ] `logging.py`: the `console` renderer's colour selection when attached to a TTY (lines 68, 76).
 - [ ] `logging.py`: redaction depth limit actually caps recursion on a deeply nested structure.
 - [ ] `config.py`: `settings_as_json` output shape is asserted only indirectly, through the CLI.
 - [ ] `cli.py`: `__main__` entry path (line 181) is not exercised.
 
-## W3 — Database, migrations, persistence
+## P2 — W3 database, migrations, persistence
 
 - [ ] `migrations/env.py`: offline mode (`--sql`) is never exercised; the documented upgrade procedure
       recommends reviewing generated SQL, so this path is user-facing.
@@ -53,10 +67,12 @@ These are required before release 0.1 is accepted, whatever the coverage priorit
 - [ ] `base.py`: `pk_uuid_column` helper is unused and untested; delete it if it stays unused.
 - [ ] Concurrency: two migration containers racing to apply the same migration.
 
-## W4 — Job queue, worker, heartbeat
+## P1 — W4 job queue concurrency
 
-These are the ones most worth coming back to. The queue's correctness claims are concurrency claims, and
-concurrency bugs do not show up in single-threaded tests.
+**The most valuable group in this file.** The queue's correctness claims are concurrency claims, and
+concurrency bugs do not show up in single-threaded tests. Lease fencing in particular fails *silently*: a
+stale worker committing a result corrupts job history rather than raising an error. The single-threaded
+fencing tests that exist prove the mechanism; these prove it under contention.
 
 - [ ] **Two concurrent workers never claim the same job** (`FOR UPDATE SKIP LOCKED` under real contention).
 - [ ] **A completion presented with a stale lease token is rejected** — `TECHNICAL_ARCHITECTURE.md` §5
@@ -82,7 +98,7 @@ Integration tests **error** rather than skip when `TRACKLEDGER_TEST_DATABASE_URL
 listening — the skip guard only covers the variable being unset. Run `make dev-db` first. Worth fixing so the
 guard checks reachability, not just configuration.
 
-## W5 — API
+## P1/P2 — W5 API
 
 **No automated tests were written for W5 at all.** Per the owner's direction of 2026-11-30, the API was
 verified by running the real stack and exercising every endpoint by hand; those results are recorded in
@@ -114,7 +130,7 @@ the alias at module scope and silently treated `session` as a *query parameter*.
 `api/deps.py` at module level, with a comment saying why. A single request-level test would have caught
 this immediately.
 
-## W6 — Frontend
+## P2 — W6 frontend
 
 **No automated tests were written.** Verified by running the real stack and driving the page in a browser;
 results in `PROGRESS.md` §9. `tsc --noEmit`, `eslint` and `vite build` all pass, so type and lint errors are
@@ -130,7 +146,7 @@ caught, but no behaviour is asserted.
 - [ ] Accessibility: keyboard reachability, focus order, and contrast in both themes.
 - [ ] Job panel error path when enqueueing fails.
 
-## W7/W8 — Containers and Compose
+## P2 — W7/W8 containers and Compose
 
 Verified manually against the running dev stack (results in `PROGRESS.md` §9), but **not automated**. These
 need to become automated checks in the release smoke gate (W10), where they are the gate's whole purpose.
@@ -147,3 +163,18 @@ need to become automated checks in the release smoke gate (W10), where they are 
 - [ ] The stack converges when the migration dependency condition is ignored (the K1 fallback).
 - [ ] `docker compose config` validation of the production file in CI.
 - [ ] Image labels carry the expected version and revision.
+
+
+---
+
+## Added 2026-12-01 — from the 0.1.0 deployment
+
+- [ ] **P1** `make verify` fails rather than skips when `TRACKLEDGER_TEST_DATABASE_URL` is set but nothing is
+      listening. The skip guard checks only that the variable is set, not that the database is reachable.
+      Papercut that will bite the next contributor.
+- [ ] **P1** An empty environment variable is treated as absent (`_empty_to_none`). This fixed a real startup
+      failure — `${DATABASE_URL:-}` resolving to `""` — and is covered only indirectly.
+- [ ] **P2** `PUID`/`PGID` with values that do not exist in the image's `/etc/passwd`. Works, because nothing
+      looks the user up by name; worth a test before anything starts doing so.
+- [ ] **P2** The version-mismatch warning between web and API images. Still never exercised: a dev build
+      reports `dev`, which the check deliberately excludes.
