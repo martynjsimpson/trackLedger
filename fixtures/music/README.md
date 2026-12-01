@@ -12,9 +12,32 @@ readable, and is genuinely mounted read-only.
 | `tone-880hz.wav` | The same, an octave up |
 | `notes.txt` | A plain text file, so the directory is not all audio |
 
-Regenerate them with the snippet in the W7 commit message, or just leave them
-alone — they are checked in deliberately so a fresh clone can run the stack.
+The two WAVs now earn their keep twice over: from 0.2.5 they are also the
+library's **unsupported audio**, which the composition figures must count
+separately from ancillary files like `notes.txt`.
 
-Release 0.2 adds fixtures with real tag structures (malformed files, VBR
-headers, unknown ID3 frames) when there is a parser to exercise them. Those must
-also be synthetic: see [`../README.md`](../README.md).
+## Release 0.2.5 — FLAC and M4A
+
+Regenerate with [`../generate-audio-fixtures.py`](../generate-audio-fixtures.py),
+which needs ffmpeg plus the backend's own dependencies:
+
+```
+cd backend && uv run ../fixtures/generate-audio-fixtures.py
+```
+
+They are committed, so a fresh clone and every CI run already have them. The
+script exists so their provenance is accountable rather than being bytes nobody
+can account for.
+
+| File | What it is, and why it is here |
+|---|---|
+| `Synthetic Artist/Lossless Album/01 - Lossless Tone.flac` | Richly tagged: **two `ARTIST` fields**, a custom `REKORDBOX_CUE` field, and two `PICTURE` blocks with different picture types. Repeats and custom fields are FLAC's equivalent of the awkward ID3 frames that broke the owner's first scan |
+| `Synthetic Artist/Lossless Album/02 - High Resolution.flac` | 24-bit and untagged. Bit depth is recorded for lossless codecs, and an untagged file must not be an error |
+| `Synthetic Artist/Lossless Album/03 - Upper Case.FLAC` | An uppercase extension. A library assembled over twenty years has them, and treating them as unsupported would be a silent omission |
+| `Synthetic Artist/MP4 Album/01 - Lossy Tone.m4a` | AAC, with standard atoms, a `trkn` tuple, a freeform `initialkey` atom and two `covr` entries of different image formats |
+| `Synthetic Artist/MP4 Album/02 - Apple Lossless.m4a` | ALAC. **The pair is the point:** the same container and extension, the opposite quality story, which is why container and codec are separate columns |
+| `Various/shared-artwork.mp3` and `.flac` | The **same cover bytes** in an ID3 `APIC` frame and a FLAC `PICTURE` block. The asset store is content-addressed, so these must resolve to one asset with two associations |
+| `Various/not-really-a-flac.flac` | A WAV wearing a `.flac` name. The extension decides which reader is asked; the reader decides what the file actually is, and the answer here is "malformed" |
+| `Various/truncated.flac` | The first 512 bytes of a valid FLAC. A malformed file in a supported format must still be catalogued, with its hash and its error |
+
+**When adding fixtures, prefer data that is realistic over data that is tidy.**

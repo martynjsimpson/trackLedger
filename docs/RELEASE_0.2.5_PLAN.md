@@ -1,6 +1,6 @@
 # Release 0.2.5 — Native FLAC and M4A catalogue support: Implementation Plan
 
-**Status:** Planned | **Date:** 2026-12-01 | **Target version:** `0.2.5`
+**Status:** Implemented and verified locally; awaiting NAS acceptance | **Date:** 2026-12-01 | **Target version:** `0.2.5`
 **Previous release:** `v0.2.4` (0.2 close-out) | **Next milestone:** 0.3 duplicate analysis
 
 An intermediate release. It extends the read-only catalogue to FLAC and M4A as first-class formats,
@@ -255,3 +255,52 @@ No transcoding, conversion action, format normalisation or destructive replaceme
 matching or grouping. No encoded-payload hashing. No fingerprints. No external metadata or artwork
 retrieval. No write path of any kind. No automatic scan on deployment. No broad UI redesign. No
 support for WAV, WMA, raw AAC, MP4 video or DRM-protected files. Work stops at 0.2.5.
+
+---
+
+## 8. Closeout — executed results, 2026-12-01
+
+Recorded as executed or unverified, never as expected.
+
+### Acceptance criteria
+
+| # | Criterion | Result |
+|---|---|---|
+| A1 | Existing MP3 behaviour, auth, deployment, safety regressions | **Executed.** 469 backend tests pass; the full smoke gate passes against the production image |
+| A2 | FLAC: tagged, untagged, repeated and custom comments, pictures, 16/24-bit, truncated | **Executed.** `tests/test_readers.py::TestFlac`, 12 tests |
+| A3 | M4A: AAC and ALAC distinguished, freeform atoms, multiple covers, malformed | **Executed.** `tests/test_readers.py::TestM4a`, 16 tests including the codec-refusal table |
+| A4 | A WAV named `.flac` is malformed, never a successful parse | **Executed.** Tests and the smoke gate; the gate also asserts it claims no container |
+| A5 | Uppercase extensions supported | **Executed** for `.FLAC` by a real fixture; `.M4A` is covered by the registry test only — recorded in `TEST_DEBT.md` |
+| A6 | Identical artwork across formats is one asset | **Executed.** Asserted in tests and by the gate: one asset, from `flac-picture` and `id3-apic` |
+| A7 | `low_bitrate` returns no FLAC or ALAC file | **Executed.** Asserted in tests and by the gate |
+| A8 | Composition metrics reconcile | **Executed.** `audio + not-analysed == total`, and the four-way breakdown partitions the not-analysed figure; both asserted by the gate |
+| A9 | Populated 0.2.4 database migrates with stable IDs and history | **Executed on a real v0.2.4 stack.** Zero id drift, zero `first_seen_at` drift, installation identity preserved |
+| A10 | Previously unsupported FLAC/M4A processed by the next incremental scan | **Executed.** 8 of 8 promoted, `promoted=8 unchanged=7` |
+| A11 | Existing MP3 revisions not re-read | **Executed.** All 7 kept their revision row, `observed_at` and reader version `0.2.0` |
+| A12 | Unchanged rescan idempotent | **Executed.** Second incremental scan: `promoted=0 unchanged=15`; no new revisions or assets |
+| A13 | Fixture bytes unchanged; mount read-only | **Executed.** SHA-256 digests identical before and after; the gate verifies `ro` from the kernel's own mount flags |
+| A14 | Lint, types, tests, migrations and a mixed-format smoke test on the exact image | **Executed locally.** CI is the gate of record for the published images |
+
+### What the plan got wrong
+
+- **W4 claimed promotion was "a natural consequence, not a special case".** Half right. Files with no
+  revision are promoted without special handling, as predicted. But a revision that exists with an older
+  reader version could not be replaced, because `unique_observation` forbids a second revision for the same
+  bytes — so the first implementation re-read the file on every scan for ever without converging. That
+  needed a deliberate refresh path and an ADR. The plan's own risk table listed "promotion silently skipped
+  for ever" and this was its mirror image: promotion silently repeated for ever.
+- **The plan did not anticipate that the smoke gate could pass against a stale scan run.** It did, on the
+  first run of the new assertions, and hid the entire fixture set. Fixed in the gate.
+- **The plan under-counted the promotion.** It assumed the four FLAC/M4A files worth naming; the fixture
+  library has six non-MP3 supported files, and a malformed one counts as promoted because being promoted
+  means being *read* — what reading it established is that it is malformed.
+
+### Unverified
+
+- **Performance at the owner's scale.** Every figure here comes from a 19-file library. The cost of parsing
+  1,702 FLAC and M4A files and of an incremental scan over 50,140 files is unknown. K9.
+- **DRM-protected and non-audio MP4 refusal against a real file.** Covered by a unit test of the
+  codec-family mapping only. K10.
+- **The owner's actual collection.** The extension counts in §3 are the owner's 1 December observation and
+  are not acceptance-test expectations; the live collection will have moved. Differences should be
+  explained, not assumed away.

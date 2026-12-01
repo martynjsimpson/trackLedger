@@ -280,3 +280,49 @@ fixture `Various/windows-media-player-tags.mp3` now carries the two hazards that
 
 - [x] The catalogue API had no tests of its own. `tests/test_catalogue_api.py` now covers the issue
       predicates, browsing, distribution and job control — 20 tests against a real PostgreSQL.
+
+---
+
+## Release 0.2.5 — native FLAC and M4A
+
+### Closed by 0.2.5
+
+- [x] ~~Formats other than MP3 were untested because none were supported.~~ **Done** —
+      `tests/test_readers.py` covers all three formats against committed fixtures (40 tests),
+      `tests/test_formats.py` covers the registry and its two copies (33 tests), and
+      `tests/test_format_promotion.py` covers the upgrade, promotion, reader-version invalidation and
+      idempotence against a real PostgreSQL (19 tests).
+- [x] ~~Nothing asserted that a migration's duplicated extension lists agree with the application's.~~
+      **Done** — `TestMigrationAgreesWithTheRegistry` parses the literals out of migration `0003` and
+      compares them with the registry, because the migration cannot import the application and the copies
+      would otherwise drift silently.
+- [x] ~~The upgrade path was only ever tested from an empty database.~~ **Done, by execution** — a real
+      v0.2.4 stack was built and its populated database carried over. Recorded in `PROGRESS.md` §1b.
+- [x] ~~A repeat scan was asserted not to duplicate rows, but not to *converge*.~~ **Done** —
+      `test_a_refreshed_revision_converges` is what caught a re-read that would have recurred for ever.
+
+### P1 — worth writing before 0.3
+
+- [ ] **No fixture has a FLAC `METADATA_BLOCK_PICTURE` comment.** The decoder for base64 artwork in a
+      Vorbis comment is written, bounded and error-handled, and is exercised by no test: the committed
+      FLAC fixtures carry real `PICTURE` blocks, which is what ffmpeg and every ordinary tagger write.
+      Some taggers write the comment form, so the path is reachable on a real library.
+- [ ] **Artwork larger than the 16 MB limit is untested for FLAC and M4A.** The limit is enforced in one
+      shared helper, so MP3's coverage probably carries, but "probably" is the gap.
+- [ ] **A 24-bit ALAC fixture does not exist.** Bit depth is asserted for 16-bit ALAC and for 16- and
+      24-bit FLAC, so the ALAC path is tested at one depth only.
+- [ ] **Uppercase `.M4A` is untested.** `.FLAC` has a fixture and a test; the registry is case-insensitive
+      for all three, and only two of the three are proved by a real file.
+- [ ] **No test asserts the frontend's format column and bitrate caveat.** There are no frontend unit
+      tests at all (a pre-existing gap); the API contract they consume is tested, the rendering is not.
+- [ ] **Promotion is untested with a cancelled scan.** A scan cancelled part-way through promoting should
+      leave the remaining files still awaiting analysis and promote them on the next run. The mechanism
+      makes this near-certain — promotion is decided per file — but it is not asserted.
+
+### P2
+
+- [ ] `readers/mp4.py` `_decode_freeform` returns `None` for a non-text data type; no fixture carries a
+      freeform atom declaring a binary type, so the "recorded as opaque bytes with its size" path is
+      covered by reading the code only.
+- [ ] FLAC `CUESHEET` and `APPLICATION` blocks are recorded as present-but-not-captured. The committed
+      fixtures have neither, so only the `SEEKTABLE`/padding cases are exercised in practice.
