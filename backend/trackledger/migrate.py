@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 
 from trackledger.logging import get_logger
 from trackledger.persistence.engine import create_database_engine, ping
+from trackledger.persistence.library import ensure_library
 from trackledger.persistence.markers import ensure_deployment_marker
 from trackledger.persistence.roles import ensure_roles
 from trackledger.persistence.schema import (
@@ -173,16 +174,26 @@ def apply_migrations(settings: Settings, *, wait_seconds: float = _DEFAULT_WAIT_
         # anything serves traffic, and in the one container guaranteed to run
         # exactly once per deployment. A local Session bound to this task's own
         # engine, not the process-wide cached one.
+        #
+        # The library row is provisioned in the same transaction, for the same
+        # reason: there is no setup UI, so without this a fresh deployment comes
+        # up with nothing to scan and no way to create it. Releases 0.2.0 and
+        # 0.2.1 shipped without it and were unusable on first install.
         with Session(engine) as session, session.begin():
             marker = ensure_deployment_marker(
                 session, version=settings.version, build_sha=settings.build_sha
             )
+            library = ensure_library(session, settings)
+            library_id = library.id
+            library_root = library.root_path
 
         _logger.info(
             "migration_complete",
             revision=after.current,
             installation_id=str(marker.installation_id),
             installation_first_seen=marker.created_at.isoformat(),
+            library_id=str(library_id),
+            library_root=library_root,
         )
     finally:
         engine.dispose()

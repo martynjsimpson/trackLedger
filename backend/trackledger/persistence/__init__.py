@@ -26,6 +26,7 @@ from trackledger.persistence.engine import (
     server_version,
     session_scope,
 )
+from trackledger.persistence.library import ensure_library
 from trackledger.persistence.models import (
     DeploymentMarker,
     Job,
@@ -57,6 +58,7 @@ __all__ = [
     "ScanStatus",
     "WorkerHeartbeat",
     "dispose_engine",
+    "ensure_library",
     "get_engine",
     "get_sessionmaker",
     "ping",

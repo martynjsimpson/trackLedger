@@ -45,6 +45,10 @@ x-backend-env: &backend-env
   TRACKLEDGER_LOG_FORMAT: ${TRACKLEDGER_LOG_FORMAT:-console}
   TRACKLEDGER_MUSIC_DIR: /music
   TRACKLEDGER_ASSETS_DIR: /assets
+  # Provisioned into the library row by the migration task.
+  TRACKLEDGER_LIBRARY_NAME: ${TRACKLEDGER_LIBRARY_NAME:-Fixture library}
+  TRACKLEDGER_QUARANTINE_DIR: ${TRACKLEDGER_QUARANTINE_DIR:-_quarantine}
+  TRACKLEDGER_SCAN_EXCLUSIONS: ${TRACKLEDGER_SCAN_EXCLUSIONS:-}
   # Single-owner authentication (release 0.2). Defaulted here so the local
   # stack starts with one command; production requires them explicitly.
   TRACKLEDGER_OWNER_USERNAME: ${TRACKLEDGER_OWNER_USERNAME:-owner}

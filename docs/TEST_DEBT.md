@@ -207,6 +207,29 @@ authentication including the route-enumeration guard (18), database role privile
 - [ ] **P2** Scan cancellation mid-run, and resume after a worker restart.
 - [ ] **P2** `ensure_roles` when a role exists with a different password (rotation).
 
+## Added 2026-12-01 — release 0.2.2, library provisioning
+
+The bug this release fixes was a **missing test of a first install**, not a missing unit test. Every
+development stack had a library row inserted by hand, and the smoke gate *skipped* its catalogue section
+when no library existed — so the one state that mattered was the one state nothing ever ran against. Both
+halves are now covered:
+
+- [x] ~~A clean deployment provisions a usable library with no manual SQL.~~ **Done** — a hard failure in
+      `scripts/smoke-test.sh` §8, plus `test_library_provisioning.py::TestFirstInstall`, executed against an
+      emptied dev stack.
+- [x] ~~Provisioning is idempotent, and changing the quarantine path retains the old location and does not
+      cause the next scan to report present files as missing.~~ **Done** —
+      `test_library_provisioning.py` (6 tests), including the `_`-as-LIKE-wildcard escaping.
+- [ ] **P1** No other gate in the suite is audited for this failure mode. A `SKIP` whose precondition should
+      have been created by the deployment is a silent pass. `scripts/smoke-test.sh` still skips the fixture
+      integrity check when the fixture directory is absent, and that one is defensible — the directory is a
+      developer artefact, not a deployment product — but nothing distinguishes the two kinds of skip
+      mechanically. Worth a convention: `skip_developer_only` versus `fail`.
+- [ ] **P2** `ensure_library` when `TRACKLEDGER_MUSIC_DIR` changes. The warning path is implemented and
+      logged but not tested; a changed mount point invalidates every catalogued relative path.
+- [ ] **P2** Reconciliation is not tested against a library row created by an earlier schema version, only
+      against one `ensure_library` created itself.
+
 ### Not a test gap, but tracked with them
 
 - [ ] **K9 — performance is unmeasured.** No 50,000-file benchmark exists. The PRD's 1 s p95 target is a

@@ -1,6 +1,6 @@
 # TrackLedger development progress
 
-**Current release:** 0.2.1 | **Specifications:** PRD v0.7, architecture v0.3
+**Current release:** 0.2.2 | **Specifications:** PRD v0.7, architecture v0.3
 **Status:** Release 0.1 accepted. Release 0.2 (catalogue) **implemented, awaiting NAS acceptance**
 **Last updated:** 2026-12-01
 
@@ -66,10 +66,16 @@ an agreed plan.
 | Overview honesty | Before any scan every metric reads `not_analysed`, never zero |
 | Count/filter agreement | "Missing title 7" opens a view headed "7 files matching Missing title" |
 | Smoke gate | All 10 sections pass, including the new catalogue scan section |
-| Suite | 312 tests pass; ruff, mypy strict, eslint, tsc, vite build all clean |
+| **Library provisioned from empty** | Dev stack destroyed and rebuilt with an empty database: `migrate` logged `library_provisioned` and the smoke gate passed with no manual SQL |
+| Provisioning is idempotent | A second `migrate` run returned the same `library_id` and left one row |
+| Quarantine change retention | Changing `TRACKLEDGER_QUARANTINE_DIR` retained the old path, reclassified the one catalogued file under the new path, and the next scan reported `files_missing=0` |
+| Suite | 318 tests pass; ruff, mypy strict, eslint, tsc, vite build all clean |
 
 ### Known gaps in 0.2
 
+- `library.mount_identity` is never populated. The column exists so that a replaced mount can be detected,
+  but nothing writes it: the migration task has no music mount, and the scanner does not record it. Nothing
+  reads it either, so this is a dormant column rather than a wrong value.
 - **Performance is unmeasured.** No 50,000-file benchmark has been run. The PRD's 1 s p95 target is a
   target, not a measurement, and the plan's V11 acceptance criterion for it is not met.
 - Bulk *operations* do not exist; the frozen selection mechanism does, because getting it wrong in 0.4
@@ -148,6 +154,14 @@ Each of these cost real debugging time. They are not stylistic preferences.
    refactors. A test asserts this.
 10. **The music probe never writes.** It reads kernel mount flags. A probe that writes to prove it cannot
     write succeeds precisely when the mount is misconfigured.
+11. **A gate that skips when its precondition is absent tests nothing.** The smoke gate skipped the
+    catalogue section when no library was configured, which is exactly the state a fresh deployment is in —
+    so 0.2.0 and 0.2.1 both shipped unable to scan anything. Absent preconditions that *should* have been
+    created by the deployment are failures, not skips. See
+    [ADR-0011](adr/0011-library-provisioned-from-configuration.md).
+12. **Nothing creates application state lazily on first use.** The `library` row and the deployment marker
+    are both written by `trackledger migrate`, the one container that runs exactly once per deployment and
+    the only one holding the owner role. The API role cannot write catalogue data, deliberately.
 
 ---
 
@@ -163,6 +177,9 @@ Each of these cost real debugging time. They are not stylistic preferences.
 | [0006](adr/0006-synchronous-database-access.md) | Synchronous SQLAlchemy throughout | No |
 | [0007](adr/0007-library-access-mode-detection.md) | Library access is a detected mode, not a fixed assumption | No |
 | [0008](adr/0008-configurable-container-uid-gid.md) | Configurable container UID/GID (`PUID`/`PGID`) | No |
+| [0009](adr/0009-no-ffmpeg-in-release-0-2.md) | No FFmpeg in release 0.2 | **Yes** — owner approved |
+| [0010](adr/0010-technical-properties-on-the-revision.md) | Technical properties on the revision, not a separate analysis table | Minor — see the ADR |
+| [0011](adr/0011-library-provisioned-from-configuration.md) | The library is provisioned from configuration by the migration task | No |
 
 ### Owner decisions
 
@@ -291,6 +308,7 @@ immediately afterwards.
 
 | Version | Date | Notes |
 |---|---|---|
+| 0.2.2 | 2026-12-01 | **Library provisioning fix.** 0.2.0 and 0.2.1 contained no code path that created the `library` row, so a fresh deployment came up with nothing to scan and no way to create it — there is no setup UI. `trackledger migrate` now provisions it from configuration and reconciles it on every later run. The smoke gate's "no library configured" **skip**, which is why this shipped twice, is now a hard failure |
 | 0.1.0 | 2026-12-01 | Foundation release. Deployed and accepted on the owner's DS1621+ |
 | 0.2.1 | 2026-12-01 | Release-pipeline fix: the persistence gate still called the status endpoint without authenticating, which 0.2 requires. The gate caught it and refused to publish, so v0.2.0 was tagged but never released |
 | 0.2.0 | 2026-12-01 | *Tagged but not published* — see 0.2.1. Catalogue release. Database role separation, single-owner authentication, read-only scanning, tags, technical properties, artwork and thumbnails, issue-driven Overview, searchable catalogue, dark-only UI |
