@@ -35,6 +35,7 @@ x-backend-image: &backend-image
   # GHCR rejects uppercase names, and the repository is "trackLedger".
   image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER}/trackledger-backend:${TRACKLEDGER_VERSION:?set TRACKLEDGER_VERSION}
   pull_policy: missing
+  user: "${PUID:-10001}:${PGID:-10001}"
 
 x-backend-env: &backend-env
   # Discrete credentials are canonical; the backend assembles the DSN and
@@ -116,7 +117,11 @@ services:
     # No published port. The database is reachable only on this stack's private
     # network, and must stay that way.
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-trackledger} -d ${DB_NAME:-trackledger}"]
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${DB_USER:-trackledger} -d ${DB_NAME:-trackledger}",
+        ]
       interval: 10s
       timeout: 5s
       retries: 5
