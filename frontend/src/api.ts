@@ -55,6 +55,8 @@ export interface ScanSummary {
   files_unchanged: number;
   files_missing: number;
   errors: number;
+  /** Why the scan failed, when it did. `errors` above is only a count. */
+  error: string | null;
   started_at: string;
   finished_at: string | null;
   inaccessible_paths?: { path: string; error: string }[];
@@ -124,6 +126,8 @@ export interface Job {
   state: string;
   attempts: number;
   progress: { current: number | null; total: number | null; stage: string | null };
+  /** Why the job failed, when it did. Null on every other state. */
+  error: string | null;
   created_at: string;
   finished_at: string | null;
 }

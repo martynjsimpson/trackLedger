@@ -230,7 +230,28 @@ halves are now covered:
 - [ ] **P2** Reconciliation is not tested against a library row created by an earlier schema version, only
       against one `ensure_library` created itself.
 
+## Added 2026-12-01 — release 0.2.3, first contact with a real library
+
+Two releases in a row were broken by test data that was too well-behaved. The fixture library's tags were
+written by this project, so nothing in it resembled a collection assembled by a dozen other programs. The
+fixture `Various/windows-media-player-tags.mp3` now carries the two hazards that actually occurred.
+
+- [x] ~~A file whose ID3 frames contain NUL, or whose tag values exceed their column, must not fail the
+      scan.~~ **Done** — `test_catalogue_text.py` (13 tests) and `test_scanner_resilience.py` (4), plus a
+      smoke-gate assertion. The resilience tests were confirmed to fail with the fix reverted.
+- [ ] **P1** Filenames whose bytes are not valid UTF-8. Handled defensively, **never executed**: macOS
+      enforces valid UTF-8 filenames, so the case cannot be built on the development machine. Needs a Linux
+      container test that creates the file with raw bytes.
+- [ ] **P1** No test asserts that a savepoint rollback leaves no partial rows behind — the `File` row is
+      created before the `FileTags` insert that fails, and the test checks the file is absent rather than
+      that nothing else leaked.
+- [ ] **P2** The scan `error` field truncates to five messages (`"; ".join(errors[:5])`). A library with
+      thousands of bad files reports five and a count; nothing tests that boundary or says so in the UI.
+- [ ] **P2** No frontend test for the new failure rendering; verified in a browser against injected rows.
+- [ ] **P2** Artwork with a description longer than `varchar(512)` is now fitted, but untested.
+
 ### Not a test gap, but tracked with them
 
 - [ ] **K9 — performance is unmeasured.** No 50,000-file benchmark exists. The PRD's 1 s p95 target is a
-      target. This is the single largest unknown going into 0.3.
+      target. This is the single largest unknown going into 0.3. 0.2.3 added a savepoint per file, which
+      adds a round trip per file and is also unmeasured.
