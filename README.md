@@ -145,7 +145,7 @@ The PostgreSQL directory needs no `chown`: the database image manages its own ow
 |---|---|
 | Name | `trackledger` |
 | Repository URL | `https://github.com/martynjsimpson/trackLedger` |
-| Repository reference | `refs/tags/v0.1.1` |
+| Repository reference | `refs/tags/v0.2.2` |
 | Compose path | `docker-compose.yml` |
 | Automatic updates | **Disabled** |
 
@@ -157,7 +157,7 @@ In the stack's **Environment variables** section. Copy-and-paste-ready — adjus
 
 ```
 GHCR_OWNER=martynjsimpson
-TRACKLEDGER_VERSION=0.1.1
+TRACKLEDGER_VERSION=0.2.2
 BIND_ADDRESS=192.168.1.10
 WEB_PORT=8080
 MUSIC_PATH=/volume1/music
@@ -175,7 +175,7 @@ PGID=100
 | `DB_PASSWORD` | A strong random value — `openssl rand -base64 24` |
 | `PUID` / `PGID` | The values from `id -u` and `id -g` in step 1 |
 
-`TRACKLEDGER_VERSION` must match the Git tag without the `v`. Tag `v0.1.1` → `TRACKLEDGER_VERSION=0.1.1`.
+`TRACKLEDGER_VERSION` must match the Git tag without the `v`. Tag `v0.2.2` → `TRACKLEDGER_VERSION=0.2.2`.
 
 Then **Deploy the stack**.
 
@@ -195,6 +195,14 @@ Open `http://<BIND_ADDRESS>:<WEB_PORT>`. Every indicator on the status page shou
 Then press **Run a test job**. It should move `queued → running → succeeded` with visible progress. That
 single action proves the whole chain: browser → web → API → PostgreSQL → worker → back.
 
+Your library is created automatically by the migration task, from `TRACKLEDGER_LIBRARY_NAME`,
+`TRACKLEDGER_QUARANTINE_DIR` and `TRACKLEDGER_SCAN_EXCLUSIONS`. **Settings** shows what it resolved to.
+There is nothing to set up by hand; if Overview says no library is configured, the migration task did
+not complete — check its log, which ends with `library_provisioned`.
+
+Then press **Full verification scan** on Overview to inventory the library. It reads your files and
+writes nothing to them.
+
 > The music library check never writes to your library, in any configuration. It reads the kernel's own
 > mount flags. See [ADR-0005](docs/adr/0005-read-only-mount-verification.md).
 
@@ -208,7 +216,7 @@ Every setting comes from the environment, so one image serves development, CI an
 | Variable | Purpose | Example |
 |---|---|---|
 | `GHCR_OWNER` | Registry namespace holding the published images | `martynjsimpson` |
-| `TRACKLEDGER_VERSION` | Image tag to deploy, without the leading `v` | `0.1.1` |
+| `TRACKLEDGER_VERSION` | Image tag to deploy, without the leading `v` | `0.2.2` |
 | `BIND_ADDRESS` | Host address the web interface binds to. No default, deliberately | `192.168.1.10` |
 | `MUSIC_PATH` | Absolute host path to your music. **Mounted read-only** | `/volume1/music` |
 | `DB_DATA_PATH` | Absolute host path for PostgreSQL data | `/volume1/docker/trackledger/postgres` |
@@ -240,6 +248,9 @@ Every setting comes from the environment, so one image serves development, CI an
 | `TRACKLEDGER_JOB_LEASE_SECONDS` | `60` | Job lease duration. Must exceed the heartbeat interval |
 | `TRACKLEDGER_JOB_POLL_INTERVAL_SECONDS` | `2` | Idle polling interval |
 | `TRACKLEDGER_JOB_MAX_ATTEMPTS` | `3` | Attempts before a job is marked failed |
+| `TRACKLEDGER_LIBRARY_NAME` | `Music library` | Display name for your library |
+| `TRACKLEDGER_QUARANTINE_DIR` | `_quarantine` | Subtree reserved and never catalogued, relative to the library root. Changing it is not free — see below |
+| `TRACKLEDGER_SCAN_EXCLUSIONS` | *(empty)* | Comma-separated directories to skip, relative to the library root |
 
 ### Optional
 
@@ -377,7 +388,7 @@ responses.
 3. Tag and push:
 
 ```bash
-git tag v0.1.1 && git push origin v0.1.1
+git tag v0.2.2 && git push origin v0.2.2
 ```
 
 The release workflow then runs, in this order:
@@ -422,6 +433,10 @@ silently discard it over HTTP, and login appears to succeed while nothing is eve
 
 After upgrading, open the web interface, sign in, and start a scan from the Overview. **Nothing scans
 automatically** — that is deliberate.
+
+> **Upgrade to 0.2.2 if you are on 0.2.0 or 0.2.1.** Those two releases never created the library row, so
+> they come up with nothing to scan and no way to fix it from the interface. 0.2.2 creates it during
+> migration; no new variables are required, and the three new ones all have working defaults.
 
 ### Upgrading generally
 

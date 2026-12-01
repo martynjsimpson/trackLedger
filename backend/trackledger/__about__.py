@@ -5,4 +5,4 @@ this value and the pushed release tag all agree, so there is one version and one
 check that keeps the three in step.
 """
 
-__version__ = "0.2.1"
+__version__ = "0.2.2"

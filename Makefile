@@ -54,6 +54,8 @@ verify-compose: ## Validate both Compose files
 	GHCR_OWNER=example TRACKLEDGER_VERSION=0.0.0 BIND_ADDRESS=127.0.0.1 \
 		MUSIC_PATH=$(PWD)/fixtures/music DB_DATA_PATH=/tmp/verify-db \
 		ASSETS_PATH=/tmp/verify-assets DB_PASSWORD=validation-only \
+		DB_API_PASSWORD=validation-only DB_WORKER_PASSWORD=validation-only \
+		TRACKLEDGER_OWNER_PASSWORD=validation-only \
 		docker compose -f docker-compose.yml config -q
 	docker compose -f compose.dev.yaml config -q
 	@echo "Both Compose files are valid."

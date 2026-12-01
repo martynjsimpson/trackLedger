@@ -1,4 +1,4 @@
-import { Alert, Badge, Button, Card, Group, Loader, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core';
+import { Alert, Badge, Button, Card, Code, Group, Loader, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type ScanSummary } from '../api';
 import { MetricCard } from '../components/MetricCard';
@@ -70,7 +70,10 @@ export function OverviewPage({ onOpenFilter }: { onOpenFilter: (issue: string) =
 
       {!data.library && (
         <Alert color="yellow" variant="light" title="No library configured">
-          A library row must exist before scanning. See Settings.
+          The library is created by the migration task from the deployment&apos;s environment, so
+          this should not happen. Check that <Code>migrate</Code> completed successfully, then
+          redeploy the stack to run it again. Its log line is{' '}
+          <Code>library_provisioned</Code>.
         </Alert>
       )}
 

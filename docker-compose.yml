@@ -6,7 +6,7 @@
 #
 #   Portainer → Stacks → Add stack → Git repository
 #     Repository URL   https://github.com/martynjsimpson/trackLedger
-#     Reference        refs/tags/v0.1.0        (a published release tag)
+#     Reference        refs/tags/v0.2.2        (a published release tag)
 #     Compose path     docker-compose.yml
 #     Environment      see .env.example, or README.md
 #
@@ -16,13 +16,17 @@
 # ---------------------------------------------------------------------------
 # What this stack does NOT contain, deliberately
 # ---------------------------------------------------------------------------
-# There is no executor service. Release 0.1 implements no execution and no
-# filesystem write capability, so no container here has write access to the
-# music library. That omission is the primary deployment safety gate
-# (TECHNICAL_ARCHITECTURE.md §3), and an automated test asserts it.
+# There is no executor service. Through release 0.2 the application implements
+# no execution and no filesystem write capability, so no container here has
+# write access to the music library. That omission is the primary deployment
+# safety gate (TECHNICAL_ARCHITECTURE.md §3), and an automated test asserts it:
+# the release workflow refuses to publish images if any container can write to
+# the library.
 #
-# Release 0.1 performs no music processing of any kind: no scanning, no tag
-# reading, no fingerprinting. It is a deployment proof.
+# Release 0.2 reads the library — traversal, hashing, ID3 tags and embedded
+# artwork — and writes only to its own database and assets volume. It performs
+# no fingerprinting, no duplicate detection, no provider lookups and no file
+# organisation.
 
 name: trackledger
 
@@ -66,6 +70,11 @@ x-backend-env: &backend-env
   TRACKLEDGER_LOG_FORMAT: ${TRACKLEDGER_LOG_FORMAT:-json}
   TRACKLEDGER_MUSIC_DIR: /music
   TRACKLEDGER_ASSETS_DIR: /assets
+  # The library row is provisioned from these by the migration task. There is
+  # no setup UI, so a deployment with no library row has nothing to scan.
+  TRACKLEDGER_LIBRARY_NAME: ${TRACKLEDGER_LIBRARY_NAME:-Music library}
+  TRACKLEDGER_QUARANTINE_DIR: ${TRACKLEDGER_QUARANTINE_DIR:-_quarantine}
+  TRACKLEDGER_SCAN_EXCLUSIONS: ${TRACKLEDGER_SCAN_EXCLUSIONS:-}
   TRACKLEDGER_WORKER_HEARTBEAT_SECONDS: ${TRACKLEDGER_WORKER_HEARTBEAT_SECONDS:-10}
   TRACKLEDGER_WORKER_HEARTBEAT_STALE_SECONDS: ${TRACKLEDGER_WORKER_HEARTBEAT_STALE_SECONDS:-45}
   TRACKLEDGER_JOB_LEASE_SECONDS: ${TRACKLEDGER_JOB_LEASE_SECONDS:-60}
@@ -267,7 +276,8 @@ services:
       # BIND_ADDRESS is required with no default, so exposure is always an
       # explicit decision. Use the NAS LAN IP for direct access, 127.0.0.1 for a
       # reverse proxy on the NAS itself, or 0.0.0.0 for every interface.
-      # Release 0.1 has no authentication: do not expose it to the internet.
+      # Release 0.2 has single-owner password authentication over plain HTTP.
+      # Do not expose it to the internet without TLS in front of it.
       - "${BIND_ADDRESS:?set BIND_ADDRESS}:${WEB_PORT:-8080}:8080"
     depends_on:
       api:

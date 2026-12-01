@@ -168,6 +168,28 @@ class Settings(BaseSettings):
     music_dir: Path = Field(default=Path("/music"), validation_alias="TRACKLEDGER_MUSIC_DIR")
     assets_dir: Path = Field(default=Path("/assets"), validation_alias="TRACKLEDGER_ASSETS_DIR")
 
+    # -- Library (release 0.2) -----------------------------------------------
+    # The library row is provisioned from these on first migration. There is no
+    # setup UI, so without this a fresh deployment has nothing to scan and no
+    # way to create it.
+
+    library_name: str = Field(
+        default="Music library",
+        min_length=1,
+        max_length=128,
+        validation_alias="TRACKLEDGER_LIBRARY_NAME",
+    )
+    #: Subtree reserved for quarantine, relative to the library root (CAT-11).
+    #: Never catalogued, whether or not it exists yet.
+    quarantine_dir: str = Field(
+        default="_quarantine",
+        min_length=1,
+        max_length=255,
+        validation_alias="TRACKLEDGER_QUARANTINE_DIR",
+    )
+    #: Comma-separated directories to exclude, relative to the library root.
+    scan_exclusions: str = Field(default="", validation_alias="TRACKLEDGER_SCAN_EXCLUSIONS")
+
     # -- Workers and jobs ----------------------------------------------------
 
     worker_heartbeat_seconds: float = Field(
@@ -287,6 +309,11 @@ class Settings(BaseSettings):
     # -- Derived values ------------------------------------------------------
 
     @property
+    def exclusion_list(self) -> list[str]:
+        """Configured exclusions, split and cleaned."""
+        return [part.strip().strip("/") for part in self.scan_exclusions.split(",") if part.strip()]
+
+    @property
     def version(self) -> str:
         """Application version, baked in at image build time."""
         return __version__
@@ -385,6 +412,11 @@ class Settings(BaseSettings):
                 "music_dir": str(self.music_dir),
                 "assets_dir": str(self.assets_dir),
             },
+            "library": {
+                "name": self.library_name,
+                "quarantine_dir": self.quarantine_dir,
+                "exclusions": self.exclusion_list,
+            },
             "workers": {
                 "heartbeat_seconds": self.worker_heartbeat_seconds,
                 "heartbeat_stale_seconds": self.worker_heartbeat_stale_seconds,
@@ -472,6 +504,9 @@ _ENV_VARIABLE_BY_FIELD: dict[str, str] = {
     "log_format": "TRACKLEDGER_LOG_FORMAT",
     "music_dir": "TRACKLEDGER_MUSIC_DIR",
     "assets_dir": "TRACKLEDGER_ASSETS_DIR",
+    "library_name": "TRACKLEDGER_LIBRARY_NAME",
+    "quarantine_dir": "TRACKLEDGER_QUARANTINE_DIR",
+    "scan_exclusions": "TRACKLEDGER_SCAN_EXCLUSIONS",
     "worker_heartbeat_seconds": "TRACKLEDGER_WORKER_HEARTBEAT_SECONDS",
     "worker_heartbeat_stale_seconds": "TRACKLEDGER_WORKER_HEARTBEAT_STALE_SECONDS",
     "job_lease_seconds": "TRACKLEDGER_JOB_LEASE_SECONDS",

@@ -158,49 +158,66 @@ info "8. Catalogue scan"
 # ---------------------------------------------------------------------------
 # PRD §8.2 adds a catalogue smoke test to the release gate from 0.2.
 
+# A clean deployment MUST arrive with a library row, provisioned by the
+# migration task from configuration. There is no setup UI, so a deployment
+# without one is a dead end for the operator.
+#
+# This was a SKIP until 0.2.2, and that skip is exactly why 0.2.0 and 0.2.1
+# shipped unusable on first install: every local stack had a library row
+# inserted by hand, so the gate never ran and never complained. It is a hard
+# failure now.
 overview=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/overview")
 if echo "$overview" | json 'd["library"] is None' | grep -qi true; then
-  printf '  \033[33mSKIP\033[0m  no library configured; catalogue scan not exercised\n'
-else
-  scan=$(curl -fsS "${auth[@]}" -X POST "${BASE_URL}/api/v1/catalogue/scans" \
-    -H 'content-type: application/json' -H "Origin: ${BASE_URL}" -d '{"mode":"full"}')
-  pass "started a full verification scan"
-
-  deadline=$(( $(date +%s) + 180 ))
-  while true; do
-    latest=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/scans" \
-      | json 'd["scans"][0]["status"] if d["scans"] else "none"')
-    case "$latest" in
-      completed) break ;;
-      failed|cancelled) fail "catalogue scan ended in state '${latest}'" ;;
-    esac
-    [ "$(date +%s)" -lt "$deadline" ] || fail "catalogue scan did not finish within 180s"
-    sleep 2
-  done
-  pass "catalogue scan completed"
-
-  run=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/scans" | json 'd["scans"][0]')
-  coverage=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/scans" \
-    | json 'd["scans"][0]["coverage_complete"]')
-  [ "$coverage" = "True" ] || fail "scan coverage was incomplete: ${run}"
-  pass "scan reported complete coverage"
-
-  seen=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/scans" \
-    | json 'd["scans"][0]["files_seen"]')
-  [ "$seen" -gt 0 ] || fail "scan saw no files; the music mount may be empty"
-  pass "scan inventoried ${seen} files"
-
-  # Quarantine must never be catalogued, even when files are placed there.
-  quarantined=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/files?search=_quarantine" \
-    | json 'd["total"]')
-  [ "$quarantined" = "0" ] || fail "${quarantined} quarantined file(s) reached the catalogue"
-  pass "no quarantined file was catalogued"
-
-  # A malformed file must appear with its error, not be silently dropped.
-  total=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/files" | json 'd["total"]')
-  [ "$total" -gt 0 ] || fail "catalogue is empty after a successful scan"
-  pass "catalogue contains ${total} files"
+  fail "no library was provisioned; 'trackledger migrate' must create one from configuration"
 fi
+pass "library provisioned automatically: $(echo "$overview" | json 'd["library"]["name"]')"
+
+library_root=$(echo "$overview" | json 'd["library"]["root_path"]')
+[ "$library_root" = "/music" ] || fail "library root is '${library_root}', expected /music"
+pass "library root is the read-only music mount"
+
+library_quarantine=$(echo "$overview" | json 'd["library"]["quarantine_path"]')
+[ -n "$library_quarantine" ] || fail "library has no quarantine path reserved"
+pass "quarantine subtree reserved: ${library_quarantine}"
+
+scan=$(curl -fsS "${auth[@]}" -X POST "${BASE_URL}/api/v1/catalogue/scans" \
+  -H 'content-type: application/json' -H "Origin: ${BASE_URL}" -d '{"mode":"full"}')
+pass "started a full verification scan"
+
+deadline=$(( $(date +%s) + 180 ))
+while true; do
+  latest=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/scans" \
+    | json 'd["scans"][0]["status"] if d["scans"] else "none"')
+  case "$latest" in
+    completed) break ;;
+    failed|cancelled) fail "catalogue scan ended in state '${latest}'" ;;
+  esac
+  [ "$(date +%s)" -lt "$deadline" ] || fail "catalogue scan did not finish within 180s"
+  sleep 2
+done
+pass "catalogue scan completed"
+
+run=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/scans" | json 'd["scans"][0]')
+coverage=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/scans" \
+  | json 'd["scans"][0]["coverage_complete"]')
+[ "$coverage" = "True" ] || fail "scan coverage was incomplete: ${run}"
+pass "scan reported complete coverage"
+
+seen=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/scans" \
+  | json 'd["scans"][0]["files_seen"]')
+[ "$seen" -gt 0 ] || fail "scan saw no files; the music mount may be empty"
+pass "scan inventoried ${seen} files"
+
+# Quarantine must never be catalogued, even when files are placed there.
+quarantined=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/files?search=_quarantine" \
+  | json 'd["total"]')
+[ "$quarantined" = "0" ] || fail "${quarantined} quarantined file(s) reached the catalogue"
+pass "no quarantined file was catalogued"
+
+# A malformed file must appear with its error, not be silently dropped.
+total=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/files" | json 'd["total"]')
+[ "$total" -gt 0 ] || fail "catalogue is empty after a successful scan"
+pass "catalogue contains ${total} files"
 
 # ---------------------------------------------------------------------------
 info "9. Fixture integrity — the stack must not have touched the music mount"

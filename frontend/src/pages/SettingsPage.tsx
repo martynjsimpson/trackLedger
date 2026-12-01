@@ -49,7 +49,8 @@ export function SettingsPage() {
           </Table>
         ) : (
           <Text c="dimmed" size="sm">
-            No library configured.
+            No library configured. One is created by the migration task on deployment; check that
+            it completed successfully.
           </Text>
         )}
         <Text size="xs" c="dimmed" mt="sm">
