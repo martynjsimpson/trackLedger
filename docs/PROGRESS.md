@@ -1,6 +1,6 @@
 # TrackLedger development progress
 
-**Current release:** 0.1.1
+**Current release:** 0.1.1 | **Specifications:** PRD v0.7, architecture v0.3
 **Status:** Release 0.1 **complete and accepted** — deployed and verified on the owner's Synology DS1621+
 **Last updated:** 2026-12-01
 
@@ -234,7 +234,7 @@ immediately afterwards.
 | D2 | TypeScript pinned to 6.0.3 pending `typescript-eslint` support for 7 | When upstream ships | [ADR-0001](adr/0001-toolchain-and-runtime-versions.md) |
 | D3 | Docker secrets instead of environment variables for the database password | Unscheduled | [ADR-0003](adr/0003-database-credential-contract.md) |
 | D4 | `linux/arm64` image publication | Post-0.1 | Specification §3.1 |
-| D5 | `TECHNICAL_ARCHITECTURE.md` §3.2 still documents `DATABASE_URL` as required | Next specification revision | [ADR-0003](adr/0003-database-credential-contract.md) |
+| ~~D5~~ | ~~`TECHNICAL_ARCHITECTURE.md` §3.2 documents `DATABASE_URL` as required~~ | **Resolved 2026-12-01** — specification v0.3 now describes it as an optional override citing ADR-0003 | [ADR-0003](adr/0003-database-credential-contract.md) |
 | D6 | Test debt, now prioritised | Ongoing | [`TEST_DEBT.md`](TEST_DEBT.md) |
 
 ---
@@ -245,3 +245,25 @@ immediately afterwards.
 |---|---|---|
 | 0.1.0 | 2026-12-01 | Foundation release. Deployed and accepted on the owner's DS1621+ |
 | 0.1.1 | 2026-12-01 | Deployment fixes formalised (`PUID`/`PGID`), documentation completed, safety gate failure path verified, test debt triaged. No functional change to the application |
+
+## 11. Specifications
+
+Updated by the owner on 2026-12-01 to **PRD v0.7** and **technical architecture v0.3**, refining the 0.2
+catalogue decisions. The owner confirmed nothing in the update affects 0.1.x, and review bears that out: the
+new text cites ADR-0003 and ADR-0004 by name and states that no 0.1 scope change is intended.
+
+Changes that matter for 0.2 planning:
+
+- **Quarantine lives inside the library root** (default `_quarantine`), not in a separate vault, and must be
+  excluded during traversal rather than filtered after indexing (CAT-11, a 0.2 requirement).
+- **Permanent deletion of music files is prohibited outright**, manual or automatic. No purge, no expiry, no
+  bypass.
+- **Scans are explicitly owner-initiated.** No scan on deployment.
+- **Issue-driven, bulk-first** (principle 10): the Overview becomes the default post-scan landing page, with
+  actionable counts that open filtered workspaces, and selection must span all matching records rather than
+  the visible page.
+- **Portability by design** (principle 11): musical metadata belongs in interoperable ID3 tags. The database
+  holds evidence and operational state, never indispensable musical information. No proprietary tags.
+- **Dark-only UI for 0.2.** Our 0.1 shell has a light/dark toggle, so this is a deliberate change, not drift.
+- **Per-service database roles are required in 0.2** (closes D1/K8).
+- **Single-owner authentication** from deployment-configured credentials, with no account setup UI.

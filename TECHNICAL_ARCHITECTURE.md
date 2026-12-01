@@ -1,6 +1,6 @@
 # TrackLedger — Technical Architecture
 
-**Status:** Proposed baseline | Companion: `PRD.md` | Target: Docker Compose on a NAS
+**Document version:** v0.3 | **Status:** Proposed baseline | Companion: `PRD.md` | Target: Docker Compose on a NAS
 
 ## 1. Architecture decisions
 
@@ -17,7 +17,8 @@ flowchart TD
   META --> ASSET[Managed asset store]
   EXEC[Optional execution worker] --> DB
   EXEC --> RW[Music mount read-write]
-  EXEC --> VAULT[Backup and quarantine vault]
+  EXEC --> VAULT[Application rollback backup vault]
+  RW --> Q[Reserved in-library quarantine subtree]
   RO --> ASSET
 ```
 
@@ -64,15 +65,15 @@ Domain rules should be testable without HTTP or filesystem mutation. Interfaces 
 
 ## 3. Deployment and storage
 
-Illustrative production Compose skeleton for Portainer (image names, commands and environment variables are proposed implementation contracts, not an immediately runnable release). The future executor is shown for context only; omit it entirely from production stacks until 0.7, and distribute it as a separate opt-in stack override thereafter.
+Illustrative production Compose skeleton for Portainer (image names, commands and environment variables are proposed implementation contracts, not an immediately runnable release). The skeleton is schematic, not the authoritative release configuration: ADR-0003 governs the database credential contract and ADR-0004 requires role separation from 0.2. The future executor is shown for context only; omit it entirely from production stacks until 0.7, and distribute it as a separate opt-in stack override thereafter.
 
 ```yaml
 services:
   db:
     image: postgres:16
     environment:
-      POSTGRES_DB: trackledger
-      POSTGRES_USER: trackledger
+      POSTGRES_DB: ${DB_NAME:-trackledger}
+      POSTGRES_USER: ${DB_USER:-trackledger}
       POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
     volumes:
       - ${DB_DATA_PATH:?set DB_DATA_PATH}:/var/lib/postgresql/data
@@ -84,9 +85,14 @@ services:
     restart: unless-stopped
   api:
     image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER}/trackledger-backend:${TRACKLEDGER_VERSION:?set TRACKLEDGER_VERSION}
-    command: [trackledger, api]
+    user: "${PUID:-10001}:${PGID:-10001}"
+    command: [api]
     environment:
-      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
+      DB_HOST: db
+      DB_NAME: ${DB_NAME:-trackledger}
+      DB_USER: ${DB_USER:-trackledger}
+      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+      DATABASE_URL: ${DATABASE_URL:-}
     volumes:
       - ${MUSIC_PATH:?set MUSIC_PATH}:/music:ro
       - ${ASSETS_PATH:?set ASSETS_PATH}:/assets:ro
@@ -95,9 +101,14 @@ services:
     restart: unless-stopped
   analysis:
     image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER}/trackledger-backend:${TRACKLEDGER_VERSION:?set TRACKLEDGER_VERSION}
-    command: [trackledger, worker, --pool, analysis]
+    user: "${PUID:-10001}:${PGID:-10001}"
+    command: [worker, --pool, analysis]
     environment:
-      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
+      DB_HOST: db
+      DB_NAME: ${DB_NAME:-trackledger}
+      DB_USER: ${DB_USER:-trackledger}
+      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+      DATABASE_URL: ${DATABASE_URL:-}
     volumes:
       - ${MUSIC_PATH:?set MUSIC_PATH}:/music:ro
       - ${ASSETS_PATH:?set ASSETS_PATH}:/assets:rw
@@ -106,9 +117,14 @@ services:
     restart: unless-stopped
   metadata:
     image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER}/trackledger-backend:${TRACKLEDGER_VERSION:?set TRACKLEDGER_VERSION}
-    command: [trackledger, worker, --pool, metadata]
+    user: "${PUID:-10001}:${PGID:-10001}"
+    command: [worker, --pool, metadata]
     environment:
-      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
+      DB_HOST: db
+      DB_NAME: ${DB_NAME:-trackledger}
+      DB_USER: ${DB_USER:-trackledger}
+      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+      DATABASE_URL: ${DATABASE_URL:-}
     volumes:
       - ${ASSETS_PATH:?set ASSETS_PATH}:/assets:rw
     depends_on:
@@ -122,9 +138,14 @@ services:
   executor:
     profiles: [write]
     image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER}/trackledger-backend:${TRACKLEDGER_VERSION:?set TRACKLEDGER_VERSION}
-    command: [trackledger, worker, --pool, execution]
+    user: "${PUID:-10001}:${PGID:-10001}"
+    command: [worker, --pool, execution]
     environment:
-      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
+      DB_HOST: db
+      DB_NAME: ${DB_NAME:-trackledger}
+      DB_USER: ${DB_USER:-trackledger}
+      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+      DATABASE_URL: ${DATABASE_URL:-}
     volumes:
       - ${MUSIC_PATH:?set MUSIC_PATH}:/music:rw
       - ${VAULT_PATH:?set VAULT_PATH}:/vault:rw
@@ -134,7 +155,7 @@ services:
     restart: unless-stopped
 ```
 
-Web container serves static SPA and proxies `/api` to backend on internal network. Use one migration task before workers become ready, with a schema-version readiness gate. In actual deployment use separate least-privilege database roles/credentials per service, non-root UID/GID matching NAS ACLs, dropped capabilities, no Docker socket, read-only root filesystems where compatible, writable temp mounts and resource limits. Database port is not published. Require an explicit BIND_ADDRESS: use the NAS LAN IP for direct browser access or a suitable reverse-proxy topology; loopback is appropriate only for a proxy running on the NAS host. Document TLS and authentication. Separate executor network from provider egress where practical. Do not mount the vault inside the scanned tree. Validate source/vault mount identity and capacity before enabling execution; avoid accidental empty bind mounts. Omission of the executor from the default production stack is the primary deployment gate; an optional Compose profile is a secondary gate, plus in-app execution enable flag and explicit batch confirmation. Use secrets files or supported secret mechanism for deployment; `.env` is local-only and gitignored.
+Web container serves static SPA and proxies `/api` to backend on internal network. Use one migration task before workers become ready, with a schema-version readiness gate. In actual deployment use the approved single database role exception in 0.1 only (ADR-0004); from 0.2 require separate least-privilege database roles/credentials for migrations, API and workers. Document upgrade/bootstrap of roles without destroying existing data. Use non-root UID/GID matching NAS ACLs, dropped capabilities, no Docker socket, read-only root filesystems where compatible, writable temp mounts and resource limits. Database port is not published. Require an explicit BIND_ADDRESS: use the NAS LAN IP for direct browser access or a suitable reverse-proxy topology; loopback is appropriate only for a proxy running on the NAS host. Document TLS and authentication. Separate executor network from provider egress where practical. Keep the application rollback backup vault outside the music tree; quarantine is a reserved subdirectory within the existing music mount and requires no additional mount. Validate source, quarantine and backup vault identity and capacity before enabling execution; avoid accidental empty bind mounts. Omission of the executor from the default production stack is the primary deployment gate; an optional Compose profile is a secondary gate, plus in-app execution enable flag and explicit batch confirmation. Use secrets files or supported secret mechanism for deployment; `.env` is local-only and gitignored.
 
 Synology target: x86-64 DS1621+, conservative initial local analysis concurrency 1–2, metadata concurrency governed by provider limits, single executor. Tune by measured CPU, I/O and memory; no assumed throughput. Use direct NAS bind mounts, not SMB from a client. Keep DB and vault on persistent storage; snapshots are optional additional protection, not a substitute for recoverable application backups.
 
@@ -172,19 +193,25 @@ The supplied `docker-compose.yml` and `publish-image.yml` are a second deploymen
 | `MUSIC_PATH` | Absolute NAS music directory, e.g. `/volume1/music` |
 | `DB_DATA_PATH` | Dedicated PostgreSQL data directory, e.g. `/volume1/docker/trackledger/postgres` |
 | `ASSETS_PATH` | Persistent artwork/cache directory, e.g. `/volume1/docker/trackledger/assets` |
-| `VAULT_PATH` | Separate persistent rollback/quarantine directory (0.7+) |
-| `DB_PASSWORD` | Deployment-specific database password |
-| `DATABASE_URL` | Internal connection URL using hostname `db` and appropriate credentials; never a published host port |
+| `VAULT_PATH` | Separate persistent application rollback backup directory only (0.7+); never used as the quarantine destination |
+| `DB_NAME` | Database name, default `trackledger` |
+| `DB_USER` | Single application role in 0.1, default `trackledger`; 0.2 role-specific credentials replace shared runtime access |
+| `DB_PASSWORD` | Deployment-specific database password; required in 0.1 |
+| `DATABASE_URL` | Optional explicit DSN override, per ADR-0003; otherwise assemble from discrete variables with percent-encoding. Role-specific connections from 0.2; never a published host port |
+| `PUID` / `PGID` | Backend runtime numeric user/group IDs, default `10001`/`10001`; configurable to match host ACLs |
+| Owner username/password variables (0.2) | Required deployment-configured credentials for single-owner authentication; no defaults. Exact names documented by implementation |
 | `BIND_ADDRESS` | Explicit NAS LAN IP or appropriate proxy-facing bind address |
 | `WEB_PORT` | Published host port, default `8080`; internal web port remains `8080` |
 
 Pre-create and validate host directories, permissions, capacity and non-overlap with the music tree; prefer long-form bind mounts with `create_host_path: false` where supported by the tested Portainer/Compose version. Back up PostgreSQL using supported database backup procedures, not a live raw directory copy. Preserve the same paths on updates; do not change PostgreSQL major version without a migration plan. All published host ports must be environment-configurable. API, database and workers need no published ports; keep internal service ports stable and use service DNS names. Any future optional published port must be explicitly enabled and configurable. Examples are illustrative, not actual NAS paths. Portainer environment variables are configuration, not a dedicated secret vault; restrict administrator access and prefer supported secret files where practical.
 
+Backend runtime identity is shared across API, analysis/metadata workers and migration service using the shared Compose backend fragment. Validate non-root IDs, music readability and assets permissions; document preparation of the dedicated assets directory for the selected identity. Do not change ownership or ACLs of the music library automatically. PostgreSQL and web container identities remain independent. Test both default and overridden backend identities.
+
 Local development uses `compose.dev.yaml` with build overrides and developer-specific settings; production configuration must remain independently usable without those overrides.
 
 ## 4. Data model and invariants
 
-Use UUIDs for stable identities, optional short display IDs, UTC timestamps, explicit schema versions. Store paths relative to library root; preserve original spelling, with separate normalized collision keys. JSONB for variable source evidence and raw tag descriptors; indexed typed columns for frequently queried fields. Binary assets in managed content-addressed storage (SHA-256), not duplicated in rows. No user-file bytes in logs. Store raw ID3 blocks or byte-range captures where feasible, preserving unknown frames; parsed JSON alone is not lossless.
+Expose one library in the 0.2 UI while retaining the library entity and library-scoped catalogue keys. Use UUIDs for stable identities, optional short display IDs, UTC timestamps, explicit schema versions. Store paths relative to library root; preserve original spelling, with separate normalized collision keys. JSONB for variable source evidence and raw tag descriptors; indexed typed columns for frequently queried fields. Binary assets in managed content-addressed storage (SHA-256), not duplicated in rows. No user-file bytes in logs. Store raw ID3 blocks or byte-range captures where feasible, preserving unknown frames; parsed JSON alone is not lossless.
 
 | Entity | Principal fields / relationships |
 |---|---|
@@ -208,7 +235,7 @@ Use UUIDs for stable identities, optional short display IDs, UTC timestamps, exp
 | action_dependency | predecessor/successor IDs; validated acyclic |
 | batch / batch_action | frozen manifest, approval snapshot, confirmation, execution state, ordered actions |
 | operation_journal | operation ID, action ID, step, expected/actual hashes, temp/backup paths, result, timestamp; append-only |
-| backup / quarantine_entry | original file/path, hash, vault location, verified state, retention and restore status |
+| backup / quarantine_entry | original file/path, hash, backup vault location or in-library quarantine relative path, verified state and restore status |
 | job / job_item | pool, kind, payload, state, lease token/expiry, attempts, priority, progress, not_before, error |
 | provider_cache / provider_throttle | provider, normalized request key, response reference/status, expiry; coordinated next permitted request time |
 | audit_event | actor, event, target, timestamp, correlation ID, sanitized detail |
@@ -223,14 +250,16 @@ Job states: queued, running, pause_requested, paused, cancel_requested, cancelle
 
 ## 6. Scan and analysis pipeline
 
-1. Walk allowed tree without following symlinks; record coverage and errors; identify unsupported files. Use bounded producer/consumer queues and stable path keys.
-2. Stat/open safely, stream SHA-256; verify file identity and size/mtime before and after reads. If changed, discard observation and retry later. Parse via Mutagen and FFprobe (argument arrays, timeout, bounded output, no shell). Capture raw ID3 metadata, embedded artwork and technical fields; parsing failures remain visible.
+From 0.2, scans require explicit owner initiation. No automatic scan on startup or deployment. Default incremental scans reuse unchanged observations using stat hints and parser/algorithm versions; full verification explicitly re-reads and rehashes accessible files regardless of stat hints. Persist scan mode, checkpoint and coverage, prevent overlapping conflicting scans for a library, and apply missing-file reconciliation only to successfully covered paths. Keep resource limits configurable with conservative defaults. The 0.2 scope is steps 1, 2 and 4 below; encoded-payload extraction and fingerprinting begin in 0.3, calculated enrichment in 0.6.
+
+1. Walk allowed tree without following symlinks; prune the reserved quarantine subtree (default `_quarantine`) and configured directory exclusions before enumeration, even if the quarantine directory has not yet been created. Retain exclusions for previous quarantine locations still containing quarantined files; excluded paths are not evidence of missing files. Validate paths against root escape, symlink aliases and root selection. Record coverage and errors; identify unsupported files. Use bounded producer/consumer queues and stable path keys.
+2. Stat/open safely, stream SHA-256; verify file identity and size/mtime before and after reads. If changed, discard observation and retry later. Parse via Mutagen and FFprobe (argument arrays, timeout, bounded output, no shell). Capture raw ID3 metadata, embedded artwork and technical fields; parsing failures remain visible. Persist original observations separately from searchable normalized fields. Store embedded artwork by content SHA-256 with per-revision associations, preserving original bytes, picture type and descriptors. Generate bounded thumbnails with safe decoding and atomic asset publication; record failures, validate dimensions and size, and avoid repeated storage of identical images. Workers write application assets only; API serves authorized thumbnails from read-only assets.
 3. Extract encoded MP3 audio frame sequence, excluding recognised metadata blocks (ID3v1/v2, APE, etc.) with an explicitly versioned algorithm. Validate against diverse fixtures including VBR headers, padding and malformed files. Fail closed if payload boundaries uncertain. Do not claim decoded-audio equivalence from encoded-payload hash; do not hash arbitrary FFmpeg re-encoded output and call it original payload.
 4. Commit immutable revision only when stable; reuse results on unchanged revision and version. Stage expensive analysis separately.
 5. Generate Chromaprint fingerprints locally (`fpcalc` or binding), record algorithm version, analyzed duration and whether truncated. For local duplicate matching use full/segmented analysis as needed; AcoustID lookup fingerprints may have different duration requirements. Index candidate buckets from fingerprint landmarks or suitable similarity index; verify aligned similarity and duration before classification. Do not compare fingerprint strings via ordinary string distance.
 6. Compute optional BPM/key and quality hints in separate resource-limited tasks. Candidate libraries: Essentia or alternatives (evaluate license/build footprint before selection), FFmpeg spectral/clipping metrics. Do not promise key accuracy, BPM certainty or transcode detection.
 
-Local matching tiers: byte-identical, encoded-payload-identical, probable same recording, related/ambiguous, text-only candidate. Exact hashes are strong identity evidence, not permission to remove files with different contextual value. Normalize text with Unicode normalization and casefold, preserve original strings and version/remix tokens; RapidFuzz for ranked text candidates. Block by normalized tokens, duration bands and fingerprint candidates; cap/flag oversized blocks, avoid O(n²) full-library work. Separate evidence score from calibrated probability. Version score features/weights and evaluate on labelled fixture pairs. Do not transitively merge fuzzy edges; exact equivalence groups can use union-find, fuzzy groups are review neighborhoods with explicit pair decisions. Keeper ranking transparent, deterministic tie-breaker, user-overridable; prevent removal of sole survivors across overlapping groups.
+Local matching tiers: byte-identical, encoded-payload-identical, probable same recording, related/ambiguous, text-only candidate. Exact hashes are strong identity evidence, not permission to remove files with different contextual value. Normalize text with Unicode normalization and casefold, preserve original strings and version/remix tokens; RapidFuzz for ranked text candidates. Block by normalized tokens, duration bands and fingerprint candidates; cap/flag oversized blocks, avoid O(n²) full-library work. Separate evidence score from calibrated probability. Version score features/weights and evaluate on labelled fixture pairs. Do not transitively merge fuzzy edges; exact equivalence groups can use union-find, fuzzy groups are review neighborhoods with explicit pair decisions. Keeper ranking transparent, valid/playable audio first, then highest quality (normally bitrate for equivalent MP3s, subject to transcode evidence), then reliable metadata, artwork, preferred location and deterministic tie-breaker; user-overridable; prevent removal of sole survivors across overlapping groups.
 
 ## 7. Providers and enrichment
 
@@ -238,13 +267,13 @@ Adapter contract: `search(hints)`, `lookup(id)`, optional `identify(fingerprint,
 
 Initial providers: MusicBrainz recording/release search and lookup, AcoustID identification, Cover Art Archive release cover lookup. Use existing IDs and local duplicate evidence to reduce calls; cache recording and release results separately. MusicBrainz public service historically limits clients to roughly one request/second; verify current policy at integration, use identifiable User-Agent/contact, central shared throttle across workers. AcoustID and artwork have independent policies; verify current quotas/keys. Do not assume multiple API results equal multiple matched tracks. At one request/second, 20k distinct single requests alone require ~5.6 hours, so schedule resumable lookup work. No quota evasion through extra workers or keys. Honor Retry-After; bounded retry with jitter; cache misses with shorter TTL; respect licensing/caching restrictions and attribution. Provider outages never block local scans. Optional additional providers need explicit enablement and documented terms.
 
-Reconciliation: match recording first, release second, evaluate version markers, duration, artist credits, title, IDs and existing context. Keep distinct candidate fields, competing alternatives, uncertainty and reasons. Manual locks outrank subsequent automated candidates. No release certainty from fingerprint alone. Field policies permit fill blanks/normalize/replace with verified source. Artwork candidates require release evidence, MIME and dimension validation; no arbitrary URL fetches (allowlisted provider hosts, redirect validation, private-network blocking, byte/pixel limits). External content and tags are untrusted input. Optional LLM adapter accepts minimal text and returns schema-validated search hints; no audio, credentials, arbitrary tools or write access; default disabled.
+Reconciliation: match recording first, release second, preserve valid existing album or inherit reliable album information from an equivalent copy; otherwise prefer earliest verified artist album containing the recording, then verified single/EP if no album exists. Keep release-specific fields coherent; unresolved values remain blank or reviewed. Resolve canonical artist identities with authoritative evidence and cache aliases in context; preserve joint credits and band names. Default portable ID3 presentation places primary artist in Artist and featured credit in Title using `feat.`, followed by version notation; preserve meaningful remix distinctions. Musical results must survive independently of TrackLedger via standard ID3 frames and embedded artwork; verify with independent readback. evaluate version markers, duration, artist credits, title, IDs and existing context. Keep distinct candidate fields, competing alternatives, uncertainty and reasons. Manual locks outrank subsequent automated candidates. No release certainty from fingerprint alone. Field policies permit fill blanks/normalize/replace with verified source. Artwork candidates require release evidence, MIME and dimension validation; no arbitrary URL fetches (allowlisted provider hosts, redirect validation, private-network blocking, byte/pixel limits). External content and tags are untrusted input. Optional LLM adapter accepts minimal text and returns schema-validated search hints; no audio, credentials, arbitrary tools or write access; default disabled.
 
 ## 8. Planning and projected state
 
 Action types: `SET_TAG_FIELDS`, `SET_ARTWORK`, `MOVE_FILE`, `QUARANTINE_FILE`, `RESTORE_FILE`, `RESTORE_REVISION`. Each has versioned typed parameters, source revision/hash, target path when applicable, preconditions, evidence, before/after, policy version, dependencies and idempotency key. Do not allow arbitrary commands. Action lifecycle: proposed → approved/rejected; approved → proposed (revoke) or stale; approved → queued (explicit batch confirmation); queued → executing → verified/failed/blocked/recovery_required. Rollback is a separate linked action, not erasure of history. Approval applies to exact parameters and revision; edits require reapproval.
 
-Projection is a pure read model applying selected actions in dependency order to observed catalogue snapshots. Keep observed state unchanged. Return conflicts explicitly: incompatible tags, colliding destinations, move cycles, keeper removed, stale source, missing backup. Never resolve collisions silently. Simulate policy before generating actions; use stable keys from canonical parameters and revision to avoid duplicates. Use real counts and unique files for estimates; quarantine is relocation, not guaranteed freed space. Provide observed/approved/all-proposed views, with unresolved conflicts flagged; avoid counting mutually incompatible actions as successful projected outcomes.
+Projection is a pure read model applying selected actions in dependency order to observed catalogue snapshots. Keep observed state unchanged. Return conflicts explicitly: incompatible tags, colliding destinations, move cycles, keeper removed, stale source, missing backup. Never resolve collisions silently. Simulate policy before generating actions; use stable keys from canonical parameters and revision to avoid duplicates. Use real counts and unique files for impact estimates; storage usage is informational only and no storage savings projection is required. Organisation templates use approved projected tags and must not target excluded or reserved paths. Provide observed/approved/all-proposed views, with unresolved conflicts flagged; avoid counting mutually incompatible actions as successful projected outcomes.
 
 Batch freeze captures immutable action IDs, parameters, policy and revisions plus manifest hash. Confirmation binds to manifest hash and authenticated session. Validate DAG and dependencies; coalesce compatible tag/art changes into one write per file at execution while retaining individual audit attribution. Move after tag write, quarantine only after retained-file and merge prerequisites verified. Track expected output revision through dependencies instead of mistakenly invalidating downstream actions after planned tag writes. Block dependent actions on failure; independent actions may continue only under explicit batch policy (default stop on unexpected error). No auto-execution from approval or analysis jobs.
 
@@ -252,17 +281,23 @@ Batch freeze captures immutable action IDs, parameters, policy and revisions plu
 
 Threat model includes accidental stale files, malicious filenames/symlinks, collisions, NAS failures, abrupt container termination and concurrent external tagging. Require an exclusive maintenance window for actual writes; filesystem checks cannot completely eliminate races with uncontrolled external writers. Refuse unsupported symlink/hardlink cases by default (hardlinks may couple files unexpectedly). Use anchored directory descriptors/no-follow operations and path containment, not string-prefix validation. Validate both source and destination components; reject traversal, absolute paths, reserved names, overlong components, case/Unicode collisions. Do not use untrusted shell commands. Restrict executor to configured roots. No clobber on destination creation (atomic no-replace primitives where supported; validate platform capability; fail closed otherwise).
 
+Quarantine and access controls (0.7 execution; exclusion support from 0.2): store the configurable root-relative quarantine path in persistent settings; default `_quarantine`. Resolve it inside `/music` with containment and no-follow checks. No separate quarantine mount or redeployment is required. Reserve the subtree for quarantine/restore only; exclude it from active scanning, duplicate matching, metadata/artwork/audio enrichment, statistics and organisation. Keep earlier quarantine paths excluded while occupied; revalidate affected plans on configuration changes. Quarantine inspection and restoration use a separate query path and reconcile externally removed entries separately from active missing files. Expose path, accessibility, count, informational usage and exportable recovery manifest in the quarantine view. Keep application rollback backups in the existing vault, distinct from quarantine.
+
+Read-only operation remains supported indefinitely. Only the optional executor may receive a writable music mount starting in 0.7. Report actual mount mode, effective permissions and executor availability in Settings and a compact status indicator; unknown access fails closed. Persist an independent execution lock (enabled by default) and approved plans across redeployments. Backend must reject execution unless unlocked, writable, explicitly confirmed and preflight-valid; recheck permissions and lock before each mutation and pause safely if conditions change. Probe permissions without modifying real music. A writable mount alone does not establish permission for every target.
+
+Capacity preflight estimates conservative peak additional bytes per affected filesystem, accounting for operation ordering, concurrent writes, temporary output, artwork growth, rollback copies and cross-filesystem copying. Same-filesystem renames do not require a full-file copy allowance. Apply a safety margin, recheck during execution and block or safely pause when capacity is insufficient or unknown; preserve recoverable content and journal state on disk-full errors. Capacity and usage are secondary informational metrics, not storage optimisation goals.
+
 Per operation:
 
 1. Reserve file and destination; confirm batch, dependencies and root identity; open source safely and verify full hash against expected revision; check capacity and permissions.
 2. Persist intent and expected hashes/paths in durable journal before filesystem mutation. For tag/artwork changes, copy original bytes into vault, verify hash, fsync file/directory and mark backup durable. Keep sufficient space for backup plus temp output. Quarantine manifest and moves also record original state; backup policy must cover non-reversible operations.
 3. Write temporary sibling on same filesystem, preserve relevant permissions, apply only approved tag changes with Mutagen. Verify all expected fields, unrelated frames including opaque data where supported, artwork and unchanged encoded-audio hash; reject lossy round-trips. Fsync temp and journal prepared output hash. Revalidate original identity/hash immediately before replacement. Atomic same-directory replace for intended tag update only, never overwrite unrelated destination. Directory fsync after rename where supported.
-4. Moves/quarantine: same filesystem use no-replace rename; cross-device copy to temp destination, fsync, verify bytes, publish no-replace and journal destination durable, then remove original only after source revalidation. Maintain recoverable copy throughout. Keep vault manifest with file ID, old path, hashes and operation ID. Do not remove empty directories automatically in MVP.
+4. Moves/quarantine: same filesystem use no-replace rename; cross-device copy to temp destination, fsync, verify bytes, publish no-replace and journal destination durable, then remove original only after source revalidation. Maintain recoverable copy throughout. For quarantine, preserve original relative paths beneath the configured quarantine subtree; keep an exportable recovery manifest with file ID, old/new paths, hashes, reason and operation ID. Do not remove empty directories automatically in MVP.
 5. Verify actual result, persist journal and new observed revision/state in database transaction; downstream operations consume this verified revision. If post-write verification fails, stop and enter recovery.
 
 Journal steps: intent, backup_verified (when required), output_prepared, destination_committed, source_removed (when applicable), verified, db_finalized. Operation-specific branches may skip irrelevant steps. On crash between filesystem and DB commits, inspect source/destination/temp/backup and compare expected hashes; finalize already completed step, retry only if safe, or mark recovery_required. Never assume a missing DB completion means mutation did not happen. Ambiguous state stops further writes to affected files; surface recovery details to owner. No global atomicity across filesystem and DB. Verify fsync/rename behavior on actual NAS filesystem; if durability/no-replace guarantees unavailable, disable affected operation types.
 
-Rollback: generate explicit inverse batch in reverse dependency order; require current expected hashes, vacant original path and verified backup; restore exact original bytes for tag writes, reverse moves, restore quarantine; block conflicts rather than overwriting subsequent edits. Track rollback eligibility and expiry. Default retain backups/quarantine indefinitely until owner-managed retention policy; MVP does not permanently purge source or quarantine. Document database/vault backup consistency and test restore; NAS snapshots recommended but optional.
+Rollback: generate explicit inverse batch in reverse dependency order; require current expected hashes, vacant original path and verified backup; restore exact original bytes for tag writes, reverse moves, restore quarantine; block conflicts rather than overwriting subsequent edits. Track rollback eligibility based on verified backup availability. Retain backups and quarantine indefinitely; only the owner may remove quarantined music externally. No permanent music deletion UI, API, expiry, purge, bypass or background job in any release. Verified relocation and safe replacement of approved tags with recoverable original content are not permanent deletion. Document database/vault backup consistency and test restore; NAS snapshots recommended but optional.
 
 ## 10. API and UI contracts
 
@@ -283,17 +318,19 @@ Versioned JSON REST under `/api/v1`; OpenAPI generated client; cursor pagination
 | `/batches/{id}/rollback-plan`, `/history` | recovery and audit |
 | `/exports`, `/settings` | CSV/JSON and configuration |
 
-State-changing endpoints require auth and CSRF defense for cookie sessions; use secure HttpOnly SameSite cookies, password hashing (Argon2id), login rate limits, no default password, origin validation, no permissive CORS. Prevent ID/path-based unauthorized reads. Browser renders metadata as text, no raw HTML; guard CSV formula injection. Stream media only from catalogued paths with authorization and range limits. API can read library but cannot write. Bulk approval accepts explicit IDs or frozen server-side selection with count and revision snapshot, not a mutable filter silently re-evaluated at execution.
+From 0.2, authenticate a single owner using a required username and password supplied via deployment environment variables. No registration, account-management UI, MFA or SSO. Validate credentials at startup, fail closed on absent/invalid configuration, keep credentials out of frontend bundles, logs and API responses, and use constant-time credential verification with an appropriate password verifier (Argon2id if storing a hash). Document credential rotation and recovery via environment update/redeploy; invalidate old sessions when credentials change. Enforce authentication on all private reads (including catalogue, artwork and job/status details) and writes, with only minimal health and login endpoints public. Use bounded expiring sessions, logout, login rate limiting, origin validation, CSRF defense for cookie sessions, HttpOnly SameSite cookies and Secure cookies for HTTPS deployments; document TLS and trusted LAN HTTP limitations. No permissive CORS. Prevent ID/path-based unauthorized reads. Browser renders metadata as text, no raw HTML; guard CSV formula injection. Stream media only from catalogued paths with authorization and range limits. API can read library but cannot write. Bulk approval accepts explicit IDs or frozen server-side selection with count and revision snapshot, not a mutable filter silently re-evaluated at execution.
 
-UI uses Mantine components, TanStack Query or equivalent, server-side pagination/virtualization, dark/light modes; no duplicate business rules in UI. Display evidence, statuses and observed/proposed distinction. Job polling should back off when inactive. Confirmation dialogs show exact counts, potential conflicts, backup requirements and manifest revision.
+UI uses Mantine components, TanStack Query or equivalent, server-side pagination/virtualization, dark mode only; no theme switcher or dedicated accessibility compliance workstream. Layout and visual styling delegated to implementation, retaining PRD functional UX requirements. Introduce Overview, Catalogue, Jobs and Settings in 0.2; no nonfunctional future-feature placeholders. No duplicate business rules in UI. Display evidence, statuses and observed/proposed distinction. Job polling should back off when inactive. Confirmation dialogs show exact counts, potential conflicts, backup requirements and manifest revision.
 
 ## 11. Testing, operations and security
 
 - Unit: normalization, version parsing, hash extraction, pair classification, rule ranking, projections, state transitions, path sanitization and provider response parsing.
 - Integration: PostgreSQL migrations/constraints/queue concurrency, mock HTTP provider quotas, cache expiry, retries, interrupted scans, partial coverage, external file changes, immutable observations.
 - Audio fixtures: synthetic tones plus redistributable samples, tags/unknown frames, VBR, malformed audio, same audio/different tags, re-encoded samples, altered edits and misleading titles. Do not commit copyrighted collection audio.
+- Quarantine and execution safety: test traversal pruning, previous quarantine locations, path escape, reserved destination collisions, restoration, external removal reconciliation, manifest export, mount/lock matrix, plan persistence, per-target permission failures, same-filesystem low-space renames and peak capacity estimates; assert no permanent music deletion endpoint or job exists.
 - Executor failure injection: kill after every journal boundary and between filesystem and DB commit; disk-full, permission failure, stale inputs, symlink races, cross-device move, collisions, changed destination, missing backup, rollback conflicts. Test actual no-clobber and byte-exact restore. Verify unchanged source audio on tag edits.
-- E2E: Playwright setup→scan→review→simulation→approve (no writes)→explicit execute on disposable fixture→verify→restore. Test default Compose profile cannot write music. CI never mounts real library.
+- 0.2 acceptance: verify authentication and unauthorized private reads/writes, no automatic startup scan, explicit incremental/full scans, bounded artwork extraction and thumbnail access, interrupted scan recovery, partial coverage, unchanged fixture bytes, repeat scans and catalogue persistence. Confirm database roles enforce the intended privileges and overridden UID/GID supports read-only library access. Add a catalogue job to the exact-image release smoke gate.
+- E2E: Playwright login→scan→review→simulation→approve (no writes)→explicit execute on disposable fixture→verify→restore. Test default Compose profile cannot write music. CI never mounts real library.
 - Performance: seed 50k catalogue rows, benchmark common filters/projections, EXPLAIN indexes; measure actual NAS scan/fingerprint throughput with configurable concurrency. Track peak memory and job throughput without inventing SLA.
 - CI: lint/format (Ruff, ESLint), type checking, pytest, frontend tests, migration tests, container builds, dependency/security scanning, SBOM and license inventory. Pin dependencies and images for releases. Review third-party licenses including FFmpeg build options and Essentia (potential copyleft implications) before distribution.
 
@@ -308,16 +345,16 @@ Release 0.1 is a deployment proof, not a catalogue MVP. Implement the full produ
 Suggested first issues, in order (issue 1 and the foundation probes above constitute 0.1; issues 2–8 constitute 0.2):
 
 1. Scaffold repository, dependency locks, development and Portainer production Compose, GitHub Actions CI and GHCR release workflow, README and configuration validation; choose supported Python/Node versions and record ADR.
-2. PostgreSQL schema/migrations for library, scan, file/revision, tags, assets and jobs; seed fixtures; implement auth and health.
+2. PostgreSQL schema/migrations for library, scan, file/revision, tags, assets and jobs; seed fixtures; implement environment-configured single-owner auth and health; complete ADR-0004 role separation.
 3. Durable queue with claim/heartbeat/checkpoint/retry and worker CLI; test restart and duplicate claims.
 4. Read-only discovery with path containment, coverage, incremental scans and error tracking.
-5. Audio/tag parser, streaming full hash, raw ID3 capture, artwork descriptors; version algorithms; malformed fixtures.
+5. Audio/tag parser, streaming full hash, raw ID3 capture, content-addressed embedded artwork and bounded thumbnails; version algorithms; malformed fixtures.
 6. Catalogue API, filters, pagination, file detail and dashboard aggregates; typed UI client.
 7. React/Mantine shell, catalogue, dashboard, scan/job controls and visible errors; E2E read-only tests.
 8. Deploy 0.2 on representative copy then real NAS read-only; document throughput, gaps and user feedback before 0.3.
 
-Definition of done: acceptance criteria pass, migration reproducible, tests and lint/type checks pass, docs/config updated, no secrets or music committed, no unapproved writes. For 0.7 require separate explicit owner go/no-go after backup/restore and fault-injection tests. Do not implement permanent deletion in initial roadmap.
+Definition of done: acceptance criteria pass, migration reproducible, tests and lint/type checks pass, docs/config updated, no secrets or music committed, no unapproved writes. For 0.7 require separate explicit owner go/no-go after backup/restore and fault-injection tests. Permanent deletion of music as a library management operation is prohibited in every release.
 
 ## 13. Decisions still to validate
 
-Working name and recommended license not cleared; check before public launch. Exact package versions, payload extraction algorithm, fingerprint candidate index/thresholds, audio analysis library licensing, provider policies and NAS filesystem semantics require implementation spikes. The illustrative Compose skeleton is not tested and uses proposed published image names and intentionally omits migration command details. Single-owner and single-executor are deliberate MVP constraints. Any future automatic execution policy, multi-user access or additional audio format requires separate threat model and acceptance criteria.
+TrackLedger is the final product name; trademark availability and recommended license remain to be validated before public launch. Exact package versions, payload extraction algorithm, fingerprint candidate index/thresholds, audio analysis library licensing, provider policies and NAS filesystem semantics require implementation spikes. The illustrative Compose skeleton is not tested and uses proposed published image names and intentionally omits migration command details. Single-owner and single-executor are deliberate MVP constraints. Any future automatic execution policy, multi-user access or additional audio format requires separate threat model and acceptance criteria.
