@@ -101,10 +101,17 @@ def ensure_roles(engine: Engine, settings: Settings) -> dict[str, str]:
     """
     api_user, api_password = settings.credentials_for("api")
     worker_user, worker_password = settings.credentials_for("worker")
-    database = settings.db_name
     outcome: dict[str, str] = {}
 
     with engine.begin() as connection:
+        # Ask the connection which database it is actually in, rather than
+        # trusting settings.db_name. When DATABASE_URL is used as an override -
+        # which ADR-0003 supports for an external PostgreSQL - db_name keeps its
+        # default and does not describe the real connection, so GRANT CONNECT
+        # would name a database that may not exist. Found by CI, where the test
+        # database is not called "trackledger".
+        database = str(connection.execute(text("SELECT current_database()")).scalar_one())
+
         for role, password in (
             (api_user, api_password.get_secret_value()),
             (worker_user, worker_password.get_secret_value()),
