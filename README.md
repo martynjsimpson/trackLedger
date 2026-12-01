@@ -15,6 +15,8 @@ change plan.
 
 > ## ⚠️ Release 0.1 is a deployment proof, not a usable application
 >
+> Released and running. It still does no music processing — that is what it is for.
+>
 > **This release deliberately does no music processing at all.** It exists to prove that the full production
 > stack builds, publishes, deploys and communicates correctly on real hardware, so that later releases are
 > built on a pipeline that is already known to work.
@@ -109,18 +111,141 @@ Decisions that deviate from them are recorded in [`docs/adr/`](docs/adr/).
 
 ## Deploying on a NAS with Portainer
 
-> Deployment documentation is completed in work item W11. This section will contain copy-and-paste-ready
-> instructions for Portainer's Git repository stack mechanism, including host directory preparation, the
-> exact Portainer form values, and first-run verification.
->
-> Until release 0.1.0 is published to GHCR there is nothing to deploy. Follow
-> [Local development](#local-development) instead.
+Verified on a Synology DS1621+ running Portainer CE 2.45.3 LTS.
+
+### 1. Prepare the host directories
+
+Over SSH on the NAS. Use your own volume name if it is not `volume1`.
+
+```bash
+mkdir -p /volume1/docker/trackledger/postgres /volume1/docker/trackledger/assets
+```
+
+Find the UID and GID the containers must run as — these are *your* account's values, not root's:
+
+```bash
+id -u; id -g
+```
+
+On DSM this is typically something like `1029` and `100` (the `users` group). Make the assets directory
+writable by them:
+
+```bash
+chown -R "$(id -u):$(id -g)" /volume1/docker/trackledger/assets
+```
+
+> **This is the single most common deployment failure.** If the assets directory is not writable by
+> `PUID:PGID`, everything comes up green *except* "Application storage", because the workers are the only
+> containers that need write access there. See [ADR-0008](docs/adr/0008-configurable-container-uid-gid.md).
+
+The PostgreSQL directory needs no `chown`: the database image manages its own ownership.
+
+### 2. Create the stack in Portainer
+
+**Stacks → Add stack → Git repository**
+
+| Field | Value |
+|---|---|
+| Name | `trackledger` |
+| Repository URL | `https://github.com/martynjsimpson/trackLedger` |
+| Repository reference | `refs/tags/v0.1.1` |
+| Compose path | `docker-compose.yml` |
+| Automatic updates | **Disabled** |
+
+Pin a release tag, not a branch. Upgrades should be a decision, not something that happens overnight.
+
+### 3. Set the environment variables
+
+In the stack's **Environment variables** section. Copy-and-paste-ready — adjust the marked values:
+
+```
+GHCR_OWNER=martynjsimpson
+TRACKLEDGER_VERSION=0.1.1
+BIND_ADDRESS=192.168.1.10
+WEB_PORT=8080
+MUSIC_PATH=/volume1/music
+DB_DATA_PATH=/volume1/docker/trackledger/postgres
+ASSETS_PATH=/volume1/docker/trackledger/assets
+DB_PASSWORD=change-this-to-something-random
+PUID=1029
+PGID=100
+```
+
+| Change this | To |
+|---|---|
+| `BIND_ADDRESS` | Your NAS's LAN IP. There is no default: exposure is always an explicit decision |
+| `MUSIC_PATH` | Where your music actually lives |
+| `DB_PASSWORD` | A strong random value — `openssl rand -base64 24` |
+| `PUID` / `PGID` | The values from `id -u` and `id -g` in step 1 |
+
+`TRACKLEDGER_VERSION` must match the Git tag without the `v`. Tag `v0.1.1` → `TRACKLEDGER_VERSION=0.1.1`.
+
+Then **Deploy the stack**.
+
+### 4. Verify the deployment
+
+Open `http://<BIND_ADDRESS>:<WEB_PORT>`. Every indicator on the status page should read **OK**:
+
+| Indicator | What green means |
+|---|---|
+| PostgreSQL | The database answered a real query |
+| Database migrations | The schema is at the revision this build expects |
+| Background workers | Both pools wrote a heartbeat within the staleness threshold |
+| Persistent data | The installation marker was found — your data directory is being used |
+| Application storage | A worker wrote, fsynced, read back and deleted a probe file |
+| Music library mount | The kernel reports the mount as `ro`, and it is readable |
+
+Then press **Run a test job**. It should move `queued → running → succeeded` with visible progress. That
+single action proves the whole chain: browser → web → API → PostgreSQL → worker → back.
+
+> The music library check never writes to your library, in any configuration. It reads the kernel's own
+> mount flags. See [ADR-0005](docs/adr/0005-read-only-mount-verification.md).
 
 ## Environment variable reference
 
-> The complete reference table is completed in work item W11, once the configuration code it documents
-> exists. [`.env.example`](.env.example) is already authoritative and documents every variable with its
-> requirement level, purpose and an illustrative value.
+Every setting comes from the environment, so one image serves development, CI and production with no rebuild.
+[`.env.example`](.env.example) carries the same information with longer explanations.
+
+### Required — the stack refuses to start without these
+
+| Variable | Purpose | Example |
+|---|---|---|
+| `GHCR_OWNER` | Registry namespace holding the published images | `martynjsimpson` |
+| `TRACKLEDGER_VERSION` | Image tag to deploy, without the leading `v` | `0.1.1` |
+| `BIND_ADDRESS` | Host address the web interface binds to. No default, deliberately | `192.168.1.10` |
+| `MUSIC_PATH` | Absolute host path to your music. **Mounted read-only** | `/volume1/music` |
+| `DB_DATA_PATH` | Absolute host path for PostgreSQL data | `/volume1/docker/trackledger/postgres` |
+| `ASSETS_PATH` | Absolute host path for application storage. Must be writable by `PUID:PGID` | `/volume1/docker/trackledger/assets` |
+| `DB_PASSWORD` | Database password. Generate with `openssl rand -base64 24` | — |
+
+### Defaulted — override only if you need to
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `WEB_PORT` | `8080` | Published host port. Change freely; no rebuild needed |
+| `PUID` | `10001` | UID the backend containers run as. Set to `id -u` on a NAS |
+| `PGID` | `10001` | GID the backend containers run as. Set to `id -g` on a NAS |
+| `DB_NAME` | `trackledger` | Database name |
+| `DB_USER` | `trackledger` | Database role |
+| `TRACKLEDGER_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR` |
+| `TRACKLEDGER_LOG_FORMAT` | `json` | `json` for production, `console` for development |
+| `TZ` | `UTC` | Affects log rendering only; timestamps are stored in UTC |
+| `TRACKLEDGER_WORKER_HEARTBEAT_SECONDS` | `10` | Seconds between worker heartbeats |
+| `TRACKLEDGER_WORKER_HEARTBEAT_STALE_SECONDS` | `45` | Age at which a worker is reported stale. Must exceed the interval above |
+| `TRACKLEDGER_JOB_LEASE_SECONDS` | `60` | Job lease duration. Must exceed the heartbeat interval |
+| `TRACKLEDGER_JOB_POLL_INTERVAL_SECONDS` | `2` | Idle polling interval |
+| `TRACKLEDGER_JOB_MAX_ATTEMPTS` | `3` | Attempts before a job is marked failed |
+
+### Optional
+
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | Full connection URL, overriding the discrete `DB_*` variables. Only for an external PostgreSQL; you own the percent-encoding. Leaving it blank is the same as not setting it |
+| `VAULT_PATH` | Reserved for release 0.7. Unused in 0.1 |
+
+The stack validates these at startup and fails with a message naming the variable you would actually edit.
+To check configuration without deploying, run `trackledger config-check` inside the API container — it prints
+the effective settings with credentials redacted.
 
 ## System status page
 
@@ -158,9 +283,26 @@ Status is reported without absolute host paths, connection strings, credentials 
 
 ### Running the stack
 
-> Completed in work item W7. The local stack will be a single command against `compose.dev.yaml`, building
-> images locally and mounting a synthetic read-only music fixture. Your real library is never used in
-> development.
+```bash
+make stack
+```
+
+Builds both images and starts the full production topology locally at <http://localhost:8080>, with a
+synthetic read-only music fixture. **Your real library is never used in development.**
+
+| Command | What it does |
+|---|---|
+| `make stack` | Build and start the development stack |
+| `make smoke` | Run the smoke test against it |
+| `make stack-logs` | Follow the logs |
+| `make stack-down` | Stop it, keeping data |
+| `make dev-db` | Start only PostgreSQL, for running tests against |
+
+To work on the frontend with hot reload, run the stack for its backend and Vite separately:
+
+```bash
+cd frontend && npm run dev
+```
 
 ## Testing and verification
 
@@ -171,34 +313,177 @@ production builds and Compose validation:
 make verify
 ```
 
-> Implemented in work item W10. Running it is a release gate, not just a convenience.
+That runs backend lint, format check, type check and tests, frontend lint, type check and build, and
+validates both Compose files — the same checks CI runs. Integration tests need PostgreSQL, so run
+`make dev-db` first.
 
-No test in this project ever reads or writes a real music library.
+The container stack is verified separately, because it needs the images built:
+
+```bash
+make stack && make smoke
+```
+
+`scripts/smoke-test.sh` is the same script the release pipeline runs against the production images before
+publishing them. It checks reachability through the web proxy, readiness and schema revision, every status
+indicator, that the music mount reports `read_only` from the kernel's own flags, worker heartbeats, a real
+synthetic job through to completion, that the fixture bytes are unchanged, and that no credentials appear in
+responses.
+
+**No test in this project ever reads or writes a real music library.** Known gaps are tracked in
+[`docs/TEST_DEBT.md`](docs/TEST_DEBT.md).
 
 ## Building and publishing a release
 
-> Completed in work item W11. In outline: push a `vX.Y.Z` tag matching `VERSION`, and GitHub Actions runs the
-> full verification suite, builds both production images for `linux/amd64`, boots **those exact images** with
-> PostgreSQL to verify real startup, migrations, health, worker heartbeats, a synthetic job, persistence and
-> read-only filesystem safety — and only then publishes the already-tested images to GHCR and creates the
-> GitHub release.
->
-> A successful image build is not treated as evidence that the application deploys. Images are never rebuilt
-> between passing the smoke gate and being published.
+1. Update the version in **three** places, which CI asserts agree: [`VERSION`](VERSION),
+   `backend/trackledger/__about__.py` and `frontend/package.json`.
+2. Merge to `main` and confirm CI is green.
+3. Tag and push:
+
+```bash
+git tag v0.1.1 && git push origin v0.1.1
+```
+
+The release workflow then runs, in this order:
+
+1. Validates the tag is a stable `vX.Y.Z` matching `VERSION`, and refuses to re-release an existing version.
+2. Runs the full CI suite.
+3. Builds both images for `linux/amd64` — loaded locally, **not pushed**.
+4. Starts the real production topology against **those exact images**, on a non-default port.
+5. Runs the smoke test; verifies persistence across container replacement; probes `api` and `analysis`
+   directly to confirm neither can write to the music mount.
+6. Confirms the image IDs have not changed since the smoke gate, then pushes with `X.Y.Z`, `X.Y`, `X` and
+   `sha-<short>` tags.
+7. Verifies both images are retrievable, generates SBOMs, and creates the GitHub release.
+
+A successful `docker build` is not treated as evidence that the application deploys, and **images are never
+rebuilt between passing the gate and being published**. A failing gate prevents publication.
 
 ## Upgrading and rolling back
 
-> Completed in work item W11. Upgrades are always explicit: there is no automatic update mechanism and no
-> Watchtower integration. Persistent data is preserved across upgrades and stack recreation.
+Upgrades are always explicit. There is no automatic update mechanism and no Watchtower integration, by
+design: a version-pinned stack managing irreplaceable data should not change underneath you.
+
+### Upgrading
+
+1. Read the release notes for anything about migrations or breaking changes.
+2. **Back up the database** (see below). Migrations are forward-only.
+3. In Portainer, edit the stack:
+   - Change the **Repository reference** to the new tag, e.g. `refs/tags/v0.1.2`.
+   - Change `TRACKLEDGER_VERSION` to match, e.g. `0.1.2`.
+   - Both must change together. The status page warns if the images end up mismatched.
+4. Tick **Re-pull image** and redeploy.
+5. Verify the status page is green and the version shown is the one you deployed.
+
+Persistent data survives this: the stack writes to absolute host paths, not to Portainer's Git checkout.
+Never remove the persistent volumes during a routine upgrade.
+
+### Rolling back
+
+Only safe when the schema is compatible — that is, when no migration ran between the two versions.
+
+- **Same schema:** point the reference and `TRACKLEDGER_VERSION` back at the previous tag and redeploy.
+- **Schema changed:** restore the database backup taken before the upgrade, *then* deploy the older version.
+
+Do **not** downgrade a database to roll back an application version. The migration task detects this and
+refuses to run, exiting with code 4 and a message saying so, rather than leaving the application querying a
+schema it does not understand.
 
 ## Backup and restore
 
-> Completed in work item W11, covering PostgreSQL backup using supported database tooling rather than a live
-> raw directory copy, asset storage backup, and a tested restore procedure.
+Back up two things: the database and the assets directory.
+
+### Database
+
+Use PostgreSQL's own tooling. **Do not copy the data directory while the container is running** — a live
+file copy of a running database is not a consistent backup.
+
+```bash
+docker exec trackledger-db-1 pg_dump -U trackledger -Fc trackledger > trackledger-$(date +%F).dump
+```
+
+Restore into a running stack:
+
+```bash
+docker exec -i trackledger-db-1 pg_restore -U trackledger -d trackledger --clean --if-exists < trackledger-2026-12-01.dump
+```
+
+### Assets
+
+A plain copy is fine; this directory holds generated application data.
+
+```bash
+tar czf trackledger-assets-$(date +%F).tar.gz -C /volume1/docker/trackledger assets
+```
+
+### What a good backup proves
+
+After restoring, the status page's **Persistent data** indicator should show the *same* installation ID as
+before. If it shows a new one, you are looking at a fresh database, not your restored one.
+
+> A DSM snapshot of the volume is useful additional protection, but it is not a substitute for a tested
+> database backup. Test your restore at least once, before you need it.
 
 ## Troubleshooting
 
-> Completed in work item W11.
+Start at the status page: it names the failing component rather than making you guess.
+
+### "Application storage: workers cannot write"
+
+Everything else green, this one red. **By far the most common deployment problem.**
+
+The assets directory is not writable by the UID the containers run as. Fix the ownership:
+
+```bash
+chown -R "${PUID}:${PGID}" /volume1/docker/trackledger/assets
+```
+
+using the same values you set for `PUID` and `PGID`. If you did not set them, the containers run as
+`10001:10001`. See [ADR-0008](docs/adr/0008-configurable-container-uid-gid.md).
+
+### "Music library mount: not mounted" or "not readable"
+
+`MUSIC_PATH` does not exist on the host, or is mistyped. The stack deliberately refuses to create missing
+bind-mount paths, so a typo fails the deployment instead of silently giving you an empty library.
+
+### "Music library mount: mounted READ-WRITE"
+
+The volume lost its `:ro` flag. Release 0.1 has no execution capability, so a writable mount is risk with no
+benefit. Restore the stack from the unmodified `docker-compose.yml` and redeploy.
+
+### "Music library mount: access mode could not be determined"
+
+The kernel's mount flags were unreadable. Reported as unknown rather than as a pass — the check never
+assumes. Expected on non-Linux hosts; on a NAS, report it as a bug.
+
+### The stack will not start at all
+
+Check the `migrate` container's logs first. It runs before everything else and its exit code says what
+happened:
+
+| Exit code | Meaning | What to do |
+|---|---|---|
+| `2` | Configuration invalid | The message names the variable. Check `DB_PASSWORD` is set |
+| `3` | Database unreachable | Check the `db` container is healthy |
+| `4` | Database newer than this image | Deploy the matching version, or restore the matching backup. **Do not migrate** |
+| `5` | Migrations did not reach the expected revision | Capture the logs and open an issue |
+
+### "Background workers: no live worker"
+
+The workers start but cannot reach the database, or they are waiting for migrations. Check their logs:
+they log `worker_waiting_for_migrations` while waiting, rather than crash-looping.
+
+### The page loads but says it cannot reach the API
+
+The web container is serving, so the problem is behind it. Check the `api` container is healthy and that the
+`migrate` container exited `0` — the API will not start until it has.
+
+### Checking configuration without deploying
+
+```bash
+docker exec trackledger-api-1 trackledger config-check
+```
+
+Prints the effective configuration with credentials redacted.
 
 ## Roadmap
 
@@ -206,8 +491,8 @@ Releases are independently deployable. Only 0.1 exists today.
 
 | Release | Scope | Status |
 |---|---|---|
-| **0.1** | **Foundation: production stack, CI/CD, deployment proof** | **In development** |
-| 0.2 | Catalogue: auth, schema, read-only scanning, tags, dashboard, search | Not started |
+| **0.1** | **Foundation: production stack, CI/CD, deployment proof** | ✅ **Released** — deployed and verified on a Synology DS1621+ |
+| 0.2 | Catalogue: auth, schema, read-only scanning, tags, dashboard, search | Next |
 | 0.3 | Analysis: exact, payload, fuzzy and acoustic duplicate candidates | Not started |
 | 0.4 | Planning: policy simulation, action queue, projection, approvals | Not started |
 | 0.5 | Metadata: provider adapters, candidates, per-field decisions | Not started |

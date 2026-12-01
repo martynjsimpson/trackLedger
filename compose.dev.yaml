@@ -24,6 +24,11 @@ x-backend-build: &backend-build
       TRACKLEDGER_VERSION: ${TRACKLEDGER_VERSION:-0.1.0-dev}
       TRACKLEDGER_BUILD_SHA: ${TRACKLEDGER_BUILD_SHA:-}
 
+# Matches production (docker-compose.yml) so the local stack cannot silently
+# diverge from what the NAS runs. See docs/adr/0008-configurable-container-uid-gid.md.
+x-backend-user: &backend-user
+  user: "${PUID:-10001}:${PGID:-10001}"
+
 x-backend-env: &backend-env
   DB_HOST: db
   DB_PORT: 5432
@@ -85,7 +90,7 @@ services:
   # One-shot. Runs to completion before anything else starts, and must not be
   # restarted: `unless-stopped` here would loop forever once it succeeded.
   migrate:
-    <<: [*backend-build, *hardening]
+    <<: [*backend-build, *hardening, *backend-user]
     image: trackledger-backend:dev
     restart: "no"
     command: ["migrate"]
@@ -95,7 +100,7 @@ services:
         condition: service_healthy
 
   api:
-    <<: [*backend-build, *hardening]
+    <<: [*backend-build, *hardening, *backend-user]
     image: trackledger-backend:dev
     command: ["api"]
     environment:
@@ -116,7 +121,7 @@ services:
         condition: service_completed_successfully
 
   analysis:
-    <<: [*backend-build, *hardening]
+    <<: [*backend-build, *hardening, *backend-user]
     image: trackledger-backend:dev
     command: ["worker", "--pool", "analysis"]
     environment: *backend-env
@@ -140,7 +145,7 @@ services:
         condition: service_completed_successfully
 
   metadata:
-    <<: [*backend-build, *hardening]
+    <<: [*backend-build, *hardening, *backend-user]
     image: trackledger-backend:dev
     command: ["worker", "--pool", "metadata"]
     environment: *backend-env

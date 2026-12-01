@@ -18,6 +18,7 @@ the code later.
 | [0005](0005-read-only-mount-verification.md) | Verifying the read-only music mount without writing to it | Accepted — extended by [0007](0007-library-access-mode-detection.md) | No — resolves an open item |
 | [0006](0006-synchronous-database-access.md) | Synchronous database access throughout | Accepted | No — resolves an open item |
 | [0007](0007-library-access-mode-detection.md) | Library access is a detected mode, not a fixed assumption | Accepted | No — refines an open item |
+| [0008](0008-configurable-container-uid-gid.md) | Configurable container UID and GID (PUID/PGID) | Accepted | No — implements a requirement |
 
 ## Status values
 

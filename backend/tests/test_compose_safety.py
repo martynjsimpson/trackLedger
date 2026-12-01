@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -189,3 +189,44 @@ class TestDevelopmentComposeSafety:
         """Development must never be pointed at a real collection."""
         text = DEV_COMPOSE.read_text()
         assert "./fixtures/music:/music:ro" in text
+
+
+class TestContainerUser:
+    """PUID/PGID, added after the release 0.1.0 NAS deployment.
+
+    See ``docs/adr/0008-configurable-container-uid-gid.md``. These assertions
+    exist because the correct set of services is not obvious: applying the
+    directive too widely breaks PostgreSQL's initialisation, and applying it too
+    narrowly produces a stack where the migration task can write but the workers
+    cannot.
+    """
+
+    BACKEND_SERVICES: ClassVar[set[str]] = {"migrate", "api", "analysis", "metadata"}
+
+    def test_backend_services_honour_puid_and_pgid(self) -> None:
+        services = _services(PRODUCTION_COMPOSE)
+        for name in self.BACKEND_SERVICES:
+            user = services[name].get("user")
+            assert user is not None, f"{name} does not set a user"
+            assert "PUID" in user and "PGID" in user, f"{name} does not honour PUID/PGID: {user}"
+
+    def test_database_does_not_honour_puid(self) -> None:
+        """PostgreSQL manages its own user; forcing one breaks initialisation."""
+        assert "user" not in _services(PRODUCTION_COMPOSE)["db"]
+
+    def test_web_does_not_honour_puid(self) -> None:
+        """nginx writes only to a tmpfs, so it has no ownership requirement."""
+        assert "user" not in _services(PRODUCTION_COMPOSE)["web"]
+
+    def test_default_matches_the_image_user(self) -> None:
+        """Unset variables must behave exactly as before the change."""
+        text = PRODUCTION_COMPOSE.read_text()
+        assert "${PUID:-10001}:${PGID:-10001}" in text
+
+    def test_development_matches_production(self) -> None:
+        """Local and NAS deployments must not diverge on this."""
+        dev = _services(DEV_COMPOSE)
+        for name in self.BACKEND_SERVICES:
+            user = dev[name].get("user")
+            assert user is not None, f"dev {name} does not set a user"
+            assert "PUID" in user, f"dev {name} does not honour PUID: {user}"

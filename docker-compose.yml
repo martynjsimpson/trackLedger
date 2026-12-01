@@ -35,6 +35,12 @@ x-backend-image: &backend-image
   # GHCR rejects uppercase names, and the repository is "trackLedger".
   image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER}/trackledger-backend:${TRACKLEDGER_VERSION:?set TRACKLEDGER_VERSION}
   pull_policy: missing
+  # Run as the operator's own UID/GID so the containers can write to directories
+  # the NAS created. On Synology DSM, directories made through File Station or
+  # over SSH are owned by the operator's account and the `users` group, which a
+  # container fixed at 10001 cannot write to. Defaults to the image's built-in
+  # user, so a deployment that sets neither behaves exactly as before.
+  # See docs/adr/0008-configurable-container-uid-gid.md.
   user: "${PUID:-10001}:${PGID:-10001}"
 
 x-backend-env: &backend-env

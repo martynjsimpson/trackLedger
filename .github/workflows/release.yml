@@ -193,7 +193,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/release-test/db /tmp/release-test/assets
-          sudo chown 10001:10001 /tmp/release-test/assets
+          # The workers run as PUID:PGID and must be able to write here.
+          # Defaults come from the Compose files, so there is one source of
+          # truth for the UID rather than a second copy of the number.
+          sudo chown "${PUID:-10001}:${PGID:-10001}" /tmp/release-test/assets
           cat > /tmp/release-test.env <<EOF
           GHCR_OWNER=martynjsimpson
           TRACKLEDGER_VERSION=${VERSION}
