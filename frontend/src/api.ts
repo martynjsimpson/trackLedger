@@ -53,6 +53,12 @@ export interface ScanSummary {
   files_added: number;
   files_updated: number;
   files_unchanged: number;
+  /** Inventoried without parsing. Added in 0.2.5 so the breakdown reconciles. */
+  files_unsupported: number;
+  /** Re-read because the format became supported, not because the file changed. */
+  files_promoted: number;
+  /** Files that could not be recorded. `errors` also counts unreadable directories. */
+  files_failed: number;
   files_missing: number;
   errors: number;
   /** Why the scan failed, when it did. `errors` above is only a count. */
@@ -85,8 +91,24 @@ export interface CatalogueFile {
   duration_seconds: number | null;
   bitrate_bps: number | null;
   bitrate_mode: string | null;
+  /** How the bitrate was obtained. Sent with the bitrate so the number is
+   * never shown without the means of reading it: an ALAC file's
+   * container-declared rate is the decoded PCM rate, not what it stores. */
+  bitrate_source: string | null;
   sample_rate_hz: number | null;
   channels: number | null;
+  /** Classification by extension: audio_supported, audio_unsupported, ancillary, other. */
+  kind: string;
+  /** Detected container: mp3, flac or mp4. Null when nothing was parsed. */
+  container: string | null;
+  /** Detected codec family: mp3, flac, aac or alac. */
+  audio_codec: string | null;
+  /** The detailed descriptor as read, e.g. "mp3-mpeg1-layer3" or "aac-lc". */
+  codec: string | null;
+  /** Whether the codec encodes without loss. Null means unknown. */
+  lossless: boolean | null;
+  /** Bits per sample, for lossless codecs only. */
+  bit_depth: number | null;
   parse_status: string | null;
   parse_error: string | null;
   sha256: string | null;
@@ -105,10 +127,23 @@ export interface FileDetail extends CatalogueFile {
     size_bytes: number;
     picture_type: number | null;
     description: string | null;
+    /** id3-apic, flac-picture or mp4-covr. What a null picture type means
+     * depends on it: an MP4 cover atom never carries one. */
+    source: string | null;
     has_thumbnail: boolean;
     thumbnail_error: string | null;
   }[];
-  revisions: { id: string; sha256: string; size_bytes: number; observed_at: string; is_current: boolean }[];
+  revisions: {
+    id: string;
+    sha256: string;
+    size_bytes: number;
+    observed_at: string;
+    parse_status: string;
+    container: string | null;
+    audio_codec: string | null;
+    reader_version: string;
+    is_current: boolean;
+  }[];
 }
 
 export interface FilePage {
@@ -169,10 +204,32 @@ export interface BrowsePage {
   groups: BrowseGroup[];
 }
 
+export interface BitrateBand {
+  label: string;
+  files: number;
+}
+
 export interface Distribution {
-  /** Every extension inventoried, not only the analysed ones. */
-  formats: { extension: string; files: number; analysed: boolean }[];
-  bitrate: { label: string; files: number }[];
+  /** Every extension inventoried, not only the analysed ones. `supported` and
+   * `analysed` differ after an upgrade: a FLAC inventoried by an earlier
+   * release is supported and not yet read. */
+  formats: { extension: string; files: number; analysed: boolean; supported: boolean }[];
+  /** Container and codec counted separately, because an extension is neither.
+   * The M4A rows split into AAC and ALAC. */
+  codecs: {
+    container: string | null;
+    codec: string | null;
+    lossless: boolean | null;
+    files: number;
+    bit_depth_range: [number, number] | null;
+  }[];
+  /** Which codec `bitrate` below describes. Always "mp3": the 192 kbps
+   * threshold is an MP3 threshold and is never applied across codecs. */
+  bitrate_scope: string;
+  bitrate: BitrateBand[];
+  /** One distribution per lossy codec. There is deliberately no pooled
+   * cross-codec distribution and no overall quality figure. */
+  bitrate_by_codec: { codec: string; label: string; files: number; bands: BitrateBand[] }[];
 }
 
 export interface CatalogueFilter {
@@ -183,6 +240,10 @@ export interface CatalogueFilter {
   issue?: string;
   artist?: string;
   album?: string;
+  /** Container: mp3, flac or mp4. Allowlisted server-side. */
+  format?: string;
+  /** Codec family: mp3, flac, aac or alac. Allowlisted server-side. */
+  codec?: string;
   sort?: string;
   direction?: 'asc' | 'desc';
   page?: number;
@@ -275,7 +336,12 @@ export const api = {
     request<BrowsePage>(`/catalogue/browse${query({ by, ...params })}`),
   distribution: () => request<Distribution>('/catalogue/distribution'),
   file: (id: string) => request<FileDetail>(`/catalogue/files/${id}`),
-  selection: (filter: Pick<CatalogueFilter, 'search' | 'state' | 'issue' | 'artist' | 'album'>) =>
+  selection: (
+    filter: Pick<
+      CatalogueFilter,
+      'search' | 'state' | 'issue' | 'artist' | 'album' | 'format' | 'codec'
+    >,
+  ) =>
     request<{ count: number; truncated: boolean; file_ids: string[] }>('/catalogue/selection', {
       method: 'POST',
       body: JSON.stringify(filter),

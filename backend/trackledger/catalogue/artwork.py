@@ -33,7 +33,7 @@ from trackledger.persistence.catalogue import Asset
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
-    from trackledger.catalogue.observer import ArtworkObservation
+    from trackledger.catalogue.readers.base import ArtworkObservation
 
 __all__ = ["MAX_THUMBNAIL_PIXELS", "THUMBNAIL_SIZE", "ArtworkStore"]
 

@@ -31,11 +31,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Select, and_, func, or_, select
 
 from trackledger.api.deps import OwnerDep, SessionDep
+from trackledger.catalogue.formats import SUPPORTED_FORMATS, AudioCodec, Container
 from trackledger.logging import get_logger
 from trackledger.persistence.catalogue import (
     Asset,
     File,
     FileArtwork,
+    FileKind,
     FileRevision,
     FileState,
     FileTags,
@@ -79,6 +81,23 @@ SORTABLE: dict[str, Any] = {
 IS_AUDIO = File.state != FileState.UNSUPPORTED.value
 IS_NOT_AUDIO = File.state == FileState.UNSUPPORTED.value
 
+#: MP3 specifically, by the codec the reader detected — not by the file
+#: extension, which is a claim rather than evidence.
+#:
+#: This exists because the 192 kbps threshold is an MP3 threshold. Applying it
+#: across codecs would be meaningless for FLAC and actively wrong for ALAC,
+#: whose container-declared bitrate is the *decoded* PCM rate: a 2-second ALAC
+#: file occupying 34,875 bytes reports 1,411,200 bps. Every lossless file would
+#: pass a "320 kbps and above" test while telling you nothing, and a
+#: cross-codec quality number would be worse than no number.
+IS_MP3 = FileRevision.container == Container.MP3.value
+
+#: Files whose format this release reads but which were inventoried before it
+#: could — the owner's FLAC and M4A files between upgrading to 0.2.5 and
+#: running the next incremental scan. Reported so the figure can be watched
+#: reaching zero rather than leaving the owner to wonder.
+AWAITING_ANALYSIS = and_(IS_NOT_AUDIO, File.kind == FileKind.AUDIO_SUPPORTED.value)
+
 
 def _audio_only(predicate: Any) -> Any:
     """Restrict an issue predicate to files the issue can apply to."""
@@ -95,11 +114,28 @@ ISSUE_FILTERS: dict[str, Any] = {
     "no_tags": _audio_only(FileTags.has_tags.is_(False)),
     "unreadable": _audio_only(FileRevision.parse_status != ParseStatus.OK.value),
     "no_bitrate": _audio_only(FileRevision.bitrate_bps.is_(None)),
-    "low_bitrate": _audio_only(FileRevision.bitrate_bps < 192_000),
-    # Not an issue: a destination. The Overview links here so those files have
+    # Scoped to MP3, and to a bitrate that was actually measured. See IS_MP3.
+    "low_bitrate": _audio_only(and_(IS_MP3, FileRevision.bitrate_bps < 192_000)),
+    # Embedded artwork only. Whether artwork *should* be retrieved from
+    # elsewhere is release 0.6; whether the file carries any is something this
+    # release genuinely reads, for all three formats, so it is measured rather
+    # than deferred.
+    "no_artwork": _audio_only(
+        ~select(FileArtwork.id).where(FileArtwork.revision_id == FileRevision.id).exists()
+    ),
+    # Not issues: destinations. The Overview links here so these files have
     # somewhere to live other than everyone else's totals.
     "unsupported": IS_NOT_AUDIO,
+    "unsupported_audio": and_(IS_NOT_AUDIO, File.kind == FileKind.AUDIO_UNSUPPORTED.value),
+    "ancillary": and_(IS_NOT_AUDIO, File.kind == FileKind.ANCILLARY.value),
+    "other_files": and_(IS_NOT_AUDIO, File.kind == FileKind.OTHER.value),
+    "awaiting_analysis": AWAITING_ANALYSIS,
 }
+
+#: Containers and codecs a client may filter by. Allowlisted for the same
+#: reason sorting is: a format never arrives as a string and reaches SQL.
+FILTERABLE_CONTAINERS = {container.value for container in Container}
+FILTERABLE_CODECS = {codec.value for codec in AudioCodec}
 
 MAX_PAGE_SIZE = 200
 MAX_SELECTION = 100_000
@@ -111,6 +147,10 @@ EXTENSION = func.lower(func.substring(File.relative_path, r"\.([^./]+)$"))
 
 #: Bitrate bands for the distribution CAT-06 asks for. Edges chosen to match
 #: the thresholds the Overview already uses, so the two agree.
+#:
+#: These edges are MP3 edges. They are applied *within* a codec, never across
+#: codecs — `_bands` always takes a codec scope — because 192 kbps means
+#: something for MP3, something different for AAC, and nothing at all for FLAC.
 BITRATE_BANDS: list[tuple[str, int | None, int | None]] = [
     ("Below 128 kbps", None, 128_000),
     ("128-191 kbps", 128_000, 192_000),
@@ -154,6 +194,8 @@ class SelectionRequest(BaseModel):
     issue: str | None = None
     artist: str | None = None
     album: str | None = None
+    format: str | None = None
+    codec: str | None = None
 
 
 def _base_query() -> Select[File, FileRevision, FileTags]:
@@ -177,6 +219,8 @@ def _apply_filters(
     issue: str | None,
     artist: str | None = None,
     album: str | None = None,
+    file_format: str | None = None,
+    codec: str | None = None,
 ) -> Any:
     """Apply the shared filters to any catalogue query.
 
@@ -212,6 +256,30 @@ def _apply_filters(
                 ),
             )
         query = query.where(predicate)
+
+    # Container and codec, matched on what the reader detected rather than on
+    # the file extension. An `.m4a` holding ALAC and one holding AAC share an
+    # extension and nothing else that matters here.
+    if file_format:
+        if file_format not in FILTERABLE_CONTAINERS:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=(
+                    f"Unknown format '{file_format}'. "
+                    f"Expected one of: {', '.join(sorted(FILTERABLE_CONTAINERS))}."
+                ),
+            )
+        query = query.where(FileRevision.container == file_format)
+    if codec:
+        if codec not in FILTERABLE_CODECS:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=(
+                    f"Unknown codec '{codec}'. "
+                    f"Expected one of: {', '.join(sorted(FILTERABLE_CODECS))}."
+                ),
+            )
+        query = query.where(FileRevision.audio_codec == codec)
 
     # Exact-value filters, matched on the same normalised column the browse
     # view groups by, so the count on a browse row and the number of files its
@@ -254,8 +322,17 @@ def _row(file: File, revision: FileRevision | None, tags: FileTags | None) -> di
         "duration_seconds": revision.duration_seconds if revision else None,
         "bitrate_bps": revision.bitrate_bps if revision else None,
         "bitrate_mode": revision.bitrate_mode if revision else None,
+        # How the bitrate was obtained, sent with the bitrate itself so a
+        # client cannot show the number without the means of reading it.
+        "bitrate_source": revision.bitrate_source if revision else None,
         "sample_rate_hz": revision.sample_rate_hz if revision else None,
         "channels": revision.channels if revision else None,
+        "kind": file.kind,
+        "container": revision.container if revision else None,
+        "audio_codec": revision.audio_codec if revision else None,
+        "codec": revision.codec if revision else None,
+        "lossless": revision.lossless if revision else None,
+        "bit_depth": revision.bit_depth if revision else None,
         "parse_status": revision.parse_status if revision else None,
         "parse_error": revision.parse_error if revision else None,
         "sha256": revision.sha256 if revision else None,
@@ -271,6 +348,8 @@ def list_files(
     issue: Annotated[str | None, Query(max_length=64)] = None,
     artist: Annotated[str | None, Query(max_length=512)] = None,
     album: Annotated[str | None, Query(max_length=512)] = None,
+    file_format: Annotated[str | None, Query(alias="format", max_length=16)] = None,
+    codec: Annotated[str | None, Query(max_length=16)] = None,
     sort: Annotated[str, Query(max_length=32)] = "path",
     direction: Annotated[str, Query(pattern="^(asc|desc)$")] = "asc",
     page: Annotated[int, Query(ge=1)] = 1,
@@ -285,7 +364,14 @@ def list_files(
         )
 
     query = _apply_filters(
-        _base_query(), search=search, state=state, issue=issue, artist=artist, album=album
+        _base_query(),
+        search=search,
+        state=state,
+        issue=issue,
+        artist=artist,
+        album=album,
+        file_format=file_format,
+        codec=codec,
     )
 
     total = session.execute(select(func.count()).select_from(query.subquery())).scalar_one()
@@ -322,6 +408,8 @@ def create_selection(
             issue=body.issue,
             artist=body.artist,
             album=body.album,
+            file_format=body.format,
+            codec=body.codec,
         )
         .join(FileRevision, File.current_revision_id == FileRevision.id, isouter=True)
         .join(FileTags, FileTags.revision_id == FileRevision.id, isouter=True)
@@ -376,6 +464,10 @@ def _artwork_for(session: Session, revision: FileRevision | None) -> list[dict[s
             "size_bytes": asset.size_bytes,
             "picture_type": link.picture_type,
             "description": link.description,
+            # Which native structure the image came from, because what a missing
+            # picture type means depends on it: an MP4 cover atom never carries
+            # one, so NULL there is the format's limit rather than a gap.
+            "source": link.source,
             "has_thumbnail": asset.thumbnail_key is not None,
             "thumbnail_error": asset.thumbnail_error,
         }
@@ -400,6 +492,12 @@ def _revision_history(session: Session, file: File) -> list[dict[str, Any]]:
             "sha256": revision.sha256,
             "size_bytes": revision.size_bytes,
             "observed_at": revision.observed_at.isoformat(),
+            "parse_status": revision.parse_status,
+            "container": revision.container,
+            "audio_codec": revision.audio_codec,
+            # Which reader produced it. A revision carrying an older version is
+            # one the next incremental scan will redo.
+            "reader_version": revision.observer_version,
             "is_current": revision.id == file.current_revision_id,
         }
         for revision in rows
@@ -473,27 +571,73 @@ def overview(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
     )
     measured(
         "unsupported",
-        "Unsupported files",
+        "Not analysed",
         ISSUE_FILTERS["unsupported"],
-        detail="Inventoried but not analysed: artwork, playlists, project files and the like.",
+        detail="Inventoried but not parsed. The three figures below break this down.",
     )
-    for key, label in (
-        ("missing_artist", "Missing artist"),
-        ("missing_title", "Missing title"),
-        ("missing_album", "Missing album"),
-        ("no_tags", "No tags at all"),
-        ("unreadable", "Unreadable or malformed"),
-        ("no_bitrate", "No bitrate recorded"),
-        ("low_bitrate", "Below 192 kbps"),
+    # The breakdown of what "not analysed" is made of. Before 0.2.5 a WAV
+    # master and a cover image were both simply "unsupported", so "you have 132
+    # WAVs" was a fact the catalogue held and could not report. These four
+    # partition the figure above exactly: every file counted there appears in
+    # precisely one of them.
+    measured(
+        "awaiting_analysis",
+        "Awaiting analysis",
+        ISSUE_FILTERS["awaiting_analysis"],
+        detail=(
+            "A supported format inventoried before this release could read it. "
+            "Run a scan for changes and this reaches zero."
+        ),
+    )
+    measured(
+        "unsupported_audio",
+        "Unsupported audio",
+        ISSUE_FILTERS["unsupported_audio"],
+        detail="Audio this release inventories but does not parse, such as WAV and WMA.",
+    )
+    measured(
+        "ancillary",
+        "Ancillary files",
+        ISSUE_FILTERS["ancillary"],
+        detail="Artwork, playlists, logs and notes that live alongside the music.",
+    )
+    measured(
+        "other_files",
+        "Other files",
+        ISSUE_FILTERS["other_files"],
+        detail="Everything else: project files, partial downloads, strays.",
+    )
+    for key, label, detail in (
+        ("missing_artist", "Missing artist", None),
+        ("missing_title", "Missing title", None),
+        ("missing_album", "Missing album", None),
+        ("no_tags", "No tags at all", None),
+        ("unreadable", "Unreadable or malformed", None),
+        ("no_bitrate", "No bitrate recorded", None),
+        (
+            "low_bitrate",
+            "MP3 below 192 kbps",
+            # The label says MP3 because the threshold is an MP3 threshold.
+            # See IS_MP3: applied to a lossless codec it would be meaningless,
+            # and to ALAC it would be wrong.
+            "MP3 only. A lossless or AAC bitrate does not compare with this.",
+        ),
+        (
+            "no_artwork",
+            "No embedded artwork",
+            "Measured across MP3, FLAC and M4A. Retrieving artwork arrives in release 0.6.",
+        ),
     ):
-        measured(key, label, ISSUE_FILTERS[key])
+        measured(key, label, ISSUE_FILTERS[key], detail=detail)
 
     # Stages that do not exist in this release. Reported as unavailable rather
     # than zero, so the page never implies the library is clean when it has
     # simply not been examined.
+    # `missing_artwork` is deliberately absent: embedded artwork coverage is
+    # measured above, for every supported format, because this release genuinely
+    # reads it. What 0.6 adds is *retrieving* artwork that is not there.
     for key, label, release in (
         ("duplicates", "Duplicate groups", "0.3"),
-        ("missing_artwork", "Missing artwork", "0.6"),
         ("missing_bpm_key", "Missing BPM or key", "0.6"),
     ):
         metrics.append(
@@ -527,6 +671,9 @@ def overview(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
                 "files_added": last_scan.files_added,
                 "files_updated": last_scan.files_updated,
                 "files_unchanged": last_scan.files_unchanged,
+                "files_unsupported": last_scan.files_unsupported,
+                "files_promoted": last_scan.files_promoted,
+                "files_failed": last_scan.files_failed,
                 "files_missing": last_scan.files_missing,
                 "errors": last_scan.errors,
                 "inaccessible_paths": list(last_scan.inaccessible_paths),
@@ -611,15 +758,23 @@ def browse(
 
 @catalogue_router.get("/catalogue/distribution")
 def distribution(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
-    """Format and bitrate distribution (CAT-06).
+    """Format, codec and bitrate distribution (CAT-06).
 
-    **Format counts every file the traversal inventoried**, not only the audio.
+    **Formats count every file the traversal inventoried**, not only the audio.
     That is the useful answer: it is what tells an owner their library holds
-    3,000 WAVs and 900 cover images this release does not analyse, which a
-    count of MP3s alone — currently the only supported format — never would.
+    3,000 WAVs and 900 cover images this release does not analyse, which a count
+    of supported formats alone never would. Each row says whether the extension
+    is one this release reads, which is not the same as whether it has been
+    read yet — a FLAC inventoried before 0.2.5 is supported and not yet analysed.
 
-    **Bitrate counts audio only**, in the same bands the Overview thresholds
-    use, so the two never disagree.
+    **Codecs are counted separately from formats**, because an extension is not
+    a codec. The M4A rows split into AAC and ALAC, which is the distinction that
+    makes the format worth supporting: one is lossy, the other is not.
+
+    **Bitrate bands are per codec, and never pooled.** There is no cross-codec
+    bitrate distribution and no overall quality figure, because neither would
+    mean anything: see `IS_MP3`. Lossless codecs are reported by count and bit
+    depth instead, which are properties that do compare.
     """
     formats = session.execute(
         select(
@@ -634,9 +789,85 @@ def distribution(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
         .limit(50)
     ).all()
 
+    supported_extensions = {suffix.lstrip(".") for suffix in SUPPORTED_FORMATS}
+
+    codecs = session.execute(
+        _apply_filters(
+            select(
+                FileRevision.container.label("container"),
+                FileRevision.audio_codec.label("codec"),
+                FileRevision.lossless.label("lossless"),
+                func.count().label("files"),
+                func.min(FileRevision.bit_depth).label("min_bit_depth"),
+                func.max(FileRevision.bit_depth).label("max_bit_depth"),
+            )
+            .select_from(File)
+            .join(FileRevision, File.current_revision_id == FileRevision.id, isouter=True)
+            .join(FileTags, FileTags.revision_id == FileRevision.id, isouter=True),
+            search=None,
+            state=None,
+            issue=None,
+        )
+        .where(IS_AUDIO)
+        .where(FileRevision.audio_codec.is_not(None))
+        .group_by(FileRevision.container, FileRevision.audio_codec, FileRevision.lossless)
+        .order_by(func.count().desc())
+    ).all()
+
+    # One distribution per lossy codec actually present. A codec with no files
+    # is omitted rather than shown as a row of zeros.
+    lossy = [row for row in codecs if row.lossless is False]
+    bitrate_by_codec = [
+        {
+            "codec": row.codec,
+            "label": f"{(row.container or '').upper()} / {(row.codec or '').upper()}",
+            "files": row.files,
+            "bands": _bands(session, FileRevision.audio_codec == row.codec),
+        }
+        for row in lossy
+    ]
+
+    return {
+        "formats": [
+            {
+                "extension": row.extension or "(no extension)",
+                "files": row.files,
+                "analysed": bool(row.analysed),
+                # Supported but not yet analysed is a real and temporary state
+                # after upgrading, and distinguishing it from "this release
+                # cannot read these" is the difference between "run a scan" and
+                # "nothing to be done".
+                "supported": (row.extension or "") in supported_extensions,
+            }
+            for row in formats
+        ],
+        "codecs": [
+            {
+                "container": row.container,
+                "codec": row.codec,
+                "lossless": row.lossless,
+                "files": row.files,
+                "bit_depth_range": (
+                    [row.min_bit_depth, row.max_bit_depth]
+                    if row.min_bit_depth is not None
+                    else None
+                ),
+            }
+            for row in codecs
+        ],
+        # Retained under its original key for the MP3 distribution the owner
+        # found useful, now explicitly scoped rather than implicitly so.
+        "bitrate_scope": "mp3",
+        "bitrate": _bands(session, IS_MP3),
+        "bitrate_by_codec": bitrate_by_codec,
+    }
+
+
+def _bands(session: Session, scope: Any) -> list[dict[str, Any]]:
+    """Bitrate bands within one codec, plus the files that have no bitrate."""
     bands: list[dict[str, Any]] = []
     for label, low, high in BITRATE_BANDS:
-        predicate: Any = FileRevision.bitrate_bps.is_not(None)
+        predicate: Any = and_(scope, FileRevision.bitrate_bps.is_not(None))
         if low is not None:
             predicate = and_(predicate, FileRevision.bitrate_bps >= low)
         if high is not None:
@@ -645,21 +876,10 @@ def distribution(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
     bands.append(
         {
             "label": "Not recorded",
-            "files": _count_audio(session, FileRevision.bitrate_bps.is_(None)),
+            "files": _count_audio(session, and_(scope, FileRevision.bitrate_bps.is_(None))),
         }
     )
-
-    return {
-        "formats": [
-            {
-                "extension": row.extension or "(no extension)",
-                "files": row.files,
-                "analysed": bool(row.analysed),
-            }
-            for row in formats
-        ],
-        "bitrate": bands,
-    }
+    return bands
 
 
 def _count_audio(session: Session, predicate: Any) -> int:
@@ -779,6 +999,9 @@ def list_scans(session: SessionDep, _owner: OwnerDep, limit: int = 10) -> dict[s
                 "files_added": run.files_added,
                 "files_updated": run.files_updated,
                 "files_unchanged": run.files_unchanged,
+                "files_unsupported": run.files_unsupported,
+                "files_promoted": run.files_promoted,
+                "files_failed": run.files_failed,
                 "files_missing": run.files_missing,
                 "errors": run.errors,
                 # `errors` is a count; `error` is what actually went wrong, and

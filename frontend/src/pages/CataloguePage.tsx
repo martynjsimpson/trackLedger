@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import {
   Alert, Badge, Button, Card, Group, Loader, Pagination, SegmentedControl, Select, Stack,
-  Table, Text, TextInput, Title, UnstyledButton,
+  Table, Text, TextInput, Title, Tooltip, UnstyledButton,
 } from '@mantine/core';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, type BrowseGroup, type CatalogueFile } from '../api';
@@ -24,13 +24,46 @@ const ISSUE_OPTIONS = [
   { value: 'missing_title', label: 'Missing title' },
   { value: 'missing_album', label: 'Missing album' },
   { value: 'no_tags', label: 'No tags at all' },
+  { value: 'no_artwork', label: 'No embedded artwork' },
   { value: 'unreadable', label: 'Unreadable or malformed' },
   { value: 'no_bitrate', label: 'No bitrate recorded' },
-  { value: 'low_bitrate', label: 'Below 192 kbps' },
-  // Not an issue, but the destination the Overview's unsupported tile opens,
-  // and the only way to see what the traversal inventoried but did not analyse.
-  { value: 'unsupported', label: 'Unsupported files' },
+  // Says MP3 because the threshold is an MP3 threshold. Applying 192 kbps to
+  // FLAC would be meaningless and to ALAC actively wrong, whose declared
+  // bitrate is the decoded PCM rate.
+  { value: 'low_bitrate', label: 'MP3 below 192 kbps' },
+  // Not issues, but the destinations the Overview's composition tiles open,
+  // and the only way to see what the traversal inventoried but did not parse.
+  { value: 'awaiting_analysis', label: 'Awaiting analysis' },
+  { value: 'unsupported_audio', label: 'Unsupported audio' },
+  { value: 'ancillary', label: 'Ancillary files' },
+  { value: 'other_files', label: 'Other files' },
+  { value: 'unsupported', label: 'All not analysed' },
 ];
+
+/** Containers the catalogue can filter on. Allowlisted server-side too. */
+const FORMAT_OPTIONS = [
+  { value: '', label: 'Any format' },
+  { value: 'mp3', label: 'MP3' },
+  { value: 'flac', label: 'FLAC' },
+  { value: 'mp4', label: 'M4A' },
+];
+
+/** Codec rather than container, because M4A is two different things. */
+const CODEC_OPTIONS = [
+  { value: '', label: 'Any codec' },
+  { value: 'mp3', label: 'MP3' },
+  { value: 'flac', label: 'FLAC (lossless)' },
+  { value: 'aac', label: 'AAC (lossy)' },
+  { value: 'alac', label: 'ALAC (lossless)' },
+];
+
+/** Short label for the format column: container, narrowed by codec where the
+ * container alone does not say enough. "M4A" tells you nothing about quality. */
+function formatLabel(file: CatalogueFile): string {
+  if (file.container === null) return '—';
+  if (file.container === 'mp4') return file.audio_codec === 'alac' ? 'M4A·ALAC' : 'M4A·AAC';
+  return file.container.toUpperCase();
+}
 
 const SORT_OPTIONS = [
   { value: 'path', label: 'Path' },
@@ -51,6 +84,17 @@ function duration(seconds: number | null): string {
 
 function bitrate(bps: number | null): string {
   return bps === null ? '—' : `${String(Math.round(bps / 1000))}k`;
+}
+
+/** Why a bitrate may not mean what it looks like. Shown on hover rather than
+ * inline, so the number stays readable and the caveat stays available. */
+function bitrateNote(file: CatalogueFile): string | null {
+  if (file.bitrate_bps === null) return null;
+  if (file.bitrate_source === 'container_header' && file.lossless) {
+    return 'Declared by the container. For ALAC this is the decoded PCM rate, not what the file stores.';
+  }
+  if (file.lossless) return 'Lossless. Not comparable with a lossy bitrate.';
+  return null;
 }
 
 function size(bytes: number | null): string {
@@ -80,6 +124,8 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
   const [issue, setIssue] = useState(initialIssue);
   const [artist, setArtist] = useState<BrowseGroup | null>(null);
   const [album, setAlbum] = useState<BrowseGroup | null>(null);
+  const [format, setFormat] = useState('');
+  const [codec, setCodec] = useState('');
   const [sort, setSort] = useState('path');
   const [direction, setDirection] = useState<'asc' | 'desc'>('asc');
   const [page, setPage] = useState(1);
@@ -91,7 +137,7 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
     : album
       ? { album: album.value ?? '' }
       : {};
-  const filter = { search, issue, sort, direction, page, page_size: 50, ...groupFilter };
+  const filter = { search, issue, format, codec, sort, direction, page, page_size: 50, ...groupFilter };
 
   const { data, isPending, isFetching, error } = useQuery({
     queryKey: ['files', filter],
@@ -106,7 +152,7 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
   });
 
   const selection = useMutation({
-    mutationFn: () => api.selection({ search, issue, ...groupFilter }),
+    mutationFn: () => api.selection({ search, issue, format, codec, ...groupFilter }),
   });
 
   const drillInto = (by: string, chosen: BrowseGroup) => {
@@ -186,6 +232,30 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
               setPage(1);
             }}
             w={200}
+            allowDeselect={false}
+          />
+          <Select
+            label="Format"
+            disabled={view !== 'files'}
+            data={FORMAT_OPTIONS}
+            value={format}
+            onChange={(value) => {
+              setFormat(value ?? '');
+              setPage(1);
+            }}
+            w={140}
+            allowDeselect={false}
+          />
+          <Select
+            label="Codec"
+            disabled={view !== 'files'}
+            data={CODEC_OPTIONS}
+            value={codec}
+            onChange={(value) => {
+              setCodec(value ?? '');
+              setPage(1);
+            }}
+            w={170}
             allowDeselect={false}
           />
           <Select
@@ -304,6 +374,7 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
                   <Table.Th>Artist</Table.Th>
                   <Table.Th>Title</Table.Th>
                   <Table.Th>Album</Table.Th>
+                  <Table.Th w={95}>Format</Table.Th>
                   <Table.Th w={70}>Time</Table.Th>
                   <Table.Th w={70}>Rate</Table.Th>
                   <Table.Th w={90}>Size</Table.Th>
@@ -338,6 +409,7 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
 
 function Row({ file, onOpen }: { file: CatalogueFile; onOpen: () => void }) {
   const broken = file.parse_status !== null && file.parse_status !== 'ok';
+  const note = bitrateNote(file);
   return (
     <Table.Tr style={{ cursor: 'pointer' }} onClick={onOpen}>
       <Table.Td>
@@ -356,10 +428,30 @@ function Row({ file, onOpen }: { file: CatalogueFile; onOpen: () => void }) {
         </Text>
       </Table.Td>
       <Table.Td>
+        <Group gap={4} wrap="nowrap">
+          <Text size="xs" ff="monospace" c={file.container ? undefined : 'dimmed'}>
+            {formatLabel(file)}
+          </Text>
+          {file.lossless === true && (
+            <Badge color="violet" variant="light" size="xs">
+              lossless
+            </Badge>
+          )}
+        </Group>
+      </Table.Td>
+      <Table.Td>
         <Text size="sm" c="dimmed">{duration(file.duration_seconds)}</Text>
       </Table.Td>
       <Table.Td>
-        <Text size="sm" c="dimmed">{bitrate(file.bitrate_bps)}</Text>
+        {note ? (
+          <Tooltip label={note} multiline w={260} withArrow>
+            <Text size="sm" c="dimmed" style={{ textDecoration: 'underline dotted' }}>
+              {bitrate(file.bitrate_bps)}
+            </Text>
+          </Tooltip>
+        ) : (
+          <Text size="sm" c="dimmed">{bitrate(file.bitrate_bps)}</Text>
+        )}
       </Table.Td>
       <Table.Td>
         <Text size="sm" c="dimmed">{size(file.size_bytes)}</Text>

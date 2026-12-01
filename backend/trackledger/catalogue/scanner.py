@@ -19,6 +19,19 @@ files were not seen. "I could not look there" is not "it is not there".
 **Nothing is written to the library.** The scanner opens files read-only and
 never creates, moves, renames or touches anything. Artwork extracted from tags
 is written to the *assets* mount, which is separate.
+
+**A file whose format became supported is re-read, even though it has not
+changed.** This is the one case where size and mtime are not enough. When 0.2.5
+added FLAC and M4A, the owner already held 1,702 of them inventoried as
+unsupported, and their size and mtime will never change — so an incremental scan
+that trusted mtime alone would skip them for ever. Two things prevent that: such
+a file has no revision at all, so the skip below cannot fire; and the skip also
+requires the stored reader version to match what the file's format currently
+needs. The second is what every later parser improvement will use.
+
+The promotion is counted as ``files_promoted``, separately from
+``files_added``, because the file did not appear and its bytes did not change.
+Only what this application can read about it changed.
 """
 
 from __future__ import annotations
@@ -28,12 +41,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 
 from trackledger.catalogue.artwork import ArtworkStore
+from trackledger.catalogue.formats import reader_version_for
 from trackledger.catalogue.observer import (
-    OBSERVER_VERSION,
+    CATALOGUE_READER_VERSION,
     FileChangedDuringReadError,
+    FileObservation,
     normalise_text,
     observe_file,
 )
@@ -50,6 +65,7 @@ from trackledger.persistence.base import utc_now
 from trackledger.persistence.catalogue import (
     File,
     FileArtwork,
+    FileKind,
     FileRevision,
     FileState,
     FileTags,
@@ -85,6 +101,14 @@ class ScanProgress:
     files_updated: int = 0
     files_unchanged: int = 0
     files_failed: int = 0
+    #: Inventoried without parsing, because the format is unsupported. Counted
+    #: so that seen == added + updated + unchanged + unsupported + failed.
+    files_unsupported: int = 0
+    #: Re-read because what this release can read about the file changed —
+    #: a newly supported format, or an improved reader — rather than because
+    #: the file itself changed. Kept apart from ``files_added`` and
+    #: ``files_updated``, both of which describe the file changing.
+    files_promoted: int = 0
     bytes_seen: int = 0
     artwork_stored: int = 0
 
@@ -189,6 +213,8 @@ class Scanner:
             added=progress.files_added,
             updated=progress.files_updated,
             unchanged=progress.files_unchanged,
+            unsupported=progress.files_unsupported,
+            promoted=progress.files_promoted,
             failed=progress.files_failed,
             missing=missing,
             coverage_complete=traversal.coverage_complete,
@@ -235,6 +261,7 @@ class Scanner:
                         # Inventoried as unsupported rather than skipped: CAT-02
                         # requires every applicable entry to appear with an outcome.
                         self._record_unsupported(session, library_id, run_id, entry)
+                        progress.files_unsupported += 1
                     else:
                         self._record_audio(session, library_id, run_id, entry, mode, progress)
                     savepoint.commit()
@@ -288,14 +315,28 @@ class Scanner:
         ).scalar_one_or_none()
 
     def _upsert_file(
-        self, session: Session, library_id: UUID, run_id: UUID, relative: str, state: FileState
-    ) -> File:
+        self,
+        session: Session,
+        library_id: UUID,
+        run_id: UUID,
+        relative: str,
+        state: FileState,
+        kind: FileKind,
+    ) -> tuple[File, str | None]:
+        """Create or refresh the file row, returning it and its previous state.
+
+        The previous state is what distinguishes a promotion from an ordinary
+        first sighting: a row that was ``unsupported`` and is now being parsed
+        is a file this release learned to read, not a new file.
+        """
         existing = self._existing_file(session, library_id, relative)
         if existing is not None:
+            previous = existing.state
             existing.state = state.value
+            existing.kind = kind.value
             existing.last_seen_run_id = run_id
             existing.updated_at = utc_now()
-            return existing
+            return existing, previous
         # A filename whose bytes are not valid UTF-8 reaches us with
         # surrogateescape markers that PostgreSQL cannot encode. Store the
         # repaired form so the file is still visible in the catalogue; the file
@@ -306,22 +347,25 @@ class Scanner:
             normalised_path=fit(normalise_path(relative), column_limit(File, "normalised_path"))
             or "",
             state=state.value,
+            kind=kind.value,
             last_seen_run_id=run_id,
         )
         session.add(record)
         session.flush()
-        return record
+        return record, None
 
     def _record_unsupported(
         self, session: Session, library_id: UUID, run_id: UUID, entry: WalkEntry
     ) -> None:
-        self._upsert_file(session, library_id, run_id, entry.relative_path, FileState.UNSUPPORTED)
+        self._upsert_file(
+            session, library_id, run_id, entry.relative_path, FileState.UNSUPPORTED, entry.kind
+        )
 
     def _record_unreadable(
         self, session: Session, library_id: UUID, run_id: UUID, entry: WalkEntry, exc: OSError
     ) -> None:
-        record = self._upsert_file(
-            session, library_id, run_id, entry.relative_path, FileState.PRESENT
+        record, _previous = self._upsert_file(
+            session, library_id, run_id, entry.relative_path, FileState.PRESENT, entry.kind
         )
         revision = FileRevision(
             file_id=record.id,
@@ -331,7 +375,11 @@ class Scanner:
             sha256="0" * 64,
             parse_status=ParseStatus.UNREADABLE.value,
             parse_error=f"{type(exc).__name__}: {exc.strerror or exc}",
-            observer_version=OBSERVER_VERSION,
+            # The version this file's format requires, so a file that could not
+            # be opened once is not re-read on every subsequent scan.
+            observer_version=(
+                reader_version_for(Path(entry.relative_path).suffix) or CATALOGUE_READER_VERSION
+            ),
         )
         session.add(revision)
 
@@ -349,15 +397,40 @@ class Scanner:
         mtime = entry.mtime_ns
         absolute = entry.absolute_path
 
-        record = self._upsert_file(session, library_id, run_id, relative, FileState.PRESENT)
+        record, previous_state = self._upsert_file(
+            session, library_id, run_id, relative, FileState.PRESENT, entry.kind
+        )
+        # A file inventoried as unsupported and now being parsed is one this
+        # release learned to read. Captured before anything is observed,
+        # because `_upsert_file` has already moved the state to present.
+        promoted = previous_state == FileState.UNSUPPORTED.value
+        required_version = reader_version_for(absolute.suffix)
 
         if mode is ScanMode.INCREMENTAL and record.current_revision_id is not None:
             current = session.get(FileRevision, record.current_revision_id)
-            if current is not None and current.size_bytes == size and current.mtime_ns == mtime:
+            if (
+                current is not None
+                and current.size_bytes == size
+                and current.mtime_ns == mtime
+                # Size and mtime say the bytes are probably the same. They say
+                # nothing about whether this release would read them the same
+                # way, which is the question when a reader has improved or a
+                # format has become supported.
+                and current.observer_version == required_version
+            ):
                 # Size and mtime are a hint, not proof. A full verification
                 # scan is what catches a change that did not move the mtime.
                 progress.files_unchanged += 1
                 return
+            if current is not None and current.observer_version != required_version:
+                _logger.info(
+                    "reader_version_outdated",
+                    path=relative,
+                    stored=current.observer_version,
+                    required=required_version,
+                    detail="re-reading an unchanged file because its reader changed",
+                )
+                promoted = True
 
         observation = observe_file(absolute, expected_size=size, expected_mtime_ns=mtime)
 
@@ -368,11 +441,29 @@ class Scanner:
                 FileRevision.size_bytes == observation.size_bytes,
             )
         ).scalar_one_or_none()
-        if existing is not None:
-            # Same bytes as a revision already recorded: a full scan re-reading
-            # an unchanged file. Nothing new to store.
+
+        if existing is not None and existing.observer_version == observation.observer_version:
+            # Same bytes, same reader: a full scan re-reading an unchanged file.
+            # Nothing new to store.
             record.current_revision_id = existing.id
             progress.files_unchanged += 1
+            return
+
+        if existing is not None:
+            # Same bytes, different reader. There is no second revision to
+            # create: `unique_observation` declares that the same content hash
+            # at the same path *is* one observation, so a newer reading of
+            # those bytes refreshes that row rather than duplicating it. A
+            # revision is immutable with respect to the file's content, not
+            # with respect to how well this application could read it.
+            #
+            # Refreshing is also what makes the re-read converge. Leaving the
+            # stale version in place would re-read the file on every scan for
+            # ever, because the condition that triggered it would never clear.
+            # See ADR-0014.
+            self._refresh_revision(session, existing, observation, run_id, progress)
+            record.current_revision_id = existing.id
+            progress.files_promoted += 1
             return
 
         revision = FileRevision(
@@ -382,23 +473,91 @@ class Scanner:
             mtime_ns=observation.mtime_ns,
             inode=observation.inode,
             sha256=observation.sha256,
-            parse_status=observation.parse_status.value,
-            parse_error=fit(observation.parse_error, column_limit(FileRevision, "parse_error")),
-            duration_seconds=observation.duration_seconds,
-            bitrate_bps=observation.bitrate_bps,
-            bitrate_mode=fit(observation.bitrate_mode, column_limit(FileRevision, "bitrate_mode")),
-            sample_rate_hz=observation.sample_rate_hz,
-            channels=observation.channels,
-            codec=fit(observation.codec, column_limit(FileRevision, "codec")),
-            observer_version=observation.observer_version,
+            **self._observed_fields(observation),
         )
         session.add(revision)
         session.flush()
 
-        # Every value is cleaned and fitted to its column. Real tags contain
-        # NULs, invalid UTF-8 and values far longer than the column; before
-        # 0.2.3 those raised DataError and took the whole scan down with them.
-        # The untouched frames remain in raw_frames (CAT-03).
+        self._write_tags(session, revision.id, observation)
+        self._write_artwork(session, revision.id, observation, progress)
+
+        if promoted:
+            # Not "added": the file was already in the catalogue, and its bytes
+            # have not changed. Reporting it as added would describe a
+            # support-status change as a physical file appearing.
+            progress.files_promoted += 1
+        elif record.current_revision_id is None:
+            progress.files_added += 1
+        else:
+            progress.files_updated += 1
+        record.current_revision_id = revision.id
+
+    # -- writing an observation ----------------------------------------------
+
+    def _observed_fields(self, observation: FileObservation) -> dict[str, object]:
+        """The revision columns derived from reading the file.
+
+        Shared by the create and refresh paths, so a refreshed revision carries
+        exactly what a freshly created one would. Anything missing here would be
+        a field that silently kept its old value after a re-read.
+        """
+        return {
+            "parse_status": observation.parse_status.value,
+            "parse_error": fit(observation.parse_error, column_limit(FileRevision, "parse_error")),
+            "duration_seconds": observation.duration_seconds,
+            "bitrate_bps": observation.bitrate_bps,
+            "bitrate_mode": fit(
+                observation.bitrate_mode, column_limit(FileRevision, "bitrate_mode")
+            ),
+            "sample_rate_hz": observation.sample_rate_hz,
+            "channels": observation.channels,
+            "codec": fit(observation.codec, column_limit(FileRevision, "codec")),
+            "container": observation.container,
+            "audio_codec": observation.audio_codec,
+            "lossless": observation.lossless,
+            "bit_depth": observation.bit_depth,
+            "bitrate_source": observation.bitrate_source,
+            "observer_version": observation.observer_version,
+        }
+
+    def _refresh_revision(
+        self,
+        session: Session,
+        revision: FileRevision,
+        observation: FileObservation,
+        run_id: UUID,
+        progress: ScanProgress,
+    ) -> None:
+        """Re-record an observation of bytes already seen, by a newer reader.
+
+        The tags and artwork rows describe the *old* reading, so they are
+        replaced rather than merged: a field the previous reader misread and the
+        new one reads correctly must not survive alongside its replacement.
+        """
+        for key, value in self._observed_fields(observation).items():
+            setattr(revision, key, value)
+        revision.scan_run_id = run_id
+        # When this row's current contents were observed. The file's own first
+        # sighting is `file.first_seen_at`, which is untouched.
+        revision.observed_at = utc_now()
+
+        session.execute(delete(FileTags).where(FileTags.revision_id == revision.id))
+        session.execute(delete(FileArtwork).where(FileArtwork.revision_id == revision.id))
+        session.flush()
+
+        self._write_tags(session, revision.id, observation)
+        self._write_artwork(session, revision.id, observation, progress)
+
+    def _write_tags(
+        self, session: Session, revision_id: UUID, observation: FileObservation
+    ) -> None:
+        """Store the native metadata, raw and normalised.
+
+        Every value is cleaned and fitted to its column. Real tags contain
+        NULs, invalid UTF-8 and values far longer than the column; before 0.2.3
+        those raised DataError and took the whole scan down with them. The
+        untouched native entries remain in ``raw_frames`` (CAT-03).
+        """
         tags = observation.tags
 
         def column(name: str) -> str | None:
@@ -409,7 +568,7 @@ class Scanner:
 
         session.add(
             FileTags(
-                revision_id=revision.id,
+                revision_id=revision_id,
                 artist=column("artist"),
                 title=column("title"),
                 album=column("album"),
@@ -430,27 +589,36 @@ class Scanner:
             )
         )
 
+    def _write_artwork(
+        self,
+        session: Session,
+        revision_id: UUID,
+        observation: FileObservation,
+        progress: ScanProgress,
+    ) -> None:
+        """Store each embedded image, deduplicated across files and formats.
+
+        The asset store is content-addressed, so the same cover embedded in an
+        MP3 as an ID3 ``APIC`` frame and in a FLAC as a ``PICTURE`` block is one
+        asset with two associations. The association keeps the native
+        provenance, because what a missing picture type means depends on which
+        format it is missing from.
+        """
         for image in observation.artwork:
             asset = self._artwork.store(session, image)
-            if asset is not None:
-                session.add(
-                    FileArtwork(
-                        revision_id=revision.id,
-                        asset_sha256=asset.sha256,
-                        picture_type=image.picture_type,
-                        description=fit(
-                            image.description, column_limit(FileArtwork, "description")
-                        ),
-                        position=image.position,
-                    )
+            if asset is None:
+                continue
+            session.add(
+                FileArtwork(
+                    revision_id=revision_id,
+                    asset_sha256=asset.sha256,
+                    picture_type=image.picture_type,
+                    description=fit(image.description, column_limit(FileArtwork, "description")),
+                    position=image.position,
+                    source=image.source,
                 )
-                progress.artwork_stored += 1
-
-        if record.current_revision_id is None:
-            progress.files_added += 1
-        else:
-            progress.files_updated += 1
-        record.current_revision_id = revision.id
+            )
+            progress.artwork_stored += 1
 
     # -- completion -----------------------------------------------------------
 
@@ -494,8 +662,15 @@ class Scanner:
             run.files_added = progress.files_added
             run.files_updated = progress.files_updated
             run.files_unchanged = progress.files_unchanged
+            run.files_unsupported = progress.files_unsupported
+            run.files_promoted = progress.files_promoted
+            run.files_failed = progress.files_failed
             run.files_missing = missing
             run.bytes_seen = progress.bytes_seen
+            # `errors` counts per-file failures *and* unreadable directories,
+            # which is why `files_failed` is recorded separately: one is a file
+            # that could not be catalogued, the other is a subtree whose
+            # contents are unknown and which makes coverage incomplete.
             run.errors = progress.files_failed + len(traversal.inaccessible)
             run.inaccessible_paths = [
                 {"path": path, "error": reason} for path, reason in traversal.inaccessible
