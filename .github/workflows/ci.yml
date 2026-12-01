@@ -14,6 +14,7 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 # Read-only by default. Each job widens this only if it has to.
 permissions:
@@ -218,6 +219,7 @@ jobs:
       - name: Build and start the stack
         run: |
           mkdir -p .scratch/postgres .scratch/assets
+          sudo chown 10001:10001 .scratch/assets
           docker compose -f compose.dev.yaml up -d --build --wait --wait-timeout 300
 
       - name: Smoke test
