@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import {
-  Alert, Badge, Button, Card, Group, Loader, Pagination, Select, Stack,
-  Table, Text, TextInput, Title,
+  Alert, Badge, Button, Card, Group, Loader, Pagination, SegmentedControl, Select, Stack,
+  Table, Text, TextInput, Title, UnstyledButton,
 } from '@mantine/core';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { api, type CatalogueFile } from '../api';
+import { api, type BrowseGroup, type CatalogueFile } from '../api';
 import { FileDetailDrawer } from '../components/FileDetailDrawer';
 
 /**
@@ -27,6 +27,9 @@ const ISSUE_OPTIONS = [
   { value: 'unreadable', label: 'Unreadable or malformed' },
   { value: 'no_bitrate', label: 'No bitrate recorded' },
   { value: 'low_bitrate', label: 'Below 192 kbps' },
+  // Not an issue, but the destination the Overview's unsupported tile opens,
+  // and the only way to see what the traversal inventoried but did not analyse.
+  { value: 'unsupported', label: 'Unsupported files' },
 ];
 
 const SORT_OPTIONS = [
@@ -55,31 +58,111 @@ function size(bytes: number | null): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/**
+ * Artist and album browsing lives here rather than in the sidebar (CAT-09).
+ *
+ * Two reasons. PRD §8.2 fixes the navigation at Overview, Catalogue, Jobs and
+ * Settings for this release, and CAT-09 explicitly rules out an album-first
+ * workflow — so these are additional ways into the same file list, not a
+ * parallel hierarchy competing with it. Drilling in switches to Files with the
+ * group applied, which is why the count on a row and the count it opens agree:
+ * they are the same predicate.
+ */
+const VIEWS = [
+  { value: 'files', label: 'Files' },
+  { value: 'artist', label: 'Artists' },
+  { value: 'album', label: 'Albums' },
+];
+
 export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) {
+  const [view, setView] = useState('files');
   const [search, setSearch] = useState('');
   const [issue, setIssue] = useState(initialIssue);
+  const [artist, setArtist] = useState<BrowseGroup | null>(null);
+  const [album, setAlbum] = useState<BrowseGroup | null>(null);
   const [sort, setSort] = useState('path');
   const [direction, setDirection] = useState<'asc' | 'desc'>('asc');
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<string | null>(null);
 
-  const filter = { search, issue, sort, direction, page, page_size: 50 };
+  const group = artist ?? album;
+  const groupFilter = artist
+    ? { artist: artist.value ?? '' }
+    : album
+      ? { album: album.value ?? '' }
+      : {};
+  const filter = { search, issue, sort, direction, page, page_size: 50, ...groupFilter };
 
   const { data, isPending, isFetching, error } = useQuery({
     queryKey: ['files', filter],
     queryFn: () => api.files(filter),
+    enabled: view === 'files',
+  });
+
+  const browse = useQuery({
+    queryKey: ['browse', view, search, page],
+    queryFn: () => api.browse(view, { search, page, page_size: 50 }),
+    enabled: view !== 'files',
   });
 
   const selection = useMutation({
-    mutationFn: () => api.selection({ search, issue }),
+    mutationFn: () => api.selection({ search, issue, ...groupFilter }),
   });
+
+  const drillInto = (by: string, chosen: BrowseGroup) => {
+    if (by === 'artist') {
+      setArtist(chosen);
+      setAlbum(null);
+    } else {
+      setAlbum(chosen);
+      setArtist(null);
+    }
+    setPage(1);
+    setView('files');
+  };
+
+  const failure = error ?? browse.error;
+
+  const clearGroup = () => {
+    setArtist(null);
+    setAlbum(null);
+    setPage(1);
+  };
 
   return (
     <Stack gap="md">
       <Group justify="space-between" align="flex-start">
         <Title order={2}>Catalogue</Title>
-        {isFetching && <Loader size="xs" aria-label="Loading" />}
+        {(isFetching || browse.isFetching) && <Loader size="xs" aria-label="Loading" />}
       </Group>
+
+      <SegmentedControl
+        data={VIEWS}
+        value={view}
+        onChange={(value) => {
+          setView(value);
+          setPage(1);
+        }}
+        w="fit-content"
+      />
+
+      {group && (
+        <Group gap="xs">
+          <Text size="sm" c="dimmed">
+            Showing {artist ? 'artist' : 'album'}
+          </Text>
+          <Badge
+            variant="light"
+            rightSection={
+              <UnstyledButton onClick={clearGroup} aria-label="Clear">
+                <Text size="xs">×</Text>
+              </UnstyledButton>
+            }
+          >
+            {group.label}
+          </Badge>
+        </Group>
+      )}
 
       <Card withBorder radius="md" padding="sm">
         <Group gap="sm" align="flex-end" wrap="wrap">
@@ -95,6 +178,7 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
           />
           <Select
             label="Filter"
+            disabled={view !== 'files'}
             data={ISSUE_OPTIONS}
             value={issue}
             onChange={(value) => {
@@ -106,6 +190,7 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
           />
           <Select
             label="Sort by"
+            disabled={view !== 'files'}
             data={SORT_OPTIONS}
             value={sort}
             onChange={(value) => setSort(value ?? 'path')}
@@ -114,6 +199,7 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
           />
           <Button
             variant="default"
+            disabled={view !== 'files'}
             onClick={() => setDirection(direction === 'asc' ? 'desc' : 'asc')}
             aria-label={`Sort ${direction === 'asc' ? 'descending' : 'ascending'}`}
           >
@@ -123,7 +209,7 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
             variant="light"
             onClick={() => selection.mutate()}
             loading={selection.isPending}
-            disabled={!data?.total}
+            disabled={view !== 'files' || !data?.total}
           >
             Select all matching
           </Button>
@@ -144,13 +230,62 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
         )}
       </Card>
 
-      {error && (
+      {failure && (
         <Alert color="red" variant="light" title="Could not load the catalogue">
-          {error instanceof Error ? error.message : 'Unknown error'}
+          {failure instanceof Error ? failure.message : 'Unknown error'}
         </Alert>
       )}
 
-      {isPending ? (
+      {view !== 'files' && browse.data && (
+        <>
+          <Text size="sm" c="dimmed">
+            {browse.data.total.toLocaleString()} {view}
+            {browse.data.total === 1 ? '' : 's'} across the audio in the catalogue
+          </Text>
+          <Card withBorder radius="md" padding={0}>
+            <Table highlightOnHover stickyHeader>
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>{view === 'artist' ? 'Artist' : 'Album'}</Table.Th>
+                  <Table.Th w={120}>Files</Table.Th>
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {browse.data.groups.map((entry) => (
+                  <Table.Tr
+                    key={entry.value ?? '(none)'}
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => drillInto(view, entry)}
+                  >
+                    <Table.Td>
+                      <Text size="sm" lineClamp={1} c={entry.value ? undefined : 'dimmed'}>
+                        {entry.value ? entry.label : `No ${view} tag`}
+                      </Text>
+                    </Table.Td>
+                    <Table.Td>
+                      <Text size="sm" ff="monospace">
+                        {entry.files.toLocaleString()}
+                      </Text>
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+            {browse.data.groups.length === 0 && (
+              <Text p="lg" c="dimmed" ta="center" size="sm">
+                Nothing to browse yet. Start a scan from the Overview.
+              </Text>
+            )}
+          </Card>
+          {browse.data.pages > 1 && (
+            <Group justify="center">
+              <Pagination value={page} onChange={setPage} total={browse.data.pages} siblings={1} />
+            </Group>
+          )}
+        </>
+      )}
+
+      {view !== 'files' ? null : isPending ? (
         <Loader />
       ) : data ? (
         <>
@@ -158,6 +293,7 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
             <Text size="sm" c="dimmed">
               {data.total.toLocaleString()} file{data.total === 1 ? '' : 's'}
               {issue ? ` matching “${ISSUE_OPTIONS.find((o) => o.value === issue)?.label ?? issue}”` : ''}
+              {group ? ` in “${group.label}”` : ''}
             </Text>
           </Group>
 

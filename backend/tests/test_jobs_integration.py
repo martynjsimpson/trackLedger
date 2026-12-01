@@ -414,6 +414,84 @@ class TestWorkerEndToEnd:
             assert "claimed" in events
             assert events[-1] == "succeeded"
 
+    def test_the_heartbeat_is_refreshed_during_a_long_job(
+        self, migrated_engine: Engine, integration_settings: Settings, tmp_path: Path
+    ) -> None:
+        """A job longer than the staleness window must not look like a dead worker.
+
+        Before 0.2.4 the heartbeat was written only *between* jobs, so the
+        owner's multi-hour library scan made Settings report "No live worker in:
+        analysis" throughout. The lease was being renewed the whole time, so
+        nothing was actually at risk — but a liveness indicator that goes red
+        during normal operation teaches you to ignore it, which is worse than
+        not having one.
+        """
+        from trackledger.persistence.models import WorkerHeartbeat
+
+        (tmp_path / "assets").mkdir()
+        (tmp_path / "music").mkdir()
+        settings = integration_settings.model_copy(
+            update={
+                "assets_dir": tmp_path / "assets",
+                "music_dir": tmp_path / "music",
+                # Far shorter than the job, so a heartbeat written only between
+                # jobs would demonstrably go stale while it runs.
+                "worker_heartbeat_seconds": 0.5,
+                "worker_heartbeat_stale_seconds": 1.0,
+            }
+        )
+
+        factory = sessionmaker(bind=migrated_engine, expire_on_commit=False)
+        with factory() as session, session.begin():
+            job = queue.enqueue(
+                session,
+                kind="synthetic_noop",
+                pool="analysis",
+                payload={"steps": 12, "step_seconds": 0.25},
+            )
+            job_id = job.id
+
+        def heartbeat_at() -> Any:
+            with factory() as session:
+                return session.execute(select(WorkerHeartbeat.last_seen_at)).scalars().first()
+
+        worker = Worker(settings, "analysis", engine=migrated_engine)
+        thread = threading.Thread(target=worker.run, daemon=True)
+        thread.start()
+        try:
+            # Wait for the job to actually start, then for the first heartbeat.
+            deadline = time.monotonic() + 30.0
+            first: Any = None
+            while time.monotonic() < deadline and first is None:
+                with factory() as session:
+                    running = _job(session, job_id).state == JobState.RUNNING.value
+                if running:
+                    first = heartbeat_at()
+                time.sleep(0.05)
+            assert first is not None, "the worker never wrote a heartbeat"
+
+            # ...and then for it to move, while the job is still running.
+            refreshed = False
+            deadline = time.monotonic() + 15.0
+            while time.monotonic() < deadline:
+                with factory() as session:
+                    state = _job(session, job_id).state
+                later = heartbeat_at()
+                if later is not None and later > first:
+                    refreshed = True
+                    assert state == JobState.RUNNING.value, (
+                        "the heartbeat only moved once the job had finished"
+                    )
+                    break
+                if state != JobState.RUNNING.value:
+                    break
+                time.sleep(0.1)
+        finally:
+            worker.request_shutdown()
+            thread.join(timeout=15.0)
+
+        assert refreshed, "the heartbeat did not advance while the job was running"
+
     def test_worker_records_a_heartbeat_with_probe_results(
         self, migrated_engine: Engine, integration_settings: Settings, tmp_path: Path
     ) -> None:

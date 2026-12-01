@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, and_, func, or_, select
 
 from trackledger.api.deps import OwnerDep, SessionDep
 from trackledger.logging import get_logger
@@ -66,21 +66,68 @@ SORTABLE: dict[str, Any] = {
     "added": File.first_seen_at,
 }
 
+#: Files this release can say anything about. CAT-02 requires the traversal to
+#: inventory everything it finds, so the catalogue holds the artwork, playlists,
+#: project files and stray backups that live alongside the music. Those have no
+#: tags, no bitrate and no artist — not as a defect, but because the question
+#: does not apply to them.
+#:
+#: Counting them as issues made the Overview useless on a real library: of
+#: 14,198 files reported as "missing album", 6,676 were files that could not
+#: have one. An issue count has to mean "this many files need attention", so
+#: every issue predicate below is restricted to audio.
+IS_AUDIO = File.state != FileState.UNSUPPORTED.value
+IS_NOT_AUDIO = File.state == FileState.UNSUPPORTED.value
+
+
+def _audio_only(predicate: Any) -> Any:
+    """Restrict an issue predicate to files the issue can apply to."""
+    return and_(IS_AUDIO, predicate)
+
+
 #: Issue filters, each a predicate over the joined catalogue rows. Named so the
 #: Overview's counts and the Catalogue's filters are the same definition — a
 #: count that opens a view showing a different number is worse than no count.
 ISSUE_FILTERS: dict[str, Any] = {
-    "missing_artist": or_(FileTags.artist.is_(None), FileTags.artist == ""),
-    "missing_title": or_(FileTags.title.is_(None), FileTags.title == ""),
-    "missing_album": or_(FileTags.album.is_(None), FileTags.album == ""),
-    "no_tags": FileTags.has_tags.is_(False),
-    "unreadable": FileRevision.parse_status != ParseStatus.OK.value,
-    "no_bitrate": FileRevision.bitrate_bps.is_(None),
-    "low_bitrate": FileRevision.bitrate_bps < 192_000,
+    "missing_artist": _audio_only(or_(FileTags.artist.is_(None), FileTags.artist == "")),
+    "missing_title": _audio_only(or_(FileTags.title.is_(None), FileTags.title == "")),
+    "missing_album": _audio_only(or_(FileTags.album.is_(None), FileTags.album == "")),
+    "no_tags": _audio_only(FileTags.has_tags.is_(False)),
+    "unreadable": _audio_only(FileRevision.parse_status != ParseStatus.OK.value),
+    "no_bitrate": _audio_only(FileRevision.bitrate_bps.is_(None)),
+    "low_bitrate": _audio_only(FileRevision.bitrate_bps < 192_000),
+    # Not an issue: a destination. The Overview links here so those files have
+    # somewhere to live other than everyone else's totals.
+    "unsupported": IS_NOT_AUDIO,
 }
 
 MAX_PAGE_SIZE = 200
 MAX_SELECTION = 100_000
+
+#: The file's extension, lowercased, or NULL when it has none. Anchored so a
+#: dot in a *directory* name is not mistaken for one: "Mixes.2019/track" has no
+#: extension. Verified against PostgreSQL 16 rather than assumed.
+EXTENSION = func.lower(func.substring(File.relative_path, r"\.([^./]+)$"))
+
+#: Bitrate bands for the distribution CAT-06 asks for. Edges chosen to match
+#: the thresholds the Overview already uses, so the two agree.
+BITRATE_BANDS: list[tuple[str, int | None, int | None]] = [
+    ("Below 128 kbps", None, 128_000),
+    ("128-191 kbps", 128_000, 192_000),
+    ("192-255 kbps", 192_000, 256_000),
+    ("256-319 kbps", 256_000, 320_000),
+    ("320 kbps and above", 320_000, None),
+]
+
+#: What a client may group the library by (CAT-09). Allowlisted for the same
+#: reason sorting is: a grouping column never arrives as a string from a query.
+#: Both are indexed, which is what makes grouping over a 50,000-row catalogue
+#: answerable. Grouping on the normalised column and displaying the original
+#: spelling means "Royksopp" and "Röyksopp" are one artist, shown as written.
+BROWSABLE: dict[str, tuple[Any, Any]] = {
+    "artist": (FileTags.artist_normalised, FileTags.artist),
+    "album": (FileTags.album_normalised, FileTags.album),
+}
 
 
 class MetricState(BaseModel):
@@ -105,6 +152,8 @@ class SelectionRequest(BaseModel):
     search: str | None = None
     state: str | None = None
     issue: str | None = None
+    artist: str | None = None
+    album: str | None = None
 
 
 def _base_query() -> Select[File, FileRevision, FileTags]:
@@ -120,7 +169,15 @@ def _base_query() -> Select[File, FileRevision, FileTags]:
     )
 
 
-def _apply_filters(query: Any, *, search: str | None, state: str | None, issue: str | None) -> Any:
+def _apply_filters(
+    query: Any,
+    *,
+    search: str | None,
+    state: str | None,
+    issue: str | None,
+    artist: str | None = None,
+    album: str | None = None,
+) -> Any:
     """Apply the shared filters to any catalogue query.
 
     Typed as ``Any`` deliberately. SQLAlchemy 2 types ``Select`` variadically by
@@ -135,7 +192,7 @@ def _apply_filters(query: Any, *, search: str | None, state: str | None, issue: 
     if state:
         if state not in {s.value for s in FileState}:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"Unknown state '{state}'.",
             )
         query = query.where(File.state == state)
@@ -148,13 +205,21 @@ def _apply_filters(query: Any, *, search: str | None, state: str | None, issue: 
         predicate = ISSUE_FILTERS.get(issue)
         if predicate is None:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=(
                     f"Unknown issue filter '{issue}'. "
                     f"Expected one of: {', '.join(sorted(ISSUE_FILTERS))}."
                 ),
             )
         query = query.where(predicate)
+
+    # Exact-value filters, matched on the same normalised column the browse
+    # view groups by, so the count on a browse row and the number of files its
+    # drill-down shows are necessarily the same.
+    if artist is not None:
+        query = query.where(FileTags.artist_normalised == artist.strip().casefold())
+    if album is not None:
+        query = query.where(FileTags.album_normalised == album.strip().casefold())
 
     if search:
         # Normalised columns, so a search matches regardless of case or
@@ -204,6 +269,8 @@ def list_files(
     search: Annotated[str | None, Query(max_length=256)] = None,
     state: Annotated[str | None, Query(max_length=32)] = None,
     issue: Annotated[str | None, Query(max_length=64)] = None,
+    artist: Annotated[str | None, Query(max_length=512)] = None,
+    album: Annotated[str | None, Query(max_length=512)] = None,
     sort: Annotated[str, Query(max_length=32)] = "path",
     direction: Annotated[str, Query(pattern="^(asc|desc)$")] = "asc",
     page: Annotated[int, Query(ge=1)] = 1,
@@ -213,11 +280,13 @@ def list_files(
     column = SORTABLE.get(sort)
     if column is None:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Cannot sort by '{sort}'. Expected one of: {', '.join(sorted(SORTABLE))}.",
         )
 
-    query = _apply_filters(_base_query(), search=search, state=state, issue=issue)
+    query = _apply_filters(
+        _base_query(), search=search, state=state, issue=issue, artist=artist, album=album
+    )
 
     total = session.execute(select(func.count()).select_from(query.subquery())).scalar_one()
 
@@ -246,7 +315,14 @@ def create_selection(
     makes what will be acted on inspectable before anything happens.
     """
     query = (
-        _apply_filters(select(File.id), search=body.search, state=body.state, issue=body.issue)
+        _apply_filters(
+            select(File.id),
+            search=body.search,
+            state=body.state,
+            issue=body.issue,
+            artist=body.artist,
+            album=body.album,
+        )
         .join(FileRevision, File.current_revision_id == FileRevision.id, isouter=True)
         .join(FileTags, FileTags.revision_id == FileRevision.id, isouter=True)
     )
@@ -347,7 +423,9 @@ def overview(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
 
     metrics: list[MetricState] = []
 
-    def measured(key: str, label: str, predicate: Any | None = None) -> None:
+    def measured(
+        key: str, label: str, predicate: Any | None = None, detail: str | None = None
+    ) -> None:
         if not scanned:
             metrics.append(
                 MetricState(
@@ -379,11 +457,26 @@ def overview(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
                 label=label,
                 state="ok",
                 count=session.execute(query).scalar_one(),
+                detail=detail,
                 filter=key if key in ISSUE_FILTERS else None,
             )
         )
 
     measured("total_files", "Files in the catalogue")
+    # Stated separately so the issue counts below have a denominator the page
+    # actually shows: audio + unsupported reconciles to the catalogue total.
+    measured(
+        "audio_files",
+        "Audio files",
+        IS_AUDIO,
+        detail="The files the issue counts below are measured against.",
+    )
+    measured(
+        "unsupported",
+        "Unsupported files",
+        ISSUE_FILTERS["unsupported"],
+        detail="Inventoried but not analysed: artwork, playlists, project files and the like.",
+    )
     for key, label in (
         ("missing_artist", "Missing artist"),
         ("missing_title", "Missing title"),
@@ -447,6 +540,142 @@ def overview(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
     }
 
 
+@catalogue_router.get("/catalogue/browse")
+def browse(
+    session: SessionDep,
+    _owner: OwnerDep,
+    by: Annotated[str, Query(max_length=32)] = "artist",
+    search: Annotated[str | None, Query(max_length=256)] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = 50,
+) -> dict[str, Any]:
+    """Artist and album browsing with counts and drill-down (CAT-09).
+
+    Deliberately *not* an album-first workflow — CAT-09 rules that out. This is
+    one more way into the same catalogue, alongside search and the issue
+    filters, and each row opens the ordinary file list filtered to it.
+
+    Untagged files are grouped under a null value rather than dropped. On a
+    library where 10,921 files have no artist, silently omitting them would be
+    the most misleading thing this endpoint could do.
+    """
+    columns = BROWSABLE.get(by)
+    if columns is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Cannot browse by '{by}'. Expected one of: {', '.join(sorted(BROWSABLE))}.",
+        )
+    key, display = columns
+
+    grouped = (
+        _apply_filters(
+            select(
+                key.label("value"),
+                func.min(display).label("label"),
+                func.count(func.distinct(File.id)).label("files"),
+            )
+            .select_from(File)
+            .join(FileRevision, File.current_revision_id == FileRevision.id, isouter=True)
+            .join(FileTags, FileTags.revision_id == FileRevision.id, isouter=True),
+            search=search,
+            state=None,
+            issue=None,
+        )
+        .where(IS_AUDIO)
+        .group_by(key)
+    )
+
+    total = session.execute(select(func.count()).select_from(grouped.subquery())).scalar_one()
+    rows = session.execute(
+        grouped.order_by(func.count(func.distinct(File.id)).desc(), key.asc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+
+    return {
+        "by": by,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "pages": (total + page_size - 1) // page_size if total else 0,
+        "groups": [
+            {
+                "value": row.value,
+                "label": row.label or ("No " + by),
+                "files": row.files,
+            }
+            for row in rows
+        ],
+    }
+
+
+@catalogue_router.get("/catalogue/distribution")
+def distribution(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
+    """Format and bitrate distribution (CAT-06).
+
+    **Format counts every file the traversal inventoried**, not only the audio.
+    That is the useful answer: it is what tells an owner their library holds
+    3,000 WAVs and 900 cover images this release does not analyse, which a
+    count of MP3s alone — currently the only supported format — never would.
+
+    **Bitrate counts audio only**, in the same bands the Overview thresholds
+    use, so the two never disagree.
+    """
+    formats = session.execute(
+        select(
+            EXTENSION.label("extension"),
+            func.count().label("files"),
+            func.bool_or(IS_AUDIO).label("analysed"),
+        )
+        .select_from(File)
+        .where(File.state.in_([FileState.PRESENT.value, FileState.UNSUPPORTED.value]))
+        .group_by(EXTENSION)
+        .order_by(func.count().desc())
+        .limit(50)
+    ).all()
+
+    bands: list[dict[str, Any]] = []
+    for label, low, high in BITRATE_BANDS:
+        predicate: Any = FileRevision.bitrate_bps.is_not(None)
+        if low is not None:
+            predicate = and_(predicate, FileRevision.bitrate_bps >= low)
+        if high is not None:
+            predicate = and_(predicate, FileRevision.bitrate_bps < high)
+        bands.append({"label": label, "files": _count_audio(session, predicate)})
+    bands.append(
+        {
+            "label": "Not recorded",
+            "files": _count_audio(session, FileRevision.bitrate_bps.is_(None)),
+        }
+    )
+
+    return {
+        "formats": [
+            {
+                "extension": row.extension or "(no extension)",
+                "files": row.files,
+                "analysed": bool(row.analysed),
+            }
+            for row in formats
+        ],
+        "bitrate": bands,
+    }
+
+
+def _count_audio(session: Session, predicate: Any) -> int:
+    """Count audio files matching ``predicate``, with the standard exclusions."""
+    query = _apply_filters(
+        select(func.count())
+        .select_from(File)
+        .join(FileRevision, File.current_revision_id == FileRevision.id, isouter=True)
+        .join(FileTags, FileTags.revision_id == FileRevision.id, isouter=True),
+        search=None,
+        state=None,
+        issue=None,
+    )
+    return int(session.execute(query.where(IS_AUDIO).where(predicate)).scalar_one())
+
+
 @catalogue_router.get("/catalogue/artwork/{sha256}")
 def get_artwork(
     sha256: str, session: SessionDep, _owner: OwnerDep, thumbnail: bool = True
@@ -462,7 +691,7 @@ def get_artwork(
 
     if len(sha256) != 64 or not all(c in "0123456789abcdef" for c in sha256.lower()):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Not a content hash."
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Not a content hash."
         )
 
     asset = session.get(Asset, sha256)

@@ -1,8 +1,10 @@
 import {
   Alert,
   Badge,
+  Button,
   Card,
   Code,
+  Collapse,
   Group,
   Loader,
   Progress,
@@ -10,10 +12,12 @@ import {
   Table,
   Text,
   Title,
+  UnstyledButton,
 } from '@mantine/core';
-import { useQuery } from '@tanstack/react-query';
+import { useDisclosure } from '@mantine/hooks';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment } from 'react';
-import { api, isTerminal, type ScanSummary } from '../api';
+import { api, isTerminal, type Job, type ScanSummary } from '../api';
 
 /**
  * Background jobs and scan history.
@@ -23,8 +27,22 @@ import { api, isTerminal, type ScanSummary } from '../api';
  * endpoint, so a red FAILED badge was the whole story and the only way to find
  * out more was to read the container logs. That is not a reasonable thing to
  * ask of someone running this on a NAS.
+ *
+ * It does not follow that the whole error belongs on screen at all times. A
+ * real library produces a failure line per unreadable file, and a wall of red
+ * above the scan history buries the thing you came to look at. Each failure is
+ * one line until you ask for it.
  */
 export function JobsPage() {
+  const client = useQueryClient();
+  const refresh = () => {
+    void client.invalidateQueries({ queryKey: ['jobs'] });
+    void client.invalidateQueries({ queryKey: ['scans'] });
+    void client.invalidateQueries({ queryKey: ['overview'] });
+  };
+  const cancel = useMutation({ mutationFn: api.cancelJob, onSuccess: refresh });
+  const retry = useMutation({ mutationFn: api.retryJob, onSuccess: refresh });
+
   const jobs = useQuery({
     queryKey: ['jobs'],
     queryFn: api.jobs,
@@ -32,6 +50,7 @@ export function JobsPage() {
       query.state.data?.jobs.some((job) => !isTerminal(job.state)) ? 1500 : 10000,
   });
   const scans = useQuery({ queryKey: ['scans'], queryFn: api.scans, refetchInterval: 10000 });
+  const controlError = cancel.error ?? retry.error;
 
   return (
     <Stack gap="lg">
@@ -47,13 +66,20 @@ export function JobsPage() {
             {jobs.error instanceof Error ? jobs.error.message : 'Could not load jobs'}
           </Alert>
         )}
+        {controlError && (
+          <Alert color="red" variant="light" mb="sm">
+            {controlError instanceof Error ? controlError.message : 'The request failed'}
+          </Alert>
+        )}
         <Table fz="sm">
           <Table.Thead>
             <Table.Tr>
               <Table.Th>Kind</Table.Th>
               <Table.Th w={110}>State</Table.Th>
               <Table.Th>Progress</Table.Th>
+              <Table.Th w={90}>Elapsed</Table.Th>
               <Table.Th w={160}>Started</Table.Th>
+              <Table.Th w={90} />
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
@@ -93,14 +119,27 @@ export function JobsPage() {
                     )}
                   </Table.Td>
                   <Table.Td>
+                    <Text size="xs" c="dimmed" ff="monospace">
+                      {elapsed(job)}
+                    </Text>
+                  </Table.Td>
+                  <Table.Td>
                     <Text size="xs" c="dimmed">
                       {new Date(job.created_at).toLocaleString()}
                     </Text>
                   </Table.Td>
+                  <Table.Td>
+                    <JobControls
+                      job={job}
+                      onCancel={() => cancel.mutate(job.job_id)}
+                      onRetry={() => retry.mutate(job.job_id)}
+                      busy={cancel.isPending || retry.isPending}
+                    />
+                  </Table.Td>
                 </Table.Tr>
                 {job.error && (
                   <Table.Tr>
-                    <Table.Td colSpan={4} pt={0}>
+                    <Table.Td colSpan={6} pt={0}>
                       <FailureDetail
                         title={`${job.kind} failed after ${job.attempts} attempt${job.attempts === 1 ? '' : 's'}`}
                         body={job.error}
@@ -190,6 +229,68 @@ export function JobsPage() {
   );
 }
 
+/**
+ * How long a job has been running, or ran for (JOB-01).
+ *
+ * Derived in the client rather than served, because a server-computed elapsed
+ * time is stale the moment it is serialised and a running job's would freeze
+ * between polls.
+ */
+function elapsed(job: Job): string {
+  if (!job.started_at) return '—';
+  const from = new Date(job.started_at).getTime();
+  const to = job.finished_at ? new Date(job.finished_at).getTime() : Date.now();
+  const seconds = Math.max(0, Math.round((to - from) / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours}h ${minutes % 60}m`;
+}
+
+/**
+ * Stop a job, or run a finished one again.
+ *
+ * Cancellation has worked in the queue since 0.2 — the worker stops at the
+ * next item boundary and keeps what it has already committed — but nothing
+ * exposed it until 0.2.4, so the only way to stop a scan of 50,000 files was
+ * to restart the container. PRD §8.2 requires cancellation in this release.
+ */
+function JobControls({
+  job,
+  onCancel,
+  onRetry,
+  busy,
+}: {
+  job: Job;
+  onCancel: () => void;
+  onRetry: () => void;
+  busy: boolean;
+}) {
+  if (job.state === 'queued' || job.state === 'running') {
+    return (
+      <Button size="compact-xs" variant="default" disabled={busy} onClick={onCancel}>
+        Cancel
+      </Button>
+    );
+  }
+  if (job.state === 'cancel_requested') {
+    return (
+      <Text size="xs" c="dimmed">
+        Stopping…
+      </Text>
+    );
+  }
+  if (job.state === 'failed' || job.state === 'cancelled') {
+    return (
+      <Button size="compact-xs" variant="default" disabled={busy} onClick={onRetry}>
+        Retry
+      </Button>
+    );
+  }
+  return null;
+}
+
 function scanColour(status: string) {
   switch (status) {
     case 'completed':
@@ -205,7 +306,13 @@ function scanColour(status: string) {
   }
 }
 
-/** A recorded failure, shown in full rather than summarised away. */
+/**
+ * A recorded failure: the headline always, the detail on request.
+ *
+ * Collapsed it still carries the first line, so the common case — one failure,
+ * one short reason — is answered without a click. Nothing is summarised away:
+ * expanding shows exactly what was recorded.
+ */
 function FailureDetail({
   title,
   body,
@@ -215,11 +322,42 @@ function FailureDetail({
   body: string;
   colour?: string;
 }) {
+  const [open, { toggle }] = useDisclosure(false);
+  const lines = body.split('\n').filter((line) => line.trim().length > 0);
+  const hidden = Math.max(lines.length - 1, 0);
+
   return (
-    <Alert color={colour} variant="light" title={title} p="xs">
-      <Code block fz="xs" style={{ maxHeight: 220, overflow: 'auto', whiteSpace: 'pre-wrap' }}>
-        {body}
-      </Code>
+    <Alert color={colour} variant="light" p="xs">
+      <UnstyledButton onClick={toggle} w="100%" aria-expanded={open}>
+        <Group gap="xs" wrap="nowrap" align="baseline">
+          <Text size="xs" c="dimmed" w={10} style={{ flexShrink: 0 }}>
+            {open ? '▾' : '▸'}
+          </Text>
+          <Text size="xs" fw={600} style={{ flexShrink: 0 }}>
+            {title}
+          </Text>
+          {!open && (
+            <Text size="xs" c="dimmed" truncate="end" style={{ flex: 1, minWidth: 0 }}>
+              {lines[0]}
+            </Text>
+          )}
+          {!open && hidden > 0 && (
+            <Text size="xs" c="dimmed" style={{ flexShrink: 0 }}>
+              +{hidden} more
+            </Text>
+          )}
+        </Group>
+      </UnstyledButton>
+      <Collapse expanded={open}>
+        <Code
+          block
+          fz="xs"
+          mt="xs"
+          style={{ maxHeight: 220, overflow: 'auto', whiteSpace: 'pre-wrap' }}
+        >
+          {body}
+        </Code>
+      </Collapse>
     </Alert>
   );
 }
@@ -242,10 +380,15 @@ function ScanFailureDetail({ scan }: { scan: ScanSummary }) {
 
   if (lines.length === 0) {
     return (
-      <Alert color="yellow" variant="light" title={title} p="xs">
-        <Text size="xs">
-          The files are listed in the catalogue with their state. Nothing was marked missing.
-        </Text>
+      <Alert color="yellow" variant="light" p="xs">
+        <Group gap="xs" wrap="nowrap" align="baseline">
+          <Text size="xs" fw={600} style={{ flexShrink: 0 }}>
+            {title}
+          </Text>
+          <Text size="xs" c="dimmed" truncate="end" style={{ flex: 1, minWidth: 0 }}>
+            They are listed in the catalogue with their state. Nothing was marked missing.
+          </Text>
+        </Group>
       </Alert>
     );
   }

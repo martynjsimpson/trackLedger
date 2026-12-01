@@ -21,6 +21,14 @@ lease duration on every ordinary redeployment.
 **A lost lease stops the handler.** If a checkpoint finds the lease gone, the
 handler is aborted rather than left to complete work whose result will be
 rejected.
+
+**The heartbeat is written from inside long jobs too.** It used to be written
+only between jobs, so a scan of a real library — hours, not seconds — left the
+heartbeat untouched throughout and Settings reported "No live worker" while the
+worker was demonstrably working. The job's own checkpoint now writes one when
+it is due. The lease was always being renewed, so this was only ever a display
+fault, but a liveness indicator that goes red during normal operation is worse
+than none: it teaches you to ignore it.
 """
 
 from __future__ import annotations
@@ -97,6 +105,9 @@ class _Context:
             )
         if not held:
             raise JobAborted("lease lost; another worker has taken this job over")
+        # The heartbeat is the operator-visible liveness signal and is otherwise
+        # only written between jobs. A long scan would leave it stale for hours.
+        self._worker.heartbeat_if_due()
 
     def should_stop(self) -> bool:
         """True when shutdown was requested, or cancellation was."""
@@ -126,6 +137,7 @@ class Worker:
             bind=self._engine, expire_on_commit=False, autoflush=False
         )
         self._heartbeats = 0
+        self._last_heartbeat: float | None = None
 
         # The scan handler needs a session factory and the assets path, which
         # the handler protocol deliberately does not provide. Registering it
@@ -170,15 +182,10 @@ class Worker:
                 return 3
 
             self._heartbeat()
-            last_heartbeat = time.monotonic()
 
             while not self.shutting_down:
                 worked = self._run_one()
-
-                now = time.monotonic()
-                if now - last_heartbeat >= self.settings.worker_heartbeat_seconds:
-                    self._heartbeat()
-                    last_heartbeat = now
+                self.heartbeat_if_due()
 
                 if not worked and not self.shutting_down:
                     time.sleep(self.settings.job_poll_interval_seconds)
@@ -315,8 +322,26 @@ class Worker:
 
     # -- heartbeat ----------------------------------------------------------
 
+    def heartbeat_if_due(self) -> None:
+        """Write a heartbeat if one is due.
+
+        Called from the main loop between jobs *and* from a running job's
+        checkpoint, so a job that takes longer than the staleness threshold does
+        not make the worker look dead. Cheap when it is not due: one clock read.
+        """
+        if self._last_heartbeat is None:
+            self._heartbeat()
+            return
+        if time.monotonic() - self._last_heartbeat >= self.settings.worker_heartbeat_seconds:
+            self._heartbeat()
+
     def _heartbeat(self) -> None:
         """Write this worker's heartbeat, with fresh probe results."""
+        # Recorded before the attempt, not after it: a heartbeat that fails must
+        # wait a full interval before being retried. Recording it only on
+        # success would turn a database blip into a write attempt per
+        # checkpoint — fifty times a second during a scan.
+        self._last_heartbeat = time.monotonic()
         probes = self._collect_probes()
         try:
             with self._factory() as session, session.begin():

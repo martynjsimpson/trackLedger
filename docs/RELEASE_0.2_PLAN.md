@@ -189,3 +189,45 @@ Per your standing direction, not coverage-driven. Concentrated where failure is 
 - Change anything about the read-only guarantee.
 - Report a performance number I have not measured.
 - Mark V13 complete. That is yours.
+
+---
+
+## 7. Closeout — release 0.2.4, 2026-12-01
+
+The owner asked for 0.2.4 to close the milestone, and for the PRD to be re-checked rather than the plan.
+That distinction mattered: this plan's work items were all complete, and three PRD requirements were not.
+
+**Built in 0.2.4, having been specified and missed:**
+
+- **Job cancellation and retry** (JOB-03, §8.2). The queue honoured cancellation from 0.2.0 and the worker
+  stopped at safe boundaries, but no endpoint and no control existed. The owner ran a multi-hour scan with
+  no way to stop it short of restarting the container.
+- **Artist and album browsing** with counts and drill-down (CAT-09). Added as views inside the Catalogue
+  rather than a fifth navigation item, because §8.2 fixes the navigation at four and CAT-09 explicitly
+  rules out an album-first workflow.
+- **Format and bitrate distribution** (CAT-06).
+- **Mount identity and free space in Settings** (CAT-01).
+- **Elapsed time on jobs** (JOB-01).
+
+**Fixed in 0.2.4, found by the owner on their own library:**
+
+- Issue counts included every file the traversal inventoried, so artwork and playlists were reported as
+  missing their artist. See [ADR-0013](adr/0013-issue-counts-are-about-audio.md).
+- The worker reported itself dead during any job longer than the staleness window.
+- Long failure output filled the Jobs page; it is one line until expanded.
+
+**Judged met without new work, with the reasoning recorded in `PROGRESS.md`:** CAT-10's per-field
+coverage (the issue counts are that measure, and 0.2.4 added their denominator) and JOB-01's `paused`
+state (deliberately absent; nothing in 0.2 can pause).
+
+**Not done, and not claimed:** CAT-09's configurable columns, CAT-07's audio preview (P1), JOB-04 and
+JOB-05 (P1, release 0.8), and V11's measured performance — which remains the owner's to supply from the
+NAS, since synthetic numbers from a developer laptop would not answer the question the PRD asks.
+
+### What remains before 0.3
+
+| # | Item | Owner |
+|---|---|---|
+| V13 | NAS acceptance of 0.2.4 | **The owner.** The milestone gate |
+| K9 | Measured throughput on real hardware | Needs a real scan; 0.2.4 shows elapsed time on the Jobs page, which is where the number comes from |
+| K6 | Confirm GHCR package visibility | Open since 0.2.0; the registry step passes and the NAS pulls |
