@@ -52,6 +52,9 @@ dev = [
   "pytest>=9.2,<10",
   "pytest-cov>=7,<8",
   "httpx>=0.28,<0.29",
+  # Parses the Compose files in the safety tests.
+  "pyyaml>=6.0,<7",
+  "types-pyyaml>=6.0,<7",
   "ruff>=0.17,<0.18",
   "mypy>=2.4,<3",
 ]

@@ -38,12 +38,50 @@ help: ## Show available targets
 # ---------------------------------------------------------------------------
 
 .PHONY: verify
-verify: verify-backend ## Run every check CI runs (frontend and stack checks land in W10)
+verify: verify-backend verify-frontend verify-compose ## Run every check CI runs
 	@echo
-	@echo "NOTE: 'make verify' is incomplete until work item W10."
-	@echo "      Backend lint, type checking and tests ran. Still to be added:"
-	@echo "      frontend lint/type/test/build (W6), container stack smoke (W7),"
-	@echo "      production Compose validation (W8), dependency audit (W9)."
+	@echo "All verification checks passed."
+	@echo "Not covered here: the container stack smoke test. Run 'make stack' then 'make smoke'."
+
+.PHONY: verify-frontend
+verify-frontend: ## Frontend lint, type check and production build
+	cd frontend && npm run lint
+	cd frontend && npm run typecheck
+	cd frontend && npm run build
+
+.PHONY: verify-compose
+verify-compose: ## Validate both Compose files
+	GHCR_OWNER=example TRACKLEDGER_VERSION=0.0.0 BIND_ADDRESS=127.0.0.1 \
+		MUSIC_PATH=$(PWD)/fixtures/music DB_DATA_PATH=/tmp/verify-db \
+		ASSETS_PATH=/tmp/verify-assets DB_PASSWORD=validation-only \
+		docker compose -f docker-compose.yml config -q
+	docker compose -f compose.dev.yaml config -q
+	@echo "Both Compose files are valid."
+
+.PHONY: stack
+stack: ## Build and start the local development stack
+	mkdir -p .scratch/postgres .scratch/assets
+	docker compose -f compose.dev.yaml up -d --build --wait
+	@echo
+	@echo "TrackLedger is running at http://localhost:$${WEB_PORT:-8080}"
+
+.PHONY: stack-down
+stack-down: ## Stop the development stack, keeping its persistent data
+	docker compose -f compose.dev.yaml down
+
+.PHONY: stack-destroy
+stack-destroy: ## Stop the development stack and delete its persistent data
+	docker compose -f compose.dev.yaml down -v
+	@echo "Stack removed. Its data directories under .scratch/ are left in place;"
+	@echo "delete them yourself if you want a completely clean slate."
+
+.PHONY: stack-logs
+stack-logs: ## Follow the development stack's logs
+	docker compose -f compose.dev.yaml logs -f
+
+.PHONY: smoke
+smoke: ## Run the smoke test against the running development stack
+	./scripts/smoke-test.sh http://127.0.0.1:$${WEB_PORT:-8080} fixtures/music
 
 .PHONY: verify-backend
 verify-backend: ## Backend lint, format check, type check and tests

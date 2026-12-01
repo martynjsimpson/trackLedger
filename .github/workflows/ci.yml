@@ -1,0 +1,285 @@
+# Continuous integration.
+#
+# Runs on pull requests and pushes to main. Publishes nothing: the release
+# workflow does that, and an untrusted pull request never sees publishing
+# credentials.
+#
+# Third-party actions are pinned to commit SHAs rather than tags
+# (TECHNICAL_ARCHITECTURE.md §3.1): a tag can be moved, a SHA cannot.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Read-only by default. Each job widens this only if it has to.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.13"
+  NODE_VERSION: "24"
+  UV_VERSION: "0.13.10"
+
+jobs:
+  backend:
+    name: Backend — lint, types, tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: trackledger
+          POSTGRES_PASSWORD: ci-password
+          POSTGRES_DB: trackledger_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U trackledger -d trackledger_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Install dependencies
+        working-directory: backend
+        # --locked fails if uv.lock is out of date with pyproject.toml, so a
+        # dependency change without a lockfile update cannot slip through.
+        run: uv sync --locked --all-groups
+
+      - name: Lint
+        working-directory: backend
+        run: uv run ruff check --output-format=github .
+
+      - name: Check formatting
+        working-directory: backend
+        run: uv run ruff format --check .
+
+      - name: Type check
+        working-directory: backend
+        run: uv run mypy
+
+      - name: Tests
+        working-directory: backend
+        env:
+          TRACKLEDGER_TEST_DATABASE_URL: postgresql+psycopg://trackledger:ci-password@localhost:5432/trackledger_test
+          TRACKLEDGER_LOG_LEVEL: WARNING
+        run: uv run pytest -v --cov --cov-report=term
+
+  migrations:
+    name: Migrations — up, down, up, and no drift
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: trackledger
+          POSTGRES_PASSWORD: ci-password
+          POSTGRES_DB: trackledger_migrations
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U trackledger -d trackledger_migrations"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql+psycopg://trackledger:ci-password@localhost:5432/trackledger_migrations
+      TRACKLEDGER_LOG_LEVEL: WARNING
+
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Install dependencies
+        working-directory: backend
+        run: uv sync --locked --all-groups
+
+      - name: Upgrade to head
+        working-directory: backend
+        run: uv run alembic upgrade head
+
+      - name: No drift between models and migrations
+        working-directory: backend
+        # Catches a model change shipped without a migration, which passes every
+        # other test and then fails in production on a missing column.
+        run: uv run alembic check
+
+      - name: Downgrade to base
+        working-directory: backend
+        run: uv run alembic downgrade base
+
+      - name: Upgrade again — migrations must be repeatable
+        working-directory: backend
+        run: uv run alembic upgrade head
+
+  frontend:
+    name: Frontend — lint, types, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        # `npm ci` fails if package.json and the lockfile disagree.
+        run: npm ci --no-audit --no-fund
+
+      - name: Lint
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Type check
+        working-directory: frontend
+        run: npm run typecheck
+
+      - name: Build
+        working-directory: frontend
+        run: npm run build
+
+  compose:
+    name: Compose — configuration validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Production Compose file is valid
+        env:
+          GHCR_OWNER: example
+          TRACKLEDGER_VERSION: 0.0.0
+          BIND_ADDRESS: 127.0.0.1
+          WEB_PORT: "8080"
+          MUSIC_PATH: /tmp/ci-music
+          DB_DATA_PATH: /tmp/ci-db
+          ASSETS_PATH: /tmp/ci-assets
+          DB_PASSWORD: ci-validation-only
+        run: |
+          mkdir -p /tmp/ci-music /tmp/ci-db /tmp/ci-assets
+          docker compose -f docker-compose.yml config -q
+          echo "Production Compose configuration is valid."
+
+      - name: Production Compose file requires its variables
+        # A missing required variable must fail the deployment rather than
+        # silently defaulting. Verified by expecting failure with none set.
+        run: |
+          if docker compose -f docker-compose.yml config -q 2>/dev/null; then
+            echo "::error::docker-compose.yml validated with NO environment set; required variables are not enforced."
+            exit 1
+          fi
+          echo "Required variables are enforced."
+
+      - name: Development Compose file is valid
+        run: docker compose -f compose.dev.yaml config -q
+
+  stack:
+    name: Stack — build and smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build and start the stack
+        run: |
+          mkdir -p .scratch/postgres .scratch/assets
+          docker compose -f compose.dev.yaml up -d --build --wait --wait-timeout 300
+
+      - name: Smoke test
+        run: ./scripts/smoke-test.sh http://127.0.0.1:8080
+
+      - name: Collect logs on failure
+        if: failure()
+        run: docker compose -f compose.dev.yaml logs --no-color --tail 200
+
+      - name: Tear down
+        if: always()
+        run: docker compose -f compose.dev.yaml down -v --remove-orphans
+
+  security:
+    name: Dependency and secret checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: ${{ env.UV_VERSION }}
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Audit Python dependencies
+        working-directory: backend
+        run: uvx pip-audit --disable-pip -r <(uv export --locked --no-dev --no-emit-project --format requirements-txt)
+
+      - name: Audit npm dependencies
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm audit --audit-level=high
+
+      - name: No committed audio outside fixtures
+        # The .gitignore guards this, but a `git add -f` would bypass it. The
+        # owner's library must never reach a public repository.
+        run: |
+          offenders=$(git ls-files | grep -iE '\.(mp3|flac|m4a|aac|ogg|opus|wma|aiff)$' || true)
+          if [ -n "$offenders" ]; then
+            echo "::error::Audio files committed outside fixtures/:"
+            echo "$offenders"
+            exit 1
+          fi
+          echo "No audio files committed outside fixtures/."
+
+      - name: Version consistency
+        # VERSION, the backend package and package.json must agree, or a release
+        # tag would publish images labelled with a different version.
+        run: |
+          version=$(tr -d '[:space:]' < VERSION)
+          backend=$(grep -oE '"[0-9]+\.[0-9]+\.[0-9]+"' backend/trackledger/__about__.py | tr -d '"')
+          frontend=$(node -p "require('./frontend/package.json').version")
+          echo "VERSION=$version backend=$backend frontend=$frontend"
+          if [ "$version" != "$backend" ] || [ "$version" != "$frontend" ]; then
+            echo "::error::Version mismatch between VERSION, backend/__about__.py and frontend/package.json"
+            exit 1
+          fi

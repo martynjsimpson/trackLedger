@@ -50,6 +50,20 @@ def _upper(value: Any) -> Any:
     return value.upper() if isinstance(value, str) else value
 
 
+def _empty_to_none(value: Any) -> Any:
+    """Treat a blank value as absent.
+
+    Compose turns ``${DATABASE_URL:-}`` into an empty string rather than
+    omitting the variable, and Portainer makes blank variables trivially easy to
+    create. Without this, an optional setting left blank is parsed as a real
+    value — which surfaced as "Could not parse SQLAlchemy URL from given URL
+    string" when the production stack first started.
+    """
+    if isinstance(value, str) and not value.strip():
+        return None
+    return value
+
+
 def _lower(value: Any) -> Any:
     return value.lower() if isinstance(value, str) else value
 
@@ -77,6 +91,13 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
+        # An empty environment variable means "not set", not "set to an empty
+        # string". Compose turns `${DATABASE_URL:-}` into an empty value rather
+        # than omitting it, and Portainer makes blank variables trivially easy
+        # to create, so without this an optional setting left blank is parsed as
+        # a real value. For DATABASE_URL that surfaced as
+        # "Could not parse SQLAlchemy URL from given URL string" on startup.
+        env_ignore_empty=True,
     )
 
     # -- Database: discrete variables are canonical (ADR-0003) ---------------
@@ -89,10 +110,14 @@ class Settings(BaseSettings):
     db_port: int = Field(default=5432, ge=1, le=65535, validation_alias="DB_PORT")
     db_name: str = Field(default="trackledger", min_length=1, validation_alias="DB_NAME")
     db_user: str = Field(default="trackledger", min_length=1, validation_alias="DB_USER")
-    db_password: SecretStr | None = Field(default=None, validation_alias="DB_PASSWORD")
+    db_password: Annotated[SecretStr | None, BeforeValidator(_empty_to_none)] = Field(
+        default=None, validation_alias="DB_PASSWORD"
+    )
 
     #: Explicit override. When set it wins, and the caller owns the encoding.
-    database_url: SecretStr | None = Field(default=None, validation_alias="DATABASE_URL")
+    database_url: Annotated[SecretStr | None, BeforeValidator(_empty_to_none)] = Field(
+        default=None, validation_alias="DATABASE_URL"
+    )
 
     db_pool_size: int = Field(default=5, ge=1, le=50, validation_alias="TRACKLEDGER_DB_POOL_SIZE")
     db_connect_timeout_seconds: int = Field(
@@ -143,7 +168,7 @@ class Settings(BaseSettings):
 
     # -- Build traceability --------------------------------------------------
 
-    build_sha: str | None = Field(
+    build_sha: Annotated[str | None, BeforeValidator(_empty_to_none)] = Field(
         default=None,
         max_length=64,
         validation_alias="TRACKLEDGER_BUILD_SHA",

@@ -19,14 +19,17 @@ this direction, because the cost of being wrong is damage to the owner's library
 
 These are required before release 0.1 is accepted, whatever the coverage priority:
 
-- [ ] W12: writes to the synthetic music fixture mount fail with `EROFS`, and fixture bytes are unchanged
-      before and after a full stack run.
-- [ ] W12: no service in `docker-compose.yml` mounts the music library writable.
-- [ ] W12: no `execution` worker service exists in the production Compose file.
+- [x] ~~W12: writes to the synthetic music fixture mount fail with `EROFS`, and fixture bytes are unchanged
+      before and after a full stack run.~~ **Done** — `scripts/smoke-test.sh` §4 and §7, run by CI and by the
+      release gate, which additionally probes `api` and `analysis` directly for `EROFS`.
+- [x] ~~W12: no service in `docker-compose.yml` mounts the music library writable.~~ **Done** —
+      `backend/tests/test_compose_safety.py`.
+- [x] ~~W12: no `execution` worker service exists in the production Compose file.~~ **Done** — same file.
 - [ ] W12: no API endpoint mutates the filesystem.
 - [ ] W12: the database password appears in no API response, log line, or status payload.
 - [ ] W12: containers run as a non-root user with capabilities dropped.
-- [ ] W10: the release smoke gate fails, and publication is prevented, when any check fails.
+- [ ] W10: the release smoke gate fails, and publication is prevented, when any check fails. The gate is
+      written and passes locally; its *failure* path has not been exercised.
 
 ---
 
@@ -72,6 +75,12 @@ concurrency bugs do not show up in single-threaded tests.
 - [ ] Graceful shutdown on `SIGTERM` finishes the current item and removes the heartbeat row.
 - [ ] The assets write probe reports failure (rather than raising) on a read-only or absent mount.
 - [ ] `job_event` history is complete and correctly ordered across a full retry cycle.
+
+## Known gap: `make verify` needs the dev database running
+
+Integration tests **error** rather than skip when `TRACKLEDGER_TEST_DATABASE_URL` is set but nothing is
+listening — the skip guard only covers the variable being unset. Run `make dev-db` first. Worth fixing so the
+guard checks reachability, not just configuration.
 
 ## W5 — API
 
