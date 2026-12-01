@@ -20,6 +20,7 @@ the code later.
 | [0007](0007-library-access-mode-detection.md) | Library access is a detected mode, not a fixed assumption | Accepted | No — refines an open item |
 | [0008](0008-configurable-container-uid-gid.md) | Configurable container UID and GID (PUID/PGID) | Accepted | No — implements a requirement |
 | [0009](0009-no-ffmpeg-in-release-0-2.md) | No FFmpeg in release 0.2 | Accepted | **Yes** — owner approved |
+| [0010](0010-technical-properties-on-the-revision.md) | Technical audio properties on the revision | Accepted | Minor — see the ADR |
 
 ## Status values
 

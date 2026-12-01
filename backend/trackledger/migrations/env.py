@@ -37,6 +37,7 @@ from trackledger.persistence.base import Base, UtcDateTime
 # Importing the models registers them on Base.metadata. Without this, Alembic's
 # autogenerate and `alembic check` would compare against an empty schema and
 # cheerfully report that everything is in order.
+import trackledger.persistence.catalogue  # registers models
 import trackledger.persistence.models  # noqa: F401  # registers models
 
 config = context.config

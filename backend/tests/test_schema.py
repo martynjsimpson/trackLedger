@@ -49,7 +49,11 @@ class TestExpectedHead:
 
     def test_returns_a_revision_without_a_database(self) -> None:
         """Must work when the database is unreachable, for the status endpoint."""
-        assert expected_head() == "0001"
+        head = expected_head()
+        assert head is not None
+        # Asserted as a non-empty revision rather than a literal, so adding a
+        # migration does not fail a test about reading the scripts at all.
+        assert head.isdigit()
 
     def test_history_has_exactly_one_head(self) -> None:
         """A branched history makes 'upgrade head' ambiguous.

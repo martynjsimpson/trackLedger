@@ -5,6 +5,19 @@ Synchronous SQLAlchemy 2 throughout; see
 """
 
 from trackledger.persistence.base import Base, utc_now
+from trackledger.persistence.catalogue import (
+    Asset,
+    File,
+    FileArtwork,
+    FileRevision,
+    FileState,
+    FileTags,
+    Library,
+    ParseStatus,
+    ScanMode,
+    ScanRun,
+    ScanStatus,
+)
 from trackledger.persistence.engine import (
     dispose_engine,
     get_engine,
@@ -24,13 +37,24 @@ from trackledger.persistence.models import (
 )
 
 __all__ = [
+    "Asset",
     "Base",
     "DeploymentMarker",
+    "File",
+    "FileArtwork",
+    "FileRevision",
+    "FileState",
+    "FileTags",
     "Job",
     "JobEvent",
     "JobEventKind",
     "JobKind",
     "JobState",
+    "Library",
+    "ParseStatus",
+    "ScanMode",
+    "ScanRun",
+    "ScanStatus",
     "WorkerHeartbeat",
     "dispose_engine",
     "get_engine",
