@@ -390,8 +390,32 @@ def recommend_keeper(
     *,
     lossy_floor_bps: int,
     path_preferences: Sequence[str] = (),
+    audio_is_identical: bool = False,
 ) -> KeeperDecision:
     """Recommend which of ``candidates`` to keep.
+
+    Args:
+        candidates: The group's members.
+        lossy_floor_bps: The one cross-codec exception (ADR-0020).
+        path_preferences: Ordered path prefixes preferred on a tie.
+        audio_is_identical: Whether the group's relation already establishes
+            that every member holds the same audio.
+
+    ``audio_is_identical`` matters more than it looks. For a byte, payload or
+    decoded equality group the audio is identical **by construction** — that is
+    the group's entire claim — so comparing bitrates within it is not just
+    unnecessary, it produces a wrong answer. Two AAC files with the same
+    payload hash hold the same encoded audio, and yet ``_compare_lossy`` would
+    call them incomparable, because an AAC bitrate comes from the container
+    header and is not a measurement that can be compared. The group would then
+    be reported ``unresolved`` when the quality question had already been
+    settled by stronger evidence than a bitrate.
+
+    So for those groups the quality step is skipped and the decision falls to
+    metadata, artwork, location and the tie-breaker — which is exactly what
+    distinguishes two otherwise identical copies. Quality comparison is for
+    pairs the *owner* has confirmed equivalent on acoustic evidence, where the
+    encodings genuinely differ and the question is genuinely open.
 
     Returns :attr:`~trackledger.persistence.analysis.KeeperOutcome.UNRESOLVED`
     rather than forcing a winner when quality cannot be compared, and
@@ -442,6 +466,18 @@ def recommend_keeper(
                     {"path": c.relative_path, "parse_status": c.parse_status} for c in invalid
                 ],
             },
+        )
+
+    if audio_is_identical:
+        return _decide_among_equals(
+            valid,
+            path_preferences=path_preferences,
+            quality_note=(
+                "Every copy in this group holds the same audio — that is what the "
+                "group means — so audio quality cannot separate them and the later "
+                "criteria decide."
+            ),
+            comparisons=[],
         )
 
     # Step 2: quality. Everything not beaten by something else survives.
@@ -514,8 +550,31 @@ def recommend_keeper(
         )
 
     # Equal on quality. Steps 3 to 6, in order.
-    ranked = sorted(
+    return _decide_among_equals(
         best,
+        path_preferences=path_preferences,
+        quality_note="equal across the best candidates",
+        comparisons=comparisons,
+    )
+
+
+def _decide_among_equals(
+    candidates: Sequence[KeeperCandidate],
+    *,
+    path_preferences: Sequence[str],
+    quality_note: str,
+    comparisons: list[dict[str, Any]],
+) -> KeeperDecision:
+    """Apply steps 3 to 6 to candidates that quality could not separate.
+
+    Metadata completeness, then artwork, then location, then a deterministic
+    tie-breaker. Reached only once quality is settled or is identical by
+    construction — DUP-05 is explicit that a lower-quality copy must not win
+    for being better tagged, and this is the function that would do it if it
+    were reached too early.
+    """
+    ranked = sorted(
+        candidates,
         key=lambda candidate: (
             -metadata_score(candidate),
             tuple(-value for value in _artwork_rank(candidate)),
@@ -525,8 +584,19 @@ def recommend_keeper(
         ),
     )
     winner = ranked[0]
-    runner_up = ranked[1]
-    criterion, reason_code, summary = _which_criterion_decided(winner, runner_up, path_preferences)
+    if len(ranked) == 1:  # pragma: no cover - callers pass at least two
+        return KeeperDecision(
+            outcome=KeeperOutcome.RECOMMENDED,
+            recommended_file_id=winner.file_id,
+            reason_code="only_candidate",
+            explanation={
+                "summary": f"{winner.relative_path} is the only candidate.",
+                "ranking": _ranking_detail(ranked),
+            },
+        )
+    criterion, reason_code, summary = _which_criterion_decided(
+        winner, ranked[1], path_preferences
+    )
 
     return KeeperDecision(
         outcome=KeeperOutcome.RECOMMENDED,
@@ -535,27 +605,38 @@ def recommend_keeper(
         explanation={
             "summary": summary,
             "criterion": criterion,
-            "quality": "equal across the best candidates",
+            "quality": quality_note,
             "comparisons": comparisons,
             "ranking": _ranking_detail(ranked),
         },
     )
 
 
-def _path_rank(candidate: KeeperCandidate, preferences: Sequence[str]) -> tuple[int, int, str]:
+def _path_rank(
+    candidate: KeeperCandidate, preferences: Sequence[str]
+) -> tuple[int, int, int, str]:
     """Location preference, lowest first.
 
     A configured prefix wins if one matches; otherwise the shallower path, then
-    the shorter one. "Preferred file location" with nothing configured still has
-    to mean something, and a file two directories down is more likely to be the
-    organised copy than one five directories down in a dated import folder.
+    the shorter one, then alphabetical. "Preferred file location" with nothing
+    configured still has to mean something, and both fallbacks earn their
+    place: a file two directories down is more likely to be the organised copy
+    than one five directories down in a dated import folder, and between
+    ``01 - Track.mp3`` and ``01 - Track (copy).mp3`` the shorter name is the
+    original. Sorting on the string alone would pick the copy, because ``(``
+    sorts before ``.``.
     """
     matched = len(preferences)
     for index, prefix in enumerate(preferences):
         if candidate.relative_path.startswith(prefix):
             matched = index
             break
-    return (matched, candidate.path_depth, candidate.relative_path)
+    return (
+        matched,
+        candidate.path_depth,
+        len(candidate.relative_path),
+        candidate.relative_path,
+    )
 
 
 def _which_criterion_decided(

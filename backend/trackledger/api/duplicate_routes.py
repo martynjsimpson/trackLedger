@@ -1047,6 +1047,11 @@ def record_pair_decision(
                 candidates,
                 lossy_floor_bps=settings.keeper_lossy_floor_bps,
                 path_preferences=settings.keeper_path_preference_list,
+                # A confirmed pair is deliberately *not* treated as identical
+                # audio: the owner judged two different encodings to be the
+                # same recording, so which is better quality is the open
+                # question this ranking exists to answer.
+                audio_is_identical=False,
             )
             store_recommendation(session, library.id, group_key, keeper)
             recommended = {

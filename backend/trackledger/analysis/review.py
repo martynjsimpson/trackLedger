@@ -44,6 +44,7 @@ from trackledger.logging import get_logger
 from trackledger.persistence.analysis import (
     DuplicateGroup,
     DuplicateGroupMember,
+    GroupRelation,
     KeeperOutcome,
     KeeperRecommendation,
     PairDecision,
@@ -67,6 +68,7 @@ __all__ = [
     "DecisionRefusedError",
     "GroupState",
     "apply_decisions",
+    "audio_is_identical_for",
     "bulk_acceptable",
     "candidates_for_group",
     "decide_pair",
@@ -598,6 +600,21 @@ def recommendation_for(
     ).scalar_one_or_none()
 
 
+def audio_is_identical_for(group_key: str) -> bool:
+    """Whether this group's relation already establishes identical audio.
+
+    True for byte, payload and decoded equality — each of those *is* a claim
+    that the audio is the same. False for a confirmed pair, where the owner has
+    judged two different encodings to be the same recording and the question of
+    which is better quality is genuinely open.
+    """
+    return group_key.split(":", 1)[0] in {
+        GroupRelation.BYTES.value,
+        GroupRelation.PAYLOAD.value,
+        GroupRelation.DECODED.value,
+    }
+
+
 def is_bulk_eligible(group_key: str) -> bool:
     """Whether a group may be settled in bulk.
 
@@ -611,7 +628,7 @@ def is_bulk_eligible(group_key: str) -> bool:
     confirmed pair is excluded too — confirming equivalence is a judgement about
     two specific files, and the keeper within it deserves the same attention.
     """
-    return group_key.split(":", 1)[0] in {"bytes", "payload", "decoded"}
+    return audio_is_identical_for(group_key)
 
 
 def bulk_acceptable(

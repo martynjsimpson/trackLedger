@@ -54,14 +54,31 @@ from trackledger.analysis.capabilities import (
 if TYPE_CHECKING:
     from pathlib import Path
 
+#: Audio shorter than this cannot fill Chromaprint's analysis window. Measured
+#: against fpcalc 1.5.1 and 1.6.2 rather than taken from documentation.
+TOO_SHORT_SECONDS = 3.0
+
+
+def _is_too_short(duration_seconds: float | None) -> bool:
+    """Whether a known duration explains an empty fingerprint.
+
+    ``None`` means the catalogue has no duration for this file, which happens
+    when its parse failed — and in that case "broken" is the better guess than
+    "short", so this returns ``False`` and the outcome is recorded as a failure.
+    """
+    return duration_seconds is not None and duration_seconds < TOO_SHORT_SECONDS
+
+
 __all__ = [
     "ALGORITHM",
     "CHROMAPRINT_ALGORITHM",
     "FINGERPRINT_BLOCK_KEYS",
+    "TOO_SHORT_SECONDS",
     "VERSION",
     "FingerprintComparison",
     "FingerprintFailedError",
     "FingerprintResult",
+    "FingerprintTooShortError",
     "block_keys",
     "compare",
     "decode_fingerprint",
@@ -95,16 +112,35 @@ _BLOCK_KEY_BITS = 20
 MAX_ALIGNMENT_OFFSET = 60
 
 #: Below this many sub-fingerprints in the aligned region, a score means
-#: nothing: short overlaps of unrelated audio agree by chance.
-MIN_OVERLAP = 20
+#: nothing. Ten sub-fingerprints is 320 bits, at which the agreement of two
+#: unrelated recordings is tightly concentrated around a half — about 2.8%
+#: standard deviation — so a 0.85 threshold is still a long way from chance.
+MIN_OVERLAP = 10
 
-#: A fingerprint shorter than this is too little audio to identify anything.
-#: About two and a half seconds.
-MIN_FINGERPRINT_LENGTH = 20
+#: A fingerprint shorter than this describes too little audio to identify a
+#: recording by.
+#:
+#: Twelve sub-fingerprints is roughly four seconds, and the relationship is not
+#: linear: Chromaprint has to fill its analysis window before it emits anything,
+#: so a 40-second file yields about 7.5 per second while a 4-second file yields
+#: under 3 per second. Measured, not assumed — a 4-second fixture produced 11.
+MIN_FINGERPRINT_LENGTH = 12
 
 
 class FingerprintFailedError(Exception):
-    """A fingerprint could not be generated."""
+    """A fingerprint could not be generated, and retrying might work."""
+
+
+class FingerprintTooShortError(Exception):
+    """There is not enough audio here to fingerprint.
+
+    Distinct from :class:`FingerprintFailedError`, and the distinction is not
+    pedantic. A two-second interlude, a sound effect or a locked groove is a
+    perfectly good file that Chromaprint cannot describe, and it will never
+    become describable however many times it is retried. Recording it as a
+    failure would mark the run's coverage incomplete and re-attempt it on every
+    full reanalysis, for ever, over something that is not wrong.
+    """
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,11 +215,23 @@ def generate(
     fpcalc_path: str,
     length_seconds: int,
     timeout_seconds: float,
+    duration_seconds: float | None = None,
 ) -> FingerprintResult:
     """Fingerprint ``path`` with ``fpcalc``.
 
+    Args:
+        path: The file, read-only.
+        fpcalc_path: The program to run.
+        length_seconds: Seconds of audio to analyse.
+        timeout_seconds: Wall-clock limit.
+        duration_seconds: The duration the catalogue measured, where it has one.
+            Used only to tell "too short to fingerprint" from "this file is
+            broken" when fpcalc returns nothing — two outcomes that look
+            identical from the outside and need opposite responses.
+
     Raises:
-        FingerprintFailedError: fpcalc failed, timed out, or produced too little.
+        FingerprintTooShortError: There is too little audio to describe.
+        FingerprintFailedError: fpcalc failed or timed out.
     """
     started = time.monotonic()
     argv = [
@@ -201,8 +249,18 @@ def generate(
     except ExternalProgramTimeoutError as exc:
         raise FingerprintFailedError(str(exc)) from exc
     except ExternalProgramFailedError as exc:
+        detail = exc.stderr.strip() or "no detail"
+        # fpcalc reports "Empty fingerprint" both for a file too short to fill
+        # its analysis window and for one it could not decode. The catalogue's
+        # measured duration is what tells them apart.
+        if "empty fingerprint" in detail.lower() and _is_too_short(duration_seconds):
+            raise FingerprintTooShortError(
+                f"{duration_seconds:.1f} seconds of audio is less than Chromaprint can "
+                "describe, so this file has no fingerprint. Its byte, payload and "
+                "decoded evidence are unaffected."
+            ) from exc
         raise FingerprintFailedError(
-            f"fpcalc could not fingerprint this file: {exc.stderr.strip() or 'no detail'}"
+            f"fpcalc could not fingerprint this file: {detail}"
         ) from exc
     except OSError as exc:
         raise FingerprintFailedError(f"could not run {fpcalc_path}: {exc}") from exc
@@ -218,10 +276,10 @@ def generate(
         raise FingerprintFailedError("fpcalc returned an empty fingerprint")
     values = tuple(int(value) & 0xFFFFFFFF for value in raw)
     if len(values) < MIN_FINGERPRINT_LENGTH:
-        raise FingerprintFailedError(
-            f"the fingerprint is {len(values)} sub-fingerprints, about "
-            f"{len(values) * 0.124:.1f} seconds. That is too little audio to identify "
-            "a recording by"
+        raise FingerprintTooShortError(
+            f"the fingerprint is {len(values)} sub-fingerprints, fewer than the "
+            f"{MIN_FINGERPRINT_LENGTH} needed to identify a recording by. This file "
+            f"holds {analysed:.1f} seconds of audio"
         )
 
     return FingerprintResult(

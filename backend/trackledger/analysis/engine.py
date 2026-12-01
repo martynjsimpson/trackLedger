@@ -57,6 +57,7 @@ from trackledger.analysis.capabilities import Capability, capability_report
 from trackledger.analysis.decoded import DecodeFailedError, DecodeUnsupportedError, decode_hash
 from trackledger.analysis.fingerprint import (
     FingerprintFailedError,
+    FingerprintTooShortError,
     decode_fingerprint,
     encode_fingerprint,
 )
@@ -79,7 +80,11 @@ from trackledger.analysis.payload import (
     algorithm_for,
     extract_payload,
 )
-from trackledger.analysis.review import candidates_for_group, store_recommendation
+from trackledger.analysis.review import (
+    audio_is_identical_for,
+    candidates_for_group,
+    store_recommendation,
+)
 from trackledger.analysis.text import (
     ALGORITHM as TEXT_ALGORITHM,
 )
@@ -102,6 +107,7 @@ from trackledger.persistence.analysis import (
     BlockKind,
     DuplicateEdge,
     DuplicateGroup,
+    DuplicateGroupMember,
     EdgeClassification,
     EvidenceBlock,
     EvidenceMechanism,
@@ -185,6 +191,10 @@ class AnalysisProgress:
     pairs_capped: bool = False
     recommendations: int = 0
     suggestions: int = 0
+    #: Candidate pairs skipped per mechanism because the two files are already
+    #: in the same equality group. Reported so the figure is visible rather
+    #: than looking like candidates that were never generated.
+    already_established: dict[str, int] = field(default_factory=dict)
 
     #: Total for the stage in progress, where one is known.
     total: int | None = None
@@ -935,6 +945,22 @@ class AnalysisEngine:
                 fpcalc_path=self._settings.fpcalc_path,
                 length_seconds=self._settings.fingerprint_length_seconds,
                 timeout_seconds=self._settings.analysis_subprocess_timeout_seconds,
+                duration_seconds=subject.duration_seconds,
+            )
+        except FingerprintTooShortError as exc:
+            # A property of the file, not a failure: it will never become
+            # describable, so recording it as failed would re-attempt it on
+            # every full reanalysis and mark coverage incomplete over a file
+            # that is perfectly fine.
+            return (
+                {
+                    "status": EvidenceStatus.UNSUPPORTED,
+                    "value": None,
+                    "comparison_domain": domain,
+                    "detail": {"reason": str(exc)},
+                    "duration_ms": None,
+                },
+                [],
             )
         except (FingerprintFailedError, OSError) as exc:
             return (
@@ -1022,10 +1048,19 @@ class AnalysisEngine:
         config_hash = _config_hash(self._settings.analysis_thresholds)
         seen: set[tuple[UUID, UUID]] = set()
         recorded = 0
+        already_established = 0
         max_pairs = self._settings.analysis_max_pairs_per_run
         batch: list[dict[str, Any]] = []
 
         existing = self._existing_edges(library_id, mechanism, config_hash)
+        # Which revisions already share an equality group. A pair proven equal
+        # by bytes, payload or decoded samples is not *also* an acoustic
+        # candidate: it is one relationship with several kinds of evidence, and
+        # listing it twice is exactly the "five unrelated duplicate lists"
+        # and "overlapping evidence counted as multiple removable copies" the
+        # brief rules out. The fingerprint is still recorded against each file
+        # and shown on the group; it simply does not open a second question.
+        membership = self._equality_membership(library_id)
 
         for block_key, revision_ids in self._blocks(library_id, kind):
             if self._should_stop():
@@ -1067,6 +1102,12 @@ class AnalysisEngine:
                     progress.candidate_pairs_examined += 1
                     continue
 
+                left = membership.get(pair[0])
+                if left and left & membership.get(pair[1], frozenset()):
+                    already_established += 1
+                    progress.candidate_pairs_examined += 1
+                    continue
+
                 progress.candidate_pairs_examined += 1
                 try:
                     edge = self._compare_pair(library_id, run_id, mechanism, config_hash, pair)
@@ -1095,7 +1136,37 @@ class AnalysisEngine:
 
         self._store_edges(batch)
         progress.current = progress.candidate_pairs_examined
+        progress.already_established[mechanism.value] = already_established
+        if already_established:
+            _logger.info(
+                "candidate_pairs_already_established",
+                mechanism=mechanism.value,
+                count=already_established,
+                detail=(
+                    "these pairs are already in an equality group, so they were not "
+                    "recorded again as candidates"
+                ),
+            )
         self._report(progress)
+
+    def _equality_membership(self, library_id: UUID) -> dict[UUID, frozenset[UUID]]:
+        """Revision to the equality groups it belongs to.
+
+        Loaded once per pair stage rather than queried per pair. Memberships
+        are linear in files — a group of 500 contributes 500 rows, not 124,750
+        — so this is a few tens of thousands of entries at the owner's scale,
+        and it turns a per-pair database round trip into a set intersection.
+        """
+        with self._factory() as session:
+            rows = session.execute(
+                select(DuplicateGroupMember.revision_id, DuplicateGroupMember.group_id)
+                .join(DuplicateGroup, DuplicateGroup.id == DuplicateGroupMember.group_id)
+                .where(DuplicateGroup.library_id == library_id)
+            ).all()
+        built: dict[UUID, set[UUID]] = {}
+        for revision_id, group_id in rows:
+            built.setdefault(revision_id, set()).add(group_id)
+        return {revision_id: frozenset(groups) for revision_id, groups in built.items()}
 
     def _blocks(self, library_id: UUID, kind: BlockKind) -> Iterator[tuple[str, list[UUID]]]:
         """Candidate blocks with two or more members, one at a time.
@@ -1415,6 +1486,10 @@ class AnalysisEngine:
                         candidates,
                         lossy_floor_bps=self._settings.keeper_lossy_floor_bps,
                         path_preferences=self._settings.keeper_path_preference_list,
+                        # An equality group's members hold the same audio by
+                        # construction, so bitrate comparison has nothing to
+                        # add and would wrongly report AAC pairs unresolved.
+                        audio_is_identical=audio_is_identical_for(group_key),
                     )
                     store_recommendation(
                         session, library_id, group_key, decision, analysis_run_id=run_id
@@ -1546,6 +1621,7 @@ class AnalysisEngine:
             run.finished_at = utc_now()
             run.detail = {
                 **detail,
+                "pairs_already_established": dict(progress.already_established),
                 "recommendations": progress.recommendations,
                 "inheritance_suggestions": progress.suggestions,
                 "errors_sample": errors[:10],
