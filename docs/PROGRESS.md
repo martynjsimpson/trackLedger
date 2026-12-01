@@ -1,9 +1,11 @@
 # TrackLedger development progress
 
-**Current release:** 0.2.5 | **Specifications:** PRD v0.8, architecture v0.4
+**Current release:** 0.2.5 (published) | **Prepared, not released:** 0.2.6 | **Specifications:** PRD v0.8, architecture v0.4
 **Status:** Release 0.1 accepted. Release 0.2 (catalogue) feature-complete, awaiting NAS acceptance.
-Release 0.2.5 (native FLAC and M4A) **implemented and verified in CI and on a local stack, awaiting NAS
-acceptance**
+Release 0.2.5 (native FLAC and M4A) **published 2026-12-01, awaiting NAS acceptance**. 0.2.6 fixes the
+Jobs page's live progress line, which reported a promotion scan as "0 new", and records the first measured
+scan performance on the owner's library (§6). **0.2.6 is not released**: the version is bumped so `main`
+stays releasable, and tagging is the owner's call.
 **Last updated:** 2026-12-01
 
 > This document is the durable record of project state. It is maintained so that a developer or agent
@@ -346,6 +348,35 @@ Each of these cost real debugging time. They are not stylistic preferences.
 
 Executed results only. Local verification is on macOS/arm64; the NAS is x86-64.
 
+### Scan performance on the owner's library — measured 2026-12-01
+
+**The first real measurement.** Reported by the owner from the NAS, on the actual collection of 50,100
+files, running release 0.2.x with MP3-only parsing. This is what K9 asked for, and it is now partly
+answered.
+
+| Scan | Files | Duration | Rate | Per file |
+|---|---|---|---|---|
+| Full verification — hash and parse every MP3 | 50,100 seen; 43,462 MP3s read | **1 h 35 m** | 8.8 files/s | **131 ms per MP3** |
+| Incremental, nothing changed | 50,100 seen; 43,462 unchanged | **31 m 08 s** | 26.8 files/s | **37 ms per file** |
+
+**The second row is the finding.** An incremental scan that reads no audio at all still costs 31 minutes —
+a third of a full scan — because the work is per-file database and traversal overhead, not I/O on the
+music. That is the floor for every incremental scan, and it does not shrink as the library settles.
+
+The scan counters in the first row are also the gap ADR-0013 and 0.2.5 describe from the other end:
+43,424 added + 38 unchanged = 43,462, against 50,100 seen. The missing 6,638 are the unsupported and
+ancillary files, which incremented nothing. 0.2.5's `files_unsupported` is what closes that.
+
+**UI responsiveness, owner-reported:** the catalogue page shows a spinner for roughly half a second on the
+50,100-row catalogue, with the stack otherwise responsive during and after scanning. The PRD's target is
+under 1 s at p95 for paginated catalogue queries; this is consistent with meeting it, though it is an
+impression rather than an instrumented measurement.
+
+**Not measured:** the 0.2.5 promotion scan. Deriving it from the 131 ms/MP3 rate gives 31 minutes of
+baseline plus 4–19 minutes for the 1,702 FLAC and M4A files depending on their size — **roughly 35 to 50
+minutes, estimated, not observed.** A result far outside that range would mean the lossless readers cost
+more than hashing alone explains.
+
 ### Release 0.1.0 — NAS acceptance
 
 **Confirmed by the owner, 2026-12-01.** Deployed to a Synology DS1621+ through Portainer CE 2.45.3 LTS
@@ -430,7 +461,7 @@ immediately afterwards.
 | K1 | Compose feature support behind Portainer on DSM | **Resolved.** `service_completed_successfully` and `create_host_path: false` both work on Portainer CE 2.45.3 |
 | K2 | amd64 images cannot be natively verified on the arm64 development machine | Accepted. CI builds and smoke-tests on amd64 runners |
 | ~~K3~~ | ~~Audio dependencies untested on Python 3.13~~ | **Resolved for 0.2**: mutagen 1.48.1 and pillow 13.0.0 verified in production use. Essentia (0.6) remains untested under K4 |
-| K9 | **Performance is unmeasured.** No 50,000-file benchmark has been run, for 0.2 or 0.2.5. The cost of parsing 1,702 FLAC and M4A files is also unknown | Open. Measure on the owner's hardware during 0.2.5 acceptance |
+| K9 | ~~**Performance is unmeasured**~~ → **narrowed 2026-12-01.** 0.2's throughput is now measured on the owner's 50,100-file library: 131 ms per MP3 on a full scan, 37 ms per file on an incremental that finds nothing (§6). What remains unmeasured is the 0.2.5 promotion scan, and whether the 31-minute incremental floor is acceptable as the library grows | Partly open. Promotion cost measured at 0.2.5 NAS acceptance; the incremental floor is a 0.3 optimisation question, not a defect |
 | K4 | Essentia (AGPL-3.0) and FFmpeg build licensing vs Apache-2.0 | Open. Neither is a dependency yet; assess before 0.3 and 0.6. **0.2.5 added no dependency**, so the position is unchanged and ADR-0009 stands |
 | K10 | **No DRM-protected or video MP4 fixture.** The refusal path is covered by a unit test of the codec-family mapping, not by a real file | Open, accepted. Neither can be synthesised without the thing being refused |
 | K5 | Owner's host paths, bind address and port | Resolved at deployment |

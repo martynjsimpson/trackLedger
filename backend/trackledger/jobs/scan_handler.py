@@ -29,9 +29,48 @@ if TYPE_CHECKING:
     from trackledger.config import Settings
     from trackledger.jobs.handlers import JobContext
 
-__all__ = ["make_scan_handler"]
+__all__ = ["describe_progress", "make_scan_handler"]
 
 _logger = get_logger(__name__)
+
+#: Outcome counters, in the order they are reported, paired with the words the
+#: Jobs page shows. Every file seen lands in exactly one of them, so a reader
+#: can add them up and get the number in front of "files".
+#:
+#: `files_added` and `files_promoted` are deliberately worded differently:
+#: "new" means a file that was not in the catalogue, "newly readable" means one
+#: that was, unchanged on disk, which this release learned to read.
+_OUTCOMES: tuple[tuple[str, str], ...] = (
+    ("files_added", "new"),
+    ("files_updated", "updated"),
+    ("files_promoted", "newly readable"),
+    ("files_unchanged", "unchanged"),
+    ("files_unsupported", "not analysed"),
+    ("files_failed", "failed"),
+)
+
+
+def describe_progress(progress: ScanProgress) -> str:
+    """One line of live progress for the Jobs page.
+
+    Only non-zero outcomes are listed, so an ordinary rescan stays short while
+    an unusual one explains itself. Before 0.2.5 this reported added and
+    unchanged alone, which was complete at the time — those were the only
+    outcomes a file could have that anyone could act on.
+
+    It stopped being complete when 0.2.5 added promotion. A scan that read
+    1,702 newly supported files reported "0 new", because none of them were
+    new and none of them were unchanged. That is precisely the scan the owner
+    watches after upgrading, so the one screen showing live progress was the
+    one hiding the number the upgrade is about.
+    """
+    parts = [f"{progress.files_seen:,} files"]
+    parts += [
+        f"{value:,} {label}"
+        for attribute, label in _OUTCOMES
+        if (value := getattr(progress, attribute, 0))
+    ]
+    return " · ".join(parts)
 
 
 def make_scan_handler(settings: Settings, factory: sessionmaker[Session]) -> Any:
@@ -55,13 +94,7 @@ def make_scan_handler(settings: Settings, factory: sessionmaker[Session]) -> Any
         def report(progress: ScanProgress) -> None:
             # Checkpointing renews the lease as well as reporting progress, so a
             # scan that is making progress cannot be reaped as abandoned.
-            context.checkpoint(
-                current=progress.files_seen,
-                stage=(
-                    f"{progress.files_seen} files · {progress.files_added} new · "
-                    f"{progress.files_unchanged} unchanged"
-                ),
-            )
+            context.checkpoint(current=progress.files_seen, stage=describe_progress(progress))
 
         scanner = Scanner(
             factory,
@@ -81,6 +114,11 @@ def make_scan_handler(settings: Settings, factory: sessionmaker[Session]) -> Any
             "files_added": result.progress.files_added,
             "files_updated": result.progress.files_updated,
             "files_unchanged": result.progress.files_unchanged,
+            # Recorded alongside the rest so the job's own result reconciles
+            # with the scan run's: seen == added + updated + promoted +
+            # unchanged + unsupported + failed.
+            "files_promoted": result.progress.files_promoted,
+            "files_unsupported": result.progress.files_unsupported,
             "files_failed": result.progress.files_failed,
             "files_missing": result.files_missing,
             "artwork_stored": result.progress.artwork_stored,
