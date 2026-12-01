@@ -31,6 +31,7 @@ from trackledger.api.auth import (
     SessionManager,
     owner_password_hash,
 )
+from trackledger.api.catalogue_routes import catalogue_router
 from trackledger.api.deps import OwnerDep, SessionDep
 from trackledger.api.status import assemble_status
 from trackledger.jobs import queue
@@ -141,6 +142,9 @@ def create_app(settings: Settings, *, engine: Engine | None = None) -> FastAPI:
     _install_csrf(app)
     _install_exception_handlers(app)
     _install_routes(app, settings, resolved_engine, factory)
+    # Catalogue routes live in their own module; every one of them carries
+    # the owner dependency, which the route-enumeration test verifies.
+    app.include_router(catalogue_router, prefix=API_PREFIX)
     return app
 
 

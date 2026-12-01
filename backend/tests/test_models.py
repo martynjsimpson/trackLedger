@@ -99,9 +99,9 @@ class TestReleaseScope:
         assert "execution" not in WORKER_POOLS
         assert set(WORKER_POOLS) == {"analysis", "metadata"}
 
-    def test_defines_only_the_synthetic_job_kind(self) -> None:
-        """0.1 runs one handler, and it does nothing but sleep."""
-        assert {kind.value for kind in JobKind} == {"synthetic_noop"}
+    def test_defines_only_the_expected_job_kinds(self) -> None:
+        """0.2 adds library_scan. Anything beyond these is later-release work."""
+        assert {kind.value for kind in JobKind} == {"synthetic_noop", "library_scan"}
 
     def test_no_column_references_music_file_mutation(self) -> None:
         """A column implying a planned file mutation would be 0.4+ scope."""
