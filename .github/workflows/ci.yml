@@ -188,6 +188,9 @@ jobs:
           DB_DATA_PATH: /tmp/ci-db
           ASSETS_PATH: /tmp/ci-assets
           DB_PASSWORD: ci-validation-only
+          DB_API_PASSWORD: ci-validation-only
+          DB_WORKER_PASSWORD: ci-validation-only
+          TRACKLEDGER_OWNER_PASSWORD: ci-validation-only
         run: |
           mkdir -p /tmp/ci-music /tmp/ci-db /tmp/ci-assets
           docker compose -f docker-compose.yml config -q
@@ -226,6 +229,9 @@ jobs:
           docker compose -f compose.dev.yaml up -d --build --wait --wait-timeout 300
 
       - name: Smoke test
+        env:
+          SMOKE_USERNAME: owner
+          SMOKE_PASSWORD: devpassword
         run: ./scripts/smoke-test.sh http://127.0.0.1:8080
 
       - name: Collect logs on failure

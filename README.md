@@ -13,24 +13,21 @@ change plan.
 
 ---
 
-> ## ⚠️ Release 0.1 is a deployment proof, not a usable application
+> ## Release 0.2 is a read-only catalogue
 >
-> Released and running. It still does no music processing — that is what it is for.
+> TrackLedger now **reads** your library: it scans it, records every file with its tags, technical
+> properties and embedded artwork, and gives you a searchable catalogue with an issue-driven overview.
 >
-> **This release deliberately does no music processing at all.** It exists to prove that the full production
-> stack builds, publishes, deploys and communicates correctly on real hardware, so that later releases are
-> built on a pipeline that is already known to work.
+> **It still changes nothing.** Your library is mounted read-only and no container in this release can write
+> to it. 0.2 does not match, compare, deduplicate, enrich or organise — it inventories.
 >
-> What 0.1 actually does: serves a "Coming Soon" page that reports genuine live system connectivity, runs a
-> real database migration, runs background workers that report heartbeats, and executes a synthetic no-op
-> background job you can trigger and watch.
+> **Not implemented yet:** duplicate detection (0.3), policy simulation and approvals (0.4), metadata
+> providers (0.5), artwork retrieval and BPM/key analysis (0.6), and any ability to modify files (0.7).
+> See [Roadmap](#roadmap).
 >
-> **Not implemented in 0.1:** library scanning, cataloguing, ID3 tag reading or writing, audio
-> fingerprinting, duplicate detection, metadata providers, artwork retrieval, file organisation, any
-> filesystem write capability, authentication, and any AI integration. See [Roadmap](#roadmap).
->
-> **There is no authentication in 0.1.** Deploy it on a trusted private network or behind an authenticating
-> reverse proxy. Do not expose it to the internet.
+> **Authentication is single-owner**, from credentials you set in the deployment's environment. There is no
+> registration and no password recovery. Deploy on a trusted private network or behind an authenticating
+> reverse proxy.
 
 ---
 
@@ -216,13 +213,21 @@ Every setting comes from the environment, so one image serves development, CI an
 | `MUSIC_PATH` | Absolute host path to your music. **Mounted read-only** | `/volume1/music` |
 | `DB_DATA_PATH` | Absolute host path for PostgreSQL data | `/volume1/docker/trackledger/postgres` |
 | `ASSETS_PATH` | Absolute host path for application storage. Must be writable by `PUID:PGID` | `/volume1/docker/trackledger/assets` |
-| `DB_PASSWORD` | Database password. Generate with `openssl rand -base64 24` | — |
+| `DB_PASSWORD` | Owner role password; owns the schema and runs migrations | — |
+| `DB_API_PASSWORD` | API role password. Reads the catalogue, enqueues jobs, no DDL | — |
+| `DB_WORKER_PASSWORD` | Worker role password. Reads and writes catalogue data, no DDL | — |
+| `TRACKLEDGER_OWNER_PASSWORD` | Your login password. No default | — |
 
 ### Defaulted — override only if you need to
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `WEB_PORT` | `8080` | Published host port. Change freely; no rebuild needed |
+| `TRACKLEDGER_OWNER_USERNAME` | `owner` | Your login username |
+| `TRACKLEDGER_SESSION_LIFETIME_SECONDS` | `604800` | How long a login lasts. Seven days |
+| `TRACKLEDGER_ALLOW_INSECURE_COOKIES` | `false` | Set `true` for plain HTTP on a trusted LAN. See the upgrade notes |
+| `DB_API_USER` | `trackledger_api` | API role name |
+| `DB_WORKER_USER` | `trackledger_worker` | Worker role name |
 | `PUID` | `10001` | UID the backend containers run as. Set to `id -u` on a NAS |
 | `PGID` | `10001` | GID the backend containers run as. Set to `id -g` on a NAS |
 | `DB_NAME` | `trackledger` | Database name |
@@ -247,26 +252,58 @@ The stack validates these at startup and fails with a message naming the variabl
 To check configuration without deploying, run `trackledger config-check` inside the API container — it prints
 the effective settings with credentials redacted.
 
-## System status page
+## Using TrackLedger
 
-Release 0.1's entire user interface is a "Coming Soon" page that reports genuine live system connectivity.
+### Signing in
 
-Every indicator is computed per request against the real system. There are no hard-coded states and no
-simulated successes; "unknown" is a real, displayable outcome.
+One owner, credentials from the deployment's environment. No registration, no password recovery; to change
+the password, change `TRACKLEDGER_OWNER_PASSWORD` and redeploy — which also signs out every existing
+session, by design.
 
-| Indicator | What is actually checked |
+### Scanning
+
+**Nothing scans on deployment.** Start one yourself from the Overview:
+
+| Scan | What it does |
 |---|---|
-| Frontend | The page rendered, and its image version read from `/version.json` |
-| Backend API | A live HTTP call from your browser through the web container's `/api` proxy |
-| PostgreSQL | A real query, with server version and measured latency |
-| Migrations | Alembic's current revision compared against the head bundled in the image |
-| Workers | Per-pool heartbeat records, with their age compared to a staleness threshold |
-| Synthetic job | A real job you enqueue, claimed and completed by a worker, polled through its lifecycle |
-| Music mount | Exists, is readable, and carries the kernel's `ro` flag. Never written to |
-| Persistent storage | A worker-performed write, fsync, read-back and delete probe in the assets mount |
-| Version agreement | The web and API image versions match; a mismatch is surfaced as a warning |
+| **Scan for changes** | Incremental. Skips files whose size and modification time are unchanged. Fast |
+| **Full verification scan** | Re-reads and re-hashes every file. The only way to catch a change that did not move the modification time |
 
-Status is reported without absolute host paths, connection strings, credentials or environment dumps.
+Scans run as background jobs, so you can close the browser. Progress, cancellation and history are on the
+Jobs page.
+
+A scan that could not read some directory reports **partial coverage**, and when that happens **no file is
+marked missing** — an unreadable directory is not an absent one. The Overview names the directories it
+could not read.
+
+### What is excluded
+
+| Excluded | Why |
+|---|---|
+| The quarantine subtree (`_quarantine` by default) | Reserved from the first scan. Anything placed there is never catalogued, and changing the setting keeps excluding the old location |
+| Directories you configure | Pruned during traversal, so they are never read |
+| Symlinks | Never followed. A symlink out of the library would let the catalogue escape its root |
+
+### The Overview
+
+Issue-driven: each count is a link that opens the catalogue filtered to exactly those files, using the same
+definition the count came from. Counts distinguish four things:
+
+| Shown | Means |
+|---|---|
+| A number | Measured |
+| *Not analysed* | No scan has completed. **Not the same as zero** |
+| *Scanning…* | A scan is running now |
+| *Not in this release* | Arrives later; the release is named |
+
+### The catalogue
+
+Server-side search, filtering, sorting and pagination, so a 50,000-file library is never loaded into the
+browser. Selecting all matching files freezes an exact list of ids rather than a filter re-evaluated later,
+so a future bulk operation acts on what you reviewed.
+
+Clicking a file shows its tags, its technical properties measured from the audio, its **raw ID3 frames**
+exactly as read — including unknown and custom frames — and its embedded artwork.
 
 ## Local development
 
@@ -363,7 +400,30 @@ rebuilt between passing the gate and being published**. A failing gate prevents 
 Upgrades are always explicit. There is no automatic update mechanism and no Watchtower integration, by
 design: a version-pinned stack managing irreplaceable data should not change underneath you.
 
-### Upgrading
+### Upgrading from 0.1.x to 0.2.0
+
+**0.2.0 needs four new environment variables.** The stack will refuse to start without them, with a message
+naming the one that is missing.
+
+```
+DB_API_PASSWORD=<generate one>
+DB_WORKER_PASSWORD=<generate one>
+TRACKLEDGER_OWNER_USERNAME=owner
+TRACKLEDGER_OWNER_PASSWORD=<generate one>
+```
+
+The first two create the least-privilege database roles that replace 0.1's single shared role. The
+migration task creates them in place on first run; **your existing data is untouched**. The second two are
+your login — 0.2 adds authentication, and there is no default password.
+
+If TrackLedger is reached over plain HTTP on your LAN rather than through a TLS-terminating proxy, also set
+`TRACKLEDGER_ALLOW_INSECURE_COOKIES=true`. Without it the session cookie is marked `Secure`, browsers
+silently discard it over HTTP, and login appears to succeed while nothing is ever logged in.
+
+After upgrading, open the web interface, sign in, and start a scan from the Overview. **Nothing scans
+automatically** — that is deliberate.
+
+### Upgrading generally
 
 1. Read the release notes for anything about migrations or breaking changes.
 2. **Back up the database** (see below). Migrations are forward-only.
@@ -491,9 +551,9 @@ Releases are independently deployable. Only 0.1 exists today.
 
 | Release | Scope | Status |
 |---|---|---|
-| **0.1** | **Foundation: production stack, CI/CD, deployment proof** | ✅ **Released** — deployed and verified on a Synology DS1621+ |
-| 0.2 | Catalogue: auth, schema, read-only scanning, tags, dashboard, search | Next |
-| 0.3 | Analysis: exact, payload, fuzzy and acoustic duplicate candidates | Not started |
+| 0.1 | Foundation: production stack, CI/CD, deployment proof | ✅ Released — deployed and verified on a Synology DS1621+ |
+| **0.2** | **Catalogue: auth, read-only scanning, tags, artwork, issue-driven overview, search** | ✅ **Released** |
+| 0.3 | Analysis: exact, payload, fuzzy and acoustic duplicate candidates | Next |
 | 0.4 | Planning: policy simulation, action queue, projection, approvals | Not started |
 | 0.5 | Metadata: provider adapters, candidates, per-field decisions | Not started |
 | 0.6 | Enrichment: artwork, BPM and key analysis, quality hints | Not started |

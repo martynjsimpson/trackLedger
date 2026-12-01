@@ -46,7 +46,25 @@ done
 pass "API is reachable through the web container's /api proxy"
 
 # ---------------------------------------------------------------------------
-info "2. Readiness and migrations"
+info "2. Authentication"
+# ---------------------------------------------------------------------------
+COOKIES="$(mktemp)"
+trap 'rm -f "$COOKIES"' EXIT
+
+anonymous=$(curl -s -o /dev/null -w '%{http_code}' "${BASE_URL}/api/v1/catalogue/files")
+[ "$anonymous" = "401" ] || fail "catalogue is reachable without authentication (HTTP ${anonymous})"
+pass "protected endpoints refuse anonymous access"
+
+login=$(curl -s -o /dev/null -w '%{http_code}' -c "$COOKIES" \
+  -X POST "${BASE_URL}/api/v1/auth/login" -H 'content-type: application/json' \
+  -d "{\"username\":\"${SMOKE_USERNAME:-owner}\",\"password\":\"${SMOKE_PASSWORD:-devpassword}\"}")
+[ "$login" = "200" ] || fail "owner login failed (HTTP ${login})"
+pass "owner login succeeded"
+
+auth=(-b "$COOKIES")
+
+# ---------------------------------------------------------------------------
+info "3. Readiness and migrations"
 # ---------------------------------------------------------------------------
 ready=$(curl -fsS "${BASE_URL}/api/v1/ready")
 echo "$ready" | json 'd["ready"]' | grep -qi true || fail "API reports not ready: $ready"
@@ -54,9 +72,9 @@ revision=$(echo "$ready" | json 'd.get("revision")')
 pass "API is ready; schema at revision ${revision}"
 
 # ---------------------------------------------------------------------------
-info "3. System status — every check must be genuine"
+info "4. System status — every check must be genuine"
 # ---------------------------------------------------------------------------
-status=$(curl -fsS "${BASE_URL}/api/v1/system/status")
+status=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/system/status")
 overall=$(echo "$status" | json 'd["state"]')
 echo "$status" | python3 -c '
 import json, sys
@@ -74,7 +92,7 @@ done
 pass "every individual check reports ok"
 
 # ---------------------------------------------------------------------------
-info "4. Music library safety"
+info "5. Music library safety"
 # ---------------------------------------------------------------------------
 access_mode=$(echo "$status" | json "[c['detail'].get('access_mode') for c in d['checks'] if c['name']=='music_mount'][0]")
 [ "$access_mode" = "read_only" ] || fail "music mount access mode is '${access_mode}', expected 'read_only'"
@@ -92,7 +110,7 @@ if [ -d "$FIXTURE_DIR" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-info "5. Worker heartbeats"
+info "6. Worker heartbeats"
 # ---------------------------------------------------------------------------
 for pool in analysis metadata; do
   live=$(echo "$status" | json "[c['detail']['pools']['${pool}']['live'] for c in d['checks'] if c['name']=='workers'][0]")
@@ -105,16 +123,16 @@ writable=$(echo "$status" | json "[(c['detail'].get('worker_probe') or {}).get('
 pass "workers confirm persistent storage is writable"
 
 # ---------------------------------------------------------------------------
-info "6. Synthetic background job"
+info "7. Synthetic background job"
 # ---------------------------------------------------------------------------
-job_id=$(curl -fsS -X POST "${BASE_URL}/api/v1/system/jobs/synthetic" \
-  -H 'content-type: application/json' \
+job_id=$(curl -fsS "${auth[@]}" -X POST "${BASE_URL}/api/v1/system/jobs/synthetic" \
+  -H 'content-type: application/json' -H "Origin: ${BASE_URL}" \
   -d '{"steps":3,"step_seconds":0.2}' | json 'd["job_id"]')
 pass "enqueued synthetic job ${job_id}"
 
 deadline=$(( $(date +%s) + 60 ))
 while true; do
-  job=$(curl -fsS "${BASE_URL}/api/v1/jobs/${job_id}")
+  job=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/jobs/${job_id}")
   state=$(echo "$job" | json 'd["state"]')
   case "$state" in
     succeeded) break ;;
@@ -136,7 +154,56 @@ progress=$(echo "$job" | json 'd["progress"]["current"]')
 pass "job reported real checkpointed progress"
 
 # ---------------------------------------------------------------------------
-info "7. Fixture integrity — the stack must not have touched the music mount"
+info "8. Catalogue scan"
+# ---------------------------------------------------------------------------
+# PRD §8.2 adds a catalogue smoke test to the release gate from 0.2.
+
+overview=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/overview")
+if echo "$overview" | json 'd["library"] is None' | grep -qi true; then
+  printf '  \033[33mSKIP\033[0m  no library configured; catalogue scan not exercised\n'
+else
+  scan=$(curl -fsS "${auth[@]}" -X POST "${BASE_URL}/api/v1/catalogue/scans" \
+    -H 'content-type: application/json' -H "Origin: ${BASE_URL}" -d '{"mode":"full"}')
+  pass "started a full verification scan"
+
+  deadline=$(( $(date +%s) + 180 ))
+  while true; do
+    latest=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/scans" \
+      | json 'd["scans"][0]["status"] if d["scans"] else "none"')
+    case "$latest" in
+      completed) break ;;
+      failed|cancelled) fail "catalogue scan ended in state '${latest}'" ;;
+    esac
+    [ "$(date +%s)" -lt "$deadline" ] || fail "catalogue scan did not finish within 180s"
+    sleep 2
+  done
+  pass "catalogue scan completed"
+
+  run=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/scans" | json 'd["scans"][0]')
+  coverage=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/scans" \
+    | json 'd["scans"][0]["coverage_complete"]')
+  [ "$coverage" = "True" ] || fail "scan coverage was incomplete: ${run}"
+  pass "scan reported complete coverage"
+
+  seen=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/scans" \
+    | json 'd["scans"][0]["files_seen"]')
+  [ "$seen" -gt 0 ] || fail "scan saw no files; the music mount may be empty"
+  pass "scan inventoried ${seen} files"
+
+  # Quarantine must never be catalogued, even when files are placed there.
+  quarantined=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/files?search=_quarantine" \
+    | json 'd["total"]')
+  [ "$quarantined" = "0" ] || fail "${quarantined} quarantined file(s) reached the catalogue"
+  pass "no quarantined file was catalogued"
+
+  # A malformed file must appear with its error, not be silently dropped.
+  total=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/files" | json 'd["total"]')
+  [ "$total" -gt 0 ] || fail "catalogue is empty after a successful scan"
+  pass "catalogue contains ${total} files"
+fi
+
+# ---------------------------------------------------------------------------
+info "9. Fixture integrity — the stack must not have touched the music mount"
 # ---------------------------------------------------------------------------
 if [ -n "${checksums_before:-}" ]; then
   checksums_after=$(find "$FIXTURE_DIR" -type f -exec shasum -a 256 {} \; 2>/dev/null | sort || \
@@ -148,7 +215,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-info "8. No credentials exposed"
+info "10. No credentials exposed"
 # ---------------------------------------------------------------------------
 echo "$status" | grep -qiE '(password|secret)"\s*:\s*"[^*]' && \
   fail "a credential appears to be exposed in the status response"

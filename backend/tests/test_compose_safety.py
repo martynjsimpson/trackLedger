@@ -230,3 +230,46 @@ class TestContainerUser:
             user = dev[name].get("user")
             assert user is not None, f"dev {name} does not set a user"
             assert "PUID" in user, f"dev {name} does not honour PUID: {user}"
+
+
+class TestContainerHardening:
+    """Closes the last P0 in TEST_DEBT.md.
+
+    Non-root execution and dropped capabilities were verified by hand in W7 and
+    on the NAS, but nothing failed if they regressed. They do now.
+    """
+
+    APPLICATION_SERVICES: ClassVar[set[str]] = {"migrate", "api", "analysis", "metadata", "web"}
+
+    def test_every_application_service_drops_all_capabilities(self) -> None:
+        services = _services(PRODUCTION_COMPOSE)
+        for name in self.APPLICATION_SERVICES:
+            dropped = services[name].get("cap_drop") or []
+            assert "ALL" in dropped, f"{name} does not drop all capabilities"
+
+    def test_no_application_service_adds_capabilities_back(self) -> None:
+        """Only PostgreSQL needs any, and it is not an application service."""
+        services = _services(PRODUCTION_COMPOSE)
+        for name in self.APPLICATION_SERVICES:
+            assert not services[name].get("cap_add"), f"{name} adds capabilities back"
+
+    def test_every_service_forbids_privilege_escalation(self) -> None:
+        for name, service in _services(PRODUCTION_COMPOSE).items():
+            options = service.get("security_opt") or []
+            assert "no-new-privileges:true" in options, f"{name} allows privilege escalation"
+
+    def test_application_services_have_a_read_only_root_filesystem(self) -> None:
+        services = _services(PRODUCTION_COMPOSE)
+        for name in self.APPLICATION_SERVICES:
+            assert services[name].get("read_only") is True, f"{name} has a writable root filesystem"
+
+    def test_no_service_mounts_the_docker_socket(self) -> None:
+        """A container that can reach the Docker socket is root on the host."""
+        for name, service in _services(PRODUCTION_COMPOSE).items():
+            for volume in service.get("volumes") or []:
+                rendered = volume if isinstance(volume, str) else str(volume.get("source", ""))
+                assert "docker.sock" not in rendered, f"{name} mounts the Docker socket"
+
+    def test_no_service_runs_privileged(self) -> None:
+        for name, service in _services(PRODUCTION_COMPOSE).items():
+            assert service.get("privileged") is not True, f"{name} runs privileged"
