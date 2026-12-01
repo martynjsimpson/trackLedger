@@ -240,10 +240,18 @@ pass "the scan recorded no failure"
 # files — and before 0.2.4 every one of those was counted as missing its
 # artist, its title and its album, because it has no tags row at all. On the
 # owner's real library that turned 7,522 missing albums into 14,198.
+# Re-fetch, rather than reusing the $overview captured before the scan ran.
+# That one reports every metric as not_analysed with a null count, which is
+# correct and useless here. It passed locally only because the development
+# database carried a scan from a previous run — exactly the stale-state trap
+# that let 0.2.0 and 0.2.1 ship without a library row.
+overview=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/overview")
 metrics=$(echo "$overview" | json 'repr({m["key"]: m.get("count") for m in d["metrics"]})')
 audio=$(echo "$overview" | json 'str([m for m in d["metrics"] if m["key"]=="audio_files"][0]["count"])')
 unsupported=$(echo "$overview" | json 'str([m for m in d["metrics"] if m["key"]=="unsupported"][0]["count"])')
 catalogued=$(echo "$overview" | json 'str([m for m in d["metrics"] if m["key"]=="total_files"][0]["count"])')
+unmeasured=$(echo "$overview" | json 'repr(sorted(m["key"] for m in d["metrics"] if m["state"] not in ("ok", "unavailable")))')
+[ "$unmeasured" = "[]" ] || fail "metrics still unmeasured after a completed scan: ${unmeasured}"
 [ "$unsupported" -gt 0 ] || fail "no unsupported files counted, but the fixtures contain .txt and .wav: ${metrics}"
 [ "$(( audio + unsupported ))" = "$catalogued" ] \
   || fail "audio (${audio}) + unsupported (${unsupported}) != catalogue total (${catalogued})"
