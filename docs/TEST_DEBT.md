@@ -255,3 +255,28 @@ fixture `Various/windows-media-player-tags.mp3` now carries the two hazards that
 - [ ] **K9 — performance is unmeasured.** No 50,000-file benchmark exists. The PRD's 1 s p95 target is a
       target. This is the single largest unknown going into 0.3. 0.2.3 added a savepoint per file, which
       adds a round trip per file and is also unmeasured.
+
+---
+
+## Added 2026-12-01 — release 0.2.4, the 0.2 closeout
+
+### P1 — worth writing before 0.3
+
+- [ ] **Configurable columns (CAT-09) are not built at all.** Filters, sorting, grouping and cross-page
+      selection are. Choosing which columns the catalogue table shows is not, and no test asserts it,
+      because there is nothing to assert. Carried into 0.3 as a UI item, not a test gap.
+- [ ] **The browse endpoint is untested above one page.** Pagination over 50 groups is exercised by
+      neither the suite nor the gate; the fixture library has two artists. A real library has thousands.
+- [ ] **`EXTENSION` is PostgreSQL-specific.** `substring(path, '\.([^./]+)$')` was verified against
+      PostgreSQL 16 by hand and by the gate, but nothing pins the behaviour if the expression is edited.
+- [ ] **Cancellation is tested at the queue and API boundaries, not through a running scan.** The worker's
+      `should_stop()` is checked every 50 files and the synthetic job proves the loop honours it, but no
+      test cancels a *library scan* mid-traversal and asserts the catalogue is left consistent.
+- [ ] **Retry does not deduplicate.** Clicking Retry twice on the same failed job enqueues two jobs. For a
+      scan the second is refused by the "a scan is already running" check, so the exposure is limited to
+      future job kinds. Untested either way.
+
+### Closed by 0.2.4
+
+- [x] The catalogue API had no tests of its own. `tests/test_catalogue_api.py` now covers the issue
+      predicates, browsing, distribution and job control — 20 tests against a real PostgreSQL.

@@ -235,6 +235,55 @@ scan_error=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/scans" \
 [ -z "$scan_error" ] || fail "the scan recorded a failure: ${scan_error}"
 pass "the scan recorded no failure"
 
+# An issue count must mean "this many files need attention". The traversal
+# inventories everything it finds — the fixtures include a .txt and two .wav
+# files — and before 0.2.4 every one of those was counted as missing its
+# artist, its title and its album, because it has no tags row at all. On the
+# owner's real library that turned 7,522 missing albums into 14,198.
+metrics=$(echo "$overview" | json 'repr({m["key"]: m.get("count") for m in d["metrics"]})')
+audio=$(echo "$overview" | json 'str([m for m in d["metrics"] if m["key"]=="audio_files"][0]["count"])')
+unsupported=$(echo "$overview" | json 'str([m for m in d["metrics"] if m["key"]=="unsupported"][0]["count"])')
+catalogued=$(echo "$overview" | json 'str([m for m in d["metrics"] if m["key"]=="total_files"][0]["count"])')
+[ "$unsupported" -gt 0 ] || fail "no unsupported files counted, but the fixtures contain .txt and .wav: ${metrics}"
+[ "$(( audio + unsupported ))" = "$catalogued" ] \
+  || fail "audio (${audio}) + unsupported (${unsupported}) != catalogue total (${catalogued})"
+pass "composition reconciles: ${audio} audio + ${unsupported} unsupported = ${catalogued}"
+
+# The decisive assertion: no issue filter may return a file that is not audio.
+for issue in missing_artist missing_title missing_album no_tags no_bitrate low_bitrate unreadable; do
+  leaked=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/files?issue=${issue}&page_size=200" \
+    | json 'str(len([f for f in d["files"] if f["state"] == "unsupported"]))')
+  [ "$leaked" = "0" ] || fail "issue '${issue}' counted ${leaked} unsupported file(s)"
+done
+pass "no issue count includes a file that is not audio"
+
+# Those files are still inventoried (CAT-02) — they have a home of their own.
+listed=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/files?issue=unsupported" | json 'd["total"]')
+[ "$listed" = "$unsupported" ] || fail "unsupported tile says ${unsupported}, its filter shows ${listed}"
+pass "the unsupported tile opens a view showing the same ${listed} files"
+
+# CAT-09: artist and album browsing with counts, and a drill-down that agrees.
+browse=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/browse?by=artist")
+groups=$(echo "$browse" | json 'd["total"]')
+[ "$groups" -gt 0 ] || fail "browsing by artist returned no groups"
+first_value=$(echo "$browse" | json 'next((g["value"] for g in d["groups"] if g["value"]), "")')
+first_count=$(echo "$browse" | json 'str(next((g["files"] for g in d["groups"] if g["value"]), 0))')
+drilled=$(curl -fsS "${auth[@]}" --get --data-urlencode "artist=${first_value}" \
+  "${BASE_URL}/api/v1/catalogue/files" | json 'd["total"]')
+[ "$drilled" = "$first_count" ] \
+  || fail "artist '${first_value}' counted ${first_count} but its drill-down shows ${drilled}"
+pass "browsing by artist: ${groups} groups, counts match their drill-down"
+
+# CAT-06: format and bitrate distribution, with unanalysed formats marked.
+dist=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/distribution")
+mp3_analysed=$(echo "$dist" | json 'str(next((f["analysed"] for f in d["formats"] if f["extension"]=="mp3"), None))')
+wav_analysed=$(echo "$dist" | json 'str(next((f["analysed"] for f in d["formats"] if f["extension"]=="wav"), None))')
+[ "$mp3_analysed" = "True" ] || fail "mp3 is not reported as analysed: ${dist}"
+[ "$wav_analysed" = "False" ] || fail "wav is not reported as unanalysed: ${dist}"
+banded=$(echo "$dist" | json 'str(sum(b["files"] for b in d["bitrate"]))')
+[ "$banded" = "$audio" ] || fail "bitrate bands total ${banded}, but there are ${audio} audio files"
+pass "format and bitrate distribution reported; bands account for all ${audio} audio files"
+
 # ---------------------------------------------------------------------------
 info "9. Fixture integrity — the stack must not have touched the music mount"
 # ---------------------------------------------------------------------------

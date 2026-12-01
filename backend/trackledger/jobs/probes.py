@@ -36,6 +36,8 @@ __all__ = [
     "MusicProbe",
     "probe_assets_writable",
     "probe_music_mount",
+    "read_mount_device",
+    "read_mount_filesystem",
     "read_mount_options",
 ]
 
@@ -84,6 +86,13 @@ class MusicProbe:
     access_mode: LibraryAccessMode
     mount_options: str | None = None
     entry_count: int | None = None
+    #: Mount identity and informational free space (CAT-01). All optional:
+    #: a bind mount that is not itself a mount point has no mountinfo line,
+    #: and "unknown" is a valid answer (PRD §4).
+    device: str | None = None
+    filesystem: str | None = None
+    total_bytes: int | None = None
+    free_bytes: int | None = None
     error: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
@@ -117,6 +126,20 @@ def read_mount_options(target: Path) -> str | None:
     ``ro,nosuid,nodev,relatime`` and a `:rw` bind of the same host directory
     reports ``rw,...``.
     """
+    fields = _mountinfo_fields(target)
+    return fields[5] if fields is not None and len(fields) >= 6 else None
+
+
+def _mountinfo_fields(target: Path) -> list[str] | None:
+    """The ``/proc/self/mountinfo`` line for ``target``, split into fields.
+
+    ``None`` when the path is not itself a mount point, or on a system with no
+    ``mountinfo`` — which callers must report as unknown rather than assuming
+    either answer.
+
+    Field layout: ``id parent major:minor root mountpoint options
+    [optional...] - fstype source superoptions``.
+    """
     mountinfo = Path("/proc/self/mountinfo")
     if not mountinfo.exists():
         return None
@@ -125,13 +148,55 @@ def read_mount_options(target: Path) -> str | None:
     try:
         for line in mountinfo.read_text().splitlines():
             fields = line.split()
-            # id parent major:minor root mountpoint options ...
             if len(fields) >= 6 and fields[4] == wanted:
-                return fields[5]
+                return fields
     except OSError as exc:
         _logger.warning("mountinfo_unreadable", error=str(exc))
         return None
     return None
+
+
+def read_mount_device(target: Path) -> str | None:
+    """Return the mount's device identity (``major:minor``), or ``None``.
+
+    CAT-01 asks Settings to show *mount identity*, and this is the honest form
+    of it: the kernel's device number for whatever is mounted there. It changes
+    when the mount changes, which is the question an operator is really asking
+    — "is this still the share I configured?" — and it answers it without
+    disclosing the host-side path, which is the operator's configuration and
+    does not belong in application output.
+    """
+    fields = _mountinfo_fields(target)
+    return fields[2] if fields is not None and len(fields) >= 3 else None
+
+
+def read_mount_filesystem(target: Path) -> str | None:
+    """Return the mount's filesystem type, or ``None``.
+
+    In ``mountinfo`` the variable-length optional fields are terminated by a
+    lone ``-``, after which the filesystem type comes first. Parsing from the
+    separator rather than a fixed index is the only correct way to read it.
+    """
+    fields = _mountinfo_fields(target)
+    if fields is None or "-" not in fields:
+        return None
+    separator = fields.index("-")
+    return fields[separator + 1] if len(fields) > separator + 1 else None
+
+
+def _free_space(target: Path) -> tuple[int | None, int | None]:
+    """Total and available bytes on the filesystem holding ``target``.
+
+    Informational only, per CAT-01 — the library is read-only, so this is
+    context for the operator, never an input to a decision. ``f_bavail`` rather
+    than ``f_bfree``: the space actually usable, not including the reserve.
+    """
+    try:
+        stats = os.statvfs(target)
+    except OSError as exc:
+        _logger.debug("statvfs_failed", path=str(target), error=str(exc))
+        return None, None
+    return stats.f_frsize * stats.f_blocks, stats.f_frsize * stats.f_bavail
 
 
 def _access_mode_from_options(options: str | None) -> LibraryAccessMode:
@@ -179,6 +244,9 @@ def probe_music_mount(path: Path) -> MusicProbe:
     is_directory = path.is_dir()
     options = read_mount_options(path)
     access_mode = _access_mode_from_options(options)
+    device = read_mount_device(path)
+    filesystem = read_mount_filesystem(path)
+    total_bytes, free_bytes = _free_space(path)
 
     readable = False
     entry_count: int | None = None
@@ -208,6 +276,10 @@ def probe_music_mount(path: Path) -> MusicProbe:
         access_mode=access_mode,
         mount_options=options,
         entry_count=entry_count,
+        device=device,
+        filesystem=filesystem,
+        total_bytes=total_bytes,
+        free_bytes=free_bytes,
         error=error,
     )
 

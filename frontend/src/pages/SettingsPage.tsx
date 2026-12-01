@@ -1,6 +1,6 @@
 import { Alert, Badge, Card, Code, Group, Loader, Stack, Table, Text, Title } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
-import { api, webVersion } from '../api';
+import { api, webVersion, type MusicMountDetail } from '../api';
 import { StateBadge } from '../components/StateBadge';
 
 /**
@@ -18,6 +18,13 @@ export function SettingsPage() {
 
   const mismatch =
     backend.data != null && webVersion.version !== 'dev' && backend.data.version !== webVersion.version;
+
+  // CAT-01 asks Settings to show mount identity and informational free space.
+  // The probe reports both with the status checks, so there is nothing extra
+  // to fetch — it was simply never rendered.
+  const mount = status.data?.checks.find((check) => check.name === 'music_mount')?.detail as
+    | MusicMountDetail
+    | undefined;
 
   return (
     <Stack gap="lg">
@@ -45,6 +52,9 @@ export function SettingsPage() {
                 value={overview.data.library.exclusions.join(', ') || 'none'}
                 mono
               />
+              <Row label="Mount identity" value={mountIdentity(mount)} mono />
+              <Row label="Access mode" value={mount?.access_mode?.replace(/_/g, '-') ?? 'unknown'} />
+              <Row label="Free space" value={freeSpace(mount)} />
             </Table.Tbody>
           </Table>
         ) : (
@@ -129,6 +139,38 @@ export function SettingsPage() {
       </Card>
     </Stack>
   );
+}
+
+/**
+ * The mount's kernel identity: device number and filesystem type.
+ *
+ * Deliberately not the host path. That is the operator's deployment
+ * configuration and does not belong in application output — but the device
+ * number answers the question they actually have, which is whether this is
+ * still the share they configured.
+ */
+function mountIdentity(mount: MusicMountDetail | undefined): string {
+  if (!mount?.device) return 'unknown — not a mount point inside the container';
+  return mount.filesystem ? `${mount.device} (${mount.filesystem})` : mount.device;
+}
+
+function freeSpace(mount: MusicMountDetail | undefined): string {
+  if (mount?.free_bytes == null || mount.total_bytes == null) return 'unknown';
+  const used = mount.total_bytes - mount.free_bytes;
+  const percent = mount.total_bytes > 0 ? Math.round((used / mount.total_bytes) * 100) : 0;
+  return `${bytes(mount.free_bytes)} free of ${bytes(mount.total_bytes)} (${percent}% used)`;
+}
+
+/** Decimal units, as NAS vendors and Synology's own UI report them. */
+function bytes(value: number): string {
+  const units = ['B', 'kB', 'MB', 'GB', 'TB', 'PB'];
+  let scaled = value;
+  let unit = 0;
+  while (scaled >= 1000 && unit < units.length - 1) {
+    scaled /= 1000;
+    unit += 1;
+  }
+  return `${scaled.toFixed(scaled < 10 && unit > 0 ? 1 : 0)} ${units[unit]}`;
 }
 
 function Row({ label, value, mono }: { label: string; value: string; mono?: boolean }) {

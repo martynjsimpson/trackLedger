@@ -370,7 +370,7 @@ def _install_routes(
         """
         if body.pool not in WORKER_POOLS:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"Unknown pool '{body.pool}'. Expected one of: {', '.join(WORKER_POOLS)}.",
             )
 
@@ -428,6 +428,59 @@ def _install_routes(
             ],
         }
 
+    @app.post(f"{API_PREFIX}/jobs/{{job_id}}/cancel", tags=["jobs"])
+    def cancel_job(job_id: uuid.UUID, session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
+        """Ask a queued or running job to stop.
+
+        The queue has honoured cancellation at safe boundaries since 0.2, and
+        the worker checks for it at every checkpoint — but nothing exposed it,
+        so the owner's only way to stop a scan of 50,000 files was to restart
+        the container, which is precisely the abrupt stop the design avoids.
+        PRD §8.2 requires cancellation in this release; this is what makes it
+        reachable.
+
+        A queued job is cancelled outright. A running one moves to
+        ``cancel_requested`` and stops at its next item boundary, so the work
+        already done stays committed.
+        """
+        state = queue.cancel(session, job_id)
+        if state is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such job.")
+        session.commit()
+        return {"job_id": str(job_id), "state": state}
+
+    @app.post(f"{API_PREFIX}/jobs/{{job_id}}/retry", tags=["jobs"])
+    def retry_job(job_id: uuid.UUID, session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
+        """Run a finished job again (JOB-03, "explicit retry of failures").
+
+        Enqueues a *new* job with the same kind, pool and payload rather than
+        resetting the old one. The failed attempt and its error stay in the
+        history, which is the point of recording them: a retry that erases what
+        went wrong leaves nothing to learn from.
+        """
+        from sqlalchemy import select
+
+        job = session.execute(select(Job).where(Job.id == job_id)).scalar_one_or_none()
+        if job is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such job.")
+        if job.state not in {"failed", "cancelled"}:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(f"This job is {job.state}. Only a failed or cancelled job can be retried."),
+            )
+
+        replacement = queue.enqueue(
+            session,
+            kind=job.kind,
+            pool=job.pool,
+            payload=dict(job.payload),
+            max_attempts=job.max_attempts,
+        )
+        new_id = replacement.id
+        session.commit()
+        _logger.info("job_retried", original_job_id=str(job_id), job_id=str(new_id), kind=job.kind)
+        return {"job_id": str(new_id), "retry_of": str(job_id), "state": "queued"}
+
     @app.get(f"{API_PREFIX}/jobs", tags=["jobs"])
     def list_recent_jobs(session: SessionDep, _owner: OwnerDep, limit: int = 20) -> dict[str, Any]:
         """The most recent jobs, newest first."""
@@ -458,6 +511,10 @@ def _install_routes(
                     # not a reasonable thing to ask of an operator.
                     "error": job.error,
                     "created_at": job.created_at.isoformat(),
+                    # JOB-01 requires elapsed time. It is derived in the client
+                    # from these two, because a server-computed "elapsed" is
+                    # stale the moment it is serialised.
+                    "started_at": job.started_at.isoformat() if job.started_at else None,
                     "finished_at": job.finished_at.isoformat() if job.finished_at else None,
                 }
                 for job in jobs

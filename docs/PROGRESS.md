@@ -1,7 +1,8 @@
 # TrackLedger development progress
 
-**Current release:** 0.2.3 | **Specifications:** PRD v0.7, architecture v0.3
-**Status:** Release 0.1 accepted. Release 0.2 (catalogue) **implemented, awaiting NAS acceptance**
+**Current release:** 0.2.4 | **Specifications:** PRD v0.7, architecture v0.3
+**Status:** Release 0.1 accepted. Release 0.2 (catalogue) **feature-complete against the PRD, awaiting
+NAS acceptance** — 0.2.4 is the closeout release
 **Last updated:** 2026-12-01
 
 > This document is the durable record of project state. It is maintained so that a developer or agent
@@ -45,7 +46,7 @@ an agreed plan.
 | V10 | Dark-only frontend shell and catalogue | ✅ Complete |
 | V11 | Safety, smoke gate, performance | ✅ Gate extended; **performance not yet measured on real hardware** |
 | V12 | Documentation and release 0.2.0 | ✅ Complete |
-| V13 | **NAS acceptance — human gate, owner only** | ⬜ **Outstanding** — deploy 0.2.2, not 0.2.1 |
+| V13 | **NAS acceptance — human gate, owner only** | ⬜ **Outstanding** — deploy 0.2.4 |
 
 ### Verified for 0.2, by execution
 
@@ -71,7 +72,46 @@ an agreed plan.
 | **Library provisioned from empty** | Dev stack destroyed and rebuilt with an empty database: `migrate` logged `library_provisioned` and the smoke gate passed with no manual SQL |
 | Provisioning is idempotent | A second `migrate` run returned the same `library_id` and left one row |
 | Quarantine change retention | Changing `TRACKLEDGER_QUARANTINE_DIR` retained the old path, reclassified the one catalogued file under the new path, and the next scan reported `files_missing=0` |
-| Suite | 335 tests pass; ruff, mypy strict, eslint, tsc, vite build all clean |
+| **Issue counts exclude non-audio** | A seeded catalogue reports `missing_artist = 1`, not 3. With the fix reverted the three affected tests fail. The gate queries all seven issue filters against the running stack and fails if any returns an unsupported file |
+| **Composition reconciles** | The release gate reported `6 audio + 4 unsupported = 10` against the fixture library |
+| **Browsing agrees with its drill-down** | Artist groups and the file counts their rows open are the same number, asserted in the gate and checked in a browser |
+| **Distribution marks what is analysed** | `mp3` analysed, `wav` not; bitrate bands account for every audio file |
+| **Cancellation and retry work end to end** | A queued scan cancelled through the API; a failed job retried in a browser enqueued a new job and left the original's error intact |
+| **Heartbeat survives a long job** | A 3-second job with a 0.5-second heartbeat interval: the heartbeat advances *while the job is running*. With the fix reverted the test fails |
+| **Mount identity and free space** | Settings shows `0:44 (virtiofs)`, `read-only`, `51 GB free of 996 GB (95% used)` — no host path disclosed |
+| **Collapsed failure detail** | A five-line scan failure renders as one line with `+4 more`, and expands in full on click |
+| Suite | 356 tests pass; ruff, mypy strict, eslint, tsc, vite build all clean; the full 10-section smoke gate passes against a built stack |
+
+### 0.2 closeout audit — every CAT and JOB requirement, re-checked against the code, 2026-12-01
+
+Done for 0.2.4 at the owner's request: "re-check the PRD and make sure we have met the requirements of
+0.2". Three P0 requirements were specified and had never been built. They are built now. Where a
+requirement is judged met by something other than a literal reading, the reasoning is stated rather than
+the box simply being ticked.
+
+| Req | Requirement | Verdict |
+|---|---|---|
+| CAT-01 | Mounted root, validated readability, **mount identity and free space in Settings** | ✅ **Fixed in 0.2.4.** Identity and free space were never displayed; the probe now reports the kernel device number and filesystem type (never the host path — that is the operator's configuration) and `statvfs` free space |
+| CAT-02 | Owner-initiated recursive scan, incremental/full, exclusions, quarantine pruned during traversal, coverage semantics | ✅ Verified by fixtures and by a 50,140-file real scan |
+| CAT-03 | Stable id, path, size, timestamps, SHA-256, all frames including unknown, originals separate from normalised | ✅ |
+| CAT-04 | Duration, codec, sample rate, channels, bitrate mode; unavailable ≠ zero; analyser version | ✅ |
+| CAT-05 | Searchable paginated catalogue, sortable/filterable; detail with original tags and provenance | ✅ Duplicates and errors-as-a-sort are 0.3; BPM/key are read and displayed, not calculated |
+| CAT-06 | Dashboard with file count, **format/bitrate distribution**, coverage, scan errors; drill-down from every metric | ✅ **Fixed in 0.2.4.** No distribution existed. `GET /catalogue/distribution` now reports extensions across everything inventoried (marking which this release analyses) and bitrate bands across audio |
+| CAT-07 | Browser audio preview | ⬜ **P1, deliberately not in 0.2.** Not in the agreed plan |
+| CAT-08 | Issue-driven Overview; distinguish not analysed / unavailable / in progress / zero | ✅ The four states were always honest. 0.2.4 fixed what the numbers *counted* — see ADR-0013 |
+| CAT-09 | Combined filters, grouping, **artist and album browsing with counts and drill-down**, cross-page selection | ✅ **Fixed in 0.2.4.** Browsing never existed. Added as views within the Catalogue, not a fifth nav item, because §8.2 fixes the navigation and CAT-09 rules out an album-first workflow. **Configurable columns remain unbuilt** — logged in `TEST_DEBT.md`, not claimed here |
+| CAT-10 | Coverage per field, issue counts, scan progress; no composite health score | ✅ Judged met: the issue counts *are* the per-field measure, and 0.2.4 added the denominator (`Audio files`) that makes them readable as coverage. No composite score exists, as required |
+| CAT-11 | Quarantine reserved, pruned during traversal, previous locations retained | ✅ Verified, including a quarantine rename retaining the old path |
+| JOB-01 | Durable state, progress, stage, **elapsed time**, errors | ✅ **Elapsed time added in 0.2.4.** `paused` is still absent by design — see `JobState`'s docstring; nothing in 0.2 can pause |
+| JOB-02 | Independent pools, checkpointing at file level | ✅ `analysis` and `metadata`; checkpoint every 50 files. Per-pool CPU/IO limits are Compose-level, not application configuration |
+| JOB-03 | Restart-safe retries, **cancellation at safe boundaries**, **explicit retry of failures** | ✅ **Fixed in 0.2.4.** The queue has honoured cancellation since 0.2 and the worker stops at an item boundary — but **nothing exposed it**, so the only way to stop a 50,000-file scan was to restart the container. `POST /jobs/{id}/cancel` and `/retry` now exist, with controls on Jobs and a Stop button on the Overview |
+| JOB-04 | Scheduled scans, quiet hours | ⬜ **P1, release 0.8** |
+| JOB-05 | CSV/JSON export, documented backup and restore | ⬜ **P1, release 0.8.** Backup/restore *is* documented in the README |
+
+**Three P0 requirements had been missed: CAT-01's free space and mount identity, CAT-06's distribution,
+CAT-09's browsing — and JOB-03's cancellation, which is the one that mattered in practice.** The lesson is
+the same one 0.2.2 taught: a requirement with no gate asserting it is a requirement nobody notices is
+missing. Each of the four now has an assertion in `scripts/smoke-test.sh`, not only a unit test.
 
 ### Known gaps in 0.2
 
@@ -80,9 +120,12 @@ an agreed plan.
 - **Filenames that are not valid UTF-8 are handled but untested.** They are stored with U+FFFD
   substitutions, so the stored path does not round-trip to the file. macOS enforces valid UTF-8 filenames,
   so the case could not be constructed on the development machine.
-- `library.mount_identity` is never populated. The column exists so that a replaced mount can be detected,
-  but nothing writes it: the migration task has no music mount, and the scanner does not record it. Nothing
-  reads it either, so this is a dormant column rather than a wrong value.
+- `library.mount_identity` is still never populated, although Settings now *displays* mount identity
+  (0.2.4, from the worker's live probe, which is the honest source — the migration task has no music
+  mount). The column remains dormant: nothing writes it and nothing reads it. Detecting a *replaced*
+  mount across restarts still needs it, which is 0.3 work.
+- **Configurable columns (CAT-09) are not built.** Filters, sorting, grouping and cross-page selection
+  are; choosing which columns the table shows is not.
 - **Performance is unmeasured.** No 50,000-file benchmark has been run. The PRD's 1 s p95 target is a
   target, not a measurement, and the plan's V11 acceptance criterion for it is not met.
 - Bulk *operations* do not exist; the frozen selection mechanism does, because getting it wrong in 0.4
@@ -182,6 +225,24 @@ Each of these cost real debugging time. They are not stylistic preferences.
     are both written by `trackledger migrate`, the one container that runs exactly once per deployment and
     the only one holding the owner role. The API role cannot write catalogue data, deliberately.
 
+16. **A count must say what it counts.** The Overview reported 14,198 files "missing album"; 6,676 of them
+    were artwork, playlists and project files that cannot have one. The predicates were written against
+    outer-joined rows, where an absent tags row reads as NULL and so matches every `IS NULL` test. Three of
+    the seven filters were unaffected only by accident, which is why the rule is now explicit and enforced
+    by the gate rather than left to the shape of each expression. See
+    [ADR-0013](adr/0013-issue-counts-are-about-audio.md).
+
+17. **A capability nothing exposes is a capability you do not have.** Job cancellation was implemented,
+    tested and honoured by the worker at safe boundaries from 0.2.0 — with no endpoint and no button. The
+    API's own error message told the owner to "wait for it to finish, or cancel it", advice they could not
+    act on. The requirement was ticked because the mechanism existed; what was never checked was whether
+    anyone could reach it.
+
+18. **The heartbeat was only written between jobs.** A multi-hour scan left it untouched throughout, so
+    Settings reported "No live worker in: analysis" while the worker was demonstrably working. The *lease*
+    was renewed at every checkpoint, so nothing was at risk — but a liveness indicator that goes red during
+    normal operation teaches you to ignore it, which is worse than not having one.
+
 ---
 
 ## 5. Architectural decisions
@@ -200,6 +261,7 @@ Each of these cost real debugging time. They are not stylistic preferences.
 | [0010](adr/0010-technical-properties-on-the-revision.md) | Technical properties on the revision, not a separate analysis table | Minor — see the ADR |
 | [0011](adr/0011-library-provisioned-from-configuration.md) | The library is provisioned from configuration by the migration task | No |
 | [0012](adr/0012-real-world-text-is-not-storable-text.md) | Real-world tag text is cleaned and fitted; each file is isolated in a savepoint | No |
+| [0013](adr/0013-issue-counts-are-about-audio.md) | Issue counts are about audio; files that are not audio get their own tile and filter | No |
 
 ### Owner decisions
 

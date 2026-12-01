@@ -129,13 +129,60 @@ export interface Job {
   /** Why the job failed, when it did. Null on every other state. */
   error: string | null;
   created_at: string;
+  /** When the worker picked it up. Null while queued. */
+  started_at: string | null;
   finished_at: string | null;
 }
 
+/**
+ * The `music_mount` check's detail, as the probe reports it (CAT-01).
+ *
+ * Every field is optional because "unknown is a valid answer" (PRD §4): a bind
+ * mount that is not itself a mount point has no `mountinfo` line, and saying so
+ * is better than inventing a value.
+ */
+export interface MusicMountDetail {
+  path?: string;
+  access_mode?: string;
+  mount_options?: string | null;
+  device?: string | null;
+  filesystem?: string | null;
+  total_bytes?: number | null;
+  free_bytes?: number | null;
+  entry_count?: number | null;
+}
+
+export interface BrowseGroup {
+  /** The normalised value, which is what the drill-down filters on. */
+  value: string | null;
+  /** The original spelling, for display. */
+  label: string;
+  files: number;
+}
+
+export interface BrowsePage {
+  by: string;
+  total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+  groups: BrowseGroup[];
+}
+
+export interface Distribution {
+  /** Every extension inventoried, not only the analysed ones. */
+  formats: { extension: string; files: number; analysed: boolean }[];
+  bitrate: { label: string; files: number }[];
+}
+
 export interface CatalogueFilter {
+  /** Index signature so this can be handed straight to the query builder. */
+  [key: string]: string | number | undefined;
   search?: string;
   state?: string;
   issue?: string;
+  artist?: string;
+  album?: string;
   sort?: string;
   direction?: 'asc' | 'desc';
   page?: number;
@@ -198,10 +245,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-function query(filter: CatalogueFilter): string {
+function query(filter: Record<string, unknown>): string {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(filter)) {
-    if (value !== undefined && value !== null && value !== '') params.set(key, String(value));
+    // Only scalars become query parameters. Anything else would stringify to
+    // "[object Object]" and be silently sent as a filter value.
+    if (typeof value === 'string' && value !== '') params.set(key, value);
+    else if (typeof value === 'number' || typeof value === 'boolean') params.set(key, String(value));
   }
   const rendered = params.toString();
   return rendered ? `?${rendered}` : '';
@@ -221,8 +271,11 @@ export const api = {
 
   overview: () => request<Overview>('/catalogue/overview'),
   files: (filter: CatalogueFilter) => request<FilePage>(`/catalogue/files${query(filter)}`),
+  browse: (by: string, params: { search?: string; page?: number; page_size?: number }) =>
+    request<BrowsePage>(`/catalogue/browse${query({ by, ...params })}`),
+  distribution: () => request<Distribution>('/catalogue/distribution'),
   file: (id: string) => request<FileDetail>(`/catalogue/files/${id}`),
-  selection: (filter: Pick<CatalogueFilter, 'search' | 'state' | 'issue'>) =>
+  selection: (filter: Pick<CatalogueFilter, 'search' | 'state' | 'issue' | 'artist' | 'album'>) =>
     request<{ count: number; truncated: boolean; file_ids: string[] }>('/catalogue/selection', {
       method: 'POST',
       body: JSON.stringify(filter),
@@ -237,6 +290,12 @@ export const api = {
 
   jobs: () => request<{ jobs: Job[] }>('/jobs'),
   job: (id: string) => request<Job & { events: { event: string; at: string }[] }>(`/jobs/${id}`),
+  cancelJob: (id: string) =>
+    request<{ job_id: string; state: string }>(`/jobs/${id}/cancel`, { method: 'POST' }),
+  retryJob: (id: string) =>
+    request<{ job_id: string; retry_of: string; state: string }>(`/jobs/${id}/retry`, {
+      method: 'POST',
+    }),
 
   artworkUrl: (sha256: string, thumbnail = true) =>
     `${BASE}/catalogue/artwork/${sha256}?thumbnail=${String(thumbnail)}`,
