@@ -52,6 +52,7 @@ __all__ = [
     "Asset",
     "File",
     "FileArtwork",
+    "FileKind",
     "FileRevision",
     "FileState",
     "FileTags",
@@ -75,6 +76,32 @@ class FileState(StrEnum):
     MISSING = "missing"
     QUARANTINED = "quarantined"
     UNSUPPORTED = "unsupported"
+
+
+class FileKind(StrEnum):
+    """What kind of thing a file is, judged by extension during traversal.
+
+    Separate from :class:`FileState`, which says whether the file is *there*.
+    This says whether the catalogue was ever going to be able to read it, which
+    is what the composition figures need: before 0.2.5 a WAV master and a cover
+    image were both ``state = 'unsupported'`` and indistinguishable, so "you
+    have 132 WAVs" was a fact the catalogue held and could not report.
+
+    ``AUDIO_SUPPORTED`` together with ``state = 'unsupported'`` is the one
+    combination that means something in its own right: a file whose format this
+    release can read, inventoried before it could. That is the owner's 1,702
+    FLAC and M4A files between upgrading and the next incremental scan, and the
+    Overview reports the count so it can be watched reaching zero.
+    """
+
+    #: An extension this release parses: MP3, FLAC or M4A.
+    AUDIO_SUPPORTED = "audio_supported"
+    #: Audio this release inventories but does not parse: WAV, WMA and others.
+    AUDIO_UNSUPPORTED = "audio_unsupported"
+    #: Sidecars and companions: artwork, playlists, logs, notes.
+    ANCILLARY = "ancillary"
+    #: Everything else. Project files, partial downloads, strays.
+    OTHER = "other"
 
 
 class ParseStatus(StrEnum):
@@ -199,6 +226,41 @@ class ScanRun(Base):
         BigInteger, nullable=False, server_default=text("0")
     )
     files_missing: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+
+    #: Inventoried without being parsed, because the format is not supported.
+    #: Added in 0.2.5 so the outcome breakdown reconciles: every file seen lands
+    #: in exactly one of added, updated, unchanged, unsupported or failed.
+    #: Before this existed, an unsupported file incremented ``files_seen`` alone,
+    #: which is why the owner's 50,140-seen scan reported 43,464 added and 38
+    #: unchanged and appeared to have lost 6,638 files. Nothing was lost; the
+    #: breakdown simply had nowhere to put them.
+    files_unsupported: Mapped[int] = mapped_column(
+        BigInteger,
+        nullable=False,
+        server_default=text("0"),
+        comment="Inventoried without parsing, because the format is unsupported.",
+    )
+
+    #: Files this run could not record. Counted separately from ``errors``,
+    #: which also includes unreadable directories — a per-file failure and an
+    #: unreadable directory are different events with different consequences.
+    files_failed: Mapped[int] = mapped_column(
+        BigInteger,
+        nullable=False,
+        server_default=text("0"),
+        comment="Files this run could not record. Excludes unreadable directories.",
+    )
+
+    #: Files parsed for the first time because the format became supported,
+    #: not because the file changed. Reported apart from ``files_added`` so a
+    #: support-status change is never misread as physical file replacement.
+    files_promoted: Mapped[int] = mapped_column(
+        BigInteger,
+        nullable=False,
+        server_default=text("0"),
+        comment="Parsed first time because the format became supported.",
+    )
+
     bytes_seen: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     errors: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
 
@@ -227,6 +289,11 @@ class File(Base):
             "state IN ('missing', 'present', 'quarantined', 'unsupported')",
             name="state_is_known",
         ),
+        CheckConstraint(
+            "kind IN ('ancillary', 'audio_supported', 'audio_unsupported', 'other')",
+            name="kind_is_known",
+        ),
+        Index("ix_file_library_kind", "library_id", "kind"),
         # One active row per path per library. A moved-away path can be
         # reoccupied, so the constraint covers only live states.
         Index(
@@ -254,6 +321,18 @@ class File(Base):
     normalised_path: Mapped[str] = mapped_column(String(4096), nullable=False)
 
     state: Mapped[str] = mapped_column(String(16), nullable=False, server_default=text("'present'"))
+
+    #: What kind of file this is, by extension (:class:`FileKind`). Judged
+    #: during traversal, before anything is read, so it describes what the file
+    #: claims to be; ``file_revision.parse_status`` records what it turned out
+    #: to be.
+    kind: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        server_default=text("'other'"),
+        comment="What kind of file this is, by extension. See FileKind.",
+    )
+
     current_revision_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     last_seen_run_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
 
@@ -281,6 +360,20 @@ class FileRevision(Base):
             name="parse_status_is_known",
         ),
         CheckConstraint("size_bytes >= 0", name="size_not_negative"),
+        CheckConstraint(
+            "container IS NULL OR container IN ('flac', 'mp3', 'mp4')", name="container_is_known"
+        ),
+        CheckConstraint(
+            "audio_codec IS NULL OR audio_codec IN ('aac', 'alac', 'flac', 'mp3')",
+            name="audio_codec_is_known",
+        ),
+        CheckConstraint(
+            "bitrate_source IS NULL OR bitrate_source IN "
+            "('container_header', 'frame_header', 'frame_sizes')",
+            name="bitrate_source_is_known",
+        ),
+        CheckConstraint("bit_depth IS NULL OR bit_depth > 0", name="bit_depth_positive"),
+        Index("ix_file_revision_container_codec", "container", "audio_codec"),
         # The same content hash at the same path is the same observation.
         UniqueConstraint("file_id", "sha256", "size_bytes", name="unique_observation"),
         Index("ix_file_revision_sha256", "sha256"),
@@ -318,7 +411,55 @@ class FileRevision(Base):
     bitrate_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)
     sample_rate_hz: Mapped[int | None] = mapped_column(Integer, nullable=True)
     channels: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    #: The detailed codec descriptor as the reader found it, e.g.
+    #: ``mp3-mpeg1-layer3``, ``flac``, ``aac-lc``, ``alac``. Kept as read.
     codec: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+    # -- container, codec and quality classification (0.2.5) ------------------
+    # Container and codec are separate because an extension tells you neither
+    # with certainty, and because M4A/AAC and M4A/ALAC are the case this
+    # release exists to distinguish: same container, opposite quality story.
+
+    #: Detected container (:class:`~trackledger.catalogue.formats.Container`).
+    container: Mapped[str | None] = mapped_column(
+        String(16),
+        nullable=True,
+        comment="Detected container: mp3, flac or mp4. NULL when nothing was parsed.",
+    )
+
+    #: Detected codec family
+    #: (:class:`~trackledger.catalogue.formats.AudioCodec`). Normalised, for
+    #: filtering and grouping; ``codec`` above keeps the detailed descriptor.
+    audio_codec: Mapped[str | None] = mapped_column(
+        String(16), nullable=True, comment="Detected codec family: mp3, flac, aac or alac."
+    )
+
+    #: Whether the codec encodes without loss. ``NULL`` means unknown, which is
+    #: distinct from ``false`` — and a ``true`` here is a statement about the
+    #: codec, never about the audio's provenance. An MP3 decoded and re-encoded
+    #: to FLAC reports ``true`` and is no better than the MP3 it came from.
+    lossless: Mapped[bool | None] = mapped_column(
+        nullable=True, comment="Whether the codec encodes without loss. NULL means unknown."
+    )
+
+    #: Bits per sample, for lossless codecs where the container declares it.
+    #: ``NULL`` for lossy codecs: AAC reports 16 through Mutagen and it means
+    #: nothing, so recording it would be inventing a property the format does
+    #: not have.
+    bit_depth: Mapped[int | None] = mapped_column(
+        Integer, nullable=True, comment="Bits per sample, for lossless codecs where declared."
+    )
+
+    #: How ``bitrate_bps`` was obtained
+    #: (:class:`~trackledger.catalogue.formats.BitrateSource`). Required to
+    #: read the number safely: an ALAC file's container-declared bitrate is the
+    #: decoded PCM rate, roughly ten times what it occupies on disk.
+    bitrate_source: Mapped[str | None] = mapped_column(
+        String(24),
+        nullable=True,
+        comment="How bitrate_bps was obtained, which decides what it compares with.",
+    )
 
     #: Version of the code that produced these values, so a later improvement
     #: can identify observations worth redoing.
@@ -444,9 +585,24 @@ class FileArtwork(Base):
         ForeignKey("asset.sha256", ondelete="RESTRICT"), nullable=False
     )
 
-    #: ID3 picture type, e.g. 3 for front cover. Kept as the raw numeric value
-    #: so an unusual type is preserved rather than collapsed into "other".
+    #: Picture type, e.g. 3 for front cover, using the ID3/FLAC numbering the
+    #: two formats share. Kept as the raw numeric value so an unusual type is
+    #: preserved rather than collapsed into "other".
+    #:
+    #: ``NULL`` for MP4, which has no equivalent: a ``covr`` atom carries image
+    #: bytes and nothing else. Recording 3 there would assert a front cover the
+    #: file never claimed.
     picture_type: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    #: Where the image came from: ``id3-apic``, ``flac-picture`` or
+    #: ``mp4-covr``. Retained because the formats do not encode the same roles,
+    #: so what a missing picture type means depends on which format it is
+    #: missing from.
+    source: Mapped[str | None] = mapped_column(
+        String(32),
+        nullable=True,
+        comment="Native structure the image came from: id3-apic, flac-picture, mp4-covr.",
+    )
     description: Mapped[str | None] = mapped_column(String(512), nullable=True)
     position: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
 

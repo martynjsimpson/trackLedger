@@ -5,9 +5,13 @@ import { api } from '../api';
 /**
  * Everything observed about one file.
  *
- * Shows the raw frames as well as the typed fields, because CAT-03 keeps both
- * and the raw capture is the authoritative one. A custom frame a DJ added
- * twenty years ago should be visible here, not quietly absent.
+ * Shows the native metadata as well as the typed fields, because CAT-03 keeps
+ * both and the native capture is the authoritative one. A custom frame a DJ
+ * added twenty years ago should be visible here, not quietly absent — and from
+ * 0.2.5 that includes a repeated Vorbis comment and a freeform MP4 atom.
+ *
+ * Native values are rendered as text by Mantine, never as HTML. They come from
+ * the owner's own files, but a tag is still untrusted input.
  */
 export function FileDetailDrawer({
   fileId,
@@ -69,6 +73,15 @@ export function FileDetailDrawer({
                   <Text size="xs" c="dimmed">
                     {art.width ?? '?'}×{art.height ?? '?'} · {art.mime_type ?? 'unknown'}
                   </Text>
+                  <Text size="xs" c="dimmed">
+                    {art.source ?? 'unknown source'}
+                    {/* MP4 cover atoms carry no picture type, so an absent one
+                        there is the format's limit rather than a gap in the
+                        file. Saying which structure it came from is what makes
+                        the difference readable. */}
+                    {art.picture_type !== null && ` · type ${String(art.picture_type)}`}
+                    {art.picture_type === null && art.source === 'mp4-covr' && ' · no type (MP4)'}
+                  </Text>
                 </Stack>
               ))}
             </Group>
@@ -89,22 +102,62 @@ export function FileDetailDrawer({
             />
           </Section>
 
+          <Section title="Format">
+            <Rows
+              rows={[
+                ['Container', data.container ? data.container.toUpperCase() : null],
+                ['Codec', data.audio_codec ? data.audio_codec.toUpperCase() : null],
+                ['Codec detail', data.codec],
+                [
+                  'Compression',
+                  data.lossless === null
+                    ? null
+                    : data.lossless
+                      ? 'Lossless'
+                      : 'Lossy',
+                ],
+                // Recorded for lossless codecs only. AAC reports 16 through
+                // Mutagen and it means nothing, so it is deliberately absent
+                // rather than stored as a number that looks like evidence.
+                ['Bit depth', data.bit_depth ? `${String(data.bit_depth)}-bit` : null],
+              ]}
+            />
+            {data.lossless === true && (
+              <Text size="xs" c="dimmed">
+                Lossless describes the codec, not where the audio came from. An MP3 decoded and
+                re-encoded to a lossless format is lossless from that point and no better than
+                the MP3 it came from.
+              </Text>
+            )}
+          </Section>
+
           <Section title="Audio, measured from the file">
             <Rows
               rows={[
                 ['Duration', data.duration_seconds ? `${data.duration_seconds.toFixed(2)} s` : null],
                 ['Bitrate', data.bitrate_bps ? `${String(Math.round(data.bitrate_bps / 1000))} kbps` : null],
+                ['Bitrate measured from', bitrateSourceLabel(data.bitrate_source)],
                 ['Bitrate mode', data.bitrate_mode],
                 ['Sample rate', data.sample_rate_hz ? `${String(data.sample_rate_hz)} Hz` : null],
                 ['Channels', data.channels ? String(data.channels) : null],
                 ['Size', data.size_bytes ? `${(data.size_bytes / 1024 / 1024).toFixed(2)} MB` : null],
               ]}
             />
+            {data.bitrate_source === 'container_header' && data.lossless === true && (
+              <Alert color="yellow" variant="light" p="xs">
+                <Text size="xs">
+                  This bitrate is declared by the container. For ALAC it is the decoded PCM rate,
+                  which is far higher than what the file actually stores — so it is not a measure
+                  of size or quality, and it does not compare with an MP3&apos;s.
+                </Text>
+              </Alert>
+            )}
           </Section>
 
-          <Section title={`Raw frames (${String(data.raw_frames.length)})`}>
+          <Section title={`Native metadata (${String(data.raw_frames.length)})`}>
             <Text size="xs" c="dimmed" mb="xs">
-              Captured exactly as read, including unknown and duplicated frames. These are kept so
+              Captured exactly as read — ID3 frames, Vorbis comments or MP4 atoms, including
+              unknown and repeated entries in their original order and case. These are kept so
               nothing in your tags is silently lost.
             </Text>
             <Table fz="xs" verticalSpacing={2}>
@@ -116,7 +169,7 @@ export function FileDetailDrawer({
                     </Table.Td>
                     <Table.Td>
                       <Text size="xs" lineClamp={2}>
-                        {frame.value ?? (frame.kind === 'picture' ? '(embedded image)' : '—')}
+                        {frame.value ?? nativeEntryFallback(frame.kind)}
                       </Text>
                     </Table.Td>
                   </Table.Tr>
@@ -129,9 +182,13 @@ export function FileDetailDrawer({
             <Rows
               rows={[
                 ['SHA-256', data.sha256],
-                ['Tag versions', data.tag_versions.join(', ') || null],
+                ['Metadata format', data.tag_versions.join(', ') || null],
                 ['First seen', new Date(data.first_seen_at).toLocaleString()],
                 ['Revisions', String(data.revisions.length)],
+                [
+                  'Read by',
+                  data.revisions.find((revision) => revision.is_current)?.reader_version ?? null,
+                ],
               ]}
             />
           </Section>
@@ -139,6 +196,38 @@ export function FileDetailDrawer({
       )}
     </Drawer>
   );
+}
+
+/** Where a bitrate came from, which decides what it can be compared with. */
+function bitrateSourceLabel(source: string | null): string | null {
+  switch (source) {
+    case 'frame_header':
+      return 'The audio frame headers';
+    case 'frame_sizes':
+      return 'Actual compressed frame sizes';
+    case 'container_header':
+      return 'Declared by the container';
+    default:
+      return null;
+  }
+}
+
+/** What a native entry with no text value is. Stated rather than shown as a
+ * dash, because "present and not text" is different from "absent". */
+function nativeEntryFallback(kind: string | undefined): string {
+  switch (kind) {
+    case 'picture':
+      return '(embedded image)';
+    case 'block':
+      return '(present; contents not captured by this release)';
+    case 'binary':
+    case 'freeform':
+      return '(binary value)';
+    case 'stream':
+      return '(stream information)';
+    default:
+      return '—';
+  }
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {

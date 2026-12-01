@@ -15,7 +15,19 @@ import { MetricCard } from '../components/MetricCard';
  * here rather than in the issue counts: a playlist has no artist, and saying
  * so in a tile headed "Missing artist" turns a real figure into noise.
  */
-const COMPOSITION_METRICS = ['total_files', 'audio_files', 'unsupported'];
+const COMPOSITION_METRICS = [
+  'total_files',
+  'audio_files',
+  'unsupported',
+  // The breakdown of "not analysed", added in 0.2.5. Before it, a WAV master
+  // and a cover image were both simply "unsupported", so "you have 132 WAVs"
+  // was a fact the catalogue held and could not report. These four partition
+  // the figure above exactly.
+  'awaiting_analysis',
+  'unsupported_audio',
+  'ancillary',
+  'other_files',
+];
 
 export function OverviewPage({ onOpenFilter }: { onOpenFilter: (issue: string) => void }) {
   const client = useQueryClient();
@@ -138,6 +150,21 @@ export function OverviewPage({ onOpenFilter }: { onOpenFilter: (issue: string) =
 
       {data.last_scan && <LastScan scan={data.last_scan} />}
 
+      {(() => {
+        const waiting = data.metrics.find((m) => m.key === 'awaiting_analysis');
+        if (!waiting?.count) return null;
+        return (
+          <Alert color="blue" variant="light" title="Newly supported files are waiting">
+            <Text size="sm">
+              {waiting.count.toLocaleString()} file{waiting.count === 1 ? '' : 's'} in a format
+              this release reads were inventoried before it could read them. Their size and
+              modification time have not changed, so run <strong>Scan for changes</strong> to
+              have them analysed. This figure reaches zero when they have been.
+            </Text>
+          </Alert>
+        );
+      })()}
+
       <Stack gap="xs">
         <Text size="sm" fw={600} c="dimmed" tt="uppercase">
           Library
@@ -195,7 +222,7 @@ export function OverviewPage({ onOpenFilter }: { onOpenFilter: (issue: string) =
  */
 function Distributions({ data }: { data: Distribution }) {
   const formatTotal = data.formats.reduce((sum, row) => sum + row.files, 0);
-  const bitrateTotal = data.bitrate.reduce((sum, row) => sum + row.files, 0);
+  const codecTotal = data.codecs.reduce((sum, row) => sum + row.files, 0);
 
   return (
     <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
@@ -214,6 +241,10 @@ function Distributions({ data }: { data: Distribution }) {
               value={row.files}
               total={formatTotal}
               muted={!row.analysed}
+              // Supported but not yet read is a real and temporary state after
+              // an upgrade, and it needs a different answer from "cannot be
+              // read": one means run a scan, the other means nothing to do.
+              note={row.supported && !row.analysed ? 'supported — not yet scanned' : undefined}
             />
           ))}
         </Stack>
@@ -221,19 +252,67 @@ function Distributions({ data }: { data: Distribution }) {
 
       <Card withBorder radius="md" padding="md">
         <Text fw={600} mb={2}>
-          Bitrate
+          Codecs
         </Text>
         <Text size="xs" c="dimmed" mb="sm">
-          Measured from the audio frames, not read from a tag.
+          An extension is not a codec. M4A splits into AAC and ALAC, which are
+          not comparable.
         </Text>
         <Stack gap={6}>
-          {data.bitrate.map((row) => (
-            <Bar key={row.label} label={row.label} value={row.files} total={bitrateTotal} />
+          {data.codecs.map((row) => (
+            <Bar
+              key={`${row.container ?? '?'}-${row.codec ?? '?'}`}
+              label={codecLabel(row.container, row.codec)}
+              value={row.files}
+              total={codecTotal}
+              badge={row.lossless ? 'lossless' : undefined}
+              note={
+                row.bit_depth_range
+                  ? `${String(row.bit_depth_range[0])}–${String(row.bit_depth_range[1])}-bit`
+                  : undefined
+              }
+            />
           ))}
+          {data.codecs.length === 0 && (
+            <Text size="xs" c="dimmed">
+              Nothing analysed yet.
+            </Text>
+          )}
         </Stack>
       </Card>
+
+      {data.bitrate_by_codec.map((group) => (
+        <Card withBorder radius="md" padding="md" key={group.codec}>
+          <Text fw={600} mb={2}>
+            Bitrate — {group.label}
+          </Text>
+          <Text size="xs" c="dimmed" mb="sm">
+            {group.codec === 'mp3'
+              ? 'Measured from the audio frames, not read from a tag. The 192 kbps threshold on the cards above is this distribution.'
+              : 'Within this codec only. A bitrate from one codec does not compare with another.'}
+          </Text>
+          <Stack gap={6}>
+            {group.bands.map((row) => (
+              <Bar
+                key={row.label}
+                label={row.label}
+                value={row.files}
+                total={group.bands.reduce((sum, band) => sum + band.files, 0)}
+              />
+            ))}
+          </Stack>
+        </Card>
+      ))}
     </SimpleGrid>
   );
+}
+
+/** "MP3", "FLAC", "M4A / AAC". The container alone is not enough for MP4. */
+function codecLabel(container: string | null, codec: string | null): string {
+  if (container === null) return codec ?? 'unknown';
+  const shown = container === 'mp4' ? 'M4A' : container.toUpperCase();
+  if (codec === null || codec === container) return shown;
+  return `${shown} / ${codec.toUpperCase()}`;
 }
 
 function Bar({
@@ -241,18 +320,34 @@ function Bar({
   value,
   total,
   muted,
+  badge,
+  note,
 }: {
   label: string;
   value: number;
   total: number;
   muted?: boolean;
+  badge?: string;
+  note?: string;
 }) {
   const percent = total > 0 ? (value / total) * 100 : 0;
   return (
     <Group gap="sm" wrap="nowrap">
-      <Text size="xs" c={muted ? 'dimmed' : undefined} w={140} truncate="end" ff="monospace">
-        {label}
-      </Text>
+      <Group gap={4} w={170} wrap="nowrap">
+        <Text size="xs" c={muted ? 'dimmed' : undefined} truncate="end" ff="monospace">
+          {label}
+        </Text>
+        {badge && (
+          <Badge color="violet" variant="light" size="xs">
+            {badge}
+          </Badge>
+        )}
+        {note && (
+          <Text size="xs" c="dimmed" truncate="end">
+            {note}
+          </Text>
+        )}
+      </Group>
       <Progress
         value={percent}
         size="sm"
@@ -313,12 +408,19 @@ function LastScan({ scan }: { scan: ScanSummary }) {
       <Group gap="xl" mt="sm">
         {(
           [
+            // Seen is the sum of the five that follow it. Before 0.2.5 an
+            // unsupported file incremented Seen alone, so a 50,140-file scan
+            // reported 43,464 added and 38 unchanged and looked as though
+            // 6,638 files had gone missing. Nothing was lost; the breakdown
+            // had nowhere to put them.
             ['Seen', scan.files_seen],
             ['Added', scan.files_added],
             ['Updated', scan.files_updated],
             ['Unchanged', scan.files_unchanged],
+            ['Newly readable', scan.files_promoted],
+            ['Not analysed', scan.files_unsupported],
+            ['Failed', scan.files_failed],
             ['Missing', scan.files_missing],
-            ['Errors', scan.errors],
           ] as const
         ).map(([label, value]) => (
           <Stack key={label} gap={0}>

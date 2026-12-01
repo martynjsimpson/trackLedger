@@ -24,6 +24,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from trackledger.api.app import API_PREFIX, create_app
+from trackledger.catalogue.formats import AudioCodec, Container, classify_suffix
 from trackledger.config import load_settings
 from trackledger.persistence.catalogue import (
     File,
@@ -69,13 +70,22 @@ def _audio(
     album: str | None = None,
     title: str | None = None,
     bitrate: int | None = 320_000,
+    container: Container = Container.MP3,
+    codec: AudioCodec = AudioCodec.MP3,
+    bit_depth: int | None = None,
+    reader_version: str = "test",
 ) -> File:
-    """A catalogued audio file with a current revision and tags."""
+    """A catalogued audio file with a current revision and tags.
+
+    Defaults to MP3 because that is what the owner's library mostly is, and
+    because the issue predicates that matter most are the MP3 ones.
+    """
     record = File(
         library_id=library.id,
         relative_path=path,
         normalised_path=path.casefold(),
         state=FileState.PRESENT.value,
+        kind=classify_suffix(path[path.rfind(".") :]).value,
         last_seen_run_id=run.id,
     )
     session.add(record)
@@ -89,7 +99,11 @@ def _audio(
         sha256=uuid4().hex * 2,
         parse_status=ParseStatus.OK.value,
         bitrate_bps=bitrate,
-        observer_version="test",
+        container=container.value,
+        audio_codec=codec.value,
+        lossless=codec.is_lossless,
+        bit_depth=bit_depth,
+        observer_version=reader_version,
     )
     session.add(revision)
     session.flush()
@@ -115,13 +129,16 @@ def _unsupported(session: Session, library: Library, run: ScanRun, path: str) ->
     """A file the traversal inventoried but did not analyse.
 
     No revision and no tags, exactly as the scanner records it — which is what
-    made it match every ``IS NULL`` issue predicate before 0.2.4.
+    made it match every ``IS NULL`` issue predicate before 0.2.4. ``kind`` comes
+    from the extension, as the scanner derives it, so a WAV master and a cover
+    image are distinguishable (0.2.5).
     """
     record = File(
         library_id=library.id,
         relative_path=path,
         normalised_path=path.casefold(),
         state=FileState.UNSUPPORTED.value,
+        kind=classify_suffix(path[path.rfind(".") :]).value,
         last_seen_run_id=run.id,
     )
     session.add(record)
@@ -363,3 +380,292 @@ class TestJobControl:
         self._enqueue(client)
         job = client.get(f"{API_PREFIX}/jobs").json()["jobs"][0]
         assert "started_at" in job
+
+
+# ---------------------------------------------------------------------------
+# Release 0.2.5: format-aware metrics, filters and distributions
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def mixed_catalogue(db_session: Session) -> Session:
+    """A library of all three formats, plus what cannot be analysed.
+
+    Kept separate from the ``catalogue`` fixture so the 0.2.4 counts those tests
+    pin stay exactly as they were. The shape mirrors the owner's real library:
+    mostly MP3, a little FLAC and M4A, some unsupported audio and a pile of
+    files that are not audio at all.
+    """
+    library = Library(
+        name="Mixed library",
+        root_path="/music",
+        quarantine_path="_quarantine",
+        previous_quarantine_paths=[],
+        exclusions=[],
+    )
+    db_session.add(library)
+    db_session.flush()
+
+    run = ScanRun(
+        library_id=library.id,
+        mode=ScanMode.FULL.value,
+        status=ScanStatus.COMPLETED.value,
+        coverage_complete=True,
+        files_seen=9,
+    )
+    db_session.add(run)
+    db_session.flush()
+
+    # MP3: one good, one below the 192 kbps threshold.
+    _audio(db_session, library, run, "MP3/good.mp3", artist="A", title="T", album="Al")
+    _audio(
+        db_session, library, run, "MP3/poor.mp3", artist="A", title="T2", album="Al", bitrate=96_000
+    )
+    # FLAC: lossless, and with a bitrate far below 192 kbps that must never be
+    # read as a quality problem.
+    _audio(
+        db_session,
+        library,
+        run,
+        "FLAC/lossless.flac",
+        artist="B",
+        title="T3",
+        album="Lossless",
+        bitrate=120_000,
+        container=Container.FLAC,
+        codec=AudioCodec.FLAC,
+        bit_depth=16,
+    )
+    # M4A: the same container, opposite codecs.
+    _audio(
+        db_session,
+        library,
+        run,
+        "M4A/lossy.m4a",
+        artist="C",
+        title="T4",
+        album="MP4",
+        bitrate=128_000,
+        container=Container.MP4,
+        codec=AudioCodec.AAC,
+    )
+    _audio(
+        db_session,
+        library,
+        run,
+        "M4A/lossless.m4a",
+        artist="C",
+        title="T5",
+        album="MP4",
+        # The ALAC trap: a container-declared PCM rate that would sail past
+        # any "320 and above" test while meaning nothing.
+        bitrate=1_411_200,
+        container=Container.MP4,
+        codec=AudioCodec.ALAC,
+        bit_depth=16,
+    )
+    # Not analysed, in each of the four ways that can happen.
+    _unsupported(db_session, library, run, "Masters/original.wav")
+    _unsupported(db_session, library, run, "Masters/old.wma")
+    _unsupported(db_session, library, run, "Art/cover.jpg")
+    _unsupported(db_session, library, run, "Downloads/partial.utpart")
+    # Supported, inventoried before this release could read it: the state the
+    # owner's 1,702 FLAC and M4A files are in between upgrading and rescanning.
+    _unsupported(db_session, library, run, "Pending/waiting.flac")
+
+    db_session.commit()
+    return db_session
+
+
+@pytest.fixture
+def mixed_client(
+    migrated_engine: Engine, test_database_url: str, mixed_catalogue: Session
+) -> Iterator[Any]:
+    app = create_app(_settings(test_database_url), engine=migrated_engine)
+    with TestClient(app) as test_client:
+        response = test_client.post(
+            f"{API_PREFIX}/auth/login", json={"username": OWNER, "password": PASSWORD}
+        )
+        assert response.status_code == 200
+        yield test_client
+
+
+def _overview_metrics(client: Any) -> dict[str, Any]:
+    return {m["key"]: m for m in client.get(f"{API_PREFIX}/catalogue/overview").json()["metrics"]}
+
+
+class TestCompositionReconciles:
+    """ADR-0013's rule, extended to the breakdown 0.2.5 adds.
+
+    A count that does not add up is worse than no count, and the breakdown is
+    only useful if it is exhaustive.
+    """
+
+    def test_audio_plus_not_analysed_equals_the_total(self, mixed_client: Any) -> None:
+        metrics = _overview_metrics(mixed_client)
+        assert (
+            metrics["audio_files"]["count"] + metrics["unsupported"]["count"]
+            == metrics["total_files"]["count"]
+        )
+
+    def test_the_breakdown_partitions_the_not_analysed_bucket(self, mixed_client: Any) -> None:
+        """Every file counted as not analysed lands in exactly one sub-figure."""
+        metrics = _overview_metrics(mixed_client)
+        parts = (
+            metrics["unsupported_audio"]["count"]
+            + metrics["ancillary"]["count"]
+            + metrics["other_files"]["count"]
+            + metrics["awaiting_analysis"]["count"]
+        )
+        assert parts == metrics["unsupported"]["count"]
+
+    def test_unsupported_audio_is_distinguished_from_ancillary(self, mixed_client: Any) -> None:
+        """ "You have two WAV/WMA masters" was a fact the catalogue held and
+        could not report before 0.2.5."""
+        metrics = _overview_metrics(mixed_client)
+        assert metrics["unsupported_audio"]["count"] == 2
+        assert metrics["ancillary"]["count"] == 1
+        assert metrics["other_files"]["count"] == 1
+
+    def test_files_awaiting_analysis_are_reported(self, mixed_client: Any) -> None:
+        """So the owner can watch 1,702 reach zero instead of wondering."""
+        metrics = _overview_metrics(mixed_client)
+        assert metrics["awaiting_analysis"]["count"] == 1
+        assert metrics["awaiting_analysis"]["filter"] == "awaiting_analysis"
+
+    def test_every_composition_figure_opens_a_matching_view(self, mixed_client: Any) -> None:
+        for key in (
+            "unsupported",
+            "unsupported_audio",
+            "ancillary",
+            "other_files",
+            "awaiting_analysis",
+        ):
+            metric = _overview_metrics(mixed_client)[key]
+            listed = mixed_client.get(
+                f"{API_PREFIX}/catalogue/files", params={"issue": key}
+            ).json()["total"]
+            assert listed == metric["count"], key
+
+
+class TestMp3ThresholdsStayWithMp3:
+    """The single most important correctness property in this release.
+
+    A lossless file has no business being measured against an MP3 bitrate
+    threshold, and an ALAC file's declared bitrate is the decoded PCM rate — so
+    a cross-codec threshold would be both meaningless and wrong.
+    """
+
+    def test_low_bitrate_counts_only_mp3(self, mixed_client: Any) -> None:
+        assert _overview_metrics(mixed_client)["low_bitrate"]["count"] == 1
+
+    def test_low_bitrate_returns_no_lossless_file(self, mixed_client: Any) -> None:
+        """The FLAC in this fixture sits at 120 kbps, well under the threshold,
+        and is not a quality problem."""
+        rows = mixed_client.get(
+            f"{API_PREFIX}/catalogue/files", params={"issue": "low_bitrate"}
+        ).json()["files"]
+        assert rows
+        assert all(row["container"] == "mp3" for row in rows)
+        assert all(row["lossless"] is False for row in rows)
+
+    def test_the_label_says_mp3(self, mixed_client: Any) -> None:
+        """A number that needs a footnote to be read correctly is a number
+        people will read incorrectly (ADR-0013)."""
+        assert "MP3" in _overview_metrics(mixed_client)["low_bitrate"]["label"]
+
+    def test_bitrate_bands_are_scoped_and_say_so(self, mixed_client: Any) -> None:
+        body = mixed_client.get(f"{API_PREFIX}/catalogue/distribution").json()
+        assert body["bitrate_scope"] == "mp3"
+        bands = {row["label"]: row["files"] for row in body["bitrate"]}
+        # Two MP3s, and nothing else.
+        assert sum(bands.values()) == 2
+
+    def test_there_is_no_pooled_cross_codec_distribution(self, mixed_client: Any) -> None:
+        body = mixed_client.get(f"{API_PREFIX}/catalogue/distribution").json()
+        codecs = {row["codec"] for row in body["bitrate_by_codec"]}
+        # Lossy codecs only, each on its own. No lossless, no overall figure.
+        assert codecs == {"mp3", "aac"}
+
+
+class TestCodecDistribution:
+    """An extension is not a codec, which is the point of supporting M4A."""
+
+    def test_aac_and_alac_are_counted_separately(self, mixed_client: Any) -> None:
+        rows = mixed_client.get(f"{API_PREFIX}/catalogue/distribution").json()["codecs"]
+        by_codec = {row["codec"]: row for row in rows}
+        assert by_codec["aac"]["container"] == "mp4"
+        assert by_codec["alac"]["container"] == "mp4"
+        assert by_codec["aac"]["lossless"] is False
+        assert by_codec["alac"]["lossless"] is True
+
+    def test_lossless_codecs_report_bit_depth(self, mixed_client: Any) -> None:
+        rows = mixed_client.get(f"{API_PREFIX}/catalogue/distribution").json()["codecs"]
+        by_codec = {row["codec"]: row for row in rows}
+        assert by_codec["flac"]["bit_depth_range"] == [16, 16]
+        # A lossy codec has none, and none is recorded.
+        assert by_codec["aac"]["bit_depth_range"] is None
+
+    def test_a_supported_extension_awaiting_analysis_is_marked(self, mixed_client: Any) -> None:
+        """ "Supported but not read yet" and "cannot be read" need different
+        answers: one means run a scan, the other means nothing to be done."""
+        rows = {
+            row["extension"]: row
+            for row in mixed_client.get(f"{API_PREFIX}/catalogue/distribution").json()["formats"]
+        }
+        assert rows["wav"]["supported"] is False
+        assert rows["mp3"]["supported"] is True
+        assert rows["flac"]["supported"] is True
+
+
+class TestFormatFilters:
+    """Allowlisted, exactly as sorting is."""
+
+    def test_filter_by_container(self, mixed_client: Any) -> None:
+        body = mixed_client.get(f"{API_PREFIX}/catalogue/files", params={"format": "mp4"}).json()
+        assert body["total"] == 2
+        assert all(row["container"] == "mp4" for row in body["files"])
+
+    def test_filter_by_codec_separates_one_container(self, mixed_client: Any) -> None:
+        body = mixed_client.get(f"{API_PREFIX}/catalogue/files", params={"codec": "alac"}).json()
+        assert body["total"] == 1
+        assert body["files"][0]["lossless"] is True
+
+    def test_an_unknown_format_is_refused(self, mixed_client: Any) -> None:
+        response = mixed_client.get(
+            f"{API_PREFIX}/catalogue/files", params={"format": "flac; DROP TABLE file"}
+        )
+        assert response.status_code == 422
+
+    def test_an_unknown_codec_is_refused(self, mixed_client: Any) -> None:
+        response = mixed_client.get(f"{API_PREFIX}/catalogue/files", params={"codec": "vorbis"})
+        assert response.status_code == 422
+
+    def test_a_frozen_selection_honours_the_format_filter(self, mixed_client: Any) -> None:
+        """CAT-09: the count shown must be the count acted on."""
+        response = mixed_client.post(f"{API_PREFIX}/catalogue/selection", json={"codec": "alac"})
+        assert response.status_code == 200
+        assert response.json()["count"] == 1
+
+
+class TestArtworkCoverageIsMeasured:
+    """ART-01 coverage is something this release genuinely reads, for all three
+    formats, so it is measured rather than deferred to 0.6."""
+
+    def test_no_artwork_is_a_measured_metric(self, mixed_client: Any) -> None:
+        metric = _overview_metrics(mixed_client)["no_artwork"]
+        assert metric["state"] == "ok"
+        assert metric["count"] == 5
+
+    def test_it_counts_audio_only(self, mixed_client: Any) -> None:
+        """A playlist has no embedded artwork, and saying so in a tile headed
+        "No embedded artwork" turns a real figure into noise."""
+        rows = mixed_client.get(
+            f"{API_PREFIX}/catalogue/files", params={"issue": "no_artwork"}
+        ).json()["files"]
+        assert all(row["state"] != FileState.UNSUPPORTED.value for row in rows)
+
+    def test_retrieving_artwork_is_still_a_later_release(self, mixed_client: Any) -> None:
+        """The new metric must not be mistaken for the 0.6 enrichment stage."""
+        assert "0.6" in (_overview_metrics(mixed_client)["no_artwork"]["detail"] or "")
+        assert "missing_artwork" not in _overview_metrics(mixed_client)

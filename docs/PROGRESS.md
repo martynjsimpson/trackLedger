@@ -1,8 +1,9 @@
 # TrackLedger development progress
 
-**Current release:** 0.2.4 | **Specifications:** PRD v0.7, architecture v0.3
-**Status:** Release 0.1 accepted. Release 0.2 (catalogue) **feature-complete against the PRD, awaiting
-NAS acceptance** — 0.2.4 is the closeout release
+**Current release:** 0.2.5 | **Specifications:** PRD v0.8, architecture v0.4
+**Status:** Release 0.1 accepted. Release 0.2 (catalogue) feature-complete, awaiting NAS acceptance.
+Release 0.2.5 (native FLAC and M4A) **implemented and verified in CI and on a local stack, awaiting NAS
+acceptance**
 **Last updated:** 2026-12-01
 
 > This document is the durable record of project state. It is maintained so that a developer or agent
@@ -131,6 +132,71 @@ missing. Each of the four now has an assertion in `scripts/smoke-test.sh`, not o
 - Bulk *operations* do not exist; the frozen selection mechanism does, because getting it wrong in 0.4
   would mean acting on files nobody reviewed.
 - Settings is read-only. Configuration comes from the environment, so an editable form would be a lie.
+
+## 1b. Release 0.2.5 — native FLAC and M4A, implemented and awaiting acceptance
+
+Extends the read-only catalogue to FLAC and M4A before 0.3 builds duplicate analysis on an MP3-only
+schema. Plan: [`RELEASE_0.2.5_PLAN.md`](RELEASE_0.2.5_PLAN.md).
+
+### Verified for 0.2.5, by execution
+
+| Property | Evidence |
+|---|---|
+| Three formats read natively | 469 backend tests pass, including 40 reader tests against committed fixtures |
+| AAC and ALAC distinguished inside one container | `test_the_same_extension_yields_opposite_codecs`; smoke gate asserts it against the production image |
+| MP3 thresholds confined to MP3 | `test_low_bitrate_returns_no_lossless_file`, plus a smoke-gate assertion on every release |
+| Misleading extension is an error, not a parse | A WAV named `.flac` records `malformed` and claims no container; asserted in tests and in the gate |
+| Artwork deduplicates across formats | One cover embedded in both an MP3 and a FLAC resolves to one asset; asserted in tests and in the gate |
+| Upgrade from the real v0.2.4 | A v0.2.4 stack was built, run and its database carried over. See below |
+| Scan counters reconcile | `seen = added + updated + unchanged + unsupported + promoted + failed`, asserted |
+| Nothing written to the library | Fixture SHA-256 digests identical before and after a full scan |
+
+### The upgrade, measured on a real v0.2.4 installation
+
+Not simulated. A v0.2.4 worktree was built as a full Compose stack against the 0.2.5 fixture library (19
+files, 6 FLAC, 2 M4A, 2 WAV, ancillary). 0.2.4 catalogued the 8 FLAC/M4A files as `unsupported` with no
+revision and reported `seen=19 added=7`. Its PostgreSQL data directory was then carried over to the 0.2.5
+stack, as the owner's bind mount will be.
+
+| Step | Result |
+|---|---|
+| Migration | `0002 → 0003`, installation id and `first_seen` preserved |
+| Immediately after migration | 8 files reported as awaiting analysis; 6 MP3 revisions backfilled to `mp3/mp3/lossless=false/frame_header` in SQL; the malformed MP3 left NULL |
+| First incremental scan | `seen=19 added=0 updated=0 unchanged=7 promoted=8 unsupported=4 failed=0` |
+| Second incremental scan | `promoted=0 unchanged=15` — converged |
+| File-id drift | **None.** All 19 preserved |
+| `first_seen_at` drift | **None.** All 19 preserved |
+| MP3 files re-read | **None.** All 7 kept their revision, `observed_at` and reader version `0.2.0` |
+| Installation identity | Unchanged, still recording `created_by_version = 0.2.4` |
+
+### Two defects found while building it
+
+- **A re-read never converged.** Re-reading unchanged bytes hit the `unique_observation` constraint, reused
+  the existing revision and left its stale reader version in place, so the file would have been re-read on
+  every scan for ever. The same bytes at the same path are one observation by design, so a newer reading now
+  refreshes that row and replaces its derived tags and artwork. [ADR-0014](adr/0014-per-format-reader-versions.md).
+- **The release smoke gate could pass against a stale scan.** It waited for "the newest run is completed",
+  which a *previous* completed run satisfies before the worker has claimed the new job. On a persistent
+  database every assertion after it was checking a stale catalogue — and it hid this release's entire
+  fixture set on the first run of the new gate. It now waits for a run that is genuinely its own.
+
+### Known gaps in 0.2.5
+
+- **Performance at the owner's scale is unmeasured.** Every figure above comes from a 19-file library. The
+  time to parse 1,702 FLAC and M4A files, and the cost of an incremental scan over 50,140 files, are
+  unknown. Tracked with K9.
+- **No DRM-protected or non-audio MP4 fixture exists.** The refusal path is covered by a unit test of the
+  codec-family mapping (`drms`, `drmi`, `ac-3`, `mp4v` and an empty codec all refuse) rather than by a real
+  file, because neither can be synthesised without the thing being refused.
+- **FLAC `CUESHEET`, `SEEKTABLE` and `APPLICATION` blocks are recorded as present but not captured.** That
+  is deliberate and disclosed in the file detail view; nothing in 0.2.5 needs their contents.
+- **`bitrate_mode` is NULL for FLAC and M4A.** Neither declares one, and inferring a value would record a
+  property of the codec as though it had been measured. [ADR-0015](adr/0015-bitrate-is-not-comparable-across-codecs.md).
+- **ALAC's declared bitrate is the decoded PCM rate**, not what the file stores. Recorded with
+  `bitrate_source = container_header` and surfaced with a warning rather than corrected, because a
+  size-derived figure would be a different measurement wearing the same name.
+- Everything still open from 0.2 below remains open: `library.mount_identity`, configurable columns, and
+  bulk operations.
 
 ## 2. Release 0.1 — complete
 
@@ -364,8 +430,9 @@ immediately afterwards.
 | K1 | Compose feature support behind Portainer on DSM | **Resolved.** `service_completed_successfully` and `create_host_path: false` both work on Portainer CE 2.45.3 |
 | K2 | amd64 images cannot be natively verified on the arm64 development machine | Accepted. CI builds and smoke-tests on amd64 runners |
 | ~~K3~~ | ~~Audio dependencies untested on Python 3.13~~ | **Resolved for 0.2**: mutagen 1.48.1 and pillow 13.0.0 verified in production use. Essentia (0.6) remains untested under K4 |
-| K9 | **0.2 performance is unmeasured.** No 50,000-file benchmark has been run | Open. Measure at V13 on the owner's hardware |
-| K4 | Essentia (AGPL-3.0) and FFmpeg build licensing vs Apache-2.0 | Open. Neither is a dependency yet; assess before 0.3 and 0.6 |
+| K9 | **Performance is unmeasured.** No 50,000-file benchmark has been run, for 0.2 or 0.2.5. The cost of parsing 1,702 FLAC and M4A files is also unknown | Open. Measure on the owner's hardware during 0.2.5 acceptance |
+| K4 | Essentia (AGPL-3.0) and FFmpeg build licensing vs Apache-2.0 | Open. Neither is a dependency yet; assess before 0.3 and 0.6. **0.2.5 added no dependency**, so the position is unchanged and ADR-0009 stands |
+| K10 | **No DRM-protected or video MP4 fixture.** The refusal path is covered by a unit test of the codec-family mapping, not by a real file | Open, accepted. Neither can be synthesised without the thing being refused |
 | K5 | Owner's host paths, bind address and port | Resolved at deployment |
 | K6 | **GHCR package visibility not confirmed.** An anonymous manifest request returns 404, which is what GHCR returns for a private package. The NAS pull succeeded, so either the packages are public and the probe is misleading, or Portainer holds registry credentials | **Open — needs the owner to check** `github.com/users/martynjsimpson/packages`. If private, either make them public or document registry authentication |
 | K7 | `make verify` fails rather than skips when the test database URL is set but unreachable | Open, P1 in `TEST_DEBT.md` |
@@ -390,6 +457,8 @@ immediately afterwards.
 
 | Version | Date | Notes |
 |---|---|---|
+| 0.2.5 | 2026-12-01 | **Released.** Native FLAC and M4A. Three formats are read through their own metadata vocabularies — ID3 frames, Vorbis comments, MP4 atoms — with container and codec recorded separately, so AAC and ALAC are distinguished although both are `.m4a`. Three Mutagen behaviours found by probing changed the design: an ALAC file's declared bitrate is the *decoded* PCM rate (1,411,200 bps for a file storing ~139 kbps), AAC's reported bit depth is meaningless, and FLAC picture dimensions of 0 mean undeclared. So every bitrate carries its source, the below-192-kbps filter is scoped to MP3, bit depth is lossless-only, and there is no cross-codec quality figure. Reader versions are per format, so the owner's 43,502 MP3 observations stay valid and no MP3 is re-read on upgrade; migration `0003` backfills their new columns in SQL. Previously unsupported FLAC and M4A entries are promoted by the next incremental scan — verified on a real upgrade from v0.2.4 with zero id or history drift. Also fixes a re-read that never converged, and a smoke gate that could pass against a stale scan run |
+| 0.2.4 | 2026-12-01 | **Released.** 0.2 closeout. Issue counts restricted to audio (ADR-0013); scan cancellation, artist/album browsing and format/bitrate distribution shipped |
 | 0.2.3 | 2026-12-01 | **Released.** First real-library fixes. A `PRIV` frame carrying a UTF-16 payload produces a mutagen frame key containing NUL, which PostgreSQL refuses; that `DataError` escaped the scanner's per-file handler and stopped the owner's 20,000-file scan at 50 catalogued files, discarding the uncommitted batch. Tag text is now cleaned and fitted to its column, every file is written inside its own savepoint, a failed scan no longer claims complete coverage, and job and scan failures are returned by the API and shown in the interface |
 | 0.2.2 | 2026-12-01 | **Released.** Library provisioning fix. 0.2.0 and 0.2.1 contained no code path that created the `library` row, so a fresh deployment came up with nothing to scan and no way to create it — there is no setup UI. `trackledger migrate` now provisions it from configuration and reconciles it on every later run. The smoke gate's "no library configured" **skip**, which is why this shipped twice, is now a hard failure |
 | 0.1.0 | 2026-12-01 | Foundation release. Deployed and accepted on the owner's DS1621+ |
@@ -398,6 +467,18 @@ immediately afterwards.
 | 0.1.1 | 2026-12-01 | **Released.** Deployment fixes formalised (`PUID`/`PGID`), documentation completed, safety gate failure path verified, test debt triaged. No functional change to the application |
 
 ## 11. Specifications
+
+Updated during release 0.2.5 to **PRD v0.8** and **technical architecture v0.4**, extending the supported
+format scope from MP3 alone to MP3, FLAC and M4A. The changes are additive: no earlier agreed requirement
+was dropped, and where previous wording was MP3-specific it was separated into genuinely format-independent
+requirements and MP3-only ones. In particular §4 of the architecture now states that the catalogue data
+model is format-neutral and that everything format-specific lives behind a per-format reader, CAT-04 now
+requires container and codec to be recorded separately with the provenance of each bitrate, ART-01 covers
+all three formats' artwork structures, DUP-01 requires payload hashing to be codec-specific and versioned,
+DUP-05 no longer describes keeper ranking as a bitrate comparison, and §9 requires native writers with
+declared capabilities and per-format readback before any write.
+
+### Earlier: PRD v0.7 and architecture v0.3
 
 Updated by the owner on 2026-12-01 to **PRD v0.7** and **technical architecture v0.3**, refining the 0.2
 catalogue decisions. The owner confirmed nothing in the update affects 0.1.x, and review bears that out: the

@@ -24,6 +24,8 @@ the code later.
 | [0011](0011-library-provisioned-from-configuration.md) | The library is provisioned from configuration by the migration task | Accepted | No |
 | [0012](0012-real-world-text-is-not-storable-text.md) | Real-world tag text is cleaned and fitted; each file is isolated in a savepoint | Accepted | No |
 | [0013](0013-issue-counts-are-about-audio.md) | Issue counts are about audio; files that are not audio get their own tile and filter | Accepted | No |
+| [0014](0014-per-format-reader-versions.md) | Reader versions are per format, and re-reading refreshes the observation | Accepted | Minor — see the ADR |
+| [0015](0015-bitrate-is-not-comparable-across-codecs.md) | A bitrate belongs to its codec, and is never compared across codecs | Accepted | No |
 
 ## Status values
 

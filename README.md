@@ -13,13 +13,18 @@ change plan.
 
 ---
 
-> ## Release 0.2 is a read-only catalogue
+> ## Release 0.2.5 is a read-only catalogue of MP3, FLAC and M4A
 >
-> TrackLedger now **reads** your library: it scans it, records every file with its tags, technical
+> TrackLedger **reads** your library: it scans it, records every file with its native tags, technical
 > properties and embedded artwork, and gives you a searchable catalogue with an issue-driven overview.
 >
+> **Three formats are read natively:** MP3, FLAC, and M4A containing either AAC or ALAC. Each is read
+> through its own metadata vocabulary — ID3 frames, Vorbis comments, MP4 atoms — and nothing is converted.
+> Other audio formats, such as WAV and WMA, are inventoried and counted but not parsed.
+>
 > **It still changes nothing.** Your library is mounted read-only and no container in this release can write
-> to it. 0.2 does not match, compare, deduplicate, enrich or organise — it inventories.
+> to it. **TrackLedger never transcodes or converts anything**, in this release or any planned one. 0.2.5
+> does not match, compare, deduplicate, enrich or organise — it inventories.
 >
 > **Not implemented yet:** duplicate detection (0.3), policy simulation and approvals (0.4), metadata
 > providers (0.5), artwork retrieval and BPM/key analysis (0.6), and any ability to modify files (0.7).
@@ -55,7 +60,7 @@ change plan.
 TrackLedger is designed around the assumption that it will eventually be pointed at a library of 20,000+
 irreplaceable files. Safety is architectural, not a setting.
 
-- **The music library is mounted strictly read-only in release 0.1.** Every container mounts it `:ro`.
+- **The music library is mounted strictly read-only.** Every container mounts it `:ro`.
 - **No container in this release can write to music.** There is no execution worker, and no code path that
   modifies, moves, renames or deletes a music file.
 - **Effective access is detected and reported, not assumed.** The status page reads the kernel's own mount
@@ -145,7 +150,7 @@ The PostgreSQL directory needs no `chown`: the database image manages its own ow
 |---|---|
 | Name | `trackledger` |
 | Repository URL | `https://github.com/martynjsimpson/trackLedger` |
-| Repository reference | `refs/tags/v0.2.4` |
+| Repository reference | `refs/tags/v0.2.5` |
 | Compose path | `docker-compose.yml` |
 | Automatic updates | **Disabled** |
 
@@ -157,7 +162,7 @@ In the stack's **Environment variables** section. Copy-and-paste-ready — adjus
 
 ```
 GHCR_OWNER=martynjsimpson
-TRACKLEDGER_VERSION=0.2.4
+TRACKLEDGER_VERSION=0.2.5
 BIND_ADDRESS=192.168.1.10
 WEB_PORT=8080
 MUSIC_PATH=/volume1/music
@@ -175,7 +180,7 @@ PGID=100
 | `DB_PASSWORD` | A strong random value — `openssl rand -base64 24` |
 | `PUID` / `PGID` | The values from `id -u` and `id -g` in step 1 |
 
-`TRACKLEDGER_VERSION` must match the Git tag without the `v`. Tag `v0.2.3` → `TRACKLEDGER_VERSION=0.2.4`.
+`TRACKLEDGER_VERSION` must match the Git tag without the `v`. Tag `v0.2.5` → `TRACKLEDGER_VERSION=0.2.5`.
 
 Then **Deploy the stack**.
 
@@ -216,7 +221,7 @@ Every setting comes from the environment, so one image serves development, CI an
 | Variable | Purpose | Example |
 |---|---|---|
 | `GHCR_OWNER` | Registry namespace holding the published images | `martynjsimpson` |
-| `TRACKLEDGER_VERSION` | Image tag to deploy, without the leading `v` | `0.2.4` |
+| `TRACKLEDGER_VERSION` | Image tag to deploy, without the leading `v` | `0.2.5` |
 | `BIND_ADDRESS` | Host address the web interface binds to. No default, deliberately | `192.168.1.10` |
 | `MUSIC_PATH` | Absolute host path to your music. **Mounted read-only** | `/volume1/music` |
 | `DB_DATA_PATH` | Absolute host path for PostgreSQL data | `/volume1/docker/trackledger/postgres` |
@@ -388,7 +393,7 @@ responses.
 3. Tag and push:
 
 ```bash
-git tag v0.2.4 && git push origin v0.2.4
+git tag v0.2.5 && git push origin v0.2.5
 ```
 
 The release workflow then runs, in this order:
@@ -434,6 +439,32 @@ silently discard it over HTTP, and login appears to succeed while nothing is eve
 After upgrading, open the web interface, sign in, and start a scan from the Overview. **Nothing scans
 automatically** — that is deliberate.
 
+> **0.2.5 adds FLAC and M4A.** Your FLAC and M4A files were previously inventoried as unsupported and
+> never read. They are now first-class: native metadata, embedded artwork, and measured codec and audio
+> properties. AAC and ALAC are distinguished from each other although both are `.m4a`, because one is lossy
+> and the other is not.
+>
+> **After upgrading, run "Scan for changes".** The Overview shows an **Awaiting analysis** figure — your
+> FLAC and M4A files, inventoried before this release could read them. Their size and timestamp have not
+> changed, so one incremental scan reads them and the figure reaches zero. Your existing MP3s are **not**
+> re-read: nothing about how MP3 is read has changed, so a full rehash of the library would cost hours and
+> learn nothing. A full verification scan is not required.
+>
+> **Two numbers on the Overview change, and one is renamed.** "Below 192 kbps" is now **"MP3 below
+> 192 kbps"** and counts MP3 only. That threshold is an MP3 threshold: it is meaningless for FLAC, and for
+> ALAC it would be actively wrong, because the bitrate an ALAC file declares is its *decoded* rate —
+> roughly ten times what it actually stores. The bitrate chart is MP3's, labelled as such, with a separate
+> one per other codec. There is deliberately no single quality score across formats.
+>
+> **"Unsupported files" is now "Not analysed", and it breaks down.** Previously a WAV master and a cover
+> image were both just "unsupported". Now there are four figures underneath — awaiting analysis,
+> unsupported audio, ancillary files and other files — and they add up to the total. **No embedded
+> artwork** is also a measured count now, across all three formats.
+>
+> Migration `0003` runs on upgrade. It is additive: your file identities, scan history, existing
+> observations, credentials and configuration are untouched, and no file is re-read to populate the new
+> columns. Verified on a real upgrade from v0.2.4. No new variables.
+>
 > **0.2.4 closes the 0.2 milestone.** It fixes the counts: issue tiles such as "Missing artist" were
 > counting every file the scan inventoried, including artwork, playlists and project files that cannot
 > have an artist — on a real library that inflated "missing album" from 7,522 to 14,198. Issue counts are
@@ -580,12 +611,13 @@ Prints the effective configuration with credentials redacted.
 
 ## Roadmap
 
-Releases are independently deployable. Only 0.1 exists today.
+Releases are independently deployable.
 
 | Release | Scope | Status |
 |---|---|---|
 | 0.1 | Foundation: production stack, CI/CD, deployment proof | ✅ Released — deployed and verified on a Synology DS1621+ |
-| **0.2** | **Catalogue: auth, read-only scanning, tags, artwork, issue-driven overview, search** | ✅ **Released** |
+| 0.2 | Catalogue: auth, read-only scanning, tags, artwork, issue-driven overview, search | ✅ Released |
+| **0.2.5** | **Native FLAC and M4A support: native metadata and artwork, container and codec detection, format-aware statistics** | ✅ **Released** |
 | 0.3 | Analysis: exact, payload, fuzzy and acoustic duplicate candidates | Next |
 | 0.4 | Planning: policy simulation, action queue, projection, approvals | Not started |
 | 0.5 | Metadata: provider adapters, candidates, per-field decisions | Not started |
@@ -593,8 +625,24 @@ Releases are independently deployable. Only 0.1 exists today.
 | 0.7 | Execution: backup, quarantine, tag writes, moves, recovery, rollback | Not started |
 | 0.8 | Maintenance: scheduled ingestion, exports, optional AI | Not started |
 
-The first six releases require no write access to your library. Writes are enabled only in 0.7, only after
-backup and recovery have been tested, and only with an explicit opt-in.
+Every release up to 0.7 requires no write access to your library. Writes are enabled only in 0.7, only
+after backup and recovery have been tested, and only with an explicit opt-in. **Transcoding and format
+conversion are not on the roadmap at all**: converting a FLAC to MP3 would discard information, which
+contradicts the one thing this project is for.
+
+### Format support
+
+| Format | Today | Planned |
+|---|---|---|
+| MP3 | Read: ID3v1/v2 frames, embedded artwork, measured audio properties | Reconciliation, then guarded native writes |
+| FLAC (`.flac`) | Read: Vorbis comments, `PICTURE` blocks, lossless properties and bit depth | Reconciliation, then guarded native writes |
+| M4A (`.m4a`) | Read: MP4/iTunes atoms, `covr` artwork, AAC and ALAC distinguished | Reconciliation, then guarded native writes |
+| WAV, WMA, and other audio | Inventoried and counted as unsupported audio; not parsed | Read-only support considered separately; no committed writer |
+| Artwork, playlists, notes and other companions | Inventoried as ancillary, excluded from audio metrics | Unchanged |
+
+Support is narrow on purpose. Each format needs its own verified reader, its own metadata mapping and —
+before anything is ever written — its own writer and an independent readback check. A file is never
+converted from one format to another.
 
 Current progress, decisions and known issues: [`docs/PROGRESS.md`](docs/PROGRESS.md).
 

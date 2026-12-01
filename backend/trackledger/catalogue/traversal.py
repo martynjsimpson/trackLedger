@@ -35,13 +35,22 @@ from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
+from trackledger.catalogue.formats import (
+    ANCILLARY_SUFFIXES,
+    SUPPORTED_SUFFIXES,
+    classify_suffix,
+)
 from trackledger.logging import get_logger
+from trackledger.persistence.catalogue import FileKind
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
 __all__ = [
     "DEFAULT_QUARANTINE_DIR",
+    # Re-exported, not redefined: traversal's notion of "audio" IS the format
+    # registry's, and saying so here is what lets a caller ask this module what
+    # it will treat as audio without a second source of truth existing.
     "SUPPORTED_SUFFIXES",
     "ExclusionRules",
     "SkipReason",
@@ -56,27 +65,10 @@ _logger = get_logger(__name__)
 #: Reserved by default, per CAT-11.
 DEFAULT_QUARANTINE_DIR = "_quarantine"
 
-#: Formats release 0.2 inventories as audio. Anything else is recorded as
-#: unsupported rather than skipped, because CAT-02 requires them to appear.
-SUPPORTED_SUFFIXES = frozenset({".mp3"})
-
-#: Sidecar and ancillary files, catalogued as ancillary rather than audio.
-ANCILLARY_SUFFIXES = frozenset(
-    {
-        ".jpg",
-        ".jpeg",
-        ".png",
-        ".gif",
-        ".webp",
-        ".txt",
-        ".nfo",
-        ".cue",
-        ".m3u",
-        ".m3u8",
-        ".log",
-        ".sfv",
-    }
-)
+# Which formats count as audio is declared in one place, and it is not here:
+# traversal asks the registry rather than carrying its own opinion. Before
+# 0.2.5 this module held `frozenset({".mp3"})` and the observer separately
+# tested `!= ".mp3"`, so support was asserted twice and could disagree.
 
 #: Directories never worth descending into, regardless of configuration.
 _ALWAYS_PRUNED = frozenset(
@@ -116,6 +108,10 @@ class WalkEntry:
     inode: int | None
     is_audio: bool
     is_ancillary: bool
+    #: Classification by extension (:class:`~trackledger.persistence.catalogue.FileKind`),
+    #: persisted on the file so the composition figures can tell an unsupported
+    #: WAV master from a cover image. Both were "unsupported" before 0.2.5.
+    kind: FileKind = FileKind.OTHER
 
 
 @dataclass
@@ -333,6 +329,7 @@ def walk_library(
                 inode=getattr(stat, "st_ino", None),
                 is_audio=suffix in SUPPORTED_SUFFIXES,
                 is_ancillary=suffix in ANCILLARY_SUFFIXES,
+                kind=classify_suffix(suffix),
             )
 
 

@@ -180,22 +180,37 @@ library_quarantine=$(echo "$overview" | json 'd["library"]["quarantine_path"]')
 [ -n "$library_quarantine" ] || fail "library has no quarantine path reserved"
 pass "quarantine subtree reserved: ${library_quarantine}"
 
+# Whatever run is newest *before* this scan is enqueued. On a persistent
+# development database there usually is one, and it is almost always
+# `completed` — so waiting for "the newest run is completed" could be satisfied
+# by that previous run before the worker has even claimed the new job, and
+# every assertion below would then be checking a stale catalogue. That is the
+# same stale-state trap that let 0.2.0 and 0.2.1 ship without a library row,
+# and it hid the entire 0.2.5 fixture set on the first run of this gate.
+previous_run=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/scans" \
+  | json 'd["scans"][0]["id"] if d["scans"] else ""')
+
 scan=$(curl -fsS "${auth[@]}" -X POST "${BASE_URL}/api/v1/catalogue/scans" \
   -H 'content-type: application/json' -H "Origin: ${BASE_URL}" -d '{"mode":"full"}')
 pass "started a full verification scan"
 
 deadline=$(( $(date +%s) + 180 ))
 while true; do
-  latest=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/scans" \
-    | json 'd["scans"][0]["status"] if d["scans"] else "none"')
-  case "$latest" in
-    completed) break ;;
-    failed|cancelled) fail "catalogue scan ended in state '${latest}'" ;;
-  esac
+  scans=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/scans")
+  newest=$(echo "$scans" | json 'd["scans"][0]["id"] if d["scans"] else ""')
+  latest=$(echo "$scans" | json 'd["scans"][0]["status"] if d["scans"] else "none"')
+  if [ -n "$newest" ] && [ "$newest" != "$previous_run" ]; then
+    # This run is genuinely ours, so its state can be trusted.
+    case "$latest" in
+      completed) break ;;
+      failed|cancelled) fail "catalogue scan ended in state '${latest}'" ;;
+    esac
+  fi
   [ "$(date +%s)" -lt "$deadline" ] || fail "catalogue scan did not finish within 180s"
   sleep 2
 done
-pass "catalogue scan completed"
+[ "$newest" != "$previous_run" ] || fail "no new scan run appeared; the gate would have checked a stale catalogue"
+pass "catalogue scan completed (run ${newest})"
 
 run=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/scans" | json 'd["scans"][0]')
 coverage=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/scans" \
@@ -257,8 +272,30 @@ unmeasured=$(echo "$overview" | json 'repr(sorted(m["key"] for m in d["metrics"]
   || fail "audio (${audio}) + unsupported (${unsupported}) != catalogue total (${catalogued})"
 pass "composition reconciles: ${audio} audio + ${unsupported} unsupported = ${catalogued}"
 
+# 0.2.5: the breakdown of "not analysed" must be exhaustive, or a file would
+# vanish between the headline figure and the four tiles underneath it.
+parts=$(echo "$overview" | json 'str(sum(m["count"] for m in d["metrics"] if m["key"] in ("unsupported_audio","ancillary","other_files","awaiting_analysis")))')
+[ "$parts" = "$unsupported" ] \
+  || fail "the not-analysed breakdown sums to ${parts}, but the figure is ${unsupported}: ${metrics}"
+pass "the not-analysed breakdown partitions all ${unsupported} files"
+
+# After a full scan every supported format has been read, so nothing may be
+# left waiting. A non-zero figure here would mean promotion did not happen.
+waiting=$(echo "$overview" | json 'str([m for m in d["metrics"] if m["key"]=="awaiting_analysis"][0]["count"])')
+[ "$waiting" = "0" ] \
+  || fail "${waiting} supported file(s) still awaiting analysis after a full scan: ${metrics}"
+pass "no supported file is left awaiting analysis"
+
+# The fixtures contain a WAV master and a .txt note, which are different kinds
+# of "not analysed" and were indistinguishable before 0.2.5.
+unsupported_audio=$(echo "$overview" | json 'str([m for m in d["metrics"] if m["key"]=="unsupported_audio"][0]["count"])')
+ancillary=$(echo "$overview" | json 'str([m for m in d["metrics"] if m["key"]=="ancillary"][0]["count"])')
+[ "$unsupported_audio" -gt 0 ] || fail "no unsupported audio counted, but the fixtures contain .wav"
+[ "$ancillary" -gt 0 ] || fail "no ancillary files counted, but the fixtures contain .txt"
+pass "unsupported audio (${unsupported_audio}) is counted apart from ancillary files (${ancillary})"
+
 # The decisive assertion: no issue filter may return a file that is not audio.
-for issue in missing_artist missing_title missing_album no_tags no_bitrate low_bitrate unreadable; do
+for issue in missing_artist missing_title missing_album no_tags no_artwork no_bitrate low_bitrate unreadable; do
   leaked=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/files?issue=${issue}&page_size=200" \
     | json 'str(len([f for f in d["files"] if f["state"] == "unsupported"]))')
   [ "$leaked" = "0" ] || fail "issue '${issue}' counted ${leaked} unsupported file(s)"
@@ -282,15 +319,77 @@ drilled=$(curl -fsS "${auth[@]}" --get --data-urlencode "artist=${first_value}" 
   || fail "artist '${first_value}' counted ${first_count} but its drill-down shows ${drilled}"
 pass "browsing by artist: ${groups} groups, counts match their drill-down"
 
-# CAT-06: format and bitrate distribution, with unanalysed formats marked.
+# CAT-06: format, codec and bitrate distribution, with unanalysed formats marked.
 dist=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/distribution")
-mp3_analysed=$(echo "$dist" | json 'str(next((f["analysed"] for f in d["formats"] if f["extension"]=="mp3"), None))')
+for extension in mp3 flac m4a; do
+  analysed=$(echo "$dist" | json "str(next((f['analysed'] for f in d['formats'] if f['extension']=='${extension}'), None))")
+  [ "$analysed" = "True" ] || fail "${extension} is not reported as analysed: ${dist}"
+done
 wav_analysed=$(echo "$dist" | json 'str(next((f["analysed"] for f in d["formats"] if f["extension"]=="wav"), None))')
-[ "$mp3_analysed" = "True" ] || fail "mp3 is not reported as analysed: ${dist}"
 [ "$wav_analysed" = "False" ] || fail "wav is not reported as unanalysed: ${dist}"
+pass "all three supported formats are analysed; wav is marked unanalysed"
+
+# 0.2.5: AAC and ALAC share the .m4a extension and are not interchangeable.
+# If the codec were taken from the extension, this is where it would show.
+codecs=$(echo "$dist" | json 'repr(sorted({c["codec"] for c in d["codecs"]}))')
+for codec in mp3 flac aac alac; do
+  echo "$codecs" | grep -q "'${codec}'" || fail "codec '${codec}' missing from the distribution: ${codecs}"
+done
+pass "codecs reported separately from containers: ${codecs}"
+
+alac_lossless=$(echo "$dist" | json 'str(next((c["lossless"] for c in d["codecs"] if c["codec"]=="alac"), None))')
+aac_lossless=$(echo "$dist" | json 'str(next((c["lossless"] for c in d["codecs"] if c["codec"]=="aac"), None))')
+[ "$alac_lossless" = "True" ] || fail "ALAC is not reported as lossless: ${dist}"
+[ "$aac_lossless" = "False" ] || fail "AAC is not reported as lossy: ${dist}"
+pass "the same .m4a container yields both ALAC (lossless) and AAC (lossy)"
+
+# The bitrate distribution is MP3's, and says so. Pooling codecs would produce
+# a figure that means nothing: an ALAC file's declared bitrate is the decoded
+# PCM rate, roughly ten times what it stores.
+scope=$(echo "$dist" | json 'd["bitrate_scope"]')
+[ "$scope" = "mp3" ] || fail "bitrate distribution is not scoped to mp3: ${scope}"
+mp3_files=$(echo "$dist" | json 'str(sum(c["files"] for c in d["codecs"] if c["codec"]=="mp3"))')
 banded=$(echo "$dist" | json 'str(sum(b["files"] for b in d["bitrate"]))')
-[ "$banded" = "$audio" ] || fail "bitrate bands total ${banded}, but there are ${audio} audio files"
-pass "format and bitrate distribution reported; bands account for all ${audio} audio files"
+[ "$banded" = "$mp3_files" ] \
+  || fail "bitrate bands total ${banded}, but there are ${mp3_files} MP3 files"
+pass "bitrate bands are scoped to MP3 and account for all ${mp3_files} of them"
+
+pooled=$(echo "$dist" | json 'repr(sorted({g["codec"] for g in d["bitrate_by_codec"]}))')
+echo "$pooled" | grep -q "'flac'" && fail "a lossless codec appears in a bitrate distribution: ${pooled}"
+echo "$pooled" | grep -q "'alac'" && fail "a lossless codec appears in a bitrate distribution: ${pooled}"
+pass "no lossless codec is given a bitrate distribution: ${pooled}"
+
+# The decisive 0.2.5 assertion: an MP3 threshold must never reach another codec.
+leaked=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/files?issue=low_bitrate&page_size=200" \
+  | json 'str(len([f for f in d["files"] if f["container"] != "mp3" or f["lossless"] is not False]))')
+[ "$leaked" = "0" ] || fail "the MP3 bitrate threshold matched ${leaked} non-MP3 file(s)"
+pass "the below-192-kbps filter returns MP3 files only"
+
+# Identical artwork embedded in an MP3 and a FLAC must be one asset. The
+# fixtures carry exactly that pair, through two different native structures.
+shared=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/files?search=shared-artwork" | json 'd["total"]')
+[ "$shared" = "2" ] || fail "expected 2 shared-artwork fixtures, found ${shared}"
+shared_ids=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/files?search=shared-artwork" \
+  | json 'repr([f["id"] for f in d["files"]])' | tr -d "[]'" | tr ',' ' ')
+shared_hashes=""
+shared_sources=""
+for file_id in $shared_ids; do
+  detail=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/files/${file_id}")
+  shared_hashes="${shared_hashes} $(echo "$detail" | json 'd["artwork"][0]["sha256"]')"
+  shared_sources="${shared_sources} $(echo "$detail" | json 'str(d["artwork"][0]["source"])')"
+done
+distinct=$(printf '%s\n' $shared_hashes | sort -u | wc -l | tr -d ' ')
+[ "$distinct" = "1" ] || fail "the same cover in two formats produced ${distinct} assets:${shared_hashes}"
+pass "identical artwork in an MP3 and a FLAC is one asset, from${shared_sources}"
+
+# A misleading extension must be an accountable error, never a trusted parse.
+liar=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/files?search=not-really-a-flac" \
+  | json 'repr([(f["parse_status"], f["container"]) for f in d["files"]])')
+echo "$liar" | grep -q "'malformed'" \
+  || fail "a WAV named .flac was not recorded as malformed: ${liar}"
+echo "$liar" | grep -q "None" \
+  || fail "a file that failed to parse still claims a container: ${liar}"
+pass "a WAV named .flac is recorded as malformed and claims no container"
 
 # ---------------------------------------------------------------------------
 info "9. Fixture integrity — the stack must not have touched the music mount"
