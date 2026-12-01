@@ -37,6 +37,7 @@ from trackledger.catalogue.observer import (
     normalise_text,
     observe_file,
 )
+from trackledger.catalogue.text import clean_json, column_limit, fit
 from trackledger.catalogue.traversal import (
     ExclusionRules,
     TraversalResult,
@@ -223,24 +224,45 @@ class Scanner:
             for entry in walk_library(root, rules, result=traversal, should_stop=self._should_stop):
                 if self._should_stop():
                     break
-                if not entry.is_audio:
-                    # Inventoried as unsupported rather than skipped: CAT-02
-                    # requires every applicable entry to appear with an outcome.
-                    self._record_unsupported(session, library_id, run_id, entry)
-                else:
-                    try:
+                # Each file is written inside its own savepoint. One file that
+                # the database refuses must cost that file and nothing else:
+                # before 0.2.3 any error other than OSError escaped this loop,
+                # failed the scan and discarded the whole uncommitted batch, so
+                # a single awkward file could cost fifty good ones.
+                savepoint = session.begin_nested()
+                try:
+                    if not entry.is_audio:
+                        # Inventoried as unsupported rather than skipped: CAT-02
+                        # requires every applicable entry to appear with an outcome.
+                        self._record_unsupported(session, library_id, run_id, entry)
+                    else:
                         self._record_audio(session, library_id, run_id, entry, mode, progress)
-                    except FileChangedDuringReadError as exc:
-                        # Not a failure of the file; it will be picked up next
-                        # scan. Recorded so the count is honest.
-                        progress.files_failed += 1
-                        _logger.info(
-                            "file_changed_during_read", path=entry.relative_path, detail=str(exc)
-                        )
-                    except OSError as exc:
-                        progress.files_failed += 1
-                        errors.append(f"{entry.relative_path}: {exc.strerror or exc}")
-                        self._record_unreadable(session, library_id, run_id, entry, exc)
+                    savepoint.commit()
+                except FileChangedDuringReadError as exc:
+                    # Not a failure of the file; it will be picked up next
+                    # scan. Recorded so the count is honest.
+                    savepoint.rollback()
+                    progress.files_failed += 1
+                    _logger.info(
+                        "file_changed_during_read", path=entry.relative_path, detail=str(exc)
+                    )
+                except OSError as exc:
+                    savepoint.rollback()
+                    progress.files_failed += 1
+                    errors.append(f"{entry.relative_path}: {exc.strerror or exc}")
+                    self._record_unreadable(session, library_id, run_id, entry, exc)
+                except Exception as exc:
+                    # Anything else: a value the database would not accept, a
+                    # constraint, a decoder giving way. The scan carries on and
+                    # says so, rather than stopping on the owner's own library.
+                    savepoint.rollback()
+                    progress.files_failed += 1
+                    errors.append(f"{entry.relative_path}: {type(exc).__name__}: {exc}")
+                    _logger.warning(
+                        "file_could_not_be_recorded",
+                        path=entry.relative_path,
+                        error=f"{type(exc).__name__}: {exc}",
+                    )
 
                 progress.files_seen += 1
                 progress.bytes_seen += entry.size_bytes
@@ -258,8 +280,11 @@ class Scanner:
     # -- recording ------------------------------------------------------------
 
     def _existing_file(self, session: Session, library_id: UUID, relative: str) -> File | None:
+        # Matched on the stored spelling, which is the cleaned one, or a file
+        # with an unrepresentable name would be re-added on every scan.
+        stored = fit(relative, column_limit(File, "relative_path")) or relative[:255]
         return session.execute(
-            select(File).where(File.library_id == library_id, File.relative_path == relative)
+            select(File).where(File.library_id == library_id, File.relative_path == stored)
         ).scalar_one_or_none()
 
     def _upsert_file(
@@ -271,10 +296,15 @@ class Scanner:
             existing.last_seen_run_id = run_id
             existing.updated_at = utc_now()
             return existing
+        # A filename whose bytes are not valid UTF-8 reaches us with
+        # surrogateescape markers that PostgreSQL cannot encode. Store the
+        # repaired form so the file is still visible in the catalogue; the file
+        # on disk remains the authority for its real name.
         record = File(
             library_id=library_id,
-            relative_path=relative,
-            normalised_path=normalise_path(relative),
+            relative_path=fit(relative, column_limit(File, "relative_path")) or relative[:255],
+            normalised_path=fit(normalise_path(relative), column_limit(File, "normalised_path"))
+            or "",
             state=state.value,
             last_seen_run_id=run_id,
         )
@@ -353,38 +383,49 @@ class Scanner:
             inode=observation.inode,
             sha256=observation.sha256,
             parse_status=observation.parse_status.value,
-            parse_error=observation.parse_error,
+            parse_error=fit(observation.parse_error, column_limit(FileRevision, "parse_error")),
             duration_seconds=observation.duration_seconds,
             bitrate_bps=observation.bitrate_bps,
-            bitrate_mode=observation.bitrate_mode,
+            bitrate_mode=fit(observation.bitrate_mode, column_limit(FileRevision, "bitrate_mode")),
             sample_rate_hz=observation.sample_rate_hz,
             channels=observation.channels,
-            codec=observation.codec,
+            codec=fit(observation.codec, column_limit(FileRevision, "codec")),
             observer_version=observation.observer_version,
         )
         session.add(revision)
         session.flush()
 
+        # Every value is cleaned and fitted to its column. Real tags contain
+        # NULs, invalid UTF-8 and values far longer than the column; before
+        # 0.2.3 those raised DataError and took the whole scan down with them.
+        # The untouched frames remain in raw_frames (CAT-03).
         tags = observation.tags
+
+        def column(name: str) -> str | None:
+            return fit(tags.get(name), column_limit(FileTags, name))
+
+        def normalised(name: str) -> str | None:
+            return fit(normalise_text(tags.get(name)), column_limit(FileTags, f"{name}_normalised"))
+
         session.add(
             FileTags(
                 revision_id=revision.id,
-                artist=tags.get("artist"),
-                title=tags.get("title"),
-                album=tags.get("album"),
-                album_artist=tags.get("album_artist"),
-                genre=tags.get("genre"),
-                year=tags.get("year"),
-                track_number=tags.get("track_number"),
-                disc_number=tags.get("disc_number"),
-                comment=tags.get("comment"),
-                bpm=tags.get("bpm"),
-                musical_key=tags.get("musical_key"),
-                artist_normalised=normalise_text(tags.get("artist")),
-                title_normalised=normalise_text(tags.get("title")),
-                album_normalised=normalise_text(tags.get("album")),
-                raw_frames=observation.raw_frames,
-                tag_versions=observation.tag_versions,
+                artist=column("artist"),
+                title=column("title"),
+                album=column("album"),
+                album_artist=column("album_artist"),
+                genre=column("genre"),
+                year=column("year"),
+                track_number=column("track_number"),
+                disc_number=column("disc_number"),
+                comment=column("comment"),
+                bpm=column("bpm"),
+                musical_key=column("musical_key"),
+                artist_normalised=normalised("artist"),
+                title_normalised=normalised("title"),
+                album_normalised=normalised("album"),
+                raw_frames=clean_json(observation.raw_frames),
+                tag_versions=clean_json(observation.tag_versions),
                 has_tags=observation.has_tags,
             )
         )
@@ -397,7 +438,9 @@ class Scanner:
                         revision_id=revision.id,
                         asset_sha256=asset.sha256,
                         picture_type=image.picture_type,
-                        description=image.description,
+                        description=fit(
+                            image.description, column_limit(FileArtwork, "description")
+                        ),
                         position=image.position,
                     )
                 )
@@ -442,7 +485,11 @@ class Scanner:
             if run is None:  # pragma: no cover - defensive
                 return
             run.status = status.value
-            run.coverage_complete = traversal.coverage_complete
+            # Coverage is a claim about the whole tree. A scan that failed or
+            # was cancelled stopped partway, so it cannot make that claim
+            # however far the traversal happened to get — and marking files
+            # missing depends on this being true only when it really is.
+            run.coverage_complete = traversal.coverage_complete and status is ScanStatus.COMPLETED
             run.files_seen = progress.files_seen
             run.files_added = progress.files_added
             run.files_updated = progress.files_updated

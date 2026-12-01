@@ -552,6 +552,11 @@ def list_scans(session: SessionDep, _owner: OwnerDep, limit: int = 10) -> dict[s
                 "files_unchanged": run.files_unchanged,
                 "files_missing": run.files_missing,
                 "errors": run.errors,
+                # `errors` is a count; `error` is what actually went wrong, and
+                # `inaccessible_paths` says which parts of the tree could not
+                # be read. Both were recorded but unreachable before 0.2.3.
+                "error": run.error,
+                "inaccessible_paths": list(run.inaccessible_paths),
                 "started_at": run.started_at.isoformat(),
                 "finished_at": run.finished_at.isoformat() if run.finished_at else None,
             }

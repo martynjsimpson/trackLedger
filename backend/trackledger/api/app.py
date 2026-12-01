@@ -452,6 +452,11 @@ def _install_routes(
                         "total": job.progress_total,
                         "stage": job.progress_stage,
                     },
+                    # The reason a job failed. Stored since 0.2 and returned
+                    # since 0.2.3: without it a red FAILED badge sent the owner
+                    # to the container logs to find out what happened, which is
+                    # not a reasonable thing to ask of an operator.
+                    "error": job.error,
                     "created_at": job.created_at.isoformat(),
                     "finished_at": job.finished_at.isoformat() if job.finished_at else None,
                 }

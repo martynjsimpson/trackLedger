@@ -219,6 +219,22 @@ total=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/files" | json 'd["t
 [ "$total" -gt 0 ] || fail "catalogue is empty after a successful scan"
 pass "catalogue contains ${total} files"
 
+# A file tagged by another program must be catalogued, not fatal. The fixture
+# carries PRIV frames whose mutagen key holds raw binary as latin-1, so the
+# frame key contains NUL, plus a genre longer than its column. Both are what
+# PostgreSQL refuses, and before 0.2.3 the first such file in a real library
+# failed the entire scan and discarded the uncommitted batch with it.
+awkward=$(curl -fsS "${auth[@]}" \
+  "${BASE_URL}/api/v1/catalogue/files?search=windows-media-player-tags" | json 'd["total"]')
+[ "$awkward" = "1" ] || fail "the hostile-tag fixture was not catalogued (found ${awkward})"
+pass "a file with NUL-bearing frames and an over-length genre was catalogued"
+
+# And the scan as a whole must not have been brought down by it.
+scan_error=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/scans" \
+  | json 'd["scans"][0]["error"] or ""')
+[ -z "$scan_error" ] || fail "the scan recorded a failure: ${scan_error}"
+pass "the scan recorded no failure"
+
 # ---------------------------------------------------------------------------
 info "9. Fixture integrity — the stack must not have touched the music mount"
 # ---------------------------------------------------------------------------

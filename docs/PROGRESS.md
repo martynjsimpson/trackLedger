@@ -1,6 +1,6 @@
 # TrackLedger development progress
 
-**Current release:** 0.2.2 | **Specifications:** PRD v0.7, architecture v0.3
+**Current release:** 0.2.3 | **Specifications:** PRD v0.7, architecture v0.3
 **Status:** Release 0.1 accepted. Release 0.2 (catalogue) **implemented, awaiting NAS acceptance**
 **Last updated:** 2026-12-01
 
@@ -66,13 +66,20 @@ an agreed plan.
 | Overview honesty | Before any scan every metric reads `not_analysed`, never zero |
 | Count/filter agreement | "Missing title 7" opens a view headed "7 files matching Missing title" |
 | Smoke gate | All 10 sections pass, including the new catalogue scan section |
+| **Hostile tags survive a scan** | A `PRIV` frame whose key contains NUL and a 588-character genre are both catalogued; with the fix reverted the test fails and the file is lost |
+| Failure reporting | A failed job and a failed scan were injected and checked in a browser: both render their error, and a failed scan is badged red |
 | **Library provisioned from empty** | Dev stack destroyed and rebuilt with an empty database: `migrate` logged `library_provisioned` and the smoke gate passed with no manual SQL |
 | Provisioning is idempotent | A second `migrate` run returned the same `library_id` and left one row |
 | Quarantine change retention | Changing `TRACKLEDGER_QUARANTINE_DIR` retained the old path, reclassified the one catalogued file under the new path, and the next scan reported `files_missing=0` |
-| Suite | 318 tests pass; ruff, mypy strict, eslint, tsc, vite build all clean |
+| Suite | 335 tests pass; ruff, mypy strict, eslint, tsc, vite build all clean |
 
 ### Known gaps in 0.2
 
+- **A savepoint per file is unmeasured overhead.** It is expected to be lost in hashing I/O, but that is an
+  expectation, not a measurement. Tracked with K9.
+- **Filenames that are not valid UTF-8 are handled but untested.** They are stored with U+FFFD
+  substitutions, so the stored path does not round-trip to the file. macOS enforces valid UTF-8 filenames,
+  so the case could not be constructed on the development machine.
 - `library.mount_identity` is never populated. The column exists so that a replaced mount can be detected,
   but nothing writes it: the migration task has no music mount, and the scanner does not record it. Nothing
   reads it either, so this is a dormant column rather than a wrong value.
@@ -159,7 +166,19 @@ Each of these cost real debugging time. They are not stylistic preferences.
     so 0.2.0 and 0.2.1 both shipped unable to scan anything. Absent preconditions that *should* have been
     created by the deployment are failures, not skips. See
     [ADR-0011](adr/0011-library-provisioned-from-configuration.md).
-12. **Nothing creates application state lazily on first use.** The `library` row and the deployment marker
+12. **Real tag text is not storable text, and one bad file must not cost the scan.** A `PRIV` frame with
+    a UTF-16 payload gives mutagen a frame *key* containing NUL, which PostgreSQL refuses; a sixty-value
+    genre overruns `varchar(256)`. Both raise `DataError`, which is not `OSError`, so before 0.2.3 they
+    escaped the per-file handler and discarded the uncommitted batch. Every file is now written inside its
+    own savepoint. See [ADR-0012](adr/0012-real-world-text-is-not-storable-text.md).
+13. **`coverage_complete` must mean the whole tree was examined.** It previously recorded how far the
+    traversal got before an exception, so a scan that died partway still claimed complete coverage — and
+    marking files missing is gated on that flag.
+14. **A recorded error that no endpoint returns does not exist.** `job.error` and `scan_run.error` were
+    both written from 0.2 and returned by neither endpoint until 0.2.3, so a failure showed as a red badge
+    and nothing else. When adding a column that explains a failure, add it to the response in the same
+    change.
+15. **Nothing creates application state lazily on first use.** The `library` row and the deployment marker
     are both written by `trackledger migrate`, the one container that runs exactly once per deployment and
     the only one holding the owner role. The API role cannot write catalogue data, deliberately.
 
@@ -180,6 +199,7 @@ Each of these cost real debugging time. They are not stylistic preferences.
 | [0009](adr/0009-no-ffmpeg-in-release-0-2.md) | No FFmpeg in release 0.2 | **Yes** — owner approved |
 | [0010](adr/0010-technical-properties-on-the-revision.md) | Technical properties on the revision, not a separate analysis table | Minor — see the ADR |
 | [0011](adr/0011-library-provisioned-from-configuration.md) | The library is provisioned from configuration by the migration task | No |
+| [0012](adr/0012-real-world-text-is-not-storable-text.md) | Real-world tag text is cleaned and fitted; each file is isolated in a savepoint | No |
 
 ### Owner decisions
 
@@ -308,6 +328,7 @@ immediately afterwards.
 
 | Version | Date | Notes |
 |---|---|---|
+| 0.2.3 | 2026-12-01 | **Released.** First real-library fixes. A `PRIV` frame carrying a UTF-16 payload produces a mutagen frame key containing NUL, which PostgreSQL refuses; that `DataError` escaped the scanner's per-file handler and stopped the owner's 20,000-file scan at 50 catalogued files, discarding the uncommitted batch. Tag text is now cleaned and fitted to its column, every file is written inside its own savepoint, a failed scan no longer claims complete coverage, and job and scan failures are returned by the API and shown in the interface |
 | 0.2.2 | 2026-12-01 | **Released.** Library provisioning fix. 0.2.0 and 0.2.1 contained no code path that created the `library` row, so a fresh deployment came up with nothing to scan and no way to create it — there is no setup UI. `trackledger migrate` now provisions it from configuration and reconciles it on every later run. The smoke gate's "no library configured" **skip**, which is why this shipped twice, is now a hard failure |
 | 0.1.0 | 2026-12-01 | Foundation release. Deployed and accepted on the owner's DS1621+ |
 | 0.2.1 | 2026-12-01 | Release-pipeline fix: the persistence gate still called the status endpoint without authenticating, which 0.2 requires. The gate caught it and refused to publish, so v0.2.0 was tagged but never released |

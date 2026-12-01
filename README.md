@@ -145,7 +145,7 @@ The PostgreSQL directory needs no `chown`: the database image manages its own ow
 |---|---|
 | Name | `trackledger` |
 | Repository URL | `https://github.com/martynjsimpson/trackLedger` |
-| Repository reference | `refs/tags/v0.2.2` |
+| Repository reference | `refs/tags/v0.2.3` |
 | Compose path | `docker-compose.yml` |
 | Automatic updates | **Disabled** |
 
@@ -157,7 +157,7 @@ In the stack's **Environment variables** section. Copy-and-paste-ready — adjus
 
 ```
 GHCR_OWNER=martynjsimpson
-TRACKLEDGER_VERSION=0.2.2
+TRACKLEDGER_VERSION=0.2.3
 BIND_ADDRESS=192.168.1.10
 WEB_PORT=8080
 MUSIC_PATH=/volume1/music
@@ -175,7 +175,7 @@ PGID=100
 | `DB_PASSWORD` | A strong random value — `openssl rand -base64 24` |
 | `PUID` / `PGID` | The values from `id -u` and `id -g` in step 1 |
 
-`TRACKLEDGER_VERSION` must match the Git tag without the `v`. Tag `v0.2.2` → `TRACKLEDGER_VERSION=0.2.2`.
+`TRACKLEDGER_VERSION` must match the Git tag without the `v`. Tag `v0.2.3` → `TRACKLEDGER_VERSION=0.2.3`.
 
 Then **Deploy the stack**.
 
@@ -216,7 +216,7 @@ Every setting comes from the environment, so one image serves development, CI an
 | Variable | Purpose | Example |
 |---|---|---|
 | `GHCR_OWNER` | Registry namespace holding the published images | `martynjsimpson` |
-| `TRACKLEDGER_VERSION` | Image tag to deploy, without the leading `v` | `0.2.2` |
+| `TRACKLEDGER_VERSION` | Image tag to deploy, without the leading `v` | `0.2.3` |
 | `BIND_ADDRESS` | Host address the web interface binds to. No default, deliberately | `192.168.1.10` |
 | `MUSIC_PATH` | Absolute host path to your music. **Mounted read-only** | `/volume1/music` |
 | `DB_DATA_PATH` | Absolute host path for PostgreSQL data | `/volume1/docker/trackledger/postgres` |
@@ -388,7 +388,7 @@ responses.
 3. Tag and push:
 
 ```bash
-git tag v0.2.2 && git push origin v0.2.2
+git tag v0.2.3 && git push origin v0.2.3
 ```
 
 The release workflow then runs, in this order:
@@ -434,6 +434,13 @@ silently discard it over HTTP, and login appears to succeed while nothing is eve
 After upgrading, open the web interface, sign in, and start a scan from the Overview. **Nothing scans
 automatically** — that is deliberate.
 
+> **Upgrade to 0.2.3 if you are on any earlier 0.2.x.** 0.2.3 is the first release to survive a real
+> library. A `PRIV` frame carrying a UTF-16 payload — what Windows Media Player and Amazon write — gives
+> mutagen a frame key containing NUL, which PostgreSQL refuses, and that failure stopped a 20,000-file scan
+> at 50 catalogued files. Tag text is now cleaned and fitted to its column, and every file is written inside
+> its own savepoint so one awkward file costs only itself. Job and scan failures are also shown in the
+> interface now, instead of only in the container logs. No new variables; re-run the scan after upgrading.
+>
 > **Upgrade to 0.2.2 if you are on 0.2.0 or 0.2.1.** Those two releases never created the library row, so
 > they come up with nothing to scan and no way to fix it from the interface. 0.2.2 creates it during
 > migration; no new variables are required, and the three new ones all have working defaults.

@@ -22,6 +22,7 @@ the code later.
 | [0009](0009-no-ffmpeg-in-release-0-2.md) | No FFmpeg in release 0.2 | Accepted | **Yes** — owner approved |
 | [0010](0010-technical-properties-on-the-revision.md) | Technical audio properties on the revision | Accepted | Minor — see the ADR |
 | [0011](0011-library-provisioned-from-configuration.md) | The library is provisioned from configuration by the migration task | Accepted | No |
+| [0012](0012-real-world-text-is-not-storable-text.md) | Real-world tag text is cleaned and fitted; each file is isolated in a savepoint | Accepted | No |
 
 ## Status values
 

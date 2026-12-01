@@ -1,8 +1,29 @@
-import { Alert, Badge, Card, Group, Loader, Progress, Stack, Table, Text, Title } from '@mantine/core';
+import {
+  Alert,
+  Badge,
+  Card,
+  Code,
+  Group,
+  Loader,
+  Progress,
+  Stack,
+  Table,
+  Text,
+  Title,
+} from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
-import { api, isTerminal } from '../api';
+import { Fragment } from 'react';
+import { api, isTerminal, type ScanSummary } from '../api';
 
-/** Background jobs and scan history. */
+/**
+ * Background jobs and scan history.
+ *
+ * A failure here has to explain itself. Until 0.2.3 both the job's error and
+ * the scan's error were recorded in the database and returned by neither
+ * endpoint, so a red FAILED badge was the whole story and the only way to find
+ * out more was to read the container logs. That is not a reasonable thing to
+ * ask of someone running this on a NAS.
+ */
 export function JobsPage() {
   const jobs = useQuery({
     queryKey: ['jobs'],
@@ -37,45 +58,57 @@ export function JobsPage() {
           </Table.Thead>
           <Table.Tbody>
             {(jobs.data?.jobs ?? []).map((job) => (
-              <Table.Tr key={job.job_id}>
-                <Table.Td>{job.kind}</Table.Td>
-                <Table.Td>
-                  <Badge
-                    size="sm"
-                    variant="light"
-                    color={
-                      job.state === 'succeeded'
-                        ? 'teal'
-                        : job.state === 'failed'
-                          ? 'red'
-                          : job.state === 'running'
-                            ? 'blue'
-                            : 'gray'
-                    }
-                  >
-                    {job.state}
-                  </Badge>
-                </Table.Td>
-                <Table.Td>
-                  {job.state === 'running' ? (
-                    <Stack gap={2}>
-                      <Progress value={100} animated size="sm" />
+              <Fragment key={job.job_id}>
+                <Table.Tr>
+                  <Table.Td>{job.kind}</Table.Td>
+                  <Table.Td>
+                    <Badge
+                      size="sm"
+                      variant="light"
+                      color={
+                        job.state === 'succeeded'
+                          ? 'teal'
+                          : job.state === 'failed'
+                            ? 'red'
+                            : job.state === 'running'
+                              ? 'blue'
+                              : 'gray'
+                      }
+                    >
+                      {job.state}
+                    </Badge>
+                  </Table.Td>
+                  <Table.Td>
+                    {job.state === 'running' ? (
+                      <Stack gap={2}>
+                        <Progress value={100} animated size="sm" />
+                        <Text size="xs" c="dimmed">
+                          {job.progress.stage ?? 'working'}
+                        </Text>
+                      </Stack>
+                    ) : (
                       <Text size="xs" c="dimmed">
-                        {job.progress.stage ?? 'working'}
+                        {job.progress.stage ?? '—'}
                       </Text>
-                    </Stack>
-                  ) : (
+                    )}
+                  </Table.Td>
+                  <Table.Td>
                     <Text size="xs" c="dimmed">
-                      {job.progress.stage ?? '—'}
+                      {new Date(job.created_at).toLocaleString()}
                     </Text>
-                  )}
-                </Table.Td>
-                <Table.Td>
-                  <Text size="xs" c="dimmed">
-                    {new Date(job.created_at).toLocaleString()}
-                  </Text>
-                </Table.Td>
-              </Table.Tr>
+                  </Table.Td>
+                </Table.Tr>
+                {job.error && (
+                  <Table.Tr>
+                    <Table.Td colSpan={4} pt={0}>
+                      <FailureDetail
+                        title={`${job.kind} failed after ${job.attempts} attempt${job.attempts === 1 ? '' : 's'}`}
+                        body={job.error}
+                      />
+                    </Table.Td>
+                  </Table.Tr>
+                )}
+              </Fragment>
             ))}
           </Table.Tbody>
         </Table>
@@ -102,38 +135,48 @@ export function JobsPage() {
           </Table.Thead>
           <Table.Tbody>
             {(scans.data?.scans ?? []).map((scan) => (
-              <Table.Tr key={scan.id}>
-                <Table.Td>{scan.mode}</Table.Td>
-                <Table.Td>
-                  <Badge size="sm" variant="light" color={scan.status === 'completed' ? 'teal' : 'gray'}>
-                    {scan.status}
-                  </Badge>
-                </Table.Td>
-                <Table.Td>
-                  <Badge
-                    size="sm"
-                    variant="light"
-                    color={scan.coverage_complete ? 'teal' : 'yellow'}
-                    title={
-                      scan.coverage_complete
-                        ? 'Every path was examined'
-                        : 'Some directories were unreadable, so nothing was marked missing'
-                    }
-                  >
-                    {scan.coverage_complete ? 'complete' : 'partial'}
-                  </Badge>
-                </Table.Td>
-                <Table.Td>
-                  <Text size="xs" c="dimmed" ff="monospace">
-                    {scan.files_seen} / {scan.files_added} / {scan.files_updated} / {scan.files_missing}
-                  </Text>
-                </Table.Td>
-                <Table.Td>
-                  <Text size="xs" c="dimmed">
-                    {new Date(scan.started_at).toLocaleString()}
-                  </Text>
-                </Table.Td>
-              </Table.Tr>
+              <Fragment key={scan.id}>
+                <Table.Tr>
+                  <Table.Td>{scan.mode}</Table.Td>
+                  <Table.Td>
+                    <Badge size="sm" variant="light" color={scanColour(scan.status)}>
+                      {scan.status}
+                    </Badge>
+                  </Table.Td>
+                  <Table.Td>
+                    <Badge
+                      size="sm"
+                      variant="light"
+                      color={scan.coverage_complete ? 'teal' : 'yellow'}
+                      title={
+                        scan.coverage_complete
+                          ? 'Every path was examined'
+                          : 'Part of the library was not examined, so nothing was marked missing'
+                      }
+                    >
+                      {scan.coverage_complete ? 'complete' : 'partial'}
+                    </Badge>
+                  </Table.Td>
+                  <Table.Td>
+                    <Text size="xs" c="dimmed" ff="monospace">
+                      {scan.files_seen} / {scan.files_added} / {scan.files_updated} /{' '}
+                      {scan.files_missing}
+                    </Text>
+                  </Table.Td>
+                  <Table.Td>
+                    <Text size="xs" c="dimmed">
+                      {new Date(scan.started_at).toLocaleString()}
+                    </Text>
+                  </Table.Td>
+                </Table.Tr>
+                {(scan.error || scan.errors > 0) && (
+                  <Table.Tr>
+                    <Table.Td colSpan={5} pt={0}>
+                      <ScanFailureDetail scan={scan} />
+                    </Table.Td>
+                  </Table.Tr>
+                )}
+              </Fragment>
             ))}
           </Table.Tbody>
         </Table>
@@ -145,4 +188,67 @@ export function JobsPage() {
       </Card>
     </Stack>
   );
+}
+
+function scanColour(status: string) {
+  switch (status) {
+    case 'completed':
+      return 'teal';
+    case 'failed':
+      return 'red';
+    case 'cancelled':
+      return 'orange';
+    case 'running':
+      return 'blue';
+    default:
+      return 'gray';
+  }
+}
+
+/** A recorded failure, shown in full rather than summarised away. */
+function FailureDetail({
+  title,
+  body,
+  colour = 'red',
+}: {
+  title: string;
+  body: string;
+  colour?: string;
+}) {
+  return (
+    <Alert color={colour} variant="light" title={title} p="xs">
+      <Code block fz="xs" style={{ maxHeight: 220, overflow: 'auto', whiteSpace: 'pre-wrap' }}>
+        {body}
+      </Code>
+    </Alert>
+  );
+}
+
+function ScanFailureDetail({ scan }: { scan: ScanSummary }) {
+  const inaccessible = scan.inaccessible_paths ?? [];
+  const failed = scan.status === 'failed';
+
+  // A scan that finished with per-file errors is not a failed scan: those files
+  // are recorded with their reason and everything else was catalogued. Saying
+  // otherwise would make a working scan look broken.
+  const title = failed
+    ? 'The scan stopped before it finished'
+    : `${scan.errors} file${scan.errors === 1 ? '' : 's'} could not be read`;
+
+  const lines = [
+    scan.error,
+    ...inaccessible.map((entry) => `${entry.path}: ${entry.error}`),
+  ].filter(Boolean) as string[];
+
+  if (lines.length === 0) {
+    return (
+      <Alert color="yellow" variant="light" title={title} p="xs">
+        <Text size="xs">
+          The files are listed in the catalogue with their state. Nothing was marked missing.
+        </Text>
+      </Alert>
+    );
+  }
+
+  return <FailureDetail title={title} body={lines.join('\n')} colour={failed ? 'red' : 'yellow'} />;
 }
