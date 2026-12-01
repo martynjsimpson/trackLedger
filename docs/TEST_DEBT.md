@@ -326,3 +326,21 @@ fixture `Various/windows-media-player-tags.mp3` now carries the two hazards that
       covered by reading the code only.
 - [ ] FLAC `CUESHEET` and `APPLICATION` blocks are recorded as present-but-not-captured. The committed
       fixtures have neither, so only the `SEEKTABLE`/padding cases are exercised in practice.
+
+---
+
+## Release 0.2.6 — scan progress reporting
+
+### Closed
+
+- [x] ~~Nothing asserted what the Jobs page's live progress line actually says.~~ **Done** —
+      `tests/test_scan_progress.py`, 9 tests. The line had been reporting added and unchanged only, so a
+      0.2.5 promotion scan displayed `0 new` while reading 1,702 files. One of the tests compares the
+      counters on `ScanProgress` against the ones the line reports, so a counter added to the first and
+      not the second fails rather than going quiet — which is how the original defect happened.
+
+### P2
+
+- [ ] **The progress line is not asserted end to end.** The tests cover the builder; nothing checks that
+      a running scan's `job.progress.stage` reaches the Jobs page carrying it. The smoke gate asserts a
+      synthetic job reports checkpointed progress, but not its wording.
