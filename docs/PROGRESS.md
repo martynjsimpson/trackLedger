@@ -45,7 +45,7 @@ an agreed plan.
 | V10 | Dark-only frontend shell and catalogue | ✅ Complete |
 | V11 | Safety, smoke gate, performance | ✅ Gate extended; **performance not yet measured on real hardware** |
 | V12 | Documentation and release 0.2.0 | ✅ Complete |
-| V13 | **NAS acceptance — human gate, owner only** | ⬜ **Outstanding** |
+| V13 | **NAS acceptance — human gate, owner only** | ⬜ **Outstanding** — deploy 0.2.2, not 0.2.1 |
 
 ### Verified for 0.2, by execution
 
@@ -308,7 +308,7 @@ immediately afterwards.
 
 | Version | Date | Notes |
 |---|---|---|
-| 0.2.2 | 2026-12-01 | **Library provisioning fix.** 0.2.0 and 0.2.1 contained no code path that created the `library` row, so a fresh deployment came up with nothing to scan and no way to create it — there is no setup UI. `trackledger migrate` now provisions it from configuration and reconciles it on every later run. The smoke gate's "no library configured" **skip**, which is why this shipped twice, is now a hard failure |
+| 0.2.2 | 2026-12-01 | **Released.** Library provisioning fix. 0.2.0 and 0.2.1 contained no code path that created the `library` row, so a fresh deployment came up with nothing to scan and no way to create it — there is no setup UI. `trackledger migrate` now provisions it from configuration and reconciles it on every later run. The smoke gate's "no library configured" **skip**, which is why this shipped twice, is now a hard failure |
 | 0.1.0 | 2026-12-01 | Foundation release. Deployed and accepted on the owner's DS1621+ |
 | 0.2.1 | 2026-12-01 | Release-pipeline fix: the persistence gate still called the status endpoint without authenticating, which 0.2 requires. The gate caught it and refused to publish, so v0.2.0 was tagged but never released |
 | 0.2.0 | 2026-12-01 | *Tagged but not published* — see 0.2.1. Catalogue release. Database role separation, single-owner authentication, read-only scanning, tags, technical properties, artwork and thumbnails, issue-driven Overview, searchable catalogue, dark-only UI |
