@@ -5,6 +5,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import '@mantine/core/styles.css';
 import { App } from './App';
 
+// Dark only, per PRD §8.2. The 0.1 shell had a light/dark toggle; removing it
+// is a deliberate decision rather than drift.
 const theme = createTheme({
   primaryColor: 'indigo',
   fontFamily:
@@ -31,7 +33,7 @@ if (!container) {
 
 createRoot(container).render(
   <StrictMode>
-    <MantineProvider theme={theme} defaultColorScheme="auto">
+    <MantineProvider theme={theme} forceColorScheme="dark">
       <QueryClientProvider client={queryClient}>
         <App />
       </QueryClientProvider>
