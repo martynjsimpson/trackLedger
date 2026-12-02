@@ -85,6 +85,16 @@ at the queue, so neither is complete without it. WORK-005 and WORK-006 are the w
 WORK-006 must ship its pending-and-failed fallback regardless of how WORK-005 performs, so the
 player is usable before any envelope exists.
 
+WORK-027 sits outside that chain. It shares no file and no dependency with the other seven: it
+touches `backend/trackledger/persistence/` and `analysis/` plus a migration, where WORK-001 and
+WORK-005 build a new `media/` package and a separate peaks table. It can therefore run in parallel
+with the playback work, after WORK-024 so that its integration and migration tests actually
+execute under `make verify`. It is not optional and it must land before the release ships -
+0.3's duplicate analysis cannot complete a run on a real-length track, and releasing 0.3.5 on
+top of that is the thing the owner decided against. One coordination point rather than a
+dependency - WORK-005 also adds a migration, so the two must be sequenced onto a single
+Alembic head and not both branched from the current one.
+
 ## Selected work items
 
 ### WORK-024 — Make the integration-test skip guard test database reachability, not variable presence
@@ -171,8 +181,26 @@ a generation failure, a conventional seek bar renders in its place and is fully 
 fallback is required, not optional. No placeholder or synthesised shape may ever stand in for real
 audio. Full acceptance criteria in `backlog.yml`.
 
+### WORK-027 — Analysis run fails on real tracks because fingerprint evidence exceeds the index row limit
+Source: REQ-025
+Type: bug | Priority: critical | Status: ready
+Not playback, and adopted into this release by the owner. The first analysis run on the real
+library aborts with `ProgramLimitExceeded` on `ix_file_evidence_value`: a btree over `value`, an
+unbounded `Text`, with a Chromaprint vector of about 10,000 characters against a 2704-byte tuple
+limit. It reproduces on any library with real-length tracks, and nothing in grouping uses the index
+for fingerprints, which are compared by similarity per ADR-0021. Criteria are behavioural -
+a run completes on oversized fingerprints, with a regression test proving the INSERT now succeeds
+and the value round-trips unaltered - because the shape of the fix is principal-architect's
+decision, to be recorded in `docs/adr/` before the migration is written. The stored fingerprint is
+not to be shortened to fit. Full acceptance criteria in `backlog.yml`.
+
 ## Decisions
 
+- **The owner folded REQ-025 into 0.3.5 rather than giving it a release of its own.** A deliberate
+  decision, the owner's call, made after the defect was verified against the code: duplicate
+  analysis cannot complete a run on a real collection, and the owner chose not to ship 0.3.5 on top
+  of that. It is WORK-027, the second item here that is not playback, and it is carried as a fix to
+  shipped 0.3 code rather than as part of the audition theme.
 - **The owner's 0.3.5 kickoff brief governs the scope of this release, not PRD §5.1 CAT-07
   alone.** CAT-07 is one P1 line — "browser preview of supported audio, served via authorised
   range requests; no streaming-service feature creep" — while the brief scopes a persistent
@@ -246,7 +274,8 @@ audio. Full acceptance criteria in `backlog.yml`.
 - **devops-engineer** — WORK-024, which owns the `Makefile` half of the fix. Goes first, before
   any other agent is briefed, since everything after it is verified by the command it repairs.
 - **backend-developer** — WORK-001, the media endpoint and its range, path-resolution and
-  revalidation behaviour; WORK-005, peak generation, caching, invalidation and its migration.
+  revalidation behaviour; WORK-005, peak generation, caching, invalidation and its migration;
+  WORK-027, the evidence-index fix and its migration, built to the architect's ADR.
 - **frontend-developer** — WORK-002 the shell-level player, WORK-003 the row controls, WORK-004
   the queue, WORK-006 the waveform rendering and seeking.
 - **test-engineer** — every item. WORK-024's `backend/tests/conftest.py` guard, which is the half
@@ -254,10 +283,13 @@ audio. Full acceptance criteria in `backlog.yml`.
   range-parsing, path-escape and auth failure paths on WORK-001; the navigation-continuity
   assertion on WORK-002; the distinct-physical-copy identity test on WORK-003; the unplayable-item
   skip on WORK-004; the invalidation, concurrency and timeout paths on WORK-005; the pending and
-  failed fallbacks on WORK-006. Also owns `fixtures/`, which needs synthetic audio with known
+  failed fallbacks on WORK-006; the oversized-fingerprint regression on WORK-027. Also owns `fixtures/`, which needs synthetic audio with known
   leading and trailing silence for WORK-005, and `docs/TEST_DEBT.md`, whose P1 entry for the skip
   guard WORK-024 clears.
-- **principal-architect** — required before WORK-005 starts. Two `consult_before` triggers fire:
+- **principal-architect** — required before WORK-027 is implemented: the shape of the fix is its
+  decision, and so is whether `truncated: true` in the stored evidence means any value is damaged.
+  Already consulted and deciding in `docs/adr/` in parallel with this scope being written.
+  Also required before WORK-005 starts. Two `consult_before` triggers fire:
   a data-model change for envelope storage, and the decoding approach where a new dependency would
   otherwise be introduced. Also worth a look at WORK-001 as a new cross-cutting pattern, since it
   is the first streaming response in the codebase.
@@ -308,6 +340,16 @@ real music are committed. Per item, additionally:
 - **WORK-006** — Tests for click-to-seek, drag-to-seek, the pending-envelope fallback and the
   generation-failure fallback. A test asserts no interval timer drives the display. No synthesised
   shape is ever rendered in place of real envelope data.
+- **WORK-027** — A regression test against a real PostgreSQL inserts fingerprint evidence of at
+  least 10,000 characters, asserts the INSERT succeeds and the value reads back byte-identical, and
+  is recorded as having failed on the pre-fix schema. A second test drives a full analysis run on a
+  fixture track long enough to produce an oversized fingerprint and asserts it completes. A
+  fingerprint comparison gives the same score as before, and the existing grouping tests pass
+  unmodified. The stored value is not shortened. A failure path is tested, and a run that fails on
+  a database rejection says so rather than reporting a bare "Analysis failed". Migration round-trip
+  is **mandatory** and must be run with a database up, against one already holding `file_evidence`
+  rows. The ADR exists before the migration does. A completed run on the owner's real library is
+  the deploy-step confirmation, performed by the owner on the NAS, not by an agent.
 
 ## Blockers
 

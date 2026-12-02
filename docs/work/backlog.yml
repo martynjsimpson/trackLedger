@@ -957,3 +957,68 @@ items:
     suggested_agents: [test-engineer]
     evidence: docs/archive/PROGRESS.md §8 K10; docs/TEST_DEBT.md; docs/PRD.md §5.1 CAT-02
     done_in: []
+
+  - id: WORK-027
+    source_request: REQ-025
+    source_release: null
+    title: Analysis run fails on real tracks because fingerprint evidence exceeds the index row limit
+    type: bug
+    capability: Duplicate discovery
+    status: ready
+    priority: critical
+    confidence: high
+    summary: >-
+      An analysis run on the owner's real library aborts with "RuntimeError: Analysis failed" and
+      leaves nothing to review, so the duplicate detection shipped in 0.3.0 and 0.3.1 cannot be
+      used on a real collection at all. Cause, verified against the code rather than taken from
+      the report - ix_file_evidence_value (backend/trackledger/persistence/analysis.py:439) is a
+      btree over (mechanism, comparison_domain, value) with a status = 'ok' predicate, and value is
+      an unbounded Text column. A Chromaprint fingerprint is a comma-separated vector of roughly
+      10,000 characters, against PostgreSQL's 2704-byte btree tuple limit, so the batch INSERT into
+      file_evidence is rejected with ProgramLimitExceeded (observed index row size 7384). The limit
+      is roughly 35 seconds of audio, so this is not specific to one library or one odd file - it
+      will reproduce on essentially any real collection. It was missed because the fixtures are
+      short synthetic tracks. The index is also serving no query that needs it - rebuild_groups
+      (analysis/grouping.py:232-238) groups PAYLOAD and DECODED evidence by equality, but
+      fingerprints go through _pair_stage (analysis/engine.py:452), which is similarity-and-
+      coverage based per ADR-0021 and never looks a fingerprint up by equality. This item delivers
+      the observable outcome - analysis completes on real-length tracks - and does not prescribe how.
+      The shape of the fix (a restricted index predicate, an index over a hash of the value, or a
+      separate hash column) is principal-architect's decision, in docs/adr/, and the implementer
+      builds to that decision. Priority is critical because a shipped, headline capability is
+      wholly unusable on real data and this blocks all hands-on testing of 0.3, including the
+      throughput and threshold measurements in WORK-021 and WORK-025.
+    acceptance:
+      - An analysis run completes end to end on a library containing tracks whose fingerprints exceed PostgreSQL's btree index row limit, and records its evidence rather than aborting with "Analysis failed".
+      - A regression test inserts fingerprint evidence whose value is well beyond the btree limit - at least 10,000 characters, matching the real failure - and asserts the INSERT succeeds and the full value round-trips unaltered. It runs against a real PostgreSQL, not a mock, since the failure is a database constraint.
+      - The regression test is written so that it would fail on the current schema, and the implementer records having seen it fail there before the fix. A test that passes either way proves nothing.
+      - A second test drives the whole analysis path - not only the persistence layer - on a fixture track long enough to produce an oversized fingerprint, and asserts the run reaches a completed state and its fingerprint evidence is queryable afterwards.
+      - Fingerprint comparison results are unchanged by the fix. A test asserts the same pair of fixtures scores identically before and after, so that changing how fingerprints are stored or indexed cannot alter what is compared.
+      - Duplicate grouping results are unchanged for PAYLOAD and DECODED evidence. The existing grouping tests still pass unmodified, and no query that relied on an index over value for those mechanisms loses its index support.
+      - The stored fingerprint is not shortened, truncated or otherwise altered to make it fit - the failure is cured on the index side, not by discarding evidence. Where that is not possible the reason is recorded in the ADR.
+      - The fix does not rely on mocking, patching or lowering the constraint in the test configuration.
+      - An Alembic migration carries any schema change, and round-trips cleanly - upgrade head, downgrade base, upgrade head - with no model drift reported. The round-trip is run, not assumed, and its result recorded in the active release's verification bar.
+      - The migration applies to a database already holding file_evidence rows from earlier runs, preserves every existing row, and where it adds anything derived (for example a hash) backfills existing rows rather than leaving them unindexed or null.
+      - A test covers the failure path as well as the success path - for example that a database with the old index in place reproduces the rejection, or that evidence which cannot be recorded for any reason fails the run with a diagnosable message naming the cause rather than a bare "Analysis failed".
+      - The run's failure message distinguishes a database rejection of evidence from other analysis failures, so the next occurrence of any such error is diagnosable without reading the log of a failed NAS run.
+      - Principal-architect's decision on the fix's shape is recorded in docs/adr/ before the migration is written, and the implementation matches it. The ADR answers whether truncated - true in the evidence detail means stored fingerprints are incomplete.
+      - docs/TECHNICAL_ARCHITECTURE.md, backend/README.md and .env.example are updated if the decision changes anything they describe, and CHANGELOG.md records the fix.
+      - make verify passes, and was run with the test database up so the integration and migration tests execute rather than skip.
+    remaining: >-
+      Whole item; nothing built. Two criteria depend on principal-architect's pending decision
+      and are deliberately stated as behaviour rather than mechanism - the backfill criterion
+      applies only if the chosen fix adds a derived column or expression, and the downgrade path
+      differs by option. The decision also answers a question this item cannot - whether
+      `truncated: true` in the evidence detail means stored values are damaged. PM reading from the
+      code (analysis/fingerprint.py:291) is that it records the configured analysis-length window
+      being reached, so the fingerprint describes the opening of a long track by design and is
+      complete for that window; it is not evidence of value truncation on write, since a Text
+      column does not truncate. The architect confirms or corrects this. If it is corrected - if
+      stored values are in fact damaged - this item grows to include repair and re-analysis and is
+      re-planned rather than shipped as written. Repair of existing rows is otherwise judged out of
+      scope because the failed INSERT rolled back and no oversized
+      row was ever stored, and any rows that exist came from tracks short enough to fit.
+    dependencies: []
+    suggested_agents: [principal-architect, backend-developer, test-engineer]
+    evidence: docs/work/requests.md REQ-025; backend/trackledger/persistence/analysis.py:439; backend/trackledger/analysis/grouping.py:232-238; backend/trackledger/analysis/engine.py:452; backend/trackledger/analysis/fingerprint.py:291; ADR-0021
+    done_in: []
