@@ -183,7 +183,7 @@ audio. Full acceptance criteria in `backlog.yml`.
 
 ### WORK-027 — Analysis run fails on real tracks because fingerprint evidence exceeds the index row limit
 Source: REQ-025
-Type: bug | Priority: critical | Status: ready
+Type: bug | Priority: critical | Status: done
 Not playback, and adopted into this release by the owner. The first analysis run on the real
 library aborts with `ProgramLimitExceeded` on `ix_file_evidence_value`: a btree over `value`, an
 unbounded `Text`, with a Chromaprint vector of about 10,000 characters against a 2704-byte tuple
@@ -505,3 +505,53 @@ test-engineer and I agreed on that.
 My read: specified work, small, and it can go straight to `backlog.yml` with `source_release`
 set — type `chore` or `maintenance`, low priority. The behaviour-change note is the part worth
 doing first.
+
+## Verification bar — WORK-027, verified
+
+Measured by the release coordinator on a private PostgreSQL container with no other process
+touching it, not taken from the implementers' reports.
+
+- **Full tree:** `make verify` **exit 0, 872 passed, 0 skipped** (852 before this item, plus 20
+  new); frontend 2 files / 9 tests passed; both Compose files valid.
+- **The 20 new tests** in `backend/tests/test_long_fingerprint.py` pass against real
+  PostgreSQL. Nothing is mocked, patched, or relaxed in test configuration.
+- **Migration round-trip — mandatory for this item, exit codes captured:** `upgrade head` 0,
+  `downgrade base` 0, `upgrade head` 0. `alembic check` reports "No new upgrade operations
+  detected", so the model and the migration agree. `0005` is the single head; WORK-005's
+  migration chains from it.
+- **Criterion 3, the test seen failing first:** on revision `0004`, 5 failed and 2 passed,
+  every failure a `ProgramLimitExceeded` naming `ix_file_evidence_value`; at `0005`, 7 passed.
+  `TestTheOldSchemaStillRejects` makes this permanent by migrating to `0004` on every run
+  rather than resting on a one-time observation.
+- **The index mechanism, proved independently by the coordinator** against PostgreSQL on a
+  realistic 464-sub-fingerprint value of 5,103 characters, because the migration's docstring
+  asserted it and nothing had tested it: the old unrestricted index fails to build —
+  `index row size 5160 exceeds btree version 4 maximum 2704`, REQ-025's exact error reproduced
+  from first principles — while the restricted index builds on the identical row. The `CHECK`
+  rejects a 400-character `payload` value by name and still accepts a 20,000-character
+  `fingerprint`. So the downgrade genuinely cannot succeed where fingerprint evidence exists,
+  and the runbook remedy in the docstring is the real one.
+- **Criterion 6, index support retained:** `EXPLAIN` with `enable_seqscan` off confirms the
+  planner uses `ix_file_evidence_value` for `mechanism='payload'` and `'decoded'`. The index
+  definition no longer mentions fingerprint, and the existing grouping tests pass unmodified.
+- **Criterion 5, comparison unchanged:** the stored edge score for the re-encode pair equals
+  both the in-memory `compare()` score and a pinned golden of 0.9764278017241379. The
+  unrelated pair stays below the 0.70 candidate floor at 0.6523.
+- **The fixture:** three 60-second synthetic mono MP3s, 464 sub-fingerprints each, about 5,080
+  serialized characters against the 2,704-byte ceiling, 457 of 464 values distinct. All are
+  inside CI's 256 KiB fixture ceiling at 240,763 bytes worst case, and both that guard and
+  `test_payload` scan `fixtures/` recursively, so they are covered rather than exempt. They
+  sit in `fixtures/long-audio/`, so whole-library file counts are unchanged.
+
+**Not verified, and the release should not pretend otherwise.** No analysis run against a real
+library — that needs the NAS and is the owner's step. Memory use is reasoned from the removed
+query rather than measured, so the claim is that the largest identified cost is gone, not that
+the 45,000-file run now fits. The downgrade on a populated database is proved at the mechanism
+level above but not driven through Alembic. `docs/TEST_DEBT.md` carries these and three more.
+
+**The severity, for the record.** Measured at 7.37 sub-fingerprints per second and 10 bytes
+serialized, the index overflowed at roughly 35 seconds of audio, and the default 120-second
+analysis window produces about 9,479 bytes against a 2,704-byte ceiling. Fingerprint evidence
+has therefore never been stored for a normal-length track in any shipped release, CI included.
+What hid it was the fixture set: short synthetic tones, one of which fpcalc rejects as an empty
+fingerprint outright.
