@@ -13,22 +13,28 @@ change plan.
 
 ---
 
-> ## Release 0.2.5 is a read-only catalogue of MP3, FLAC and M4A
+> ## Release 0.3 finds duplicates and lets you decide about them
 >
 > TrackLedger **reads** your library: it scans it, records every file with its native tags, technical
 > properties and embedded artwork, and gives you a searchable catalogue with an issue-driven overview.
+> Release 0.3 adds the next step — working out which files may be the same audio, what evidence says so,
+> and which copies to keep.
 >
 > **Three formats are read natively:** MP3, FLAC, and M4A containing either AAC or ALAC. Each is read
 > through its own metadata vocabulary — ID3 frames, Vorbis comments, MP4 atoms — and nothing is converted.
 > Other audio formats, such as WAV and WMA, are inventoried and counted but not parsed.
 >
-> **It still changes nothing.** Your library is mounted read-only and no container in this release can write
-> to it. **TrackLedger never transcodes or converts anything**, in this release or any planned one. 0.2.5
-> does not match, compare, deduplicate, enrich or organise — it inventories.
+> **Five kinds of evidence**, each recorded with its algorithm, version and limitations: identical bytes,
+> identical encoded audio, identical decoded audio, acoustic fingerprint similarity, and text and duration
+> candidates. They are presented as **one** review, not five lists.
 >
-> **Not implemented yet:** duplicate detection (0.3), policy simulation and approvals (0.4), metadata
-> providers (0.5), artwork retrieval and BPM/key analysis (0.6), and any ability to modify files (0.7).
-> See [Roadmap](#roadmap).
+> **It still changes nothing.** Your library is mounted read-only and no container in this release can write
+> to it. **TrackLedger never transcodes or converts anything**, in this release or any planned one. Marking a
+> copy "not wanted" records what you want — it moves nothing, changes nothing and deletes nothing. No release
+> ever permanently deletes music.
+>
+> **Not implemented yet:** policy simulation and approvals (0.4), metadata providers (0.5), artwork retrieval
+> and BPM/key analysis (0.6), and any ability to modify files (0.7). See [Roadmap](#roadmap).
 >
 > **Authentication is single-owner**, from credentials you set in the deployment's environment. There is no
 > registration and no password recovery. Deploy on a trusted private network or behind an authenticating
@@ -43,6 +49,7 @@ change plan.
 - [Deploying on a NAS with Portainer](#deploying-on-a-nas-with-portainer)
 - [Environment variable reference](#environment-variable-reference)
 - [System status page](#system-status-page)
+- [Using TrackLedger](#using-trackledger)
 - [Local development](#local-development)
 - [Testing and verification](#testing-and-verification)
 - [Building and publishing a release](#building-and-publishing-a-release)
@@ -69,6 +76,14 @@ irreplaceable files. Safety is architectural, not a setting.
   precisely when the mount is misconfigured, which is the one case that matters.
 - **Tests never touch your library.** Automated tests use temporary directories and synthetic fixtures, and
   assert that writes to the fixture mount fail with `EROFS` and that fixture bytes are unchanged afterwards.
+- **Analysis reads and nothing more.** From 0.3 the workers decode audio and run external programs over your
+  files. Each is opened read-only and given to the program as an argument; the programs write only to their
+  own output, which is consumed and discarded. The test suite hashes every fixture before and after a full
+  analysis and asserts the bytes are identical, and the release gate does the same against the published
+  images.
+- **A decision is not an action.** Marking a copy "not wanted" records what you want. It moves nothing,
+  changes nothing and deletes nothing, in this release or any other: TrackLedger has no code path that
+  permanently deletes music, by design and for ever.
 - **No secrets are exposed.** Credentials never appear in logs, health endpoints, the API or the frontend,
   and a test asserts this.
 - **Least privilege.** Containers run as a non-root user with all Linux capabilities dropped,
@@ -320,6 +335,63 @@ so a future bulk operation acts on what you reviewed.
 
 Clicking a file shows its tags, its technical properties measured from the audio, its **raw ID3 frames**
 exactly as read — including unknown and custom frames — and its embedded artwork.
+
+### Finding duplicates
+
+Analysis is **separate from scanning** and you start it yourself. A scan records what is on disk; analysis
+works out what the recordings mean. Nothing analyses on deployment, and a scan and an analysis can never run
+at the same time.
+
+Open **Duplicates** and press *Analyse*. The first run on a large library is slow — it reads every file twice
+over, once to hash its encoded audio and once to fingerprint it. Every run after that is incremental: only
+new and changed files are examined, so re-running after adding a few albums takes seconds. *Full reanalysis*
+recomputes everything from scratch, and is the answer to not trusting what is stored.
+
+#### What the evidence means
+
+The page keeps these apart deliberately, because they support different conclusions.
+
+| Evidence | What it establishes | What it does **not** |
+|---|---|---|
+| **Identical files** | Byte-for-byte identical, tags and artwork included | Permission to remove one. Two copies in different places can both be wanted |
+| **Identical audio** | The same encoded audio under a documented rule for that codec | That the album, artwork or context match |
+| **Identical when decoded** | The same samples, at the same rate and channel count. Finds a FLAC and an ALAC of one master | That either is the better master, or the same release |
+| **Probably the same recording** | Aligned acoustic similarity, with coverage and duration agreeing | Anything on its own. A score is evidence, not a probability, and nothing acts on it without you |
+| **Similar tags** | Artist, title, filename and duration agree closely | Anything at all about the audio. A different recording of the same song looks exactly like this |
+
+The first three are proven and can be settled in bulk. The last two are candidates and always need your
+judgement — TrackLedger will never bulk-mark a weak match as unwanted.
+
+#### Choosing what to keep
+
+Each group suggests a keeper and **shows its reasoning**. The order is: valid playable audio, then the best
+supported audio quality, then metadata completeness, then artwork, then where the file lives, then a stable
+tie-breaker. Better tags never win for a worse-sounding file.
+
+Where quality genuinely cannot be compared, TrackLedger says so instead of guessing. 256 kbps AAC and 320
+kbps MP3 are not comparable numbers; nor is a lossless file against a good MP3, because a FLAC extension is
+not evidence of a good source. Those groups are marked *held for you to decide*, with the differing
+properties side by side. The one exception is configurable: a lossy copy below 192 kbps loses to a lossless
+one.
+
+Every bitrate is shown with **how it was obtained**, because an ALAC file's declared rate is the decoded
+rate — about ten times what it stores.
+
+#### Your decisions
+
+Keeper, also keep, or not wanted — recorded against the exact version of the file you looked at. If a file
+changes afterwards, the decision is flagged for another look rather than silently applied or silently
+dropped. Withdrawn decisions are kept, not erased.
+
+TrackLedger will **refuse** any set of decisions that would leave a group with no copy, including a group
+you are not currently looking at, and tells you which one. A file is often in several groups at once.
+
+#### Metadata the keeper is missing
+
+Where another copy has a field or an image the keeper lacks, it is offered — with the source, the value and
+any competing values. Release-specific fields such as album and track number are treated carefully: a
+compilation copy's album is correct for the compilation and wrong for an album copy, so those are shown for
+you to choose rather than filled in. Accepting records intent. **Nothing is written to any file.**
 
 ## Local development
 
@@ -618,8 +690,8 @@ Releases are independently deployable.
 | 0.1 | Foundation: production stack, CI/CD, deployment proof | ✅ Released — deployed and verified on a Synology DS1621+ |
 | 0.2 | Catalogue: auth, read-only scanning, tags, artwork, issue-driven overview, search | ✅ Released |
 | **0.2.5** | **Native FLAC and M4A support: native metadata and artwork, container and codec detection, format-aware statistics** | ✅ **Released** |
-| 0.3 | Analysis: exact, payload, fuzzy and acoustic duplicate candidates | Next |
-| 0.4 | Planning: policy simulation, action queue, projection, approvals | Not started |
+| 0.3 | **Duplicate discovery and review:** five kinds of evidence in one review, explainable keepers, durable decisions, metadata inheritance suggestions. No writes | ✅ Released — awaiting NAS acceptance |
+| 0.4 | Planning: policy simulation, action queue, projection, approvals | Next |
 | 0.5 | Metadata: provider adapters, candidates, per-field decisions | Not started |
 | 0.6 | Enrichment: artwork, BPM and key analysis, quality hints | Not started |
 | 0.7 | Execution: backup, quarantine, tag writes, moves, recovery, rollback | Not started |
@@ -654,6 +726,17 @@ definition of done. Security issues: [`SECURITY.md`](SECURITY.md).
 ## Licence
 
 [Apache-2.0](LICENSE). See [`NOTICE`](NOTICE).
+
+From release 0.3 the **backend image contains two programs TrackLedger runs as separate processes**:
+FFmpeg (Debian's build, effectively GPL-3.0-or-later) for decoding audio, and Chromaprint (Expat/MIT) for
+acoustic fingerprinting. TrackLedger does not link against either — it passes file paths as arguments and
+reads their output — so its own code remains Apache-2.0 and the image is an aggregate of independent
+programs. `NOTICE` records the exact versions, their terms and where their source is obtained, and each
+release carries an SBOM listing every installed package.
+
+Both are **optional at runtime**: remove them from `backend/Dockerfile` and TrackLedger still runs, with
+decoded-audio comparison and acoustic fingerprinting reported as unavailable. See
+[ADR-0016](docs/adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md).
 
 Metadata, artwork and other content retrieved from third-party providers is **not** covered by this licence
 and remains subject to each provider's own terms.

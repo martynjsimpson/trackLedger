@@ -95,14 +95,35 @@ not distribute them, the capability design below makes that a Dockerfile change 
 
 ## Consequences
 
-- The backend image grows. Measured when built, and recorded in `PROGRESS.md` §6 rather than estimated here.
-  `libchromaprint-tools` alone pulls in 121 packages, because it depends on Debian's `libav*`; adding the
-  `ffmpeg` command-line tool takes that to 206, the difference being largely encoder libraries we never use
-  but cannot decline, since Debian ships no decode-only build.
-- **Reversible, and reversible without a code change.** Remove both packages from the Dockerfile and the
-  deployment still runs: exact, payload and text evidence all work, and decoded and fingerprint evidence
-  report `unavailable`. That is the property that makes the licensing position an owner's choice rather than
-  an architectural commitment.
+- **The backend image grows from 230 MB to 679 MB.** Both figures measured by building, not estimated:
+  v0.2.6's backend image is 230 MB, and 0.3's is 679 MB. That is a far larger increase than ADR-0009's
+  "roughly 100 MB" guess, and it is worth being exact about where it goes.
+
+  | Contribution | Size |
+  |---|---|
+  | `libchromaprint-tools` and the `libav*` libraries it links | ~154 MB |
+  | The `ffmpeg` command-line tool and its remaining dependencies | ~257 MB |
+  | of which LLVM, Mesa and Z3 | **~190 MB** |
+
+  The last row is the uncomfortable one. `ffmpeg` depends on `libavfilter`, which depends on
+  `libplacebo`, which depends on Mesa and LLVM — a GPU filtering stack this project never touches.
+  `libflite1`, a speech synthesiser, adds another 27 MB.
+
+  Purging them was tried and rejected. Mesa and LLVM are not direct `NEEDED` libraries of the `ffmpeg`
+  binary and removing them does leave audio decoding working, but `libflite1` *is* one, and a
+  hand-broken package state is a trap for a later release: 0.6's audio analysis may well need a filter
+  that reaches libplacebo, and it would fail at runtime in a way nobody would diagnose quickly. A
+  saving of 190 MB is not worth a Dockerfile that quietly removes distribution files.
+
+  Two things make this less bad than the headline. The apt layer is content-addressed and changes only
+  when the Dockerfile does, so **subsequent releases re-pull about 124 MB**, not 679. And it is the
+  owner's call: see "reversible" below.
+- **Reversible, and reversible without a code change.** Delete the `apt-get install` block from
+  `backend/Dockerfile` and the deployment still runs: exact, payload and text evidence all work, byte
+  and payload grouping are unaffected, and decoded and fingerprint evidence report `unavailable` with
+  the reason shown on the Duplicates page. That is the property that makes both the licensing position
+  and the image size an owner's choice rather than an architectural commitment — and it is exercised by
+  a test, not merely asserted.
 - Every call is a bounded subprocess: argument array, no shell, explicit timeout, output read without
   buffering audio in memory. Filenames reach them as arguments and are never interpolated into a string.
 - A deployment can point at different binaries through `TRACKLEDGER_FFMPEG_PATH` and
@@ -123,6 +144,10 @@ ffmpeg               7.1.5-0+deb13u1, built with gcc 14, --enable-gpl set,
 fpcalc               1.5.1 (FFmpeg Lavc61.19.100 Lavf61.7.100 SwR5.3.100)
 libchromaprint1      1.5.1-7, Expat
 ```
+
+Confirmed present in the built image, and reported by the running stack's own capability probe during
+the release gate: `[{'name': 'ffmpeg', 'status': 'available', 'version': '7.1.5-0+deb13u1'},
+{'name': 'fpcalc', 'status': 'available', 'version': '1.5.1'}]`.
 
 Behaviour that the implementation depends on, observed rather than assumed:
 

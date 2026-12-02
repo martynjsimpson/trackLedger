@@ -16,3 +16,37 @@ licence and remains subject to the terms of its respective provider. See
 docs/ for provider terms and attribution requirements as integrations are added.
 
 Third-party dependency licences are inventoried as part of the release process.
+An SBOM for each published image is attached to its GitHub release.
+
+--------------------------------------------------------------------------------
+Programs distributed inside the backend container image
+--------------------------------------------------------------------------------
+
+From release 0.3 the backend image contains two programs that TrackLedger runs
+as separate processes. They are unmodified Debian packages. TrackLedger does not
+link against them, incorporate their code, or derive from them: it passes file
+paths as command-line arguments and reads their output.
+
+  FFmpeg            7.1.5-0+deb13u1 (Debian trixie, package "ffmpeg")
+                    Predominantly LGPL-2.1-or-later, built with --enable-gpl.
+                    Debian's copyright file states the package is effectively
+                    licensed under GPL-3.0-or-later. GPL-2.0-or-later and
+                    GPL-3.0-or-later components are both present.
+                    Used to decode audio for decoded-audio comparison.
+
+  Chromaprint       1.5.1-7 (Debian trixie, packages "libchromaprint-tools" and
+                    "libchromaprint1")
+                    Expat (MIT), with BSD-3-Clause third-party components
+                    (googletest, kissfft). Its fpcalc tool links Debian's
+                    libav* libraries, which carry the FFmpeg terms above.
+                    Used to generate acoustic fingerprints locally.
+
+The complete corresponding source for these packages, at the exact versions
+above, is available from the Debian archive and from snapshot.debian.org. Each
+image's SBOM records every installed package and its version.
+
+Both programs are OPTIONAL at runtime. With neither installed, TrackLedger runs
+and reports the mechanisms that depend on them as unavailable. An operator who
+prefers not to distribute them can remove them from backend/Dockerfile without
+any code change. See
+docs/adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md.
