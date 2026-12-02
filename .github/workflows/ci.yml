@@ -161,7 +161,7 @@ jobs:
         run: uv run alembic upgrade head
 
   frontend:
-    name: Frontend — lint, types, build
+    name: Frontend — lint, types, tests, build
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -186,6 +186,12 @@ jobs:
       - name: Type check
         working-directory: frontend
         run: npm run typecheck
+
+      # Before the build, matching `make verify-frontend`. These render
+      # through react-dom/server, so they need no browser and no service.
+      - name: Tests
+        working-directory: frontend
+        run: npm run test
 
       - name: Build
         working-directory: frontend
