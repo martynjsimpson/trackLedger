@@ -30,6 +30,10 @@ x-backend-user: &backend-user
   user: "${PUID:-10001}:${PGID:-10001}"
 
 x-backend-env: &backend-env
+  TRACKLEDGER_MEDIA_CONCURRENCY: ${TRACKLEDGER_MEDIA_CONCURRENCY:-1}
+  TRACKLEDGER_PEAKS_BUCKET_COUNT: ${TRACKLEDGER_PEAKS_BUCKET_COUNT:-2000}
+  TRACKLEDGER_PEAKS_DECODE_TIMEOUT_SECONDS: ${TRACKLEDGER_PEAKS_DECODE_TIMEOUT_SECONDS:-300}
+  TRACKLEDGER_PEAKS_MAX_DECODED_SECONDS: ${TRACKLEDGER_PEAKS_MAX_DECODED_SECONDS:-7200}
   DB_HOST: db
   DB_PORT: 5432
   DB_NAME: ${DB_NAME:-trackledger}
@@ -158,6 +162,34 @@ services:
     volumes:
       - ./fixtures/music:/music:ro
       - ./.scratch/assets:/assets:rw
+    read_only: true
+    tmpfs:
+      - /tmp
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  media:
+    <<: [*backend-build, *hardening, *backend-user]
+    image: trackledger-backend:dev
+    deploy:
+      replicas: ${TRACKLEDGER_MEDIA_CONCURRENCY:-1}
+    command: ["worker", "--pool", "media"]
+    environment:
+      <<: *backend-env
+      TRACKLEDGER_DB_ROLE: worker
+    # The backend image's HEALTHCHECK probes the API's HTTP endpoint. A worker
+    # serves no HTTP, so inheriting it would mark the container permanently
+    # unhealthy and hide a real problem behind a false one. Worker liveness is
+    # observed through the heartbeat it writes to the database, which is what
+    # the status page reports and what TECHNICAL_ARCHITECTURE.md §11 specifies.
+    healthcheck:
+      disable: true
+    volumes:
+      - ./fixtures/music:/music:ro
+      - ./.scratch/assets:/assets:ro
     read_only: true
     tmpfs:
       - /tmp

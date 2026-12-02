@@ -49,6 +49,7 @@ from trackledger.analysis.review import (
 from trackledger.analysis.review import revoke_decision as revoke
 from trackledger.api.deps import OwnerDep, SessionDep, SettingsDep
 from trackledger.logging import get_logger
+from trackledger.media.resolution import playable
 from trackledger.persistence.analysis import (
     DuplicateEdge,
     DuplicateGroup,
@@ -242,6 +243,16 @@ def _member_detail(session: Session, library_id: uuid.UUID, group_key: str) -> l
         return []
 
     revision_ids = [candidate.revision_id for candidate in candidates]
+    library = session.get(Library, library_id)
+    eligible = {
+        revision.id
+        for file, revision in session.execute(
+            select(File, FileRevision)
+            .join(FileRevision, FileRevision.id == File.current_revision_id)
+            .where(FileRevision.id.in_(revision_ids))
+        )
+        if playable(file, revision, library)
+    }
     artwork: dict[uuid.UUID, list[dict[str, Any]]] = {}
     for revision_id, sha256, width, height, size, mime, picture_type, source in session.execute(
         select(
@@ -280,6 +291,7 @@ def _member_detail(session: Session, library_id: uuid.UUID, group_key: str) -> l
     return [
         {
             "file_id": str(candidate.file_id),
+            "playable": candidate.revision_id in eligible,
             "revision_id": str(candidate.revision_id),
             "path": candidate.relative_path,
             "size_bytes": candidate.size_bytes,
@@ -911,54 +923,34 @@ def list_pairs(
         "page": page,
         "page_size": page_size,
         "pages": (total + page_size - 1) // page_size if total else 0,
-        "pairs": [_pair_row(session, edge) for edge in edges],
+        "pairs": [_pair_row(session, edge, library) for edge in edges],
     }
 
 
-def _pair_row(session: Session, edge: DuplicateEdge) -> dict[str, Any]:
+def _pair_row(session: Session, edge: DuplicateEdge, library: Library) -> dict[str, Any]:
     sides = {
-        revision_id: {
-            "file_id": str(file_id),
-            "revision_id": str(revision_id),
-            "path": path,
-            "duration_seconds": duration,
-            "container": container,
-            "audio_codec": codec,
-            "bitrate_bps": bitrate,
-            "bitrate_source": bitrate_source,
-            "lossless": lossless,
+        revision.id: {
+            "file_id": str(file.id),
+            "revision_id": str(revision.id),
+            "playable": file.current_revision_id == revision.id
+            and playable(file, revision, library),
+            "path": file.relative_path,
+            "duration_seconds": revision.duration_seconds,
+            "container": revision.container,
+            "audio_codec": revision.audio_codec,
+            "codec": revision.codec,
+            "bitrate_bps": revision.bitrate_bps,
+            "bitrate_mode": revision.bitrate_mode,
+            "bitrate_source": revision.bitrate_source,
+            "bit_depth": revision.bit_depth,
+            "sample_rate_hz": revision.sample_rate_hz,
+            "lossless": revision.lossless,
             "artist": artist,
             "title": title,
             "album": album,
         }
-        for (
-            file_id,
-            revision_id,
-            path,
-            duration,
-            container,
-            codec,
-            bitrate,
-            bitrate_source,
-            lossless,
-            artist,
-            title,
-            album,
-        ) in session.execute(
-            select(
-                File.id,
-                FileRevision.id,
-                File.relative_path,
-                FileRevision.duration_seconds,
-                FileRevision.container,
-                FileRevision.audio_codec,
-                FileRevision.bitrate_bps,
-                FileRevision.bitrate_source,
-                FileRevision.lossless,
-                FileTags.artist,
-                FileTags.title,
-                FileTags.album,
-            )
+        for file, revision, artist, title, album in session.execute(
+            select(File, FileRevision, FileTags.artist, FileTags.title, FileTags.album)
             .join(FileRevision, FileRevision.file_id == File.id)
             .join(FileTags, FileTags.revision_id == FileRevision.id, isouter=True)
             .where(FileRevision.id.in_((edge.revision_a_id, edge.revision_b_id)))

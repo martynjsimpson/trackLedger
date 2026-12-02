@@ -43,6 +43,7 @@ __all__ = [
     "Container",
     "FormatSupport",
     "classify_suffix",
+    "media_type_for",
     "reader_version_for",
     "support_for",
 ]
@@ -248,3 +249,34 @@ def classify_suffix(suffix: str) -> FileKind:
     if lowered in ANCILLARY_SUFFIXES:
         return FileKind.ANCILLARY
     return FileKind.OTHER
+
+
+#: The HTTP media type for each detected container-and-codec pair.
+#:
+#: Keyed on what the *reader found*, never on the extension: a ``.m4a`` is an
+#: MP4 container whatever it is named, and serving by extension is how a
+#: mislabelled file ends up with a type that contradicts its bytes. MP4 holding
+#: AAC or ALAC is ``audio/mp4`` in both cases; the browser, not this table,
+#: decides whether it can decode ALAC.
+_MEDIA_TYPES: dict[tuple[Container, AudioCodec], str] = {
+    (Container.MP3, AudioCodec.MP3): "audio/mpeg",
+    (Container.FLAC, AudioCodec.FLAC): "audio/flac",
+    (Container.MP4, AudioCodec.AAC): "audio/mp4",
+    (Container.MP4, AudioCodec.ALAC): "audio/mp4",
+}
+
+
+def media_type_for(container: str | None, codec: str | None) -> str | None:
+    """The media type for a detected container and codec, or ``None``.
+
+    ``None`` means the pair is not one this release serves, including the case
+    where nothing was detected. The caller must refuse rather than fall back to
+    guessing from the path.
+    """
+    if container is None or codec is None:
+        return None
+    try:
+        key = (Container(container), AudioCodec(codec))
+    except ValueError:
+        return None
+    return _MEDIA_TYPES.get(key)

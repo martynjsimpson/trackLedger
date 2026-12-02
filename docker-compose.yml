@@ -48,6 +48,10 @@ x-backend-image: &backend-image
   user: "${PUID:-10001}:${PGID:-10001}"
 
 x-backend-env: &backend-env
+  TRACKLEDGER_MEDIA_CONCURRENCY: ${TRACKLEDGER_MEDIA_CONCURRENCY:-1}
+  TRACKLEDGER_PEAKS_BUCKET_COUNT: ${TRACKLEDGER_PEAKS_BUCKET_COUNT:-2000}
+  TRACKLEDGER_PEAKS_DECODE_TIMEOUT_SECONDS: ${TRACKLEDGER_PEAKS_DECODE_TIMEOUT_SECONDS:-300}
+  TRACKLEDGER_PEAKS_MAX_DECODED_SECONDS: ${TRACKLEDGER_PEAKS_MAX_DECODED_SECONDS:-7200}
   # Discrete credentials are canonical; the backend assembles the DSN and
   # percent-encodes the password, so special characters need no escaping here.
   # See docs/adr/0003-database-credential-contract.md.
@@ -227,6 +231,34 @@ services:
       - type: bind
         source: ${ASSETS_PATH:?set ASSETS_PATH}
         target: /assets
+        bind:
+          create_host_path: false
+    # The backend image's HEALTHCHECK probes the API's HTTP endpoint; a worker
+    # serves no HTTP and would be permanently "unhealthy", masking real
+    # problems. Worker liveness is the heartbeat shown on the status page.
+    healthcheck:
+      disable: true
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  media:
+    <<: [*backend-image, *hardening]
+    deploy:
+      replicas: ${TRACKLEDGER_MEDIA_CONCURRENCY:-1}
+    command: ["worker", "--pool", "media"]
+    environment:
+      <<: *backend-env
+      # Reads and writes catalogue and operational data. Cannot execute DDL.
+      TRACKLEDGER_DB_ROLE: worker
+    volumes:
+      - *music-mount
+      - type: bind
+        source: ${ASSETS_PATH:?set ASSETS_PATH}
+        target: /assets
+        read_only: true
         bind:
           create_host_path: false
     # The backend image's HEALTHCHECK probes the API's HTTP endpoint; a worker

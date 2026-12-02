@@ -247,6 +247,20 @@ def describe_progress(progress: AnalysisProgress) -> str:
 
 
 @dataclass(frozen=True, slots=True)
+class _StoredEvidence:
+    """The fields of a stored evidence row that decide whether it can be reused.
+
+    Deliberately not the ORM row, and deliberately without ``value``: the value
+    of a fingerprint is ~10 KB, and nothing deciding reuse reads it.
+    """
+
+    algorithm: str
+    algorithm_version: str
+    config_hash: str
+    status: str
+
+
+@dataclass(frozen=True, slots=True)
 class _Subject:
     """One revision eligible for analysis, with what the mechanisms need."""
 
@@ -667,25 +681,43 @@ class AnalysisEngine:
 
     def _existing_evidence(
         self, library_id: UUID, mechanism: EvidenceMechanism
-    ) -> dict[UUID, FileEvidence]:
-        """Evidence already stored for this mechanism, by revision.
+    ) -> dict[UUID, _StoredEvidence]:
+        """What is already stored for this mechanism, by revision, for reuse decisions.
 
-        Loaded once per mechanism rather than queried per file. At 45,000 files
-        that is one query instead of 45,000, and the rows are small — the
-        fingerprint value is the only large column and it is needed anyway.
+        Loaded once per mechanism rather than queried per file: at 45,000 files
+        that is one query instead of 45,000. Only the columns :meth:`_is_current`
+        reads are selected. ``value`` is not one of them, and must stay that way:
+        a fingerprint is ~10 KB, so loading it here would hold hundreds of
+        megabytes of strings for the whole stage for a column nothing reads here.
+        The fingerprint itself is fetched when needed by ``_fingerprint()``
+        through a bounded cache.
         """
         with self._factory() as session:
             rows = session.execute(
-                select(FileEvidence).where(
+                select(
+                    FileEvidence.revision_id,
+                    FileEvidence.algorithm,
+                    FileEvidence.algorithm_version,
+                    FileEvidence.config_hash,
+                    FileEvidence.status,
+                ).where(
                     FileEvidence.library_id == library_id,
                     FileEvidence.mechanism == mechanism.value,
                 )
-            ).scalars()
-            return {row.revision_id: row for row in rows}
+            )
+            return {
+                row.revision_id: _StoredEvidence(
+                    algorithm=row.algorithm,
+                    algorithm_version=row.algorithm_version,
+                    config_hash=row.config_hash,
+                    status=row.status,
+                )
+                for row in rows
+            }
 
     def _is_current(
         self,
-        previous: FileEvidence,
+        previous: _StoredEvidence,
         algorithm: str,
         version: str,
         config_hash: str,

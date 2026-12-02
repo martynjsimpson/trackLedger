@@ -32,6 +32,7 @@ from trackledger.persistence.models import (
 #: This is a scope tripwire, not bookkeeping. Adding a table here should be a
 #: deliberate act recorded in the release plan, not something noticed later.
 EXPECTED_TABLES = {
+    "file_peaks",
     # release 0.1 — deployment proof
     "deployment_marker",
     "worker_heartbeat",
@@ -107,7 +108,7 @@ class TestReleaseScope:
     def test_has_no_execution_worker_pool(self) -> None:
         """Execution arrives in release 0.7, with a separate owner go/no-go."""
         assert "execution" not in WORKER_POOLS
-        assert set(WORKER_POOLS) == {"analysis", "metadata"}
+        assert set(WORKER_POOLS) == {"analysis", "metadata", "media"}
 
     def test_defines_only_the_expected_job_kinds(self) -> None:
         """0.2 adds library_scan, 0.3 duplicate_analysis. Beyond these is later work.
@@ -117,6 +118,7 @@ class TestReleaseScope:
         arrive early.
         """
         assert {kind.value for kind in JobKind} == {
+            "peak_envelope",
             "synthetic_noop",
             "library_scan",
             "duplicate_analysis",

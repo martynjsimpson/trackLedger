@@ -362,7 +362,7 @@ def _latest_worker_assets_probe(session: Session) -> dict[str, Any] | None:
     """Most recent assets probe reported by any worker."""
     row = session.execute(
         select(WorkerHeartbeat.probes)
-        .where(WorkerHeartbeat.probes.is_not(None))
+        .where(WorkerHeartbeat.probes.is_not(None), WorkerHeartbeat.pool != "media")
         .order_by(WorkerHeartbeat.last_seen_at.desc())
         .limit(1)
     ).scalar_one_or_none()

@@ -25,7 +25,7 @@ DEV_COMPOSE = REPO_ROOT / "compose.dev.yaml"
 
 #: Services that may exist in release 0.1. An executor is release 0.7 and must
 #: not appear before then, behind its own opt-in profile.
-ALLOWED_SERVICES = {"db", "migrate", "api", "analysis", "metadata", "web"}
+ALLOWED_SERVICES = {"db", "migrate", "api", "analysis", "metadata", "media", "web"}
 
 #: Names suggesting a filesystem-mutating worker.
 FORBIDDEN_SERVICE_NAMES = {"executor", "execution", "writer", "mutator"}
@@ -201,7 +201,7 @@ class TestContainerUser:
     cannot.
     """
 
-    BACKEND_SERVICES: ClassVar[set[str]] = {"migrate", "api", "analysis", "metadata"}
+    BACKEND_SERVICES: ClassVar[set[str]] = {"migrate", "api", "analysis", "metadata", "media"}
 
     def test_backend_services_honour_puid_and_pgid(self) -> None:
         services = _services(PRODUCTION_COMPOSE)
@@ -239,7 +239,14 @@ class TestContainerHardening:
     on the NAS, but nothing failed if they regressed. They do now.
     """
 
-    APPLICATION_SERVICES: ClassVar[set[str]] = {"migrate", "api", "analysis", "metadata", "web"}
+    APPLICATION_SERVICES: ClassVar[set[str]] = {
+        "migrate",
+        "api",
+        "analysis",
+        "metadata",
+        "media",
+        "web",
+    }
 
     def test_every_application_service_drops_all_capabilities(self) -> None:
         services = _services(PRODUCTION_COMPOSE)

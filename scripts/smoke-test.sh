@@ -112,11 +112,11 @@ fi
 # ---------------------------------------------------------------------------
 info "6. Worker heartbeats"
 # ---------------------------------------------------------------------------
-for pool in analysis metadata; do
+for pool in analysis metadata media; do
   live=$(echo "$status" | json "[c['detail']['pools']['${pool}']['live'] for c in d['checks'] if c['name']=='workers'][0]")
   [ "$live" -ge 1 ] || fail "no live worker in pool '${pool}'"
 done
-pass "both worker pools are reporting heartbeats"
+pass "all three worker pools are reporting heartbeats"
 
 writable=$(echo "$status" | json "[(c['detail'].get('worker_probe') or {}).get('writable') for c in d['checks'] if c['name']=='assets_storage'][0]")
 [ "$writable" = "True" ] || fail "workers report persistent storage is not writable"
@@ -692,6 +692,24 @@ echo "$overview" | json \
 pass "the Overview reports measured duplicate counts"
 
 # ---------------------------------------------------------------------------
+info "Audition on the read-only fixture mount"
+audition_id=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/files?page_size=200" |
+  json 'next(f["id"] for f in d["files"] if f["playable"] and f["audio_codec"]=="flac")')
+media="${BASE_URL}/api/v1/catalogue/files/${audition_id}"
+code=$(curl -sS "${auth[@]}" -r 0-15 -o /dev/null -w '%{http_code}' "${media}/audio")
+[ "$code" = 206 ] || fail "audio byte range returned $code"
+deadline=$(( $(date +%s) + TIMEOUT_SECONDS ))
+while true; do
+  envelope=$(curl -fsS "${auth[@]}" "${media}/peaks")
+  state=$(echo "$envelope" | json 'd["status"]')
+  [ "$state" = ready ] && break
+  [ "$state" = pending ] || fail "waveform unavailable"
+  [ "$(date +%s)" -lt "$deadline" ] || fail "media worker timed out"
+  sleep 1
+done
+[ "$(echo "$envelope" | json 'bool(d["peaks"] and d["duration_ms"] > 0)')" = True ] || fail "empty waveform"
+pass "authorised range and decoded waveform served"
+
 info "10. Fixture integrity — the stack must not have touched the music mount"
 # ---------------------------------------------------------------------------
 if [ -n "${checksums_before:-}" ]; then

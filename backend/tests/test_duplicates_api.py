@@ -443,6 +443,21 @@ class TestDecisions:
 
 
 class TestPairs:
+    def test_old_pair_revision_has_no_playback_controls(
+        self, client: TestClient, seeded: dict[str, Any]
+    ) -> None:
+        from sqlalchemy.orm import Session
+
+        endpoint = "/api/v1/duplicates/pairs"
+        pair = client.get(endpoint).json()["pairs"][0]
+        with Session(seeded["engine"]) as session, session.begin():
+            file = session.get(File, uuid.UUID(pair["a"]["file_id"]))
+            assert file is not None
+            file.current_revision_id = None
+        sides = client.get(endpoint).json()["pairs"][0]
+        assert sides["a"]["playable"] is False
+        assert sides["b"]["playable"] is True
+
     def test_a_page_of_pairs_carries_both_sides_and_the_evidence(self, client: TestClient) -> None:
         body = client.get("/api/v1/duplicates/pairs").json()
         assert body["total"] == 1
@@ -450,6 +465,7 @@ class TestPairs:
         assert pair["classification"] == "probable_recording"
         assert pair["score"] == pytest.approx(0.93)
         assert pair["evidence"]["coverage"] == pytest.approx(0.95)
+        assert pair["a"]["playable"] and pair["b"]["playable"]
         assert pair["a"]["path"]
         assert pair["b"]["path"]
         assert pair["meaning"]["caution"]

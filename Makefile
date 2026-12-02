@@ -21,6 +21,13 @@ DEV_DB_IMAGE     := postgres:16
 
 # Credentials here are for a throwaway local container that holds no real data
 # and publishes only to localhost. Never reuse them anywhere else.
+#
+# DEFAULT_TEST_DATABASE_URL in backend/tests/database_probe.py is a copy of the
+# URL composed below. It is what pytest probes when TRACKLEDGER_TEST_DATABASE_URL
+# is unset, which is how a bare `pytest` and `make` agree on whether a database
+# exists. Neither side can be computed from the other, so changing DEV_DB_USER,
+# DEV_DB_PASSWORD, DEV_DB_PORT or DEV_DB_NAME means changing that constant too.
+# If they drift, the symptom is integration tests skipping rather than erroring.
 export TRACKLEDGER_TEST_DATABASE_URL := postgresql+psycopg://$(DEV_DB_USER):$(DEV_DB_PASSWORD)@127.0.0.1:$(DEV_DB_PORT)/$(DEV_DB_NAME)
 
 .PHONY: help

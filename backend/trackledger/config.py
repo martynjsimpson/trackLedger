@@ -55,7 +55,7 @@ DatabaseRole = Literal["owner", "api", "worker"]
 #: Worker pools that exist in release 0.1. Both are placeholders that run the
 #: synthetic job handler; neither performs music processing. The ``execution``
 #: pool is deliberately absent and must not be added before release 0.7.
-WorkerPool = Literal["analysis", "metadata"]
+WorkerPool = Literal["analysis", "metadata", "media"]
 
 
 def _upper(value: Any) -> Any:
@@ -206,6 +206,19 @@ class Settings(BaseSettings):
     )
     job_max_attempts: int = Field(
         default=3, ge=1, le=100, validation_alias="TRACKLEDGER_JOB_MAX_ATTEMPTS"
+    )
+
+    media_concurrency: int = Field(
+        default=1, ge=1, le=8, validation_alias="TRACKLEDGER_MEDIA_CONCURRENCY"
+    )
+    peaks_bucket_count: int = Field(
+        default=2000, ge=100, le=8000, validation_alias="TRACKLEDGER_PEAKS_BUCKET_COUNT"
+    )
+    peaks_decode_timeout_seconds: int = Field(
+        default=300, ge=1, le=3600, validation_alias="TRACKLEDGER_PEAKS_DECODE_TIMEOUT_SECONDS"
+    )
+    peaks_max_decoded_seconds: int = Field(
+        default=7200, ge=1, le=43200, validation_alias="TRACKLEDGER_PEAKS_MAX_DECODED_SECONDS"
     )
 
     # -- Duplicate analysis (release 0.3) ------------------------------------
@@ -554,7 +567,7 @@ class Settings(BaseSettings):
             "workers": {
                 "heartbeat_seconds": self.worker_heartbeat_seconds,
                 "heartbeat_stale_seconds": self.worker_heartbeat_stale_seconds,
-                "pools": ["analysis", "metadata"],
+                "pools": ["analysis", "metadata", "media"],
             },
             "jobs": {
                 "lease_seconds": self.job_lease_seconds,

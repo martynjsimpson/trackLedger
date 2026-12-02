@@ -35,6 +35,7 @@ from trackledger.api.auth import (
 from trackledger.api.catalogue_routes import catalogue_router
 from trackledger.api.deps import OwnerDep, SessionDep
 from trackledger.api.duplicate_routes import duplicate_router
+from trackledger.api.media_routes import media_router
 from trackledger.api.status import assemble_status
 from trackledger.jobs import queue
 from trackledger.logging import bind_context, clear_context, get_logger
@@ -150,6 +151,7 @@ def create_app(settings: Settings, *, engine: Engine | None = None) -> FastAPI:
     app.include_router(catalogue_router, prefix=API_PREFIX)
     app.include_router(analysis_router, prefix=API_PREFIX)
     app.include_router(duplicate_router, prefix=API_PREFIX)
+    app.include_router(media_router, prefix=API_PREFIX)
     return app
 
 
@@ -499,6 +501,24 @@ def _install_routes(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=(f"This job is {job.state}. Only a failed or cancelled job can be retried."),
             )
+
+        if job.kind == JobKind.PEAK_ENVELOPE:
+            from trackledger.media.peaks import request_peaks
+            from trackledger.media.resolution import MediaUnavailable, resolve_library_file
+
+            try:
+                source = resolve_library_file(
+                    session, file_id=uuid.UUID(job.payload["file_id"]), settings=settings
+                )
+            except MediaUnavailable as exc:
+                raise HTTPException(409, "Audio unavailable.") from exc
+            if str(source.revision_id) != job.payload["revision_id"]:
+                raise HTTPException(409, "File revision changed.")
+            result = request_peaks(session, settings, source, retry_job=job_id)
+            if result["status"] != "pending":
+                raise HTTPException(409, "Waveform job superseded.")
+            session.commit()
+            return {"job_id": result["job_id"], "retry_of": str(job_id), "state": "queued"}
 
         replacement = queue.enqueue(
             session,

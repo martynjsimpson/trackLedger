@@ -56,6 +56,7 @@ __all__ = [
     "SkipReason",
     "TraversalResult",
     "WalkEntry",
+    "is_contained",
     "normalise_path",
     "walk_library",
 ]
@@ -296,7 +297,7 @@ def walk_library(
                     outcome.record_skip(relative, reason)
                     continue
                 child = Path(entry.path)
-                if not _is_contained(resolved_root, child):
+                if not is_contained(resolved_root, child):
                     outcome.record_skip(relative, SkipReason.OUTSIDE_ROOT)
                     continue
                 stack.append(child)
@@ -345,12 +346,16 @@ def _join_relative(directory: str, name: str) -> str:
     return f"{directory}/{name}" if directory else name
 
 
-def _is_contained(root: Path, candidate: Path) -> bool:
+def is_contained(root: Path, candidate: Path) -> bool:
     """Whether ``candidate`` is genuinely beneath ``root``.
 
     Compares resolved paths rather than string prefixes, so ``/music-other``
     is not mistaken for a child of ``/music`` and a bind mount or hardlink
     cannot smuggle a path out of the tree.
+
+    ``root`` must already be resolved. Public because the media resolver
+    (ADR-0024) applies the same test to a path it is about to open, and one
+    containment rule is the point.
     """
     try:
         return candidate.resolve().is_relative_to(root)

@@ -42,7 +42,7 @@ uv run trackledger --help
 |---|---|---|
 | `config-check` | Validate configuration and print a redacted summary | W2 |
 | `migrate` | Apply database migrations | W3 |
-| `worker --pool analysis\|metadata` | Run a background worker | W4 |
+| `worker --pool analysis\|metadata\|media` | Run a background worker | W4 |
 | `api` | Run the HTTP API | W5 |
 
 `config-check` is the first diagnostic step when a deployment will not start. It validates configuration
@@ -81,8 +81,19 @@ Or from the repository root, covering the frontend too:
 make verify
 ```
 
-Integration tests need PostgreSQL and are marked `integration`. They skip with an explanatory message when
-`TRACKLEDGER_TEST_DATABASE_URL` is unset, rather than failing silently.
+Integration tests need PostgreSQL and are marked `integration`. They run against
+`TRACKLEDGER_TEST_DATABASE_URL`, or against the `make dev-db` database (`127.0.0.1:55432`) when that is unset
+or empty.
+
+- **Skip:** nothing accepts a TCP connection at the target, as on a machine without `make dev-db`. The skip
+  message names the target with the password masked.
+- **Fail:** something accepts the connection and then refuses us (wrong password, missing database, a
+  non-PostgreSQL listener), or the URL is unparseable, has no host, or is a Unix socket path. A database that
+  was specified and does not work is never a skip.
+- **`TRACKLEDGER_REQUIRE_TEST_DATABASE=1`** (also `true`, `yes`, `on`) turns an unreachable database into a
+  failure. CI sets it. This is a test-harness variable, not deployment configuration.
+
+Connecting is bounded at 3 seconds. See [`tests/database_probe.py`](tests/database_probe.py) for the reasoning.
 
 ## Conventions
 

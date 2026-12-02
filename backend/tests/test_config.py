@@ -264,7 +264,7 @@ class TestSafeSummary:
     def test_lists_only_the_release_0_1_worker_pools(self, settings: Settings) -> None:
         """An 'execution' pool must not exist before release 0.7."""
         pools = settings.safe_summary()["workers"]["pools"]
-        assert pools == ["analysis", "metadata"]
+        assert pools == ["analysis", "metadata", "media"]
         assert "execution" not in pools
 
     def test_is_json_serialisable(self, settings: Settings) -> None:

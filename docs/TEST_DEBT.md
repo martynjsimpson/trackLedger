@@ -95,11 +95,45 @@ fencing tests that exist prove the mechanism; these prove it under contention.
 - [ ] The assets write probe reports failure (rather than raising) on a read-only or absent mount.
 - [ ] `job_event` history is complete and correctly ordered across a full retry cycle.
 
-## Known gap: `make verify` needs the dev database running
+## Resolved: `make verify` without the dev database (WORK-024)
 
-Integration tests **error** rather than skip when `TRACKLEDGER_TEST_DATABASE_URL` is set but nothing is
-listening — the skip guard only covers the variable being unset. Run `make dev-db` first. Worth fixing so the
-guard checks reachability, not just configuration.
+The integration skip guard (`test_database_url`, in `backend/tests/conftest.py`) now probes reachability
+instead of testing whether `TRACKLEDGER_TEST_DATABASE_URL` is set, so `make verify` skips integration tests
+cleanly when no database is running. Nothing listening on the target is a skip; something listening that
+refuses us (wrong password, missing database) is a failure; and `TRACKLEDGER_REQUIRE_TEST_DATABASE=1` (for
+CI) turns even "nothing listening" into a failure. Logic and rationale: `backend/tests/database_probe.py`;
+tests: `backend/tests/test_database_probe.py`.
+
+Residual gaps, deliberately left:
+
+- [ ] **P2** A wrong *host or port* with the require flag unset skips rather than fails, because it is
+      indistinguishable from "no database here". CI closes this with the require flag; a developer sees the
+      skip message naming the target.
+- [ ] **P2** A URL with no host or a Unix socket path cannot be classified as absent, so an unavailable one
+      fails rather than skips.
+
+## WORK-027 — full-length fingerprints (ADR-0025)
+
+- [ ] **P1 (root cause, now closed for fingerprints only)** No audio fixture produced a full-length
+      fingerprint before WORK-027: every one under `fixtures/music/` is a tone of at most 14 seconds, and
+      `Various/shared-artwork.flac` is rejected by `fpcalc` as an empty fingerprint. That is why a defect
+      affecting every real track over about half a minute reached the owner's NAS with CI green.
+      `fixtures/long-audio/` now covers fingerprints. **The class is not closed:** nothing is analysed at
+      real scale (tens of thousands of files, real tag and path variety, 3 to 10 minute tracks), and the
+      next size- or scale-dependent defect will also be invisible to CI.
+- [ ] **P1** The memory criterion is asserted by capturing SQL and checking the existing-evidence loader
+      does not select `file_evidence.value`. Not measured: peak memory is not asserted to be independent
+      of value size, and the 45,000-file case (the ~450 MB figure) has never been run. Chosen because
+      a memory measurement is flaky and only fails at sizes the fixtures cannot reach. The test is
+      coupled to the loader's name, `_existing_evidence`.
+- [ ] **P1** The fingerprint stage's bounded cache (`_fingerprint()`) is not tested for boundedness under
+      a library larger than the cache.
+- [ ] **P2** The migration's behaviour on a database already holding fingerprint rows (downgrade refusing,
+      by design) is not exercised by an integration test here; only the empty-schema round trip is.
+- [ ] **P2** Fingerprint-pair score is pinned to a golden value measured on a LAME build. A different
+      LAME on regeneration changes the fixture bytes and requires re-measuring it.
+- [ ] **P2** The old-schema tests migrate to revision `0004` by literal. If 0004 is ever squashed they
+      need a new "schema that shipped the defect" anchor.
 
 ## P1/P2 — W5 API
 
@@ -172,9 +206,6 @@ need to become automated checks in the release smoke gate (W10), where they are 
 
 ## Added 2026-12-01 — from the 0.1.0 deployment
 
-- [ ] **P1** `make verify` fails rather than skips when `TRACKLEDGER_TEST_DATABASE_URL` is set but nothing is
-      listening. The skip guard checks only that the variable is set, not that the database is reachable.
-      Papercut that will bite the next contributor.
 - [ ] **P1** An empty environment variable is treated as absent (`_empty_to_none`). This fixed a real startup
       failure — `${DATABASE_URL:-}` resolving to `""` — and is covered only indirectly.
 - [ ] **P2** `PUID`/`PGID` with values that do not exist in the image's `/etc/passwd`. Works, because nothing
@@ -446,3 +477,20 @@ itself worth recording.
   worked when it had tested the previous image: `compose.dev.yaml` uses `trackledger-backend:dev`, which
   is not rebuilt by `up`. The conclusion was wrong in the safe direction that time — the run failed — but
   it could as easily have produced a false pass.
+
+## Release 0.3.5 — docked player (WORK-002)
+
+### P1
+
+- [x] Local Chrome checks confirmed footer spacing and control hit targets at 320, 390, 768 and
+      1440 pixels, plus drawer and queue interaction. The browser journey is outside CI.
+- [x] In a disposable copy of App.tsx, keying PlaybackProvider by page made the real navigation
+      test fail the audio node identity assertion immediately on opening Catalogue.
+
+### P2
+
+- [ ] Sign-out clears the queue only observably up to the provider unmounting (a probe records it reaching 0);
+      the queue is React state in the provider, so "gone after unmount" is structural rather than asserted.
+- [ ] The `loading` status is reachable only through the pure reducer (`mediaState.test.ts`): through the UI
+      a browser's `play()` with no data emits `waiting` straight after `play`, so a mounted test sees `buffering`.
+- [x] Volume and mute changes passed in Chrome and in the mounted player test. WORK-006 covers dragging in jsdom and Chrome.

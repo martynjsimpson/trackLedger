@@ -48,7 +48,7 @@ items:
     title: Authorised audio streaming endpoint with HTTP byte-range support
     type: feature
     capability: Media delivery
-    status: ready
+    status: done
     priority: high
     confidence: high
     summary: >-
@@ -75,11 +75,11 @@ items:
       - The library mount stays read-only; no executor, write mount or music-tree write is introduced. The existing Compose assertion that no service mounts the library writable still passes.
       - make verify passes, and tests cover the failure paths above as well as the success path, per CONTRIBUTING.md Definition of done.
       - Fixtures are synthetic and live under fixtures/; no real music is committed.
-    remaining: Whole item; nothing built.
+    remaining: None for local implementation. See the release record for owner acceptance.
     dependencies: []
     suggested_agents: [backend-developer, test-engineer]
     evidence: docs/PRD.md §5.1 CAT-07; docs/work/requests.md REQ-005
-    done_in: []
+    done_in: ["0.3.5"]
 
   - id: WORK-002
     source_request: REQ-002
@@ -87,7 +87,7 @@ items:
     title: Persistent docked player mounted in the authenticated app shell
     type: feature
     capability: Playback
-    status: ready
+    status: done
     priority: high
     confidence: high
     summary: >-
@@ -112,11 +112,11 @@ items:
       - A file the browser cannot decode surfaces an explicit, honest error naming the codec; the client does not infer playability from the filename extension and no server-side transcode is attempted.
       - Styling uses the existing dark theme tokens and accent colours; no light theme and no theme selector is added.
       - make verify passes, and frontend tests under frontend/tests cover navigation continuity and the error and sign-out paths.
-    remaining: Whole item; nothing built.
+    remaining: None for local implementation. See the release record for owner acceptance.
     dependencies: [WORK-001]
     suggested_agents: [frontend-developer, test-engineer]
     evidence: docs/PRD.md §5.1 CAT-07, §6; docs/work/requests.md REQ-002
-    done_in: []
+    done_in: ["0.3.5"]
 
   - id: WORK-003
     source_request: REQ-001
@@ -124,7 +124,7 @@ items:
     title: Play and add-to-queue controls on playable file rows
     type: feature
     capability: Playback
-    status: ready
+    status: done
     priority: high
     confidence: high
     summary: >-
@@ -147,11 +147,11 @@ items:
       - A file whose codec the browser cannot decode reports that honestly on activation rather than failing silently; playability is never inferred from the extension.
       - Controls are reachable and operable by keyboard, and carry accessible labels that name the track.
       - make verify passes, and frontend tests cover the distinct-identity, no-navigation and non-playable cases.
-    remaining: Whole item; nothing built.
+    remaining: None for local implementation. See the release record for owner acceptance.
     dependencies: [WORK-001, WORK-002, WORK-004]
     suggested_agents: [frontend-developer, test-engineer]
     evidence: docs/PRD.md §5.1 CAT-05, CAT-07; docs/work/requests.md REQ-001
-    done_in: []
+    done_in: ["0.3.5"]
 
   - id: WORK-004
     source_request: REQ-004
@@ -159,7 +159,7 @@ items:
     title: Session-scoped upcoming queue reachable from the player
     type: feature
     capability: Playback
-    status: ready
+    status: done
     priority: high
     confidence: high
     summary: >-
@@ -183,11 +183,11 @@ items:
       - Sign-out or loss of authentication clears the queue along with the rest of playback state.
       - No saved playlists, database-backed queue, shuffle, repeat, crossfade or gapless playback is introduced.
       - make verify passes, and frontend tests cover advance-on-end, the unplayable-item skip and the bounded-history semantics.
-    remaining: Whole item; nothing built.
+    remaining: None for local implementation. See the release record for owner acceptance.
     dependencies: [WORK-001, WORK-002]
     suggested_agents: [frontend-developer, test-engineer]
     evidence: docs/work/requests.md REQ-004
-    done_in: []
+    done_in: ["0.3.5"]
 
   - id: WORK-005
     source_request: REQ-003
@@ -195,7 +195,7 @@ items:
     title: Waveform peak envelope generation, caching and API
     type: feature
     capability: Playback
-    status: ready
+    status: done
     priority: high
     confidence: medium
     summary: >-
@@ -223,11 +223,11 @@ items:
       - Peak data is never conflated with the 0.3 acoustic fingerprints; they remain separate stores with separate versions.
       - Schema changes ship with an Alembic migration that round-trips - upgrade head, downgrade base, upgrade head - with no model drift, per CONTRIBUTING.md Definition of done.
       - make verify passes, and backend tests cover the timeout, malformed-stream, invalidation, concurrency and unsupported-format paths.
-    remaining: Whole item; nothing built. Storage shape and worker-pool placement need the architect's decision first.
+    remaining: None for local implementation. See the release record for owner acceptance.
     dependencies: [WORK-001]
     suggested_agents: [principal-architect, backend-developer, test-engineer]
     evidence: docs/work/requests.md REQ-003; docs/adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md
-    done_in: []
+    done_in: ["0.3.5"]
 
   - id: WORK-006
     source_request: REQ-003
@@ -235,7 +235,7 @@ items:
     title: Waveform display and click-to-seek in the player
     type: feature
     capability: Playback
-    status: ready
+    status: done
     priority: high
     confidence: high
     summary: >-
@@ -258,11 +258,11 @@ items:
       - Rendering respects the reported channel reduction and scaling from WORK-005 rather than assuming them.
       - Seeking is operable by keyboard with an accessible label reporting the current position.
       - make verify passes, and frontend tests cover click-to-seek, the pending fallback and the generation-failure fallback.
-    remaining: Whole item; nothing built.
+    remaining: None for local implementation. See the release record for owner acceptance.
     dependencies: [WORK-002, WORK-005]
     suggested_agents: [frontend-developer, test-engineer]
     evidence: docs/work/requests.md REQ-003
-    done_in: []
+    done_in: ["0.3.5"]
 
   # -------------------------------------------------------------------------
   # Planning (REQ-007, REQ-008). PRD milestone 0.4. Read-only throughout: the
@@ -858,7 +858,7 @@ items:
     title: Make the integration-test skip guard test database reachability, not variable presence
     type: bug
     capability: Developer tooling
-    status: ready
+    status: done
     priority: high
     confidence: high
     summary: >-
@@ -883,11 +883,11 @@ items:
       - The reachability probe is bounded by a short explicit timeout so a hung or firewalled host does not stall the suite.
       - backend/README.md and docs/TEST_DEBT.md are updated to match the resulting behaviour, and the P1 entry for this is cleared or rewritten.
       - make verify passes, and was run in both states - with and without the database up.
-    remaining: Whole item; nothing built. Owner choice of fix location (guard versus Makefile) is open but either satisfies the criteria.
+    remaining: None for local implementation. See the release record for owner acceptance.
     dependencies: []
     suggested_agents: [devops-engineer, test-engineer]
     evidence: docs/archive/PROGRESS.md §8 K7; docs/TEST_DEBT.md; Makefile:24; backend/tests/conftest.py:115
-    done_in: []
+    done_in: ["0.3.5"]
 
   - id: WORK-025
     source_request: REQ-023
@@ -957,3 +957,67 @@ items:
     suggested_agents: [test-engineer]
     evidence: docs/archive/PROGRESS.md §8 K10; docs/TEST_DEBT.md; docs/PRD.md §5.1 CAT-02
     done_in: []
+
+  - id: WORK-027
+    source_request: REQ-025
+    source_release: null
+    title: Analysis run fails on real tracks because fingerprint evidence exceeds the index row limit
+    type: bug
+    capability: Duplicate discovery
+    status: done
+    priority: critical
+    confidence: high
+    summary: >-
+      An analysis run on the owner's real library aborts with "RuntimeError: Analysis failed" and
+      leaves nothing to review, so the duplicate detection shipped in 0.3.0 and 0.3.1 cannot be
+      used on a real collection at all. Cause, verified against the code rather than taken from
+      the report - ix_file_evidence_value (backend/trackledger/persistence/analysis.py:439) is a
+      btree over (mechanism, comparison_domain, value) with a status = 'ok' predicate, and value is
+      an unbounded Text column. A Chromaprint fingerprint is a comma-separated vector of roughly
+      10,000 characters, against PostgreSQL's 2704-byte btree tuple limit, so the batch INSERT into
+      file_evidence is rejected with ProgramLimitExceeded (observed index row size 7384). The limit
+      is roughly 35 seconds of audio, so this is not specific to one library or one odd file - it
+      will reproduce on essentially any real collection. It was missed because the fixtures are
+      short synthetic tracks. The index is also serving no query that needs it - rebuild_groups
+      (analysis/grouping.py:232-238) groups PAYLOAD and DECODED evidence by equality, but
+      fingerprints go through _pair_stage (analysis/engine.py:452), which is similarity-and-
+      coverage based per ADR-0021 and never looks a fingerprint up by equality. This item delivers
+      the observable outcome - analysis completes on real-length tracks - and does not prescribe how.
+      A second cause sits on the same path and is folded in here rather than split off - once the
+      index no longer rejects the insert, _existing_evidence (analysis/engine.py:668) loads whole
+      file_evidence rows, fingerprint value included, for the whole library at once, though the
+      only consumer (_is_current) reads algorithm, version, config hash and status. At 45,000
+      files that is roughly 450 MB held on a NAS for a column nothing reads, so the run would fail
+      again on memory. A run that dies of memory does not satisfy the first criterion, so this is
+      the same defect failing a second way, and shipping the index fix alone would fail at the
+      next NAS attempt. The data model already says fingerprints never group by equality -
+      GroupRelation has three members against EvidenceMechanism's four.
+      The shape of the fix (a restricted index predicate, an index over a hash of the value, or a
+      separate hash column) is principal-architect's decision, in docs/adr/, and the implementer
+      builds to that decision. Priority is critical because a shipped, headline capability is
+      wholly unusable on real data and this blocks all hands-on testing of 0.3, including the
+      throughput and threshold measurements in WORK-021 and WORK-025.
+    acceptance:
+      - An analysis run completes end to end on a library containing tracks whose fingerprints exceed PostgreSQL's btree index row limit, and records its evidence rather than aborting with "Analysis failed".
+      - A regression test inserts fingerprint evidence whose value is well beyond the btree limit - at least 10,000 characters, matching the real failure - and asserts the INSERT succeeds and the full value round-trips unaltered. It runs against a real PostgreSQL, not a mock, since the failure is a database constraint.
+      - The regression test is written so that it would fail on the current schema, and the implementer records having seen it fail there before the fix. A test that passes either way proves nothing.
+      - A second test drives the whole analysis path - not only the persistence layer - on a fixture track long enough to produce an oversized fingerprint, and asserts the run reaches a completed state and its fingerprint evidence is queryable afterwards.
+      - Fingerprint comparison results are unchanged by the fix. A test asserts the same pair of fixtures scores identically before and after, so that changing how fingerprints are stored or indexed cannot alter what is compared.
+      - Duplicate grouping results are unchanged for PAYLOAD and DECODED evidence. The existing grouping tests still pass unmodified, and no query that relied on an index over value for those mechanisms loses its index support.
+      - The stored fingerprint is not shortened, truncated or otherwise altered to make it fit - the failure is cured on the index side, not by discarding evidence. Where that is not possible the reason is recorded in the ADR.
+      - The fix does not rely on mocking, patching or lowering the constraint in the test configuration.
+      - A fixture that produces a full-length fingerprint exists under fixtures/ - synthetic audio of at least 60 seconds, which yields roughly 4.6 KB of serialized fingerprint against the 2704-byte limit - and the tests in the criteria above use it. It is owned by test-engineer rather than by whoever writes the migration, contains no real music, and its provenance is recorded in fixtures/README.md. The existing fixtures are short tones that fpcalc rejects as an empty fingerprint, which is why this defect reached a real library without CI noticing; the fixture is what stops the class recurring.
+      - The analysis run's memory use does not grow with the size of the stored fingerprint values. Loading existing evidence to decide whether a file is current reads only the columns that decision uses, not whole rows carrying the fingerprint value, so that a 45,000-file library does not hold hundreds of megabytes of fingerprint strings for the length of the fingerprint stage. A test asserts the current-ness check does not load the value column, or that its peak memory is independent of value size; the fingerprint itself continues to be fetched through its bounded cache.
+      - The docstring on the existing-evidence loader no longer claims the fingerprint value is needed there, and states what the result is used for.
+      - An Alembic migration carries any schema change, and round-trips cleanly - upgrade head, downgrade base, upgrade head - with no model drift reported. The round-trip is run, not assumed, and its result recorded in the active release's verification bar.
+      - The migration applies to a database already holding file_evidence rows from earlier runs, preserves every existing row, and where it adds anything derived (for example a hash) backfills existing rows rather than leaving them unindexed or null.
+      - A test covers the failure path as well as the success path - for example that a database with the old index in place reproduces the rejection, or that evidence which cannot be recorded for any reason fails the run with a diagnosable message naming the cause rather than a bare "Analysis failed".
+      - The run's failure message distinguishes a database rejection of evidence from other analysis failures, so the next occurrence of any such error is diagnosable without reading the log of a failed NAS run.
+      - Principal-architect's decision on the fix's shape is recorded in docs/adr/ before the migration is written, and the implementation matches it. The ADR answers whether truncated - true in the evidence detail means stored fingerprints are incomplete.
+      - docs/TECHNICAL_ARCHITECTURE.md, backend/README.md and .env.example are updated if the decision changes anything they describe, and CHANGELOG.md records the fix.
+      - make verify passes, and was run with the test database up so the integration and migration tests execute rather than skip.
+    remaining: None for local implementation. See the release record for owner acceptance.
+    dependencies: []
+    suggested_agents: [principal-architect, backend-developer, test-engineer]
+    evidence: docs/work/requests.md REQ-025; backend/trackledger/persistence/analysis.py:439; backend/trackledger/analysis/grouping.py:232-238; backend/trackledger/analysis/engine.py:452; backend/trackledger/analysis/fingerprint.py:291; ADR-0021
+    done_in: ["0.3.5"]

@@ -1,3 +1,4 @@
+import { FileControls } from '../components/FileControls';
 import { useState } from 'react';
 import {
   Alert, Badge, Button, Card, Code, Drawer, Group, Loader, Radio, ScrollArea, Stack,
@@ -373,6 +374,7 @@ function MemberTable({
                 <Text fz="xs" style={{ wordBreak: 'break-all' }}>
                   {member.path}
                 </Text>
+                <FileControls file={member} />
                 <Group gap={4}>
                   {member.file_id === recommended && (
                     <Badge size="xs" color="indigo">

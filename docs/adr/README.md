@@ -33,6 +33,10 @@ the code later.
 | [0020](0020-cross-codec-quality-is-held-for-review.md) | Cross-codec quality is incomparable by default, with one configurable exception | Accepted | No |
 | [0021](0021-fingerprint-thresholds-and-coverage.md) | Acoustic classification needs similarity, coverage and duration; coverage is measured against the longer track | Accepted | No — resolves an open item |
 | [0022](0022-the-worker-proves-the-assets-mount-writable.md) | The worker proves the assets mount is writable, because the API holds it read-only | Accepted | No |
+| [0023](0023-peak-envelopes-are-a-per-revision-cached-artefact.md) | Peak envelopes are a per-revision cached artefact, generated lazily in a media pool | Accepted | Minor — see the ADR |
+| [0024](0024-one-resolution-path-for-library-media.md) | One resolution path for library media, and the framework's range implementation | Accepted | No — implements a requirement |
+| [0025](0025-equality-indexes-cover-only-grouped-mechanisms.md) | Equality indexes cover only the mechanisms that group, and the value they index is bounded | Accepted | No — corrects an index against the model |
+| [0026](0026-a-dom-test-environment-and-an-explicit-media-fake.md) | A DOM test environment, opted into per file, and an explicit media fake | Accepted | No — resolves a position recorded in code |
 
 ## Status values
 

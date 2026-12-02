@@ -1,14 +1,17 @@
-import { useState } from 'react';
+import { QueueToggle } from './components/QueueToggle';
+import { useCallback, useEffect, useState } from 'react';
 import { AppShell, Burger, Group, NavLink, ScrollArea, Stack, Text, UnstyledButton } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from './api';
+import { ApiError, api } from './api';
 import { LoginPage } from './pages/LoginPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { CataloguePage } from './pages/CataloguePage';
 import { DuplicatesPage } from './pages/DuplicatesPage';
 import { JobsPage } from './pages/JobsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { DockedPlayer, PLAYER_FOOTER_HEIGHT } from './components/DockedPlayer';
+import { PlaybackProvider, usePlayback } from './playback/PlaybackProvider';
 
 /**
  * Application shell.
@@ -30,26 +33,63 @@ const PAGES: { key: Page; label: string; description: string }[] = [
   { key: 'settings', label: 'Settings', description: 'Library and system status' },
 ];
 
+/**
+ * Session gate. The playback provider is rendered only while authenticated, so
+ * signing out or losing authentication unmounts it, which stops the audio and
+ * drops every piece of playback state, queue included. Pages are children of
+ * the provider and the audio element is its sibling, so navigating between
+ * them cannot remount the element.
+ */
 export function App() {
-  const client = useQueryClient();
-  const [opened, { toggle }] = useDisclosure();
-  const [page, setPage] = useState<Page>('overview');
-  const [catalogueIssue, setCatalogueIssue] = useState('');
-
   const session = useQuery({ queryKey: ['session'], queryFn: api.session, retry: false });
-  const logout = useMutation({
-    mutationFn: api.logout,
-    onSuccess: () => {
-      client.clear();
-      void session.refetch();
-    },
-  });
 
   if (session.isPending) return null;
 
   if (!session.data?.authenticated) {
     return <LoginPage onSuccess={() => void session.refetch()} />;
   }
+
+  return (
+    <PlaybackProvider>
+      <Shell username={session.data.username} refetchSession={() => void session.refetch()} />
+    </PlaybackProvider>
+  );
+}
+
+function Shell({ username, refetchSession }: { username: string | undefined; refetchSession: () => void }) {
+  const client = useQueryClient();
+  const [opened, { toggle }] = useDisclosure();
+  const [page, setPage] = useState<Page>('overview');
+  const [catalogueIssue, setCatalogueIssue] = useState('');
+  const playback = usePlayback();
+
+  // The one place a session ends. Clearing the query cache and clearing
+  // playback are different things, so both happen here. Entry points: the
+  // logout mutation; any API call answered 401 (below); the media request
+  // itself being refused (PlaybackProvider); and the session query resolving
+  // unauthenticated, which unmounts the provider and so stops the audio.
+  const { reset } = playback;
+  const endSession = useCallback(() => {
+    reset();
+    client.clear();
+    refetchSession();
+  }, [reset, client, refetchSession]);
+
+  useEffect(() => {
+    const isDead = (error: unknown) => error instanceof ApiError && error.isUnauthorised;
+    const offQueries = client.getQueryCache().subscribe((event) => {
+      if (event.type === 'updated' && event.action.type === 'error' && isDead(event.action.error)) endSession();
+    });
+    const offMutations = client.getMutationCache().subscribe((event) => {
+      if (event.type === 'updated' && event.action.type === 'error' && isDead(event.action.error)) endSession();
+    });
+    return () => {
+      offQueries();
+      offMutations();
+    };
+  }, [client, endSession]);
+
+  const logout = useMutation({ mutationFn: api.logout, onSuccess: endSession });
 
   const openIssue = (issue: string) => {
     // The Overview's duplicate tiles are not catalogue filters — they are a
@@ -67,6 +107,9 @@ export function App() {
     <AppShell
       header={{ height: 56 }}
       navbar={{ width: 240, breakpoint: 'sm', collapsed: { mobile: !opened } }}
+      // Space is reserved only once playback is first requested, and the
+      // footer spans the full width including the navigation column.
+      footer={playback.state.current ? { height: PLAYER_FOOTER_HEIGHT } : undefined}
       padding="lg"
     >
       <AppShell.Header>
@@ -81,8 +124,9 @@ export function App() {
             </Text>
           </Group>
           <Group gap="sm">
-            <Text size="sm" c="dimmed">
-              {session.data.username}
+            {!playback.state.current && playback.state.queue.length > 0 && <QueueToggle />}
+            <Text size="sm" c="dimmed" visibleFrom="xs">
+              {username}
             </Text>
             <UnstyledButton onClick={() => logout.mutate()}>
               <Text size="sm" c="indigo">
@@ -119,6 +163,8 @@ export function App() {
         {page === 'jobs' && <JobsPage />}
         {page === 'settings' && <SettingsPage />}
       </AppShell.Main>
+
+      <DockedPlayer />
     </AppShell>
   );
 }

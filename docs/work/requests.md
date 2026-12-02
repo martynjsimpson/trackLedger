@@ -312,6 +312,17 @@ Notes: Tracked as K10, recorded as open and accepted. Low priority deliberately 
 Work items: WORK-026
 Source: docs/archive/PROGRESS.md §8 K10
 
+### REQ-025
+Request ID: REQ-025
+Title: Analysis aborts part-way through on the real library, so duplicate review cannot be used
+Type: bug
+Status: in-active-release
+Priority: critical
+Summary: The first analysis run on the owner's real library fails outright with "RuntimeError: Analysis failed", leaving no results to review. The database rejects the acoustic fingerprint evidence the run is trying to record, because the fingerprint value is far too long to be indexed and the column it is written to carries an index. The library scan itself succeeded, so the failure is in analysis alone. This blocks all hands-on testing of the duplicate detection shipped in 0.3.0 and 0.3.1 — the feature cannot be exercised against a real collection at all until a run completes.
+Notes: Observed error: `psycopg.errors.ProgramLimitExceeded` — "index row size 7384 exceeds btree version 4 maximum 2704 for index ix_file_evidence_value" — raised on a 50-row batch INSERT into `file_evidence`. The failing rows are mechanism `fingerprint`, comparison domain `chromaprint:v1:algorithm2`, with `value` holding a ~10,000-character comma-separated Chromaprint vector; the `detail` JSONB already records `truncated: True`, so the stored value is a truncation of something longer still. PostgreSQL's hint suggests indexing a hash of the value or using full-text indexing. Affected run `e9e262cb-d48f-4740-9831-e5abc33782a5`, library `a691ff6d-a41b-48e6-8c0c-a28a76e4a820`. Note that this is an index limit rather than a column limit, so it will reproduce on any library containing tracks long enough to produce a large fingerprint, not just this one. Refined and adopted into the 0.3.5 release by the owner's decision rather than given its own release. Diagnosis confirmed against the code, not taken from the report: ix_file_evidence_value (persistence/analysis.py:439) is a btree over (mechanism, comparison_domain, value) with a status = 'ok' predicate, value is unbounded Text, and a Chromaprint vector is far past the 2704-byte limit, so it is not library-specific. Nothing groups fingerprints by equality - rebuild_groups (analysis/grouping.py:232-238) covers PAYLOAD and DECODED only, and fingerprints go through _pair_stage (analysis/engine.py:452) by similarity per ADR-0021 - so the index serves no query for those rows. Priority raised from high to critical: a shipped headline capability is unusable on real data. Acceptance criteria are written as behaviour; the fix shape is principal-architect's decision. Open, and answered by the architect: whether `truncated: True` in the detail means stored values are damaged. PM reading is that it records the analysis-length window being reached, not damage to the value. No repair of existing rows is planned, since the failed INSERT rolled back and stored nothing oversized.
+Work items: WORK-027 
+Source: human request (direct), from a failed analysis run on the real NAS library
+
 ---
 
 ## Done

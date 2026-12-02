@@ -33,6 +33,7 @@ from sqlalchemy import Select, and_, func, or_, select
 from trackledger.api.deps import OwnerDep, SessionDep
 from trackledger.catalogue.formats import SUPPORTED_FORMATS, AudioCodec, Container
 from trackledger.logging import get_logger
+from trackledger.media.resolution import playable
 from trackledger.persistence.catalogue import (
     Asset,
     File,
@@ -307,6 +308,7 @@ def _apply_filters(
 def _row(file: File, revision: FileRevision | None, tags: FileTags | None) -> dict[str, Any]:
     return {
         "id": str(file.id),
+        "revision_id": str(revision.id) if revision else None,
         "path": file.relative_path,
         "state": file.state,
         "artist": tags.artist if tags else None,
@@ -381,12 +383,16 @@ def list_files(
         query.order_by(ordering, File.relative_path).offset((page - 1) * page_size).limit(page_size)
     ).all()
 
+    library = resolve_library(session)
     return {
         "total": total,
         "page": page,
         "page_size": page_size,
         "pages": (total + page_size - 1) // page_size if total else 0,
-        "files": [_row(file, revision, tags) for file, revision, tags in rows],
+        "files": [
+            dict(_row(file, revision, tags), playable=playable(file, revision, library))
+            for file, revision, tags in rows
+        ],
     }
 
 
@@ -437,6 +443,7 @@ def get_file(file_id: uuid.UUID, session: SessionDep, _owner: OwnerDep) -> dict[
 
     file, revision, tags = row
     detail = _row(file, revision, tags)
+    detail["playable"] = playable(file, revision, resolve_library(session))
     detail["normalised_path"] = file.normalised_path
     detail["first_seen_at"] = file.first_seen_at.isoformat()
     detail["raw_frames"] = list(tags.raw_frames) if tags else []

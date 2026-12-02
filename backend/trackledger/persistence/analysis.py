@@ -433,15 +433,30 @@ class FileEvidence(Base):
             "(status = 'ok') = (value IS NOT NULL)",
             name="value_present_only_when_ok",
         ),
+        CheckConstraint(
+            # Makes the next oversized indexed value a named violation on one
+            # row at write time, rather than a ProgramLimitExceeded on a whole
+            # batch at the end of an hours-long run (ADR-0025). 128 is twice a
+            # SHA-256 hex digest, so it constrains nothing today. Do not delete
+            # it as pointless: its job is to fail early when a mechanism that
+            # is indexed for equality ever holds a value too big for a btree.
+            "status <> 'ok' OR mechanism NOT IN ('payload', 'decoded') OR length(value) <= 128",
+            name="grouped_value_fits_an_index",
+        ),
         UniqueConstraint("revision_id", "mechanism", name="unique_current_evidence"),
         # Grouping equality: find every revision sharing a value within one
-        # comparison domain. Partial, because only `ok` rows have a value.
+        # comparison domain. Partial on status because only `ok` rows have a
+        # value, and on mechanism because only `payload` and `decoded` have a
+        # GroupRelation to group into. A fingerprint is compared by alignment
+        # and coverage (ADR-0021), never by equality, and its value is ~10 KB,
+        # far past the btree tuple limit (ADR-0025). Adding a mechanism to
+        # `_evidence_groups` means adding it here.
         Index(
             "ix_file_evidence_value",
             "mechanism",
             "comparison_domain",
             "value",
-            postgresql_where=text("status = 'ok'"),
+            postgresql_where=text("status = 'ok' AND mechanism IN ('payload', 'decoded')"),
         ),
         Index("ix_file_evidence_library_mechanism", "library_id", "mechanism", "status"),
         Index("ix_file_evidence_file", "file_id"),
