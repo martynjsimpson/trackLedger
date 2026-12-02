@@ -35,6 +35,7 @@ the code later.
 | [0022](0022-the-worker-proves-the-assets-mount-writable.md) | The worker proves the assets mount is writable, because the API holds it read-only | Accepted | No |
 | [0023](0023-peak-envelopes-are-a-per-revision-cached-artefact.md) | Peak envelopes are a per-revision cached artefact, generated lazily in a media pool | Accepted | Minor — see the ADR |
 | [0024](0024-one-resolution-path-for-library-media.md) | One resolution path for library media, and the framework's range implementation | Accepted | No — implements a requirement |
+| [0025](0025-equality-indexes-cover-only-grouped-mechanisms.md) | Equality indexes cover only the mechanisms that group, and the value they index is bounded | Accepted | No — corrects an index against the model |
 
 ## Status values
 
