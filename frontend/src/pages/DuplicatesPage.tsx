@@ -1,0 +1,866 @@
+import { useState } from 'react';
+import {
+  Alert, Badge, Button, Card, Code, Group, Loader, Modal, Pagination, SegmentedControl,
+  Select, SimpleGrid, Stack, Table, Text, Title, Tooltip,
+} from '@mantine/core';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  api, isTerminal, type BulkPreview, type CandidatePair, type DuplicateGroupRow,
+  type MechanismCoverage,
+} from '../api';
+import { GroupDetailDrawer } from '../components/GroupDetailDrawer';
+
+/**
+ * The duplicate review workspace.
+ *
+ * The shape follows the question the release answers: *which files may be the
+ * same, what says so, and which copies should I keep?* So proven equality and
+ * acoustic similarity are separate tabs rather than one list — they are
+ * different claims and lead to different actions, and merging them is how a
+ * tool ends up inviting somebody to delete an extended mix.
+ *
+ * Three things the header does on purpose:
+ *
+ * **It leads with what has not been analysed.** A count of duplicates is
+ * meaningless without knowing what it is a count *of*, and the honest answer
+ * on a real library is usually "most of it, with these gaps".
+ *
+ * **It says when a program is missing**, and what is lost — because the release
+ * works without FFmpeg and Chromaprint, with fewer mechanisms, and an owner
+ * should be told rather than left wondering why nothing matched.
+ *
+ * **It never shows a single "duplicates" number.** A file byte-identical to one
+ * copy and acoustically similar to another is one file in two situations.
+ */
+
+/**
+ * What a score means, per mechanism.
+ *
+ * Two different measurements that would otherwise look identical on screen:
+ * an acoustic score is about the audio, a text score is about the tags, and a
+ * text score of 100% says nothing whatsoever about whether two files hold the
+ * same recording.
+ */
+const SCORE_MEANING: Record<string, string> = {
+  fingerprint:
+    'The fraction of fingerprint bits that agree over the best alignment found. Evidence about the audio — not a probability, and not calibrated.',
+  text: 'How closely the artist, title and filename agree. This says nothing about the audio: a different recording of the same song scores 100% here.',
+};
+
+const RELATION_OPTIONS = [
+  { value: '', label: 'All proven equality' },
+  { value: 'bytes', label: 'Identical files' },
+  { value: 'payload', label: 'Identical audio' },
+  { value: 'decoded', label: 'Identical when decoded' },
+];
+
+const CLASSIFICATION_OPTIONS = [
+  { value: '', label: 'All candidates' },
+  { value: 'probable_recording', label: 'Probably the same recording' },
+  { value: 'related_candidate', label: 'Related' },
+  { value: 'text_candidate', label: 'Similar tags' },
+];
+
+const DECISION_OPTIONS = [
+  { value: '', label: 'Any' },
+  { value: 'undecided', label: 'Not yet reviewed' },
+  { value: 'decided', label: 'Reviewed' },
+];
+
+const RECOMMENDATION_OPTIONS = [
+  { value: '', label: 'Any suggestion' },
+  { value: 'recommended', label: 'Keeper suggested' },
+  { value: 'unresolved', label: 'Held for you to decide' },
+  { value: 'no_valid_file', label: 'No valid copy' },
+];
+
+export function DuplicatesPage() {
+  const client = useQueryClient();
+  const [tab, setTab] = useState<'groups' | 'candidates'>('groups');
+  const [relation, setRelation] = useState('');
+  const [decisionStatus, setDecisionStatus] = useState('');
+  const [recommendation, setRecommendation] = useState('');
+  const [page, setPage] = useState(1);
+  const [classification, setClassification] = useState('');
+  const [pairDecision, setPairDecision] = useState('undecided');
+  const [pairPage, setPairPage] = useState(1);
+  const [openGroup, setOpenGroup] = useState<string | null>(null);
+  const [bulk, setBulk] = useState<{ keys: string[]; preview: BulkPreview } | null>(null);
+
+  const summary = useQuery({
+    queryKey: ['duplicate-summary'],
+    queryFn: api.duplicateSummary,
+  });
+  const status = useQuery({
+    queryKey: ['analysis-status'],
+    queryFn: api.analysisStatus,
+    refetchInterval: (query) => (query.state.data?.current_operation ? 2000 : 30000),
+  });
+
+  const running = useQuery({
+    queryKey: ['jobs'],
+    queryFn: api.jobs,
+    refetchInterval: 4000,
+    select: (data) =>
+      data.jobs.find((job) => job.kind === 'duplicate_analysis' && !isTerminal(job.state)),
+  });
+
+  const refresh = () => {
+    for (const key of [
+      'duplicate-summary',
+      'analysis-status',
+      'duplicate-groups',
+      'duplicate-pairs',
+      'jobs',
+      'overview',
+    ]) {
+      void client.invalidateQueries({ queryKey: [key] });
+    }
+  };
+
+  const start = useMutation({
+    mutationFn: (mode: 'incremental' | 'full') => api.startAnalysis(mode),
+    onSuccess: refresh,
+  });
+
+  const groups = useQuery({
+    queryKey: ['duplicate-groups', relation, decisionStatus, recommendation, page],
+    queryFn: () =>
+      api.duplicateGroups({
+        relation: relation || undefined,
+        decision_status: decisionStatus || undefined,
+        recommendation: recommendation || undefined,
+        page,
+        page_size: 25,
+      }),
+    enabled: tab === 'groups',
+  });
+
+  const pairs = useQuery({
+    queryKey: ['duplicate-pairs', classification, pairDecision, pairPage],
+    queryFn: () =>
+      api.duplicatePairs({
+        classification: classification || undefined,
+        decision: pairDecision || undefined,
+        page: pairPage,
+        page_size: 25,
+      }),
+    enabled: tab === 'candidates',
+  });
+
+  // Freeze the current filter into explicit keys, then preview. "Accept all
+  // 412 suggestions" must mean *those* 412, not a filter re-run later.
+  const preview = useMutation({
+    mutationFn: async () => {
+      const selection = await api.duplicateSelection({
+        relation: relation || undefined,
+        decision_status: 'undecided',
+        recommendation: 'recommended',
+      });
+      const result = await api.bulkAcceptKeepers(selection.group_keys, true);
+      return { keys: selection.group_keys, preview: result };
+    },
+    onSuccess: setBulk,
+  });
+
+  const apply = useMutation({
+    mutationFn: (keys: string[]) => api.bulkAcceptKeepers(keys, false, keys.length),
+    onSuccess: () => {
+      setBulk(null);
+      refresh();
+    },
+  });
+
+  const job = running.data;
+
+  return (
+    <Stack gap="lg">
+      <Group justify="space-between" align="flex-start">
+        <Stack gap={2}>
+          <Title order={2}>Duplicates</Title>
+          <Text size="sm" c="dimmed">
+            What may be the same audio, what says so, and which copies to keep. Nothing here moves
+            or changes a file.
+          </Text>
+        </Stack>
+        <Group gap="xs">
+          <Button
+            size="sm"
+            loading={start.isPending || job !== undefined}
+            disabled={job !== undefined}
+            onClick={() => start.mutate('incremental')}
+          >
+            {job ? 'Analysing…' : 'Analyse'}
+          </Button>
+          <Tooltip
+            multiline
+            w={260}
+            withArrow
+            label="Recomputes every piece of evidence from scratch, ignoring what is stored. Slow, and the answer to not trusting the stored results."
+          >
+            <Button
+              size="sm"
+              variant="default"
+              loading={start.isPending}
+              disabled={job !== undefined}
+              onClick={() => start.mutate('full')}
+            >
+              Full reanalysis
+            </Button>
+          </Tooltip>
+        </Group>
+      </Group>
+
+      {job && (
+        <Alert color="blue" title="Analysis is running">
+          <Text size="sm">{job.progress.stage ?? 'starting'}</Text>
+        </Alert>
+      )}
+
+      {status.data && <Coverage status={status.data} />}
+
+      {summary.data && <Counts summary={summary.data} />}
+
+      <SegmentedControl
+        value={tab}
+        onChange={(value) => setTab(value === 'candidates' ? 'candidates' : 'groups')}
+        data={[
+          {
+            value: 'groups',
+            label: `Proven equality${summary.data ? ` (${summary.data.groups.total})` : ''}`,
+          },
+          {
+            value: 'candidates',
+            label: `Candidates${summary.data ? ` (${summary.data.candidate_pairs.total})` : ''}`,
+          },
+        ]}
+      />
+
+      {tab === 'groups' && (
+        <Stack gap="sm">
+          <Group gap="sm" align="flex-end">
+            <Select
+              size="xs"
+              label="Evidence"
+              data={RELATION_OPTIONS}
+              value={relation}
+              onChange={(value) => {
+                setRelation(value ?? '');
+                setPage(1);
+              }}
+              w={190}
+            />
+            <Select
+              size="xs"
+              label="Review state"
+              data={DECISION_OPTIONS}
+              value={decisionStatus}
+              onChange={(value) => {
+                setDecisionStatus(value ?? '');
+                setPage(1);
+              }}
+              w={160}
+            />
+            <Select
+              size="xs"
+              label="Suggestion"
+              data={RECOMMENDATION_OPTIONS}
+              value={recommendation}
+              onChange={(value) => {
+                setRecommendation(value ?? '');
+                setPage(1);
+              }}
+              w={200}
+            />
+            <Tooltip
+              multiline
+              w={280}
+              withArrow
+              label="Only proven equality groups can be accepted in bulk. Acoustic and tag candidates always need looking at individually."
+            >
+              <Button
+                size="xs"
+                variant="light"
+                loading={preview.isPending}
+                onClick={() => preview.mutate()}
+              >
+                Accept suggested keepers…
+              </Button>
+            </Tooltip>
+          </Group>
+
+          {groups.isPending && <Loader size="sm" />}
+          {groups.error && <Alert color="red">{groups.error.message}</Alert>}
+          {groups.data && groups.data.total === 0 && (
+            <Alert color="gray" title="Nothing proven identical">
+              {status.data?.last_analysis
+                ? 'No group of files is byte, audio or sample identical. Candidates may still be worth a look.'
+                : 'No analysis has run yet, so nothing has been compared.'}
+            </Alert>
+          )}
+          {groups.data && groups.data.total > 0 && (
+            <>
+              <GroupTable rows={groups.data.groups} onOpen={setOpenGroup} />
+              <Group justify="space-between">
+                <Text size="xs" c="dimmed">
+                  {groups.data.total.toLocaleString()} group(s)
+                </Text>
+                {groups.data.pages > 1 && (
+                  <Pagination
+                    size="sm"
+                    total={groups.data.pages}
+                    value={page}
+                    onChange={setPage}
+                  />
+                )}
+              </Group>
+            </>
+          )}
+        </Stack>
+      )}
+
+      {tab === 'candidates' && (
+        <Stack gap="sm">
+          <Group gap="sm" align="flex-end">
+            <Select
+              size="xs"
+              label="What the evidence suggests"
+              data={CLASSIFICATION_OPTIONS}
+              value={classification}
+              onChange={(value) => {
+                setClassification(value ?? '');
+                setPairPage(1);
+              }}
+              w={250}
+            />
+            <Select
+              size="xs"
+              label="Your verdict"
+              data={[
+                { value: 'undecided', label: 'Not yet judged' },
+                { value: 'equivalent', label: 'Confirmed the same' },
+                { value: 'distinct', label: 'Judged different' },
+                { value: '', label: 'Any' },
+              ]}
+              value={pairDecision}
+              onChange={(value) => {
+                setPairDecision(value ?? '');
+                setPairPage(1);
+              }}
+              w={200}
+            />
+          </Group>
+
+          {pairs.isPending && <Loader size="sm" />}
+          {pairs.data && pairs.data.total === 0 && (
+            <Alert color="gray" title="No candidates here">
+              Nothing matches this filter.
+            </Alert>
+          )}
+          {pairs.data?.pairs.map((pair) => (
+            <PairCard key={pair.id} pair={pair} onReviewed={refresh} onOpenGroup={setOpenGroup} />
+          ))}
+          {pairs.data && pairs.data.pages > 1 && (
+            <Pagination
+              size="sm"
+              total={pairs.data.pages}
+              value={pairPage}
+              onChange={setPairPage}
+            />
+          )}
+        </Stack>
+      )}
+
+      <GroupDetailDrawer groupKey={openGroup} onClose={() => setOpenGroup(null)} />
+
+      <Modal
+        opened={bulk !== null}
+        onClose={() => setBulk(null)}
+        title="Accept the suggested keeper in these groups"
+        size="lg"
+      >
+        {bulk && <BulkPreviewBody bulk={bulk} applying={apply.isPending} onApply={apply.mutate} />}
+      </Modal>
+    </Stack>
+  );
+}
+
+/**
+ * Coverage first, counts second.
+ *
+ * "This is a partial picture and here is what is missing" is more useful than a
+ * confident number, and it is the difference between a tool an owner trusts and
+ * one they check by hand.
+ */
+function Coverage({ status }: { status: NonNullable<Awaited<ReturnType<typeof api.analysisStatus>>> }) {
+  const missing = status.mechanisms.filter((mechanism) => !mechanism.available);
+  const lastRun = status.last_analysis;
+
+  return (
+    <Stack gap="xs">
+      {missing.map((mechanism) => (
+        <Alert key={mechanism.mechanism} color="yellow" title={`${mechanism.label} is unavailable`}>
+          {mechanism.unavailable_reason}
+        </Alert>
+      ))}
+
+      {lastRun && !lastRun.coverage_complete && (
+        <Alert color="yellow" title="The last analysis did not cover everything">
+          <Stack gap={2}>
+            <Text size="sm">
+              Treat the counts below as a partial picture.
+              {lastRun.evidence_failed > 0 &&
+                ` ${lastRun.evidence_failed.toLocaleString()} file(s) could not be analysed.`}
+              {lastRun.evidence_unavailable > 0 &&
+                ` ${lastRun.evidence_unavailable.toLocaleString()} needed a program that is not installed.`}
+              {lastRun.blocks_capped > 0 &&
+                ` ${lastRun.blocks_capped.toLocaleString()} oversized candidate block(s) were skipped.`}
+              {lastRun.pairs_capped && ' The pair limit for one run was reached.'}
+            </Text>
+          </Stack>
+        </Alert>
+      )}
+
+      {status.analysis_is_stale && (
+        <Alert color="blue" title="The library has been scanned since it was analysed">
+          Files may have been added or changed. Run analysis again to bring the evidence up to date —
+          it only looks at what is new.
+        </Alert>
+      )}
+
+      <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="sm">
+        {status.mechanisms.map((mechanism) => (
+          <MechanismCard key={mechanism.mechanism} mechanism={mechanism} />
+        ))}
+      </SimpleGrid>
+    </Stack>
+  );
+}
+
+function MechanismCard({ mechanism }: { mechanism: MechanismCoverage }) {
+  const share =
+    mechanism.eligible_files > 0
+      ? Math.round((mechanism.with_evidence / mechanism.eligible_files) * 100)
+      : 0;
+  return (
+    <Tooltip multiline w={300} withArrow label={mechanism.establishes}>
+      <Card withBorder radius="md" padding="sm">
+        <Stack gap={4}>
+          <Text size="xs" c="dimmed" tt="uppercase" fw={600}>
+            {mechanism.label}
+          </Text>
+          {mechanism.available ? (
+            <>
+              <Text fz={24} fw={700} lh={1}>
+                {share}%
+              </Text>
+              <Text fz="xs" c="dimmed">
+                {mechanism.with_evidence.toLocaleString()} of{' '}
+                {mechanism.eligible_files.toLocaleString()} files
+              </Text>
+              {/* Each of these means something different, and collapsing them
+                  into "no evidence" would make the figure unreadable. */}
+              <Stack gap={0}>
+                {mechanism.not_yet_analysed > 0 && (
+                  <Text fz={10} c="dimmed">
+                    {mechanism.not_yet_analysed.toLocaleString()} not analysed yet
+                  </Text>
+                )}
+                {mechanism.not_applicable > 0 && (
+                  <Text fz={10} c="dimmed">
+                    {mechanism.not_applicable.toLocaleString()} not applicable
+                  </Text>
+                )}
+                {mechanism.failed > 0 && (
+                  <Text fz={10} c="red.4">
+                    {mechanism.failed.toLocaleString()} failed
+                  </Text>
+                )}
+              </Stack>
+            </>
+          ) : (
+            <Text fz="sm" c="yellow.4">
+              Needs {mechanism.needs}
+            </Text>
+          )}
+        </Stack>
+      </Card>
+    </Tooltip>
+  );
+}
+
+/** Counts, kept apart. There is deliberately no single total. */
+function Counts({ summary }: { summary: NonNullable<Awaited<ReturnType<typeof api.duplicateSummary>>> }) {
+  const tiles: { label: string; value: number; hint: string }[] = [
+    {
+      label: 'Groups awaiting review',
+      value: summary.groups.awaiting_review,
+      hint: 'Sets of files proven identical that you have not decided about yet.',
+    },
+    {
+      label: 'Redundant copies',
+      value: summary.files.redundant_copies_in_equality_groups,
+      hint: 'Members minus one per proven group. The honest reading of how much is duplicated — not a storage saving, which this release does not project.',
+    },
+    {
+      label: 'Candidates to judge',
+      value: summary.candidate_pairs.total,
+      hint: 'Pairs where the evidence suggests a relationship but does not establish one. Never decided automatically.',
+    },
+    {
+      label: 'Copies you marked unwanted',
+      value: summary.decisions.dispositions.unwanted ?? 0,
+      hint: 'Recorded intent. Nothing has been moved or deleted — no release ever permanently deletes music.',
+    },
+  ];
+
+  return (
+    <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="sm">
+      {tiles.map((tile) => (
+        <Tooltip key={tile.label} multiline w={280} withArrow label={tile.hint}>
+          <Card withBorder radius="md" padding="md">
+            <Stack gap={4}>
+              <Text size="xs" c="dimmed" tt="uppercase" fw={600} lh={1.2}>
+                {tile.label}
+              </Text>
+              <Text fz={32} fw={700} lh={1}>
+                {tile.value.toLocaleString()}
+              </Text>
+            </Stack>
+          </Card>
+        </Tooltip>
+      ))}
+    </SimpleGrid>
+  );
+}
+
+function GroupTable({
+  rows,
+  onOpen,
+}: {
+  rows: DuplicateGroupRow[];
+  onOpen: (key: string) => void;
+}) {
+  return (
+    <Table striped highlightOnHover withTableBorder fz="sm">
+      <Table.Thead>
+        <Table.Tr>
+          <Table.Th>Evidence</Table.Th>
+          <Table.Th>Copies</Table.Th>
+          <Table.Th>Suggested keeper</Table.Th>
+          <Table.Th>State</Table.Th>
+          <Table.Th />
+        </Table.Tr>
+      </Table.Thead>
+      <Table.Tbody>
+        {rows.map((row) => (
+          <Table.Tr key={row.group_key}>
+            <Table.Td>
+              <Tooltip multiline w={280} withArrow label={row.meaning.caution ?? ''}>
+                <Badge variant="light" style={{ cursor: 'help' }}>
+                  {row.meaning.label ?? row.relation}
+                </Badge>
+              </Tooltip>
+            </Table.Td>
+            <Table.Td>{row.member_count}</Table.Td>
+            <Table.Td>
+              {row.recommendation ? (
+                <Text fz="xs" c={row.recommendation.outcome === 'recommended' ? undefined : 'yellow.4'}>
+                  {row.recommendation.outcome === 'recommended'
+                    ? (row.recommendation.summary ?? 'suggested')
+                    : row.recommendation.outcome === 'unresolved'
+                      ? 'held for you to decide'
+                      : 'no valid copy'}
+                </Text>
+              ) : (
+                <Text fz="xs" c="dimmed">
+                  not computed
+                </Text>
+              )}
+            </Table.Td>
+            <Table.Td>
+              <Group gap={4}>
+                {row.needs_review ? (
+                  <Badge size="xs" color="gray">
+                    not reviewed
+                  </Badge>
+                ) : (
+                  <Badge size="xs" color="green">
+                    {row.decided_members} decided
+                  </Badge>
+                )}
+                {row.stale_decisions > 0 && (
+                  <Badge size="xs" color="yellow">
+                    {row.stale_decisions} changed
+                  </Badge>
+                )}
+              </Group>
+            </Table.Td>
+            <Table.Td>
+              <Button size="compact-xs" variant="subtle" onClick={() => onOpen(row.group_key)}>
+                Review
+              </Button>
+            </Table.Td>
+          </Table.Tr>
+        ))}
+      </Table.Tbody>
+    </Table>
+  );
+}
+
+/**
+ * One candidate pair, with its evidence spelled out.
+ *
+ * The score is shown with its coverage, alignment and duration difference,
+ * and labelled as evidence rather than confidence — because it is the fraction
+ * of fingerprint bits that agree, not a probability, and presenting "93%" on
+ * its own invites it to be read as the latter.
+ */
+function PairCard({
+  pair,
+  onReviewed,
+  onOpenGroup,
+}: {
+  pair: CandidatePair;
+  onReviewed: () => void;
+  onOpenGroup: (key: string) => void;
+}) {
+  const decide = useMutation({
+    mutationFn: (verdict: 'distinct' | 'equivalent') => api.decidePair(pair.id, verdict),
+    onSuccess: onReviewed,
+  });
+
+  const evidence = pair.evidence as {
+    coverage?: number;
+    offset_seconds?: number;
+    duration_delta_seconds?: number | null;
+    duration_corroborates?: boolean;
+    contradictions?: string[];
+    verdict?: string;
+  };
+
+  return (
+    <Card withBorder radius="md" padding="sm">
+      <Stack gap="xs">
+        <Group justify="space-between" wrap="nowrap">
+          <Group gap="xs">
+            <Tooltip multiline w={300} withArrow label={pair.meaning.caution ?? ''}>
+              <Badge
+                variant="light"
+                color={pair.classification === 'probable_recording' ? 'indigo' : 'gray'}
+                style={{ cursor: 'help' }}
+              >
+                {pair.meaning.label ?? pair.classification}
+              </Badge>
+            </Tooltip>
+            {pair.score !== null && (
+              // The label follows the method. A text score and an acoustic
+              // score are different measurements of different things, and
+              // describing one with the other's explanation — which an
+              // earlier version did — is exactly the conflation the evidence
+              // model exists to prevent.
+              <Tooltip multiline w={300} withArrow label={SCORE_MEANING[pair.method] ?? ''}>
+                <Text fz="xs" c="dimmed" style={{ cursor: 'help' }}>
+                  {pair.method === 'text' ? 'tags match' : 'audio similarity'}{' '}
+                  {(pair.score * 100).toFixed(1)}%
+                </Text>
+              </Tooltip>
+            )}
+            {pair.decision && (
+              <Badge size="xs" color={pair.decision.verdict === 'distinct' ? 'gray' : 'green'}>
+                you judged: {pair.decision.verdict}
+              </Badge>
+            )}
+          </Group>
+          <Group gap={4} wrap="nowrap">
+            {pair.decision?.verdict === 'equivalent' && (
+              <Button
+                size="compact-xs"
+                variant="light"
+                onClick={() => onOpenGroup(pair.review_group_key)}
+              >
+                Choose a keeper
+              </Button>
+            )}
+            <Button
+              size="compact-xs"
+              variant="light"
+              loading={decide.isPending}
+              onClick={() => decide.mutate('equivalent')}
+            >
+              Same recording
+            </Button>
+            <Button
+              size="compact-xs"
+              variant="subtle"
+              color="gray"
+              loading={decide.isPending}
+              onClick={() => decide.mutate('distinct')}
+            >
+              Different
+            </Button>
+          </Group>
+        </Group>
+
+        <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xs">
+          {[pair.a, pair.b].map((side, index) =>
+            side ? (
+              <Card key={side.revision_id} withBorder radius="sm" padding="xs" bg="dark.7">
+                <Stack gap={2}>
+                  <Text fz="xs" style={{ wordBreak: 'break-all' }}>
+                    {side.path}
+                  </Text>
+                  <Text fz="xs" c="dimmed">
+                    {side.artist ?? '—'} — {side.title ?? '—'}
+                  </Text>
+                  <Text fz={10} c="dimmed">
+                    {side.container ?? '?'} / {side.audio_codec ?? '?'}
+                    {side.lossless ? ' · lossless' : ''}
+                    {side.bitrate_bps ? ` · ${Math.round(side.bitrate_bps / 1000)} kbps` : ''}
+                    {side.duration_seconds
+                      ? ` · ${Math.floor(side.duration_seconds / 60)}:${String(
+                          Math.round(side.duration_seconds % 60),
+                        ).padStart(2, '0')}`
+                      : ''}
+                  </Text>
+                </Stack>
+              </Card>
+            ) : (
+              <Card key={index} withBorder radius="sm" padding="xs">
+                <Text fz="xs" c="dimmed">
+                  this file is no longer in the catalogue
+                </Text>
+              </Card>
+            ),
+          )}
+        </SimpleGrid>
+
+        <Group gap="md" wrap="wrap">
+          {evidence.coverage !== undefined && (
+            <Tooltip
+              multiline
+              w={300}
+              withArrow
+              label="How much of the longer recording the matching region covers. Measured against the longer one deliberately: a short edit matches the opening of a long mix perfectly, and dividing by the shorter would call that a full-track match."
+            >
+              <Text fz="xs" c="dimmed" style={{ cursor: 'help' }}>
+                covers {(evidence.coverage * 100).toFixed(0)}% of the longer
+              </Text>
+            </Tooltip>
+          )}
+          {evidence.offset_seconds !== undefined && evidence.offset_seconds !== 0 && (
+            <Text fz="xs" c="dimmed">
+              aligned {Math.abs(evidence.offset_seconds).toFixed(1)}s apart
+            </Text>
+          )}
+          {evidence.duration_delta_seconds !== undefined &&
+            evidence.duration_delta_seconds !== null && (
+              <Text fz="xs" c={evidence.duration_corroborates ? 'dimmed' : 'yellow.4'}>
+                lengths differ by {evidence.duration_delta_seconds.toFixed(1)}s
+              </Text>
+            )}
+          {(evidence.contradictions ?? []).length > 0 && (
+            <Text fz="xs" c="yellow.4">
+              version markers disagree: {(evidence.contradictions ?? []).join(', ')}
+            </Text>
+          )}
+        </Group>
+
+        {evidence.verdict && (
+          <Text fz={10} c="dimmed">
+            {evidence.verdict}
+          </Text>
+        )}
+      </Stack>
+    </Card>
+  );
+}
+
+/**
+ * The bulk preview.
+ *
+ * Shown before anything changes, with every exception and its reason — because
+ * a bulk action over hundreds of groups will always contain some that cannot be
+ * settled, and reporting those afterwards is too late.
+ */
+function BulkPreviewBody({
+  bulk,
+  applying,
+  onApply,
+}: {
+  bulk: { keys: string[]; preview: BulkPreview };
+  applying: boolean;
+  onApply: (keys: string[]) => void;
+}) {
+  const { preview } = bulk;
+  const applicable = preview.preview ?? [];
+  const keys = applicable.map((entry) => entry.group_key);
+
+  return (
+    <Stack gap="md">
+      <Text size="sm">
+        {applicable.length === 0
+          ? 'Nothing in this selection can be accepted in bulk.'
+          : `This will mark one copy as the keeper and ${preview.copies_to_mark_unwanted?.toLocaleString() ?? 0} as unwanted, across ${applicable.length.toLocaleString()} group(s) covering ${preview.files_affected?.toLocaleString() ?? 0} files.`}
+      </Text>
+      <Text size="xs" c="dimmed">
+        Recorded as what you want. Nothing is moved, changed or deleted by this.
+      </Text>
+
+      {applicable.length > 0 && (
+        <Table fz="xs" striped withTableBorder>
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>Group</Table.Th>
+              <Table.Th>Copies</Table.Th>
+              <Table.Th>Why that keeper</Table.Th>
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {applicable.slice(0, 50).map((entry) => (
+              <Table.Tr key={entry.group_key}>
+                <Table.Td>
+                  <Code fz={10}>{entry.group_key.slice(0, 48)}…</Code>
+                </Table.Td>
+                <Table.Td>{entry.members}</Table.Td>
+                <Table.Td>{entry.reason ?? '—'}</Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
+      )}
+      {applicable.length > 50 && (
+        <Text size="xs" c="dimmed">
+          Showing the first 50 of {applicable.length.toLocaleString()}.
+        </Text>
+      )}
+
+      {preview.exceptions.length > 0 && (
+        <Alert color="yellow" title={`${preview.exceptions.length} group(s) will be skipped`}>
+          <Stack gap={2}>
+            {preview.exceptions.slice(0, 8).map((exception) => (
+              <Text key={exception.group_key} fz="xs">
+                {exception.reason}
+              </Text>
+            ))}
+            {preview.exceptions.length > 8 && (
+              <Text fz="xs" c="dimmed">
+                …and {preview.exceptions.length - 8} more.
+              </Text>
+            )}
+          </Stack>
+        </Alert>
+      )}
+
+      <Group justify="flex-end">
+        <Button
+          loading={applying}
+          disabled={applicable.length === 0}
+          onClick={() => onApply(keys)}
+        >
+          Accept {applicable.length.toLocaleString()} suggestion(s)
+        </Button>
+      </Group>
+    </Stack>
+  );
+}

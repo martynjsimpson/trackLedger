@@ -6,6 +6,7 @@ import { api } from './api';
 import { LoginPage } from './pages/LoginPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { CataloguePage } from './pages/CataloguePage';
+import { DuplicatesPage } from './pages/DuplicatesPage';
 import { JobsPage } from './pages/JobsPage';
 import { SettingsPage } from './pages/SettingsPage';
 
@@ -14,14 +15,17 @@ import { SettingsPage } from './pages/SettingsPage';
  *
  * Navigation lists only what exists. PRD §8.2 specifies Overview, Catalogue,
  * Jobs and Settings for release 0.2; the rest arrives as the functionality
- * does, rather than sitting there disabled.
+ * does, rather than sitting there disabled. Release 0.3 adds Duplicates.
  */
 
-type Page = 'overview' | 'catalogue' | 'jobs' | 'settings';
+type Page = 'overview' | 'catalogue' | 'duplicates' | 'jobs' | 'settings';
 
 const PAGES: { key: Page; label: string; description: string }[] = [
   { key: 'overview', label: 'Overview', description: 'Issues and scan status' },
   { key: 'catalogue', label: 'Catalogue', description: 'Browse and filter files' },
+  // Added in 0.3. §8.2 fixes the 0.2 navigation at four items and says the rest
+  // arrives as the functionality does; this is that.
+  { key: 'duplicates', label: 'Duplicates', description: 'Review copies and keepers' },
   { key: 'jobs', label: 'Jobs', description: 'Background work and scan history' },
   { key: 'settings', label: 'Settings', description: 'Library and system status' },
 ];
@@ -48,6 +52,13 @@ export function App() {
   }
 
   const openIssue = (issue: string) => {
+    // The Overview's duplicate tiles are not catalogue filters — they are a
+    // different workspace — so they navigate rather than filtering a list that
+    // cannot express them.
+    if (issue.startsWith('duplicate_')) {
+      setPage('duplicates');
+      return;
+    }
     setCatalogueIssue(issue);
     setPage('catalogue');
   };
@@ -66,7 +77,7 @@ export function App() {
               TrackLedger
             </Text>
             <Text size="xs" c="dimmed" visibleFrom="sm">
-              read-only catalogue
+              read-only catalogue and review
             </Text>
           </Group>
           <Group gap="sm">
@@ -104,6 +115,7 @@ export function App() {
       <AppShell.Main>
         {page === 'overview' && <OverviewPage onOpenFilter={openIssue} />}
         {page === 'catalogue' && <CataloguePage key={catalogueIssue} initialIssue={catalogueIssue} />}
+        {page === 'duplicates' && <DuplicatesPage />}
         {page === 'jobs' && <JobsPage />}
         {page === 'settings' && <SettingsPage />}
       </AppShell.Main>

@@ -15,6 +15,17 @@ import { MetricCard } from '../components/MetricCard';
  * here rather than in the issue counts: a playlist has no artist, and saying
  * so in a tile headed "Missing artist" turns a real figure into noise.
  */
+/**
+ * Analysis-derived metrics, from release 0.3.
+ *
+ * Grouped apart from the scan's issue counts because they answer a different
+ * question and go stale independently: a library scanned a minute ago and
+ * never analysed is a normal state. They open the Duplicates workspace rather
+ * than a filtered file list, because "identical copies" is not a property of a
+ * single file.
+ */
+const DUPLICATE_METRICS = ['duplicate_groups', 'duplicate_candidates'];
+
 const COMPOSITION_METRICS = [
   'total_files',
   'audio_files',
@@ -184,9 +195,35 @@ export function OverviewPage({ onOpenFilter }: { onOpenFilter: (issue: string) =
         </Text>
         <SimpleGrid cols={{ base: 2, sm: 3, lg: 4 }} spacing="md">
           {data.metrics
-            .filter((m) => !COMPOSITION_METRICS.includes(m.key) && m.state !== 'unavailable')
+            .filter(
+              (m) =>
+                !COMPOSITION_METRICS.includes(m.key) &&
+                !DUPLICATE_METRICS.includes(m.key) &&
+                m.state !== 'unavailable',
+            )
             .map((m) => (
               <MetricCard key={m.key} metric={m} onOpen={onOpenFilter} />
+            ))}
+        </SimpleGrid>
+      </Stack>
+
+      <Stack gap="xs">
+        <Text size="sm" fw={600} c="dimmed" tt="uppercase">
+          Duplicates
+        </Text>
+        <SimpleGrid cols={{ base: 2, sm: 3, lg: 4 }} spacing="md">
+          {data.metrics
+            .filter((m) => DUPLICATE_METRICS.includes(m.key))
+            .map((m) => (
+              // `filter` is null on these, so MetricCard renders them as
+              // unclickable. They are handed an explicit opener instead, which
+              // navigates to the Duplicates workspace rather than filtering a
+              // file list that cannot express "identical copies".
+              <MetricCard
+                key={m.key}
+                metric={{ ...m, filter: m.state === 'ok' ? m.key : null }}
+                onOpen={onOpenFilter}
+              />
             ))}
         </SimpleGrid>
       </Stack>
