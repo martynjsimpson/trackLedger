@@ -60,6 +60,11 @@ from pathlib import Path
 MUSIC = Path(__file__).resolve().parent / "music"
 ROOT = MUSIC / "Duplicates"
 
+#: What CI refuses, on the reasoning that a real track is megabytes and a size
+#: ceiling catches one committed by mistake even when it lands in the right
+#: directory.
+FIXTURE_SIZE_LIMIT = 256 * 1024
+
 #: Fingerprint-oriented profile: 14 seconds at Chromaprint's own internal rate.
 #: Long enough for 92 sub-fingerprints, which is what keeps the alignment search
 #: from inflating unrelated scores; small enough that a FLAC of it fits.
@@ -123,6 +128,15 @@ FAMILIES: dict[str, int] = {
 #: The one family that needs a rate where MP3 bitrates mean something.
 SHORT_PROFILE_FAMILIES = frozenset({"quality_tags"})
 
+#: Families whose recording is shortened, with the reason.
+#:
+#: ALAC compresses this material noticeably worse than FLAC — 249 KB against
+#: 212 KB for the same 14 seconds — and once tagged with a cover the ALAC
+#: fixture crossed the 256 KiB ceiling CI enforces. This family exists to prove
+#: that a FLAC and an ALAC of one master decode identically, which needs no
+#: fingerprint discrimination against anything, so it can be shorter.
+SHORTENED_FAMILIES: dict[str, int] = {"same_pcm": 10}
+
 
 def source_expression(index: int, *, rate: int, seconds: int) -> str:
     """An ffmpeg filter producing recording number ``index``.
@@ -173,7 +187,9 @@ def source(family: str, target: Path, *, filters: str = "") -> None:
     index = FAMILIES[family]
     short = family in SHORT_PROFILE_FAMILIES
     rate = SHORT_RATE if short else LONG_RATE
-    seconds = SHORT_SECONDS if short else LONG_SECONDS
+    seconds = SHORTENED_FAMILIES.get(
+        family, SHORT_SECONDS if short else LONG_SECONDS
+    )
     chain = f"{filters},{SHAPE}" if filters else SHAPE
     ffmpeg(
         "-f", "lavfi",
@@ -315,10 +331,18 @@ def main() -> int:
         print("ffmpeg is required and was not found on PATH.", file=sys.stderr)
         return 2
 
+    # Clear the audio, keep the documentation. An earlier version removed the
+    # whole directory, which deleted README.md — the file that records what
+    # every fixture is expected to be classified as, and the only reason these
+    # bytes are accountable.
     if ROOT.exists():
-        shutil.rmtree(ROOT)
+        for child in ROOT.iterdir():
+            if child.is_dir():
+                shutil.rmtree(child)
+            elif child.suffix.lower() != ".md":
+                child.unlink()
     work = ROOT / "_work"
-    work.mkdir(parents=True)
+    work.mkdir(parents=True, exist_ok=True)
 
     recordings = {}
     for family in FAMILIES:
@@ -511,22 +535,29 @@ def main() -> int:
 
     shutil.rmtree(work)
 
+    # The ceiling is enforced in three places on purpose: here, so a bad
+    # regeneration is caught at the moment it happens; in the test suite, so it
+    # is caught before pushing; and in CI, so it is caught regardless. The
+    # middle one was missing and CI found an oversized ALAC fixture that this
+    # script had already flagged into a terminal nobody read.
     oversized = []
     total = 0
     for path in sorted(ROOT.rglob("*")):
         if path.is_file():
             size = path.stat().st_size
             total += size
-            marker = "  <-- OVER 256 KiB" if size > 256 * 1024 else ""
+            marker = "  <-- OVER 256 KiB" if size > FIXTURE_SIZE_LIMIT else ""
             print(f"{size:>8,}  {path.relative_to(MUSIC)}{marker}")
-            if size > 256 * 1024:
+            if size > FIXTURE_SIZE_LIMIT:
                 oversized.append(path)
     print(f"\n{total:,} bytes total")
     if oversized:
         print(
-            f"\n{len(oversized)} fixture(s) exceed the 256 KiB ceiling CI enforces.",
+            f"\n{len(oversized)} fixture(s) exceed the 256 KiB ceiling CI enforces:",
             file=sys.stderr,
         )
+        for path in oversized:
+            print(f"  {path.stat().st_size:,}  {path.relative_to(MUSIC)}", file=sys.stderr)
         return 1
     return 0
 

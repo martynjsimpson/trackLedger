@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -458,3 +459,50 @@ def test_the_codec_comes_from_the_file_not_the_extension(
     ]
     result = extract_payload(path, container.value, file_size=path.stat().st_size)
     assert result.codec is expected_codec
+
+
+class TestFixturesStayCommittable:
+    """The constraints CI enforces on fixtures, enforced here as well.
+
+    CI refuses committed fixture audio over 256 KiB, on the reasoning that a
+    real track is megabytes and a ceiling catches one committed by mistake even
+    when it lands in the right directory. The generator checks it too.
+
+    Neither was enough. Regenerating the 0.3 fixtures pushed an ALAC file to
+    271,887 bytes — the generator flagged it and returned non-zero into a
+    terminal whose output was piped through `tail`, and the failure surfaced in
+    CI after the branch was pushed. A check that only runs somewhere you might
+    not be looking is a check you do not have.
+    """
+
+    #: Must match the ceiling in `.github/workflows/ci.yml`.
+    LIMIT = 256 * 1024
+
+    AUDIO_SUFFIXES: ClassVar[frozenset[str]] = frozenset(
+        {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wma", ".aiff", ".wav"}
+    )
+
+    def test_no_fixture_exceeds_the_ceiling(self) -> None:
+        oversized = {
+            str(path.relative_to(FIXTURES)): path.stat().st_size
+            for path in FIXTURES.rglob("*")
+            if path.is_file()
+            and path.suffix.lower() in self.AUDIO_SUFFIXES
+            and path.stat().st_size > self.LIMIT
+        }
+        assert oversized == {}, (
+            "fixture audio over 256 KiB will be refused by CI; regenerate it smaller"
+        )
+
+    def test_the_fixtures_are_small_enough_to_be_synthetic(self) -> None:
+        """A sanity bound on the whole directory, not just each file.
+
+        Four megabytes of generated tones is reasonable for something every
+        contributor and every CI run checks out. Forty would not be.
+        """
+        total = sum(
+            path.stat().st_size
+            for path in FIXTURES.rglob("*")
+            if path.is_file() and path.suffix.lower() in self.AUDIO_SUFFIXES
+        )
+        assert total < 8 * 1024 * 1024, f"fixture audio totals {total:,} bytes"

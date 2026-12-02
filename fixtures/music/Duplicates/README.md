@@ -118,3 +118,17 @@ audio.
 11,025 Hz, MP3 is MPEG-2.5 Layer III and LAME clamps hard — `-b:a 192k` and
 `-b:a 96k` both came out at about 64 kbps, so the fixture that exists to prove
 "better audio beats better tags" had two files of identical quality.
+
+`Same PCM across containers/` is 10 seconds rather than 14, for a different
+measured reason: ALAC compresses this material noticeably worse than FLAC — 249
+KB against 212 KB for the same audio — and once tagged with a cover the ALAC
+file crossed the 256 KiB ceiling. That family exists to prove a FLAC and an
+ALAC of one master decode identically, which needs no fingerprint
+discrimination against anything, so it can afford to be shorter.
+
+The ceiling is now checked in three places: the generator refuses to finish
+with an oversized file, `backend/tests/test_payload.py` asserts it, and CI
+enforces it. It needed all three — the generator flagged this very file and
+returned non-zero into a terminal whose output was piped through `tail`, and
+the failure surfaced in CI after the branch was pushed. The generator also no
+longer deletes this README while regenerating, which it did once.
