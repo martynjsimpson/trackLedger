@@ -318,3 +318,46 @@ dependency or on a spike.
 The architect consultation on WORK-005 is a required step rather than a blocker: WORK-024 and
 WORK-001 through WORK-004 can all proceed while it happens, and only WORK-005 and WORK-006 wait
 on it.
+
+## Deferred items for PM
+
+### `_stream_digest` reads subprocess stderr only after stdout EOF — a latent deadlock
+Found by principal-architect during the WORK-005 consultation, in
+`backend/trackledger/analysis/decoded.py`. The function reads the FFmpeg subprocess's stderr
+only once stdout has reached EOF, so a decoder that fills the 64 KB stderr pipe before the
+caller finishes draining stdout deadlocks. It has never bitten because `-v error` keeps stderr
+tiny, and it is not a 0.3.5 blocker — but it is a real fault in shipped 0.3 code, reachable the
+moment a decoder becomes chattier or a future caller drops `-v error`.
+
+Not fixed in this release, deliberately: `decoded.py` is 0.3 analysis code, the failure is
+latent rather than live, and fixing it properly means extracting a shared bounded-streaming
+runner rather than patching one function. WORK-005's peak generator is specified in ADR-0023
+to write stderr to a temporary file so it does not inherit the pattern, which closes the risk
+for the new code without touching the old.
+
+The architect's view, which I think is right, is that two helpers in `decoded.py` are worth
+extracting once both generators exist: `_stream_digest` generalised into a bounded streaming
+subprocess runner, and `_probe_stream`, which the peak generator needs for native sample rate
+and channel count exactly as decoded comparison does. That is a refactor with a real
+correctness payload rather than tidying, and it wants its own work item after 0.3.5 ships,
+when there are two callers to extract from instead of one plus a plan.
+
+My read: specified work, so it can go straight to `backlog.yml` with `source_release` set —
+type `refactor`, and the deadlock makes it higher than cosmetic. No decision is needed from
+the owner.
+
+### A decode-throughput measurement is owed at 0.3.5 NAS acceptance
+Recorded as a follow-up inside ADR-0023 rather than left implicit. The min/max reduction cost
+was measured on development hardware (CPython 3.13.1, 24–27M samples/s), which leaves
+comfortable headroom inside the 300-second default decode timeout — but the NAS is slower and
+the figure that matters is the one measured there, for a typical track and for the longest file
+in the collection.
+
+This is not a code change and not a blocker. The honest failure mode is already designed for: a
+file that exceeds the timeout records a `decode_timeout` and WORK-006 renders its conventional
+seek-bar fallback, so a slow NAS produces a player without a waveform rather than a broken
+player. `TRACKLEDGER_PEAKS_DECODE_TIMEOUT_SECONDS` is the lever if the default proves wrong.
+
+My read: a note for the durable record plus a line in this release's verification bar, not a
+request and not a backlog item. It belongs with the deploy-step verification the owner performs
+on the NAS, and §13 of `TECHNICAL_ARCHITECTURE.md` now lists it as open.
