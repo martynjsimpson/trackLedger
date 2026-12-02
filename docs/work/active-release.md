@@ -403,3 +403,34 @@ player. `TRACKLEDGER_PEAKS_DECODE_TIMEOUT_SECONDS` is the lever if the default p
 My read: a note for the durable record plus a line in this release's verification bar, not a
 request and not a backlog item. It belongs with the deploy-step verification the owner performs
 on the NAS, and §13 of `TECHNICAL_ARCHITECTURE.md` now lists it as open.
+
+### Integration tests share one development database and cannot be run concurrently
+Found the hard way during this release, by me, and the immediate cause was my own coordination
+error rather than a defect anyone introduced: I briefed several agents in parallel and each ran
+`make verify` against the single `trackledger-dev-db` container. The runs raced on shared schema
+and produced 58 failures and 54 errors that had nothing to do with any of the changes under test
+— `UniqueViolation on pg_type_typname_nsp_index ... alembic_version` while two `make verify`
+runs and a separate pytest invocation were live at once.
+
+The underlying fact is a real harness limitation and outlives my mistake. `backend/tests`
+resets the public schema to get a clean database (`_reset_schema` in `conftest.py`), so two
+concurrent runs will always corrupt each other. Nothing warns about it and nothing prevents it,
+and the failure presents as a scatter of unrelated integration errors rather than as a lock
+conflict — which is the expensive part, because the natural reading is that the change under
+test broke something.
+
+This matters beyond parallel agents. Two developers on one machine, a developer running the
+suite while an editor's test runner does the same, or `/work-crunch` driving sessions
+concurrently would all hit it.
+
+Worth considering rather than prescribing: a per-run schema or database name, an advisory lock
+that makes the second run wait rather than interleave, or simply a loud explanatory failure
+when another run is detected. The last is the cheapest and would have saved the hour this cost.
+
+Related to WORK-024 in subject but not in scope — that item made `make verify` meaningful when
+run once, and this is about running it twice at the same time. WORK-024's criteria say nothing
+about concurrency and it should not be stretched to cover this.
+
+My read: specified work once someone picks the approach, but the approach is a genuine choice,
+so this is a decision for the owner before it becomes a backlog item. Not a blocker for 0.3.5 —
+the mitigation for the rest of this release is simply that I serialise verification runs.
