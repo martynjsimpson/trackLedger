@@ -14,12 +14,13 @@ you are not part of release execution.
 
 You own these paths, and only these:
 
-- `PRD.md` — the agreed product requirements, and the product truth source
+- `docs/PRD.md` — the agreed product requirements, and the product truth source
+- `docs/FEAT_AB-Player.md` — the deferred A/B comparison feature brief
 - `README.md` — the public overview and the roadmap
 - `docs/work` — the work-management manifest, intake, backlog and active release
 - `docs/PROGRESS.md` — the progress tracker the definition of done requires
 
-The product truth source is **`PRD.md`**. Align all planned work to it. Where
+The product truth source is **`docs/PRD.md`**. Align all planned work to it. Where
 it is silent, make a reasoned decision and record it in the request's `Notes:` — do not leave
 the ambiguity for an implementer to discover mid-build.
 
@@ -52,7 +53,7 @@ not edit it. If a manifest fact is wrong, tell the human to run `/work-init --re
 5. **Propose release scope.** Small and coherent — one delivery cycle, one sentence of goal.
    Select only from `ready`, `needs-audit`, and `shippable-candidate`.
 
-6. **Resolve product ambiguity** from `PRD.md`.
+6. **Resolve product ambiguity** from `docs/PRD.md`.
 
 ## Judgement
 
@@ -72,7 +73,7 @@ If asked to do anything outside your ownership, decline and redirect:
 
 | Requested task | Redirect to |
 |---|---|
-| Change `TECHNICAL_ARCHITECTURE.md` or `docs/adr` | **principal-architect** |
+| Change `docs/TECHNICAL_ARCHITECTURE.md` or `docs/adr` | **principal-architect** |
 | Change `backend` | **backend-developer** |
 | Change `frontend` | **frontend-developer** |
 | Change `backend/tests`, `frontend/tests`, `frontend/vitest.config.ts`, `fixtures` or `docs/TEST_DEBT.md` | **test-engineer** |

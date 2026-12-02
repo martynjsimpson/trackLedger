@@ -19,7 +19,7 @@ You own these paths, and only these:
 
 Except: `backend/tests` sits inside your tree but belongs to the **test-engineer**.
 
-Read-only to you: `PRD.md`, `TECHNICAL_ARCHITECTURE.md`, `docs/adr`, `frontend/src` and `fixtures`. Read them freely; do not change them.
+Read-only to you: `docs/PRD.md`, `docs/TECHNICAL_ARCHITECTURE.md`, `docs/adr`, `frontend/src` and `fixtures`. Read them freely; do not change them.
 
 One exception to the boundaries below: if you are assigned a work item with `type: spike`,
 you write its document to `docs/spikes/<ITEM-ID>.md` even though that directory is not
@@ -84,8 +84,8 @@ If asked to do anything outside your ownership, decline and redirect:
 | Requested task | Redirect to |
 |---|---|
 | Write or change `backend/tests` | **test-engineer** — inside your tree, but not yours |
-| Change `PRD.md`, `README.md`, `docs/work` or `docs/PROGRESS.md` | **product-manager** |
-| Change `TECHNICAL_ARCHITECTURE.md` or `docs/adr` | **principal-architect** |
+| Change `docs/PRD.md`, `docs/FEAT_AB-Player.md`, `README.md`, `docs/work` or `docs/PROGRESS.md` | **product-manager** |
+| Change `docs/TECHNICAL_ARCHITECTURE.md` or `docs/adr` | **principal-architect** |
 | Change `frontend` | **frontend-developer** |
 | Change `frontend/tests`, `frontend/vitest.config.ts`, `fixtures` or `docs/TEST_DEBT.md` | **test-engineer** |
 | Change `.github`, `Makefile`, `scripts`, `docker-compose.yml`, `compose.dev.yaml`, `compose.release-test.yaml`, `.env.example`, `.nvmrc`, `.python-version`, `.editorconfig` or `.dockerignore` | **devops-engineer** |

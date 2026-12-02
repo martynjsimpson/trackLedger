@@ -123,7 +123,8 @@ browser ──▶ web (nginx, SPA + /api proxy)
 Both workers run the **same backend image** with different commands. Only the web service publishes a host
 port; the database, API and workers are reachable only on the stack's private network.
 
-Detailed design lives in [`PRD.md`](PRD.md) and [`TECHNICAL_ARCHITECTURE.md`](TECHNICAL_ARCHITECTURE.md).
+Detailed design lives in [`docs/PRD.md`](docs/PRD.md) and
+[`docs/TECHNICAL_ARCHITECTURE.md`](docs/TECHNICAL_ARCHITECTURE.md).
 Decisions that deviate from them are recorded in [`docs/adr/`](docs/adr/).
 
 ## Deploying on a NAS with Portainer

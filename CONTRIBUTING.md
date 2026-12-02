@@ -23,8 +23,8 @@ writing code.
 1. **One release at a time.** The roadmap in [`README.md`](README.md#roadmap) is deliberately sequential.
    Do not implement a later release's functionality because it looks convenient — including "just the
    model" or "just the abstraction for it".
-2. **Do not silently change the specification.** [`PRD.md`](PRD.md) and
-   [`TECHNICAL_ARCHITECTURE.md`](TECHNICAL_ARCHITECTURE.md) are the agreed baseline. A material deviation
+2. **Do not silently change the specification.** [`docs/PRD.md`](docs/PRD.md) and
+   [`docs/TECHNICAL_ARCHITECTURE.md`](docs/TECHNICAL_ARCHITECTURE.md) are the agreed baseline. A material deviation
    needs an [ADR](#architecture-decision-records) and maintainer agreement, not a quiet commit.
 3. **Do not report unverified results.** "Tests pass" means you ran them and watched them pass. Distinguish
    verified results from assumptions, in commits, pull requests and documentation alike.
@@ -81,8 +81,6 @@ Per-component setup is documented in `backend/` and `frontend/` as those land.
 
 ```text
 trackledger/
-  PRD.md                      agreed product requirements
-  TECHNICAL_ARCHITECTURE.md   agreed implementation baseline
   VERSION                     single source of truth for the release version
   docker-compose.yml          production stack: published images, Portainer Git deployment
   compose.dev.yaml            local development build overrides
@@ -90,6 +88,8 @@ trackledger/
   backend/                    Python: FastAPI API, workers, persistence, migrations
   frontend/                   React, TypeScript, Mantine, Vite
   fixtures/                   synthetic and redistributable test data only
+  docs/PRD.md                 agreed product requirements
+  docs/TECHNICAL_ARCHITECTURE.md  agreed implementation baseline
   docs/                       ADRs, runbooks, progress tracker
   docs/work/                  work-management manifest, intake, backlog, active release
   .github/workflows/          CI and release automation

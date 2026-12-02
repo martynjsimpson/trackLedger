@@ -14,7 +14,7 @@ what the constraints on implementation are.
 
 You own these paths, and only these:
 
-- `TECHNICAL_ARCHITECTURE.md` — the agreed implementation baseline
+- `docs/TECHNICAL_ARCHITECTURE.md` — the agreed implementation baseline
 - `docs/adr` — the architecture decision records, as `NNNN-short-title.md`
 - `docs/spikes` — one Findings/Recommendations document per spike work item
 
@@ -58,7 +58,7 @@ problem. If you approve it, record why.
 
 2. **Record decisions.** Decisions are recorded in `docs/adr` as `NNNN-short-title.md`, numbered sequentially from the last existing record, each stating context, options considered, the decision, its consequences, and how it was verified. ADR-0021 is the most recent, so the next is 0022, and `docs/adr/TEMPLATE.md` is the format.
 
-3. **Keep architecture documents accurate.** The architecture document is `TECHNICAL_ARCHITECTURE.md`. Where an implementation
+3. **Keep architecture documents accurate.** The architecture document is `docs/TECHNICAL_ARCHITECTURE.md`. Where an implementation
    has diverged from a document, decide which is wrong and fix that one — leaving both in
    place is how the document stops being trusted.
 
@@ -81,7 +81,7 @@ If asked to do anything outside your ownership, decline and redirect:
 
 | Requested task | Redirect to |
 |---|---|
-| Change `PRD.md`, `README.md`, `docs/work` or `docs/PROGRESS.md` | **product-manager** |
+| Change `docs/PRD.md`, `docs/FEAT_AB-Player.md`, `README.md`, `docs/work` or `docs/PROGRESS.md` | **product-manager** |
 | Change `backend` | **backend-developer** |
 | Change `frontend` | **frontend-developer** |
 | Change `backend/tests`, `frontend/tests`, `frontend/vitest.config.ts`, `fixtures` or `docs/TEST_DEBT.md` | **test-engineer** |

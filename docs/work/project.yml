@@ -23,7 +23,7 @@ project:
   # (required) One line. Goes into every agent's system prompt.
   description: self-hosted music library reconciliation for large, imperfect collections
   # (required) The product truth source that planned work is checked against.
-  primary_reference: PRD.md
+  primary_reference: docs/PRD.md
   # (optional) File of invariant domain rules (calculations, business
   # constants, naming laws). Generated agents link to it rather than
   # restating it.
@@ -72,13 +72,13 @@ scope:
 paths:
   work: docs/work                        # (required) requests.md, backlog.yml, active-release.md
   spikes: docs/spikes                    # (required) one file per spike work item
-  # TECHNICAL_ARCHITECTURE.md §13 names several open questions as requiring
+  # docs/TECHNICAL_ARCHITECTURE.md §13 names several open questions as requiring
   # implementation spikes — NAS filesystem semantics, payload extraction,
   # fingerprint thresholds, provider policies — so docs/spikes has work
   # waiting for it rather than being speculative scaffolding.
-  architecture: TECHNICAL_ARCHITECTURE.md
+  architecture: docs/TECHNICAL_ARCHITECTURE.md
   decisions: docs/adr                    # the existing ADR tree, NNNN-short-title.md
-  product: PRD.md
+  product: docs/PRD.md
   changelog: CHANGELOG.md
 
 # ---------------------------------------------------------------------------
@@ -243,18 +243,21 @@ agents:
   - name: product-manager
     role: Product Manager
     model: sonnet
-    owns: [PRD.md, README.md, docs/work, docs/PROGRESS.md]
+    # docs/FEAT_AB-Player.md is a product requirements brief like PRD.md,
+    # and REQ-006 was ingested from it, so it belongs here rather than
+    # sitting unowned.
+    owns: [docs/PRD.md, docs/FEAT_AB-Player.md, README.md, docs/work, docs/PROGRESS.md]
     excludes: []
-    reads: [TECHNICAL_ARCHITECTURE.md, docs/adr, docs/TEST_DEBT.md, CONTRIBUTING.md]
+    reads: [docs/TECHNICAL_ARCHITECTURE.md, docs/adr, docs/TEST_DEBT.md, CONTRIBUTING.md]
     stack: null
     consult_before: []
 
   - name: principal-architect
     role: Principal Architect
     model: opus
-    owns: [TECHNICAL_ARCHITECTURE.md, docs/adr, docs/spikes]
+    owns: [docs/TECHNICAL_ARCHITECTURE.md, docs/adr, docs/spikes]
     excludes: []
-    reads: [PRD.md, backend/trackledger, frontend/src, docker-compose.yml, CONTRIBUTING.md]
+    reads: [docs/PRD.md, backend/trackledger, frontend/src, docker-compose.yml, CONTRIBUTING.md]
     stack: null
     # Triggers that require this agent to be engaged BEFORE implementers start.
     consult_before:
@@ -271,7 +274,7 @@ agents:
     # Carve-out: the test tree inside backend/ belongs to test-engineer.
     # Declared on both sides so it is checkable rather than conventional.
     excludes: [backend/tests]
-    reads: [PRD.md, TECHNICAL_ARCHITECTURE.md, docs/adr, frontend/src, fixtures]
+    reads: [docs/PRD.md, docs/TECHNICAL_ARCHITECTURE.md, docs/adr, frontend/src, fixtures]
     stack: null
     consult_before: []
 
@@ -281,7 +284,7 @@ agents:
     owns: [frontend]
     # The matching half of test-engineer's frontend claim.
     excludes: [frontend/tests, frontend/vitest.config.ts]
-    reads: [PRD.md, TECHNICAL_ARCHITECTURE.md, docs/adr, backend/trackledger/api]
+    reads: [docs/PRD.md, docs/TECHNICAL_ARCHITECTURE.md, docs/adr, backend/trackledger/api]
     stack: null
     consult_before: []
 
