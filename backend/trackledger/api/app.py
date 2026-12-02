@@ -35,6 +35,7 @@ from trackledger.api.auth import (
 from trackledger.api.catalogue_routes import catalogue_router
 from trackledger.api.deps import OwnerDep, SessionDep
 from trackledger.api.duplicate_routes import duplicate_router
+from trackledger.api.media_routes import media_router
 from trackledger.api.status import assemble_status
 from trackledger.jobs import queue
 from trackledger.logging import bind_context, clear_context, get_logger
@@ -150,6 +151,7 @@ def create_app(settings: Settings, *, engine: Engine | None = None) -> FastAPI:
     app.include_router(catalogue_router, prefix=API_PREFIX)
     app.include_router(analysis_router, prefix=API_PREFIX)
     app.include_router(duplicate_router, prefix=API_PREFIX)
+    app.include_router(media_router, prefix=API_PREFIX)
     return app
 
 
