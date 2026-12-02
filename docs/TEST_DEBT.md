@@ -477,3 +477,22 @@ itself worth recording.
   worked when it had tested the previous image: `compose.dev.yaml` uses `trackledger-backend:dev`, which
   is not rebuilt by `up`. The conclusion was wrong in the safe direction that time — the run failed — but
   it could as easily have produced a false pass.
+
+## Release 0.3.5 — docked player (WORK-002)
+
+### P1
+
+- [ ] The player's layout is unverified by any test: the footer spanning the navigation column, reserved space
+      so no row, paging control or dialog is covered, and the narrow-width heights. jsdom has no layout, so
+      this needs a real browser (an E2E journey under Playwright, per §11) or the owner's manual pass.
+- [ ] Criterion 1's identity assertion is proven able to fail only by a control experiment on a toy tree
+      (`navigation.test.tsx`), not by mutating `App.tsx` so the player sits inside the page switch. Mutating
+      source is outside test-engineer's paths.
+
+### P2
+
+- [ ] Sign-out clears the queue only observably up to the provider unmounting (a probe records it reaching 0);
+      the queue is React state in the provider, so "gone after unmount" is structural rather than asserted.
+- [ ] The `loading` status is reachable only through the pure reducer (`mediaState.test.ts`): through the UI
+      a browser's `play()` with no data emits `waiting` straight after `play`, so a mounted test sees `buffering`.
+- [ ] Volume and mute controls and the seek slider's drag path are not exercised in jsdom (WORK-006 owns drag).

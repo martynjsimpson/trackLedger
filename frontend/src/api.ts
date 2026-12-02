@@ -580,7 +580,11 @@ interface ErrorBody {
   detail?: string | { msg?: string }[];
   /** Structured refusal detail. Release 0.3's decision refusals name the
    * review groups they would empty, and the interface has to show them. */
-  details?: { conflicts?: { group_key: string; reason: string; members?: number }[] } | null;
+  details?: {
+    conflicts?: { group_key: string; reason: string; members?: number }[];
+    /** Why the audio endpoint refused (ADR-0024), e.g. `file_missing`. */
+    reason?: string;
+  } | null;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -726,6 +730,49 @@ export const api = {
 
   artworkUrl: (sha256: string, thumbnail = true) =>
     `${BASE}/catalogue/artwork/${sha256}?thumbnail=${String(thumbnail)}`,
+
+  /** The range-aware audio stream for one catalogue file (ADR-0024). Handed
+   * to an audio element, never fetched by `request`: the response is bytes. */
+  audioUrl: (fileId: string) => `${BASE}/catalogue/files/${encodeURIComponent(fileId)}/audio`,
+
+  /**
+   * Ask the audio endpoint *why* a stream failed.
+   *
+   * A media element reports only a numeric code, and the code for "this codec
+   * cannot be decoded" is the same one it reports for an HTTP error response.
+   * The two have different honest messages, so after an element error the
+   * player asks for one byte and reads the structured envelope. Resolves with
+   * `{ status: null }` when the request itself could not be made.
+   */
+  probeAudio: async (fileId: string): Promise<AudioProbe> => {
+    let response: Response;
+    try {
+      response = await fetch(api.audioUrl(fileId), { headers: { range: 'bytes=0-0' } });
+    } catch {
+      return { status: null, reason: null };
+    }
+    if (response.ok) {
+      // Only the status matters; do not download the rest of a file.
+      void response.body?.cancel().catch(() => undefined);
+      return { status: response.status, reason: null };
+    }
+    let reason: string | null = null;
+    try {
+      const body = (await response.json()) as ErrorBody;
+      if (typeof body.details?.reason === 'string') reason = body.details.reason;
+    } catch {
+      // A non-JSON body is still a refusal; the status is the useful part.
+    }
+    return { status: response.status, reason };
+  },
 };
+
+/** What the audio endpoint answered when asked why playback failed. */
+export interface AudioProbe {
+  /** HTTP status, or null when the request could not be made at all. */
+  status: number | null;
+  /** `body.details.reason` from the error envelope, when there was one. */
+  reason: string | null;
+}
 
 export const webVersion = { version: __WEB_VERSION__, buildSha: __WEB_BUILD_SHA__ };

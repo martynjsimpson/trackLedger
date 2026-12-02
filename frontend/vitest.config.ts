@@ -9,9 +9,15 @@ export default mergeConfig(
   viteConfig,
   defineConfig({
     test: {
-      // No DOM. Component tests need jsdom and a testing library, neither of
-      // which is a declared dependency, and adding one is an architectural
-      // decision rather than a side effect of wiring up a test runner.
+      // Node by default; a DOM is a deliberate, per-file opt-in. A test that
+      // needs one declares it at the top of the file with
+      //   // @vitest-environment jsdom
+      // so a reviewer who sees that line on a test of pure logic has a
+      // question to ask. Do not flip this default to save typing: it would
+      // quietly remove the pressure that keeps logic testable without a DOM.
+      // jsdom and @testing-library/react are declared devDependencies since
+      // ADR-0026, which also governs the shared media fake in
+      // tests/support/media.ts.
       environment: 'node',
       include: ['tests/**/*.test.{ts,tsx}'],
       restoreMocks: true,

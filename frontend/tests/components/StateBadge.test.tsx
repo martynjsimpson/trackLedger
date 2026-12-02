@@ -5,10 +5,11 @@ import { describe, expect, it } from 'vitest';
 import type { CheckState } from '../../src/api';
 import { StateBadge, stateLabel } from '../../src/components/StateBadge';
 
-// Rendered through react-dom/server, so these run with no DOM. That is what
-// keeps jsdom and a testing library out of the dependency list; anything
-// needing real events or layout would need both, and that is an
-// architectural decision rather than a test-writing one.
+// Rendered through react-dom/server, so this runs in the default node
+// environment with no DOM. Static markup is the right test for what is
+// asserted here: a text label and a distinct glyph per state. A DOM is opted
+// into per file (ADR-0026) only where the requirement is about the DOM, such
+// as node identity, event wiring or accessible names.
 
 const STATES: CheckState[] = ['ok', 'degraded', 'failed', 'unknown'];
 
