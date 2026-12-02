@@ -60,6 +60,7 @@ _logger = get_logger(__name__)
 #: equivalent creates a review group of two, and the keeper question for it is
 #: answered immediately rather than at the next analysis run.
 _API_WRITE_GRANTS: dict[str, str] = {
+    "file_peaks": "INSERT, UPDATE",
     "job": "INSERT, UPDATE",
     "job_event": "INSERT",
     # Release 0.3 — the owner's review decisions.

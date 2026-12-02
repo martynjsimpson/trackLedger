@@ -145,6 +145,9 @@ class Worker:
         # Registering them here keeps that dependency with the worker that owns
         # both.
         self._handlers = dict(HANDLERS)
+        from trackledger.media.peaks import make_peak_handler
+
+        self._handlers[JobKind.PEAK_ENVELOPE.value] = make_peak_handler(settings, self._factory)
         self._handlers[JobKind.LIBRARY_SCAN.value] = make_scan_handler(settings, self._factory)
         self._handlers[JobKind.DUPLICATE_ANALYSIS.value] = make_analysis_handler(
             settings, self._factory
@@ -308,6 +311,15 @@ class Worker:
 
         elapsed = time.monotonic() - started
         with self._factory() as session, session.begin():
+            if job.kind == JobKind.PEAK_ENVELOPE and result.get("status") == "failed":
+                queue.fail(
+                    session,
+                    job,
+                    worker_id=self.worker_id,
+                    error=f"Waveform unavailable ({result.get('reason')})",
+                    retryable=False,
+                )
+                return
             committed = queue.complete(session, job, worker_id=self.worker_id)
         if committed:
             _logger.info("job_finished", duration_seconds=round(elapsed, 3), result=result)
@@ -377,6 +389,11 @@ class Worker:
         mounts assets read-only by design (plan §2.3). The music probe never
         writes (ADR-0005).
         """
+        if self.pool == "media":
+            return {
+                "checked_at": _now_iso(),
+                "music": probe_music_mount(self.settings.music_dir).as_dict(),
+            }
         assets = probe_assets_writable(self.settings.assets_dir)
         music = probe_music_mount(self.settings.music_dir)
         return {

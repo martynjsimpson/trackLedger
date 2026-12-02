@@ -308,6 +308,7 @@ def _apply_filters(
 def _row(file: File, revision: FileRevision | None, tags: FileTags | None) -> dict[str, Any]:
     return {
         "id": str(file.id),
+        "revision_id": str(revision.id) if revision else None,
         "path": file.relative_path,
         "state": file.state,
         "artist": tags.artist if tags else None,

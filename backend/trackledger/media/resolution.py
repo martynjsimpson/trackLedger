@@ -129,7 +129,7 @@ def resolve_library_file(session: Session, *, file_id: UUID, settings: Settings)
         raise MediaUnavailable("not_found")
     file, revision = row
     media_type = catalogue_type(file, revision, session.get(Library, file.library_id))
-    assert revision and revision.container and revision.audio_codec
+    assert revision and revision.container and revision.audio_codec  # noqa: S101 - catalogue_type checked
 
     # 4. Containment. The stored path is untrusted until proven otherwise.
     relative = PurePosixPath(file.relative_path)

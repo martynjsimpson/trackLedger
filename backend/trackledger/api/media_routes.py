@@ -130,3 +130,28 @@ def stream_file(
         stat_result=resolved.stat_result,
         headers={**_HEADERS, "ETag": f'"{resolved.sha256}"'},
     )
+
+
+@media_router.get("/catalogue/files/{file_id}/peaks")
+def peaks(
+    file_id: uuid.UUID,
+    session: SessionDep,
+    settings: SettingsDep,
+    _owner: OwnerDep,
+    revision: uuid.UUID | None = None,
+) -> dict[str, object]:
+    from trackledger.media.peaks import request_peaks, unavailable
+
+    try:
+        source = resolve_library_file(session, file_id=file_id, settings=settings)
+    except MediaUnavailable as exc:
+        if exc.reason == "not_found":
+            raise HTTPException(404, "No such file.") from exc
+        return dict(file_id=str(file_id), revision_id=None, **unavailable(exc.reason))
+    if revision and revision != source.revision_id:
+        return dict(
+            file_id=str(file_id), revision_id=str(revision), **unavailable("revision_stale")
+        )
+    result = request_peaks(session, settings, source)
+    session.commit()
+    return result

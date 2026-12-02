@@ -17,6 +17,8 @@ services:
     pull_policy: never
   analysis:
     pull_policy: never
+  media:
+    pull_policy: never
   metadata:
     pull_policy: never
   web:

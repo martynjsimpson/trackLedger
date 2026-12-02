@@ -96,6 +96,7 @@ class JobKind(StrEnum):
     #: keepers. Owner-initiated only, like the scan, and separate from it: a
     #: scan records what exists, and this interprets it.
     DUPLICATE_ANALYSIS = "duplicate_analysis"
+    PEAK_ENVELOPE = "peak_envelope"
 
 
 class JobEventKind(StrEnum):
@@ -116,7 +117,7 @@ class JobEventKind(StrEnum):
 #: Worker pools in release 0.1. Both are placeholders running the synthetic
 #: handler. ``execution`` is absent because release 0.1 implements no execution;
 #: the column is text with a CHECK so adding it later is a one-line migration.
-WORKER_POOLS: Final = ("analysis", "metadata")
+WORKER_POOLS: Final = ("analysis", "metadata", "media")
 
 
 def _enum_check(column: str, values: tuple[str, ...] | list[str], name: str) -> CheckConstraint:
@@ -336,3 +337,39 @@ class JobEvent(Base):
     detail: Mapped[dict[str, Any] | None] = mapped_column(JsonDict, nullable=True)
 
     job: Mapped[Job] = relationship(back_populates="events")
+
+
+class FilePeaks(Base):
+    """Versioned display data for one physical revision (ADR-0023)."""
+
+    __tablename__ = "file_peaks"
+    __table_args__ = (
+        CheckConstraint("status IN ('pending','ok','failed')", name="status"),
+        CheckConstraint("(status='ok') = (peaks IS NOT NULL)", name="payload"),
+        Index("ix_file_peaks_pending", "requested_at", postgresql_where=text("status='pending'")),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    library_id: Mapped[UUID] = mapped_column(ForeignKey("library.id", ondelete="CASCADE"))
+    file_id: Mapped[UUID] = mapped_column(ForeignKey("file.id", ondelete="CASCADE"), index=True)
+    revision_id: Mapped[UUID] = mapped_column(
+        ForeignKey("file_revision.id", ondelete="CASCADE"), unique=True
+    )
+    job_id: Mapped[UUID | None] = mapped_column(ForeignKey("job.id", ondelete="SET NULL"))
+    status: Mapped[str] = mapped_column(Text)
+    generation: Mapped[int] = mapped_column(server_default="1")
+    algorithm: Mapped[str] = mapped_column(Text)
+    algorithm_version: Mapped[str] = mapped_column(Text)
+    config_hash: Mapped[str] = mapped_column(Text)
+    peaks: Mapped[bytes | None]
+    bucket_count: Mapped[int | None]
+    sample_rate_hz: Mapped[int | None]
+    source_channels: Mapped[int | None]
+    sample_count: Mapped[int | None] = mapped_column(BigInteger)
+    duration_ms: Mapped[int | None]
+    analysed_seconds: Mapped[float | None]
+    truncated: Mapped[bool] = mapped_column(server_default=text("false"))
+    detail: Mapped[dict[str, Any]] = mapped_column(JsonDict, server_default=text("'{}'::jsonb"))
+    requested_at: Mapped[datetime] = mapped_column(server_default=text("now()"))
+    computed_at: Mapped[datetime | None]
+    compute_ms: Mapped[int | None]

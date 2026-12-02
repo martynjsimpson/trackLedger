@@ -42,7 +42,7 @@ uv run trackledger --help
 |---|---|---|
 | `config-check` | Validate configuration and print a redacted summary | W2 |
 | `migrate` | Apply database migrations | W3 |
-| `worker --pool analysis\|metadata` | Run a background worker | W4 |
+| `worker --pool analysis\|metadata\|media` | Run a background worker | W4 |
 | `api` | Run the HTTP API | W5 |
 
 `config-check` is the first diagnostic step when a deployment will not start. It validates configuration

@@ -403,3 +403,22 @@ project ships. This decision changes only the sample format and adds `-t`, both 
 - That a two-hour file in the owner's collection completes inside the default timeout. If it does not,
   the honest outcome is a recorded `decode_timeout` with the seek-bar fallback, which WORK-006 ships
   regardless — not a broken player.
+
+## Implementation notes for 0.3.5
+
+The implementation uses an insert with conflict handling and a row lock in one
+short transaction. The row lock serialises invalidation, explicit retry and job
+creation. The worker checks its lease and the current revision before committing
+a generation. A winning generation removes obsolete rows. Retrying a failed job
+in Jobs allocates a fresh generation and refuses superseded revisions.
+
+The decoder opens the validated descriptor through /dev/fd with the detected
+demuxer. It discards stderr to bound disk use and reports path-free failures.
+It reads up to one extra second to distinguish an exact fit from an over-limit
+track. Over-limit audio returns too_long and the player keeps the ordinary seek
+bar. Raising the duration limit makes that failure eligible for regeneration.
+
+The browser supplies the expected revision to both media endpoints. The peaks
+endpoint can also report revision_stale, cancelled or the shared resolver's
+more specific refusal codes. The Compose service is named media. Each replica
+handles one job at a time.

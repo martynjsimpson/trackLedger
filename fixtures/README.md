@@ -98,3 +98,11 @@ is 355 to 580 KB as FLAC at any rate or amplitude tried. Mono 11,025 Hz is
 Chromaprint's own internal rate, so nothing is lost. LAME output can differ
 between versions: if these are regenerated, re-measure `GOLDEN_RE_ENCODE_SCORE`
 in `backend/tests/test_long_fingerprint.py` rather than editing it to pass.
+
+### Audition
+
+`backend/tests/test_peaks.py` builds temporary stereo FLAC files from synthetic
+8 kHz signed 16-bit samples using FFmpeg. A second of silence at each end
+surrounds one second of equal and opposite channel values. The two copies
+share tags and duration but differ in amplitude. No recordings or generated
+cache data are stored in the fixture library.
