@@ -178,17 +178,53 @@ Four rules, each because the opposite produces a green suite and a broken player
 - **It drives the real element through real events.** `el.dispatchEvent(new Event('playing'))`, not a
   call into the component. A fake that bypasses the element would let a timer-driven implementation pass
   the criterion that says it must not be one.
-- **It emits what a browser emits, in the order a browser emits it.** `play()` produces `play` then
-  `playing`, with `waiting` and `canplay` when buffering is being simulated; a seek produces `seeking`,
-  `seeked`, `timeupdate`; reaching the end produces `timeupdate` then `ended`. A tidier sequence than a
-  browser's is the single most likely way for these tests to be worthless.
+- **It emits what a browser emits, in the order a browser emits it.** A seek produces `seeking`, then
+  `timeupdate`, then `seeked` — the seek algorithm sets `seeking` to false, fires `timeupdate`, and fires
+  `seeked` last. `play()` on media with enough data produces `play` then `playing`; `play()` without data
+  produces `play` then `waiting`, with `playing` only once data arrives. Reaching the end produces
+  `timeupdate` then `ended`. A tidier sequence than a browser's is the single most likely way for these
+  tests to be worthless.
+
+  **Where an example here and the specification disagree, the specification wins and this document is
+  wrong.** That is not a disclaimer; it is the rule, and the sequences above are an illustration of it.
+  The fake's own tests are its specification, and they are the thing to read before changing it.
 - **Nothing happens on its own.** The fake has no internal timer and never advances `currentTime` by
   itself; the test says when time moves. This is what makes the "no interval timer" criterion assertable
   at all: if neither the component nor the fake owns a timer, then a timer that exists is the
   component's.
-- **It is installed and removed per file.** `restoreMocks: true` restores `vi.spyOn` mocks; it does not
-  undo a raw `Object.defineProperty` on `HTMLMediaElement.prototype`. A stub installed that way and not
-  removed leaks into every later file in the same worker, and the symptom appears in an unrelated test.
+- **It is installed and removed explicitly.** `restoreMocks: true` restores `vi.spyOn` mocks; it does not
+  undo a raw `Object.defineProperty` on `HTMLMediaElement.prototype`, so the teardown has to be written
+  and has to be proved. Within one file a stub left installed is visible to every later test in it. Across
+  files it is not, in this configuration — see the correction below — and the rule does not rest on that:
+  it rests on not coupling the correctness of a teardown to a runner isolation setting that CI or a
+  developer can change. Prove the teardown by descriptor identity rather than by behaviour, and make a
+  second install while one is live throw, so a missing `uninstall` is a loud failure instead of a nested
+  stub nobody can see.
+
+**Correction, 2026-12-02.** Two things in this section were wrong as first written, both found by
+test-engineer while building the fake, and both reported rather than quietly followed — which is the
+right precedence and the reason they were caught.
+
+The seek sequence read `seeking`, `seeked`, `timeupdate`. The specification's seek algorithm fires
+`timeupdate` *before* `seeked`, and the implementation follows the specification with a test asserting
+that order. This mattered more than a typo: anyone comparing the fake with this document would have found
+a discrepancy, concluded the fake was wrong, and "corrected" it into being less faithful than a browser —
+defeating the very rule the example was illustrating, in a change that would have passed review *because*
+it made code agree with a decision record. Hence the precedence now stated above the correction.
+
+Rule 4's justification claimed a stub would leak "into every later file in the same worker". That is not
+reachable here: test-engineer tested it by deliberately skipping `uninstall()` and running with
+`--no-isolate --maxWorkers=1`, and the next file still saw a pristine prototype, because Vitest
+re-creates the jsdom globals per file regardless. The rule stands, on the better grounds it supplied —
+within-file visibility, and not making a teardown's correctness depend on an isolation setting — and its
+two guarantees, descriptor-identity teardown and a throwing double-install, are stronger than the
+argument they replace. A rule defended by a harm that turns out to be fictional is a rule somebody
+deletes the day they discover it is fictional, which is why this is corrected rather than left alone.
+
+The distinction between `play()` with and without buffered data is test-engineer's elaboration, not a
+contradiction of the original text, and it is now part of the pattern above. It is what makes WORK-002's
+"loading, buffering, playing, paused, ended and error states each render distinctly" testable at all, so
+it should not be flattened back to one sequence for tidiness.
 
 ### 5. What "no interval timer drives the display" means
 
@@ -254,12 +290,14 @@ rather than recalled, because three of these claims decide between the options a
   `@testing-library/react`, `@testing-library/dom`, `@testing-library/user-event` and `playwright` are
   all absent from `node_modules`, so nothing here is already paid for.
 
-**Not verified here, and owed at install:**
+**Settled at install, 2026-12-02**, and recorded here because this ADR deliberately named no version
+until one had been installed and run: `jsdom 31.0.1` and `@testing-library/react 16.3.3`, both pinned
+exactly. The latter declares `react: "^18.0.0 || ^19.0.0"`, so React 19.3.1 is within its peer range. The
+`environment: 'node'` default is preserved with the per-file opt-in working, and the shared fake carries
+eleven tests of its own.
 
-- The exact versions of `jsdom` and `@testing-library/react`, and that the latter's peer range accepts
-  React 19.3.1. Nothing in this ADR names a version, deliberately: a version recorded here but not
-  installed and run would be exactly the assumption ADR-0001 exists to prevent. Whoever installs them
-  records the pins in `package.json` and the lockfile, and `make verify` passing is the evidence.
+**Not verified here:**
+
 - That jsdom's gaps are limited to what part 4 stubs. `play`, `currentTime` and spontaneous media events
   are known absent; `setPointerCapture` is expected to be absent and is named above. Anything further
   surfaces as a "Not implemented" message on first use, which is a discoverable failure rather than a
