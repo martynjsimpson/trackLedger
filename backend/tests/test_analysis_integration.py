@@ -61,17 +61,15 @@ FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "music"
 
 
 @pytest.fixture(scope="module")
-def analysis_settings(
-    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
-) -> Settings:
-    """Settings pointed at the fixture library and a disposable assets directory."""
-    import os
+def analysis_settings(test_database_url: str, tmp_path_factory: pytest.TempPathFactory) -> Settings:
+    """Settings pointed at the fixture library and a disposable assets directory.
 
+    The database comes from the shared ``test_database_url`` fixture, so the
+    reachability probe and its skip-versus-fail decision apply here too.
+    """
     from trackledger.config import load_settings
 
-    url = os.environ.get("TRACKLEDGER_TEST_DATABASE_URL")
-    if not url:
-        pytest.skip("TRACKLEDGER_TEST_DATABASE_URL is not set; see backend/README.md")
+    url = test_database_url
     assets = tmp_path_factory.mktemp("assets")
     return load_settings(
         _env_file=None,

@@ -24,6 +24,7 @@ from alembic import command as alembic_command
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from tests import database_probe
 from trackledger.config import Settings, get_settings, load_settings
 from trackledger.persistence.engine import create_database_engine
 from trackledger.persistence.schema import alembic_config
@@ -41,7 +42,7 @@ _OWNED_NAMES = ("DATABASE_URL",)
 #: Names the isolation fixture must NOT strip. TRACKLEDGER_TEST_DATABASE_URL
 #: matches the owned prefix but is test harness configuration, not application
 #: configuration — stripping it would silently skip every integration test.
-_PRESERVED_NAMES = frozenset({"TRACKLEDGER_TEST_DATABASE_URL"})
+_PRESERVED_NAMES = frozenset({"TRACKLEDGER_TEST_DATABASE_URL", "TRACKLEDGER_REQUIRE_TEST_DATABASE"})
 
 #: A password containing every character that breaks a naively assembled
 #: connection URL. Used throughout so that percent-encoding is exercised by
@@ -94,25 +95,26 @@ def settings(make_settings: Callable[..., Settings]) -> Settings:
 # stand in for. Testing against a substitute would prove nothing about what runs
 # in production.
 #
-# Set TRACKLEDGER_TEST_DATABASE_URL to point at a disposable database. Tests skip
-# with an explanatory message when it is unset, rather than failing silently.
-
-
-TEST_DATABASE_URL_VAR = "TRACKLEDGER_TEST_DATABASE_URL"
-
-_SKIP_REASON = (
-    f"{TEST_DATABASE_URL_VAR} is not set. Integration tests need a real "
-    "PostgreSQL; see backend/README.md. Start a disposable one with "
-    "`make dev-db` from the repository root."
-)
+# The database is the one `make dev-db` starts unless TRACKLEDGER_TEST_DATABASE_URL
+# points elsewhere. The guard probes reachability within a short timeout, because
+# the variable alone proves nothing (the Makefile exports it unconditionally):
+#
+#   * nothing answers            -> skip with an explanatory message
+#   * answers but refuses us     -> FAIL (a specified database that is broken)
+#   * nothing answers, and TRACKLEDGER_REQUIRE_TEST_DATABASE is set (CI) -> FAIL
+#
+# See tests/database_probe.py for the reasoning.
 
 
 @pytest.fixture(scope="session")
 def test_database_url() -> str:
-    """The disposable test database URL, or skip the test."""
-    url = os.environ.get(TEST_DATABASE_URL_VAR)
-    if not url:
-        pytest.skip(_SKIP_REASON)
+    """The disposable test database URL; skip when absent, fail when broken."""
+    url = database_probe.resolve_url()
+    outcome, reason = database_probe.decide(url, required=database_probe.database_required())
+    if outcome == "skip":
+        pytest.skip(str(reason))
+    if outcome == "fail":
+        pytest.fail(str(reason), pytrace=False)
     return url
 
 
