@@ -50,3 +50,51 @@ The fixture exists because the rest of this directory is too well-behaved: its
 tags were written by this project, so nothing here resembled what a collection
 assembled over twenty years by a dozen different programs actually contains.
 **When adding fixtures, prefer data that is realistic over data that is tidy.**
+
+### `long-audio/`
+
+**The only fixtures that produce a full-length Chromaprint fingerprint.** Added
+for WORK-027 / [ADR-0025](../docs/adr/0025-equality-indexes-cover-only-grouped-mechanisms.md).
+
+Every file under `music/` is a tone of a few to 14 seconds, whose fingerprint is
+a few hundred characters. A real track's is about ten thousand, past
+PostgreSQL's 2704-byte btree tuple limit, so every track over roughly half a
+minute failed the analysis insert on a real library while CI stayed green. These
+exist so that cannot recur unseen. They live outside `music/` deliberately: the
+whole-library tests assert file counts over `music/`, and these are only
+meaningful to the tests that name them.
+
+| File | What it is |
+|---|---|
+| `Full Length/original.mp3` | 60 s synthetic sweep "a", mono, 11,025 Hz, MP3 24 kbps. 180,629 bytes; 464 sub-fingerprints, 5,086 serialized characters |
+| `Full Length/same-recording-re-encoded.mp3` | The same source at 32 kbps. 240,763 bytes; scores **0.9764** against `original.mp3` (coverage 1.0) |
+| `Full Length/unrelated.mp3` | A different sweep "b", 24 kbps. 180,629 bytes; scores **0.6523** against `original.mp3`, below the 0.70 candidate floor |
+
+**Provenance.** Synthesised by ffmpeg's `aevalsrc` (frequency sweeps with an
+amplitude-modulated second voice); no real audio, no tags, `-bitexact`. Generated
+by [`generate-long-fixtures.py`](generate-long-fixtures.py), which needs only
+ffmpeg with libmp3lame and `fpcalc` and re-checks size, length and variety:
+
+```
+cd fixtures && python3 generate-long-fixtures.py
+```
+
+Core command, per file (source expression in the script):
+
+```
+ffmpeg -nostdin -v error -y -f lavfi -i "aevalsrc='<sweep>':s=11025:d=60" \
+  -ac 1 -map_metadata -1 -fflags +bitexact -flags:a +bitexact \
+  -c:a libmp3lame -b:a 24k original.mp3
+```
+
+**Why not the obvious source.** `sine=frequency=440` with an `aeval` noise term
+reaches the size (463 sub-fingerprints, 4,629 characters) but every value is
+identical, because a tone with noise has flat chroma. It would make every pair
+of fixtures score 1.0 and says nothing about comparison. The sweeps give 457
+distinct values in 463.
+
+**Why MP3, not FLAC.** CI refuses fixture audio over 256 KiB. 60 s of this signal
+is 355 to 580 KB as FLAC at any rate or amplitude tried. Mono 11,025 Hz is
+Chromaprint's own internal rate, so nothing is lost. LAME output can differ
+between versions: if these are regenerated, re-measure `GOLDEN_RE_ENCODE_SCORE`
+in `backend/tests/test_long_fingerprint.py` rather than editing it to pass.

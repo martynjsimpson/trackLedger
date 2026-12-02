@@ -112,6 +112,29 @@ Residual gaps, deliberately left:
 - [ ] **P2** A URL with no host or a Unix socket path cannot be classified as absent, so an unavailable one
       fails rather than skips.
 
+## WORK-027 — full-length fingerprints (ADR-0025)
+
+- [ ] **P1 (root cause, now closed for fingerprints only)** No audio fixture produced a full-length
+      fingerprint before WORK-027: every one under `fixtures/music/` is a tone of at most 14 seconds, and
+      `Various/shared-artwork.flac` is rejected by `fpcalc` as an empty fingerprint. That is why a defect
+      affecting every real track over about half a minute reached the owner's NAS with CI green.
+      `fixtures/long-audio/` now covers fingerprints. **The class is not closed:** nothing is analysed at
+      real scale (tens of thousands of files, real tag and path variety, 3 to 10 minute tracks), and the
+      next size- or scale-dependent defect will also be invisible to CI.
+- [ ] **P1** The memory criterion is asserted by capturing SQL and checking the existing-evidence loader
+      does not select `file_evidence.value`. Not measured: peak memory is not asserted to be independent
+      of value size, and the 45,000-file case (the ~450 MB figure) has never been run. Chosen because
+      a memory measurement is flaky and only fails at sizes the fixtures cannot reach. The test is
+      coupled to the loader's name, `_existing_evidence`.
+- [ ] **P1** The fingerprint stage's bounded cache (`_fingerprint()`) is not tested for boundedness under
+      a library larger than the cache.
+- [ ] **P2** The migration's behaviour on a database already holding fingerprint rows (downgrade refusing,
+      by design) is not exercised by an integration test here; only the empty-schema round trip is.
+- [ ] **P2** Fingerprint-pair score is pinned to a golden value measured on a LAME build. A different
+      LAME on regeneration changes the fixture bytes and requires re-measuring it.
+- [ ] **P2** The old-schema tests migrate to revision `0004` by literal. If 0004 is ever squashed they
+      need a new "schema that shipped the defect" anchor.
+
 ## P1/P2 — W5 API
 
 **No automated tests were written for W5 at all.** Per the owner's direction of 2026-11-30, the API was
