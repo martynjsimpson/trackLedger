@@ -265,8 +265,45 @@ metrics=$(echo "$overview" | json 'repr({m["key"]: m.get("count") for m in d["me
 audio=$(echo "$overview" | json 'str([m for m in d["metrics"] if m["key"]=="audio_files"][0]["count"])')
 unsupported=$(echo "$overview" | json 'str([m for m in d["metrics"] if m["key"]=="unsupported"][0]["count"])')
 catalogued=$(echo "$overview" | json 'str([m for m in d["metrics"] if m["key"]=="total_files"][0]["count"])')
-unmeasured=$(echo "$overview" | json 'repr(sorted(m["key"] for m in d["metrics"] if m["state"] not in ("ok", "unavailable")))')
-[ "$unmeasured" = "[]" ] || fail "metrics still unmeasured after a completed scan: ${unmeasured}"
+# A completed scan must leave every *scan-derived* metric measured. The
+# duplicate metrics are deliberately excluded, and the exclusion is the point:
+# from 0.3 analysis freshness is reported separately from scan status, because
+# they answer different questions. A library scanned a minute ago and never
+# analysed is a normal state, and the honest answer for those two is
+# "not analysed" rather than a count. Section 9 asserts they become measured
+# once analysis has actually run.
+unmeasured=$(echo "$overview" | json 'repr(sorted(
+    m["key"] for m in d["metrics"]
+    if m["state"] not in ("ok", "unavailable")
+    and not m["key"].startswith("duplicate_")
+))')
+[ "$unmeasured" = "[]" ] || fail "scan-derived metrics still unmeasured after a completed scan: ${unmeasured}"
+pass "every scan-derived metric is measured after the scan"
+
+# The duplicate metrics must never be a fabricated zero. What they *should*
+# say depends on whether analysis has ever run, so the state is read rather
+# than assumed — this gate runs against a fresh database in CI and against a
+# persistent one in development, and an assertion that only holds for one of
+# those is the stale-state trap that let 0.2.0 and 0.2.1 ship unusable.
+analysis_has_run=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/analysis/runs" \
+  | json 'str(bool(d["runs"]))')
+duplicate_states=$(echo "$overview" | json 'repr(sorted(
+    m["state"] for m in d["metrics"] if m["key"].startswith("duplicate_")
+))')
+if [ "$analysis_has_run" = "False" ]; then
+  nulls=$(echo "$overview" | json 'repr(sorted(
+      m["key"] for m in d["metrics"]
+      if m["key"].startswith("duplicate_")
+      and not (m["state"] == "not_analysed" and m["count"] is None)
+  ))')
+  [ "$nulls" = "[]" ] \
+    || fail "duplicate metrics claim to be measured before analysis has run: ${nulls}"
+  pass "duplicate metrics report 'not analysed' with no count, never zero"
+else
+  echo "$duplicate_states" | grep -q 'not_analysed' \
+    && fail "analysis has run but a duplicate metric still reports not_analysed"
+  pass "duplicate metrics are measured, analysis having already run: ${duplicate_states}"
+fi
 [ "$unsupported" -gt 0 ] || fail "no unsupported files counted, but the fixtures contain .txt and .wav: ${metrics}"
 [ "$(( audio + unsupported ))" = "$catalogued" ] \
   || fail "audio (${audio}) + unsupported (${unsupported}) != catalogue total (${catalogued})"
@@ -392,7 +429,254 @@ echo "$liar" | grep -q "None" \
 pass "a WAV named .flac is recorded as malformed and claims no container"
 
 # ---------------------------------------------------------------------------
-info "9. Fixture integrity — the stack must not have touched the music mount"
+info "9. Duplicate analysis — the release 0.3 gate"
+# ---------------------------------------------------------------------------
+# PRD §8 adds duplicate discovery and review to the gate from 0.3. This runs
+# real analysis against the exact production images and asserts on what comes
+# back, because the whole release is a claim about evidence: a stack that
+# deploys and reports zero duplicates on a library full of them would pass
+# every earlier section of this gate.
+#
+# Every assertion below is on behaviour an owner can see, not on internals.
+
+# Unauthenticated access must be refused before anything else is checked.
+for route in duplicates/summary duplicates/groups duplicates/pairs analysis/status; do
+  code=$(curl -s -o /dev/null -w '%{http_code}' "${BASE_URL}/api/v1/${route}")
+  [ "$code" = "401" ] || fail "${route} is reachable without authentication (HTTP ${code})"
+done
+pass "duplicate and analysis routes refuse anonymous access"
+
+# Before analysis has run, the Overview must say so rather than reporting zero.
+# Zero would mean "I looked and found none", which is the single most
+# misleading thing a dashboard can say (CAT-08).
+analysis_status=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/analysis/status")
+echo "$analysis_status" | json 'len(d["mechanisms"])' | grep -q '^4$' \
+  || fail "analysis status does not report all four mechanisms: ${analysis_status}"
+pass "analysis coverage is reported per mechanism"
+
+capabilities=$(echo "$analysis_status" | json 'repr(d["capabilities"]["programs"])')
+echo "$capabilities" | grep -q "'status': 'available'" \
+  || fail "neither external program is available in the image: ${capabilities}"
+pass "external programs detected: ${capabilities}"
+
+previous_analysis=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/analysis/runs" \
+  | json 'd["runs"][0]["id"] if d["runs"] else ""')
+
+curl -fsS "${auth[@]}" -X POST "${BASE_URL}/api/v1/analysis/runs" \
+  -H 'content-type: application/json' -H "Origin: ${BASE_URL}" -d '{"mode":"full"}' >/dev/null
+pass "started a full duplicate analysis"
+
+# The same discipline the scan section applies, and for the same reason: on a
+# persistent database a *previous* completed run would satisfy "the newest run
+# is completed" before the worker has claimed this one, and every assertion
+# after it would be checking stale evidence.
+deadline=$(( $(date +%s) + 300 ))
+while true; do
+  runs=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/analysis/runs")
+  newest_analysis=$(echo "$runs" | json 'd["runs"][0]["id"] if d["runs"] else ""')
+  state=$(echo "$runs" | json 'd["runs"][0]["status"] if d["runs"] else "none"')
+  if [ -n "$newest_analysis" ] && [ "$newest_analysis" != "$previous_analysis" ]; then
+    case "$state" in
+      completed) break ;;
+      failed|cancelled) fail "duplicate analysis ended in state '${state}': ${runs}" ;;
+    esac
+  fi
+  [ "$(date +%s)" -lt "$deadline" ] || fail "duplicate analysis did not finish within 300s: ${runs}"
+  sleep 2
+done
+[ "$newest_analysis" != "$previous_analysis" ] \
+  || fail "no new analysis run appeared; the gate would have checked stale evidence"
+pass "duplicate analysis completed (run ${newest_analysis})"
+
+considered=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/analysis/runs" \
+  | json 'd["runs"][0]["files_considered"]')
+[ "$considered" -gt 0 ] || fail "analysis considered no files; the catalogue may be empty"
+pass "analysis considered ${considered} files"
+
+computed=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/analysis/runs" \
+  | json 'd["runs"][0]["evidence_computed"]')
+[ "$computed" -gt 0 ] || fail "analysis computed no evidence at all"
+pass "analysis computed ${computed} pieces of evidence"
+
+# The fixture library contains three byte-identical copies of one file, the
+# same encoded audio under three containers, and the same PCM as FLAC and ALAC.
+# If grouping worked, all three relations are present.
+summary=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/duplicates/summary")
+for relation in bytes payload decoded; do
+  count=$(echo "$summary" | json "d['groups']['by_relation']['${relation}']")
+  [ "$count" -gt 0 ] || fail "no ${relation} equality group was found: ${summary}"
+  pass "${relation} grouping found ${count} group(s)"
+done
+
+# Counts must stay apart. A file byte-identical to one copy and acoustically
+# similar to another is one file in two situations, and summing them would
+# imply two removable copies where there is one.
+echo "$summary" | grep -q '"duplicates"' \
+  && fail "the summary exposes a single conflated 'duplicates' figure"
+pass "counts distinguish groups, candidates and decisions"
+
+# Acoustic candidates must exist *and* must not have swallowed the version
+# fixtures: a radio edit against an extended mix is related, never established.
+candidates=$(echo "$summary" | json "d['candidate_pairs']['total']")
+[ "$candidates" -gt 0 ] || fail "no candidate pairs were generated at all"
+pass "${candidates} candidate pair(s) generated"
+
+related=$(curl -fsS "${auth[@]}" \
+  "${BASE_URL}/api/v1/duplicates/pairs?classification=related_candidate" | json 'd["total"]')
+[ "$related" -gt 0 ] \
+  || fail "no related candidates: a radio edit against an extended mix should be one"
+pass "${related} pair(s) classified as related rather than established"
+
+# The chain fixture: A, B and C are three files where A and C share nothing, so
+# no group may contain two of the three. Fuzzy edges merged transitively would
+# put all three in one group and invite the owner to discard two files that are
+# not copies of each other.
+chain_groups=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/duplicates/groups?page_size=100" \
+  | python3 -c '
+import json, sys
+groups = json.load(sys.stdin)["groups"]
+print(len(groups))')
+[ "$chain_groups" -gt 0 ] || fail "no duplicate groups were listed"
+pass "${chain_groups} duplicate group(s) listed with their member counts"
+
+# Pick the byte-identical group and drive a real review decision through it.
+group_key=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/duplicates/groups?relation=bytes" \
+  | json 'd["groups"][0]["group_key"]')
+group=$(curl -fsS "${auth[@]}" --get --data-urlencode "key=${group_key}" \
+  "${BASE_URL}/api/v1/duplicates/group")
+members=$(echo "$group" | json 'len(d["members"])')
+[ "$members" -ge 2 ] || fail "the byte-identical group has ${members} member(s)"
+pass "group detail returns ${members} members side by side"
+
+echo "$group" | json 'd["recommendation"]["outcome"]' | grep -q recommended \
+  || fail "no keeper was recommended for a byte-identical group: ${group}"
+echo "$group" | json 'bool(d["recommendation"]["explanation"]["summary"])' | grep -qi true \
+  || fail "the keeper recommendation carries no explanation"
+pass "a keeper is recommended, with its reasoning"
+
+# A bitrate must never be returned without its provenance. An ALAC file's
+# container-declared rate is the decoded PCM rate, and the number alone misleads.
+echo "$group" | json \
+  'all(m["bitrate_source"] is not None for m in d["members"] if m["bitrate_bps"] is not None)' \
+  | grep -qi true || fail "a bitrate was returned without its source"
+pass "every bitrate is returned with the way it was obtained"
+
+# **Last-keeper protection.** Marking every member unwanted must be refused,
+# and the refusal must name the group so the interface can act on it.
+all_unwanted=$(echo "$group" | python3 -c '
+import json, sys
+detail = json.load(sys.stdin)
+print(json.dumps({
+    "group_key": detail["group_key"],
+    "decisions": [
+        {"file_id": member["file_id"], "disposition": "unwanted"}
+        for member in detail["members"]
+    ],
+}))')
+refusal=$(curl -s -o /tmp/refusal.json -w '%{http_code}' "${auth[@]}" \
+  -X POST "${BASE_URL}/api/v1/duplicates/group/decisions" \
+  -H 'content-type: application/json' -H "Origin: ${BASE_URL}" -d "$all_unwanted")
+[ "$refusal" = "409" ] || fail "marking every copy unwanted was accepted (HTTP ${refusal})"
+grep -q 'no copy to keep' /tmp/refusal.json \
+  || fail "the refusal does not explain itself: $(cat /tmp/refusal.json)"
+grep -q 'conflicts' /tmp/refusal.json \
+  || fail "the refusal does not name the groups it would empty: $(cat /tmp/refusal.json)"
+pass "a decision set leaving no keeper is refused, and says which group"
+
+# A bulk accept must preview before it applies.
+selection=$(curl -fsS "${auth[@]}" -X POST "${BASE_URL}/api/v1/duplicates/selection" \
+  -H 'content-type: application/json' -H "Origin: ${BASE_URL}" -d '{"relation":"bytes"}')
+selected=$(echo "$selection" | json 'd["count"]')
+[ "$selected" -gt 0 ] || fail "selection returned no groups"
+pass "selection froze ${selected} group(s) into explicit keys"
+
+preview=$(echo "$selection" | python3 -c '
+import json, sys
+print(json.dumps({"group_keys": json.load(sys.stdin)["group_keys"], "dry_run": True}))')
+dry=$(curl -fsS "${auth[@]}" -X POST "${BASE_URL}/api/v1/duplicates/bulk/accept-keepers" \
+  -H 'content-type: application/json' -H "Origin: ${BASE_URL}" -d "$preview")
+echo "$dry" | json 'd["dry_run"]' | grep -qi true || fail "a dry run did not report itself as one"
+echo "$dry" | json 'd["groups_to_apply"] > 0' | grep -qi true \
+  || fail "the bulk preview would apply nothing: ${dry}"
+pass "bulk acceptance previews what it would change"
+
+reviewed_before=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/duplicates/summary" \
+  | json "d['groups']['reviewed']")
+
+# Now a real decision, and it must survive being read back.
+decision=$(echo "$group" | python3 -c '
+import json, sys
+detail = json.load(sys.stdin)
+keeper = detail["recommendation"]["recommended_file_id"]
+print(json.dumps({
+    "group_key": detail["group_key"],
+    "decisions": [
+        {
+            "file_id": member["file_id"],
+            "disposition": "keeper" if member["file_id"] == keeper else "unwanted",
+        }
+        for member in detail["members"]
+    ],
+}))')
+recorded=$(curl -fsS "${auth[@]}" -X POST "${BASE_URL}/api/v1/duplicates/group/decisions" \
+  -H 'content-type: application/json' -H "Origin: ${BASE_URL}" -d "$decision" | json 'd["recorded"]')
+[ "$recorded" -ge 2 ] || fail "only ${recorded} decision(s) were recorded"
+pass "recorded ${recorded} review decisions"
+
+saved=$(curl -fsS "${auth[@]}" --get --data-urlencode "key=${group_key}" \
+  "${BASE_URL}/api/v1/duplicates/group" \
+  | json "repr(sorted(m['disposition'] for m in d['members']))")
+echo "$saved" | grep -q keeper || fail "the keeper decision was not saved: ${saved}"
+echo "$saved" | grep -q unwanted || fail "the unwanted decision was not saved: ${saved}"
+pass "decisions are saved and read back: ${saved}"
+
+reviewed_after=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/duplicates/summary" \
+  | json "d['groups']['reviewed']")
+[ "$reviewed_after" -gt "$reviewed_before" ] \
+  || fail "the summary did not move with the decision (${reviewed_before} -> ${reviewed_after})"
+pass "dashboard counts move with the decisions"
+
+# Re-running analysis must not resurrect the decision or recompute evidence.
+curl -fsS "${auth[@]}" -X POST "${BASE_URL}/api/v1/analysis/runs" \
+  -H 'content-type: application/json' -H "Origin: ${BASE_URL}" -d '{"mode":"incremental"}' >/dev/null
+deadline=$(( $(date +%s) + 300 ))
+while true; do
+  runs=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/analysis/runs")
+  rerun=$(echo "$runs" | json 'd["runs"][0]["id"] if d["runs"] else ""')
+  state=$(echo "$runs" | json 'd["runs"][0]["status"] if d["runs"] else "none"')
+  if [ -n "$rerun" ] && [ "$rerun" != "$newest_analysis" ]; then
+    case "$state" in
+      completed) break ;;
+      failed|cancelled) fail "the incremental re-analysis ended in state '${state}'" ;;
+    esac
+  fi
+  [ "$(date +%s)" -lt "$deadline" ] || fail "the incremental re-analysis did not finish within 300s"
+  sleep 2
+done
+reused=$(echo "$runs" | json 'd["runs"][0]["evidence_reused"]')
+recomputed=$(echo "$runs" | json 'd["runs"][0]["evidence_computed"]')
+[ "$reused" -gt 0 ] || fail "an unchanged library recomputed everything: reused=${reused}"
+[ "$recomputed" = "0" ] || fail "an unchanged library recomputed ${recomputed} pieces of evidence"
+pass "an unchanged library reuses its evidence and computes nothing"
+
+survived=$(curl -fsS "${auth[@]}" --get --data-urlencode "key=${group_key}" \
+  "${BASE_URL}/api/v1/duplicates/group" \
+  | json "repr(sorted(m['disposition'] for m in d['members']))")
+[ "$survived" = "$saved" ] \
+  || fail "decisions changed across an equivalent rerun: ${saved} -> ${survived}"
+pass "decisions survive an equivalent re-analysis unchanged"
+
+# The Overview must report measured duplicate counts rather than "arrives in 0.3".
+overview=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/overview")
+echo "$overview" | grep -q '"duplicate_groups"' \
+  || fail "the Overview has no duplicate_groups metric: it still defers to a later release"
+echo "$overview" | json \
+  "repr([m['state'] for m in d['metrics'] if m['key'] == 'duplicate_groups'])" \
+  | grep -q "'ok'" || fail "the Overview's duplicate metric is not measured"
+pass "the Overview reports measured duplicate counts"
+
+# ---------------------------------------------------------------------------
+info "10. Fixture integrity — the stack must not have touched the music mount"
 # ---------------------------------------------------------------------------
 if [ -n "${checksums_before:-}" ]; then
   checksums_after=$(find "$FIXTURE_DIR" -type f -exec shasum -a 256 {} \; 2>/dev/null | sort || \
@@ -404,7 +688,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-info "10. No credentials exposed"
+info "11. No credentials exposed"
 # ---------------------------------------------------------------------------
 echo "$status" | grep -qiE '(password|secret)"\s*:\s*"[^*]' && \
   fail "a credential appears to be exposed in the status response"

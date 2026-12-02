@@ -226,16 +226,19 @@ def describe_progress(progress: AnalysisProgress) -> str:
     """
     parts = [progress.stage]
     if progress.total:
-        parts.append(f"{progress.current:,} of {progress.total:,}")
+        parts.append(f"{progress.current:,}/{progress.total:,}")
+    # Short labels, and the counts that change most often first. The line is
+    # truncated to the column's width when it has to be, so what comes first
+    # is what survives.
     for attribute, label in (
-        ("evidence_computed", "computed"),
+        ("evidence_computed", "new"),
         ("evidence_reused", "reused"),
-        ("evidence_unsupported", "not applicable"),
-        ("evidence_unavailable", "unavailable"),
         ("evidence_failed", "failed"),
-        ("groups_built", "groups"),
+        ("evidence_unavailable", "unavailable"),
+        ("evidence_unsupported", "n/a"),
         ("pairs_recorded", "pairs"),
-        ("blocks_capped", "blocks capped"),
+        ("groups_built", "groups"),
+        ("blocks_capped", "capped"),
     ):
         value = getattr(progress, attribute, 0)
         if value:
@@ -691,33 +694,37 @@ class AnalysisEngine:
     ) -> bool:
         """Whether stored evidence can be reused.
 
-        The version and configuration must match, which is the whole mechanism
-        of incremental analysis. Beyond that, the status decides:
+        **A full run reuses nothing.** That is what "full" means, and it is the
+        same promise a full verification scan makes: re-read and re-hash
+        everything rather than trusting a hint. The brief asks for "a
+        deliberate full reanalysis option", and an option that skipped every
+        piece of evidence that merely *looked* current would not be one — it
+        would be an incremental run with a different name. It is the expensive
+        path, deliberately, and it is the answer to "I do not trust what is
+        stored".
+
+        On an incremental run, the version and configuration must match — that
+        is the whole mechanism — and then the status decides:
 
         - ``ok`` and ``unsupported`` are reused. Both are deterministic: the
           same bytes under the same algorithm give the same answer, and a lossy
           codec will not become losslessly comparable on a retry.
         - ``unavailable`` is retried, because it describes the *deployment* and
           not the file. Installing FFmpeg has to be enough to make decoded
-          evidence appear on the next run.
-        - ``failed`` is reused on an incremental run and retried on a full one.
-          Retrying every run would mean re-decoding every broken file in the
-          library for ever; never retrying would strand a file that failed to a
-          timeout on a busy evening. A full reanalysis is the deliberate "try
-          it all again" the brief asks for.
+          evidence appear on the next run, without a full reanalysis.
+        - ``failed`` is reused. Retrying every run would mean re-decoding every
+          broken file in the library for ever; a full reanalysis is how an
+          owner says "try the broken ones again".
         """
+        if mode == "full":
+            return False
         if (
             previous.algorithm != algorithm
             or previous.algorithm_version != version
             or previous.config_hash != config_hash
         ):
             return False
-        status = previous.status
-        if status == EvidenceStatus.UNAVAILABLE.value:
-            return False
-        if status == EvidenceStatus.FAILED.value:
-            return mode != "full"
-        return True
+        return previous.status != EvidenceStatus.UNAVAILABLE.value
 
     def _compute(
         self,

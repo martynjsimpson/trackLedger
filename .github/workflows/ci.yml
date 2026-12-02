@@ -59,6 +59,27 @@ jobs:
           enable-cache: true
           cache-dependency-glob: backend/uv.lock
 
+      - name: Install the external programs release 0.3 uses
+        # FFmpeg and Chromaprint are *programs*, not Python packages, and they
+        # live in the backend image rather than in uv.lock — see
+        # docs/adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md.
+        #
+        # Installed here so the tests that exercise decoded-audio comparison
+        # and acoustic fingerprinting actually run in CI. They skip when the
+        # programs are absent, which is correct for a developer's machine and
+        # would be a silent hole in the gate: the mechanisms the release is
+        # about would never be tested on the way to being published.
+        #
+        # `TestCapabilityDegradation` covers the opposite case — a deployment
+        # with neither installed — by pointing the configuration at programs
+        # that do not exist, so that path is tested whether or not these are
+        # here.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg libchromaprint-tools
+          ffmpeg -version | head -1
+          fpcalc -version
+
       - name: Install dependencies
         working-directory: backend
         # --locked fails if uv.lock is out of date with pyproject.toml, so a

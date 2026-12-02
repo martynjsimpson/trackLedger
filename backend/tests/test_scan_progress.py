@@ -113,3 +113,88 @@ class TestItReconciles:
             "10 failed",
         ):
             assert value in line
+
+
+class TestProgressLinesCannotFailAJob:
+    """A progress line is a display detail and must never cost a job.
+
+    Release 0.3's analysis line is longer than release 0.2's scan line and
+    overflowed ``job.progress_stage``, which is ``varchar(64)``. The checkpoint
+    raised ``DataError`` — not an ``OSError``, so it escaped the handler — and
+    failed an analysis run that had computed all its evidence correctly. It only
+    showed up against the real stack, because the column limit is a property of
+    PostgreSQL and not of the builder.
+
+    Truncation lives in the queue rather than in each handler, so a future
+    handler cannot reintroduce it.
+    """
+
+    def test_an_over_length_stage_is_truncated_to_the_column(self) -> None:
+        from sqlalchemy import String
+
+        from trackledger.jobs.queue import _fit_stage
+        from trackledger.persistence.models import Job
+
+        column_type = Job.__table__.columns["progress_stage"].type
+        assert isinstance(column_type, String)
+        limit = column_type.length
+        assert limit is not None
+        fitted = _fit_stage("x" * (limit * 3))
+        assert len(fitted) <= limit
+
+    def test_a_short_stage_is_left_alone(self) -> None:
+        from trackledger.jobs.queue import _fit_stage
+
+        assert _fit_stage("scanning") == "scanning"
+
+    def test_truncation_is_visible_rather_than_silent(self) -> None:
+        """So a reader knows the line was shortened, not cut off mid-thought."""
+        from trackledger.jobs.queue import _fit_stage
+
+        assert _fit_stage("y" * 500).endswith("…")
+
+    def test_the_analysis_progress_line_fits_at_the_owners_scale(self) -> None:
+        """50,140 files means six-digit counts in every position."""
+        from trackledger.analysis.engine import AnalysisProgress, describe_progress
+        from trackledger.jobs.queue import _fit_stage
+
+        progress = AnalysisProgress(
+            stage="fingerprint evidence",
+            current=50_140,
+            total=50_140,
+            evidence_computed=43_502,
+            evidence_reused=1_207,
+            evidence_unsupported=495,
+            evidence_unavailable=12,
+            evidence_failed=38,
+            pairs_recorded=204_311,
+            groups_built=9_765,
+            blocks_capped=4,
+        )
+        line = describe_progress(progress)
+        # It is allowed to be truncated; it is not allowed to fail.
+        assert _fit_stage(line)
+        # And the stage name itself must survive, because that is the part a
+        # person watching the Jobs page is actually reading.
+        assert _fit_stage(line).startswith("fingerprint evidence")
+
+    def test_every_analysis_counter_reaches_the_line(self) -> None:
+        """The defect 0.2.6 fixed, guarded for the analysis line too.
+
+        A counter added to ``AnalysisProgress`` and not to the line would go
+        quiet exactly when it mattered — which is how a promotion scan came to
+        report "0 new" while reading 1,702 files.
+        """
+        from trackledger.analysis.engine import AnalysisProgress, describe_progress
+
+        counters = [
+            name
+            for name in AnalysisProgress().__dict__
+            if name.startswith("evidence_")
+            or name in {"pairs_recorded", "groups_built", "blocks_capped"}
+        ]
+        assert counters
+        for name in counters:
+            progress = AnalysisProgress(stage="probing")
+            setattr(progress, name, 7)
+            assert "7" in describe_progress(progress), f"{name} never reaches the line"

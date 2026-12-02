@@ -1010,3 +1010,64 @@ def test_evidence_cascades_when_a_revision_is_deleted(analysed: dict[str, Any]) 
             ).scalar_one()
             == 0
         )
+
+
+class TestFullVersusIncremental:
+    """What "full" promises, and what "incremental" promises.
+
+    The two have to differ in a way an owner can rely on. A full reanalysis
+    that skipped everything looking current would be an incremental run with a
+    different name — which is what it was until the release gate caught it: a
+    full run over an already-analysed library computed nothing at all.
+    """
+
+    def test_a_full_run_recomputes_everything(self, analysed: dict[str, Any]) -> None:
+        result = AnalysisEngine(analysed["factory"], analysed["settings"]).run(
+            analysed["library_id"], mode="full"
+        )
+        assert result.status is AnalysisStatus.COMPLETED
+        assert result.progress.evidence_reused == 0, "full means full"
+        assert result.progress.evidence_computed > 0
+
+    def test_an_incremental_run_immediately_afterwards_computes_nothing(
+        self, analysed: dict[str, Any]
+    ) -> None:
+        AnalysisEngine(analysed["factory"], analysed["settings"]).run(
+            analysed["library_id"], mode="full"
+        )
+        second = AnalysisEngine(analysed["factory"], analysed["settings"]).run(
+            analysed["library_id"], mode="incremental"
+        )
+        assert second.progress.evidence_computed == 0
+        assert second.progress.evidence_reused > 0
+
+    def test_installing_a_missing_program_needs_no_full_reanalysis(
+        self, analysed: dict[str, Any]
+    ) -> None:
+        """``unavailable`` describes the deployment, so it is always retried.
+
+        An owner who installs FFmpeg should get decoded evidence on their next
+        ordinary run, not have to know that a full reanalysis is required.
+        """
+        factory = analysed["factory"]
+        with factory() as session, session.begin():
+            session.execute(
+                update(FileEvidence)
+                .where(FileEvidence.mechanism == EvidenceMechanism.DECODED.value)
+                .values(status=EvidenceStatus.UNAVAILABLE.value, value=None)
+            )
+
+        result = AnalysisEngine(factory, analysed["settings"]).run(
+            analysed["library_id"], mode="incremental"
+        )
+        assert result.progress.evidence_computed > 0
+        with factory() as session:
+            remaining = session.execute(
+                select(func.count())
+                .select_from(FileEvidence)
+                .where(
+                    FileEvidence.mechanism == EvidenceMechanism.DECODED.value,
+                    FileEvidence.status == EvidenceStatus.UNAVAILABLE.value,
+                )
+            ).scalar_one()
+            assert remaining == 0
