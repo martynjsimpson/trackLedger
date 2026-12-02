@@ -41,10 +41,10 @@ from trackledger.persistence.catalogue import (
     FileRevision,
     FileState,
     FileTags,
-    Library,
     ParseStatus,
     ScanRun,
 )
+from trackledger.persistence.library import resolve_library
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -511,7 +511,7 @@ def overview(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
     Every count is either measured or explicitly labelled as not measured.
     Nothing is reported as zero before it has been looked at.
     """
-    library = session.execute(select(Library).limit(1)).scalar_one_or_none()
+    library = resolve_library(session)
     last_scan = session.execute(
         select(ScanRun).order_by(ScanRun.started_at.desc()).limit(1)
     ).scalar_one_or_none()
@@ -1057,7 +1057,7 @@ def start_scan(body: ScanRequest, session: SessionDep, _owner: OwnerDep) -> dict
     from trackledger.jobs import queue
     from trackledger.persistence.models import JobKind
 
-    library = session.execute(select(Library).limit(1)).scalar_one_or_none()
+    library = resolve_library(session)
     if library is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
