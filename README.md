@@ -717,7 +717,9 @@ Support is narrow on purpose. Each format needs its own verified reader, its own
 before anything is ever written — its own writer and an independent readback check. A file is never
 converted from one format to another.
 
-Current progress, decisions and known issues: [`docs/PROGRESS.md`](docs/PROGRESS.md).
+What shipped and when: [`CHANGELOG.md`](CHANGELOG.md). Current work and known issues:
+[`docs/work/`](docs/work/). Decisions: [`docs/adr/`](docs/adr/). Releases 0.1 to 0.3.1 predate this model and
+are recorded in [`docs/archive/PROGRESS.md`](docs/archive/PROGRESS.md).
 
 ## Contributing
 

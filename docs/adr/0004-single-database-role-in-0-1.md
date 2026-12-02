@@ -49,7 +49,7 @@ authentication, when the API and worker privilege boundary protects something co
 **Option B.** Release 0.1 ships a single application role (`DB_USER`, default `trackledger`) used by the
 migration task, the API and both workers.
 
-The split is **required work for release 0.2**, not an aspiration. It is recorded in `docs/PROGRESS.md` under
+The split is **required work for release 0.2**, not an aspiration. It is recorded in `docs/archive/PROGRESS.md` under
 outstanding technical debt and must be addressed in 0.2 planning, when the catalogue schema and authentication
 make the boundary meaningful.
 

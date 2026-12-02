@@ -235,9 +235,12 @@ testing:
 # belongs to exactly one agent.
 #
 # Note that docs/ is never claimed wholesale. Each of docs/work, docs/adr,
-# docs/spikes, docs/PROGRESS.md and docs/TEST_DEBT.md has exactly one owner,
-# and docs/RELEASE_*_PLAN.md are deliberately unowned: they are superseded
-# planning documents, kept as history and not read as current intent.
+# docs/spikes, docs/archive and docs/TEST_DEBT.md has exactly one owner.
+#
+# docs/archive holds the per-release plans for 0.1 to 0.3.1 and the progress
+# tracker they were recorded in, retired once this model replaced them. It is
+# owned so nothing in docs/ is ownerless, but it is frozen history: nothing
+# should be edited there, and agents do not read it for current intent.
 # ---------------------------------------------------------------------------
 agents:
   - name: product-manager
@@ -246,7 +249,7 @@ agents:
     # docs/FEAT_AB-Player.md is a product requirements brief like PRD.md,
     # and REQ-006 was ingested from it, so it belongs here rather than
     # sitting unowned.
-    owns: [docs/PRD.md, docs/FEAT_AB-Player.md, README.md, docs/work, docs/PROGRESS.md]
+    owns: [docs/PRD.md, docs/FEAT_AB-Player.md, README.md, docs/work, docs/archive]
     excludes: []
     reads: [docs/TECHNICAL_ARCHITECTURE.md, docs/adr, docs/TEST_DEBT.md, CONTRIBUTING.md]
     stack: null

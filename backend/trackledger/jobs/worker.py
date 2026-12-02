@@ -211,7 +211,8 @@ class Worker:
         The readiness gate from §3. The migration task should have finished
         first, but a worker must not assume it: on a NAS, container start order
         is not guaranteed, and the Compose condition that enforces it may not be
-        honoured by every Portainer version (see docs/PROGRESS.md, K1). Waiting
+        honoured by every Portainer version (see docs/archive/PROGRESS.md, K1).
+        Waiting
         rather than exiting means the stack converges on its own instead of
         crash-looping.
         """

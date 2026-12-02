@@ -105,7 +105,7 @@ guard checks reachability, not just configuration.
 
 **No automated tests were written for W5 at all.** Per the owner's direction of 2026-11-30, the API was
 verified by running the real stack and exercising every endpoint by hand; those results are recorded in
-`PROGRESS.md` §9. Everything below is therefore outstanding.
+`archive/PROGRESS.md` §9. Everything below is therefore outstanding.
 
 - [ ] Every status probe's degraded and failing paths (only the all-healthy path was exercised).
 - [ ] `/ready` returns 503 while migrations are pending — **verified only for the ready case**.
@@ -136,7 +136,7 @@ this immediately.
 ## P2 — W6 frontend
 
 **No automated tests were written.** Verified by running the real stack and driving the page in a browser;
-results in `PROGRESS.md` §9. `tsc --noEmit`, `eslint` and `vite build` all pass, so type and lint errors are
+results in `archive/PROGRESS.md` §9. `tsc --noEmit`, `eslint` and `vite build` all pass, so type and lint errors are
 caught, but no behaviour is asserted.
 
 - [ ] Status rendering for each of ok / degraded / failed / unknown — only `ok` and `unknown` were observed.
@@ -151,7 +151,7 @@ caught, but no behaviour is asserted.
 
 ## P2 — W7/W8 containers and Compose
 
-Verified manually against the running dev stack (results in `PROGRESS.md` §9), but **not automated**. These
+Verified manually against the running dev stack (results in `archive/PROGRESS.md` §9), but **not automated**. These
 need to become automated checks in the release smoke gate (W10), where they are the gate's whole purpose.
 
 - [x] ~~Persistent data survives `down` then `up`~~ — verified manually; automate in W10.
@@ -297,7 +297,7 @@ fixture `Various/windows-media-player-tags.mp3` now carries the two hazards that
       compares them with the registry, because the migration cannot import the application and the copies
       would otherwise drift silently.
 - [x] ~~The upgrade path was only ever tested from an empty database.~~ **Done, by execution** — a real
-      v0.2.4 stack was built and its populated database carried over. Recorded in `PROGRESS.md` §1b.
+      v0.2.4 stack was built and its populated database carried over. Recorded in `archive/PROGRESS.md` §1b.
 - [x] ~~A repeat scan was asserted not to duplicate rows, but not to *converge*.~~ **Done** —
       `test_a_refreshed_revision_converges` is what caught a re-read that would have recurred for ever.
 

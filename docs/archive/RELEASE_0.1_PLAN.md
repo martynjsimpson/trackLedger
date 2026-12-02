@@ -375,8 +375,8 @@ No 0.1 scope changes. No write access or execution functionality is implemented.
 
 - The music mount check reports a detected access mode (`read_only` / `read_write` / `unknown`) rather than a
   boolean pass/fail, with the release-scoped policy applied separately. Recorded as
-  [ADR-0007](adr/0007-library-access-mode-detection.md).
-- The detection mechanism already chosen in [ADR-0005](adr/0005-read-only-mount-verification.md) is unchanged,
+  [ADR-0007](../adr/0007-library-access-mode-detection.md).
+- The detection mechanism already chosen in [ADR-0005](../adr/0005-read-only-mount-verification.md) is unchanged,
   and is in fact what the eventual "detect and report effective library access" capability needs. A
   write-probe design would have had to be discarded once writable mounts became legitimate.
 - Schema choices that keep this cheap were already made for other reasons and are now also justified by this:

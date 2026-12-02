@@ -10,7 +10,7 @@ source of truth for the current number; see
 This file starts at the adoption of the work-management model. Releases 0.1.0 through 0.3.1
 shipped before it and are recorded in the
 [GitHub releases](https://github.com/martynjsimpson/trackLedger/releases), the `v*` tags, and
-[`docs/PROGRESS.md`](docs/PROGRESS.md). They are deliberately not reconstructed here — an
+[`docs/archive/PROGRESS.md`](docs/archive/PROGRESS.md). They are deliberately not reconstructed here — an
 invented history reads exactly like a real one.
 
 ## Unreleased

@@ -1,7 +1,8 @@
 # Active Release
 
 Version: TBD
-Status: none
+Status: proposed
+
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -57,4 +58,215 @@ Section skeleton for a proposed release:
   the block. Write each entry with enough detail to act on without this session.
 -->
 
-No active release.
+## Release goal
+
+Make it possible to hear a file from the page you are already on. Today the catalogue, the
+duplicate review and the file detail views present evidence about audio that the owner cannot
+listen to — there is no media endpoint in the backend at all. This release adds one: an
+authenticated, range-aware stream served by catalogue file ID, and the player that consumes it.
+A docked player lives in the authenticated shell so audio survives navigation, filtering and
+paging; playable rows gain a play control and an add-to-queue control; a session-scoped queue
+holds what is coming next; and a real amplitude envelope of the whole track, generated from
+decoded audio and cached, renders in the player and is clickable to seek.
+
+Sequencing: WORK-001 is first and gates everything else, because nothing can play until audio
+can be fetched and the waveform generator reads through the same resolution and validation
+path. WORK-002 next, since it owns the audio element every other item drives. WORK-003 and
+WORK-004 land together — REQ-001's add-to-queue control and REQ-002's queue toggle both point
+at the queue, so neither is complete without it. WORK-005 and WORK-006 are the waveform, and
+WORK-006 must ship its pending-and-failed fallback regardless of how WORK-005 performs, so the
+player is usable before any envelope exists.
+
+## Selected work items
+
+### WORK-001 — Authorised audio streaming endpoint with HTTP byte-range support
+Source: REQ-005
+Type: feature | Priority: high | Status: ready
+The dependency for the whole release. Serve a catalogue file's bytes by internal file ID,
+resolved and validated against the configured library root and the current catalogue revision,
+never by a browser-supplied path. Ordinary HTTP byte ranges with correct 206, 416, Content-Range
+and Content-Length; bounded chunked streaming rather than whole-file buffering; MIME type from
+the detected container and codec rather than the extension. Fail closed on traversal, symlink
+escape, excluded and quarantine paths, and on a file that changed on disk since the last scan.
+Authenticated same-origin only, honouring existing session and CSRF rules, with no token in any
+URL or log line. Serving a range must not re-read or re-hash the whole file. Full acceptance
+criteria in `backlog.yml`.
+
+### WORK-002 — Persistent docked player mounted in the authenticated app shell
+Source: REQ-002
+Type: feature | Priority: high | Status: ready
+Mount the audio element once, above the router, in the authenticated shell, so SPA navigation,
+filter and page changes, duplicate group selection and detail views never restart it. Dock it
+across the bottom spanning the full app width including the navigation column, reserving layout
+space so nothing is obscured, hidden until first playback. Shows artwork thumbnail with
+fallback, title and artist falling back to filename, elapsed and total time, and container/codec
+with a bitrate or lossless indicator so the owner can tell which physical copy is playing.
+Dismiss stops audio and clears the current item but keeps the queue; sign-out clears everything.
+Beatport is the interaction reference only — existing dark theme tokens throughout. Full
+acceptance criteria in `backlog.yml`.
+
+### WORK-003 — Play and add-to-queue controls on playable file rows
+Source: REQ-001
+Type: feature | Priority: high | Status: ready
+Play/pause and a separate add-to-queue control on playable physical-file rows, after State where
+the layout allows, with every existing column retained. Same controls in duplicate review and
+file detail; no bulk playback on artist or album aggregates. The current-file indicator resolves
+on catalogue file ID, so two rows for the same recording never both light up. Controls must not
+navigate, select or toggle a checkbox as a side effect. Unsupported, ancillary, missing, excluded
+and quarantined entries offer no control at all. Full acceptance criteria in `backlog.yml`.
+
+### WORK-004 — Session-scoped upcoming queue reachable from the player
+Source: REQ-004
+Type: feature | Priority: high | Status: ready
+A client-side, session-scoped queue behind the player's queue toggle, shown as a compact overlay
+consistent with existing UI patterns — not a route and not a column. Append without interrupting;
+current track shown separately from upcoming; play, remove, reorder and clear. End of track
+advances, then stops. Previous and next traverse a bounded history with documented semantics.
+Unplayable items are skipped visibly and never looped over, and never silently substituted with a
+different physical copy. Full acceptance criteria in `backlog.yml`.
+
+### WORK-005 — Waveform peak envelope generation, caching and API
+Source: REQ-003
+Type: feature | Priority: high | Status: ready
+A versioned min/max peak envelope over time buckets, computed from decoded audio of the whole
+file, returned as a compact summary — never full PCM. Bounded decode time, memory and subprocess
+lifetime with conservative configurable defaults. Cached on file content or revision plus
+algorithm version, never on artist, title or path; invalidated when the audio input or the
+algorithm version changes; concurrent requests for one revision collapse to a single generation.
+Lazy and per requested track through a bounded worker — no full-library precompute and no
+library-wide waveform job. Storage is PostgreSQL or application-managed storage; nothing is
+written inside the music tree. Carries a migration. This is the item with an architect
+dependency — see Decisions needed. Full acceptance criteria in `backlog.yml`.
+
+### WORK-006 — Waveform display and click-to-seek in the player
+Source: REQ-003
+Type: feature | Priority: high | Status: ready
+Render the envelope across most of the player width, separating played from unplayed audio and
+marking position, with elapsed and total duration alongside. Click and drag seek to the
+corresponding time in the playing file, across its real duration, without touching the queue.
+Driven by media events and currentTime, never by a timer. While an envelope is pending, or after
+a generation failure, a conventional seek bar renders in its place and is fully usable — this
+fallback is required, not optional. No placeholder or synthesised shape may ever stand in for real
+audio. Full acceptance criteria in `backlog.yml`.
+
+## Decisions
+
+- **The owner's 0.3.5 kickoff brief governs the scope of this release, not PRD §5.1 CAT-07
+  alone.** CAT-07 is one P1 line — "browser preview of supported audio, served via authorised
+  range requests; no streaming-service feature creep" — while the brief scopes a persistent
+  player, a queue and a waveform. "No streaming-service feature creep" is read as excluding
+  playlists, shuffle, repeat, crossfade, gapless and library-wide streaming, all of which REQ-004
+  already excludes, rather than as excluding seeking or a waveform. The brief is the more recent
+  and more specific statement of intent.
+- **Direct original-file playback is the only media delivery path.** Server-side transcoding is
+  not an acceptable workaround for a browser codec gap. A file the browser cannot decode reports
+  that honestly, naming the codec, and playability is never inferred from the file extension.
+- **Playback identity is the catalogue file ID throughout** — never title, artist or
+  recording-group identity. This is what stops one playing file lighting up every copy of the
+  same recording, and it is the reason WORK-003 carries an explicit test for it.
+- **Waveform data is stored in PostgreSQL or application-managed storage only.** No sidecar and
+  no cache file is created inside the music tree, per PRD §4 invariant 11 and the quarantine and
+  exclusion rules in CAT-11.
+- **The 0.3 acoustic fingerprints are not waveforms** and the two stores stay separate, with
+  separate versions. They are not interchangeable and must not be treated as such.
+- **Peak generation should reuse the separate-process pattern ADR-0016 established for FFmpeg**
+  rather than introduce a new decoding dependency. Subject to the architect's confirmation, which
+  is why principal-architect is required on WORK-005.
+- **The waveform fallback is a requirement, not a degradation.** WORK-006 ships a working
+  conventional seek bar for the pending and failed states, so playback never waits on an envelope.
+- **The queue is client-side and session-scoped.** It survives SPA navigation and nothing else —
+  not a page refresh, not a browser restart, not another device. No saved playlists and no
+  database-backed queue.
+- **API and analysis workers keep read-only library access.** No executor, no write mount and no
+  music-tree write is introduced by this release, and the existing Compose assertion that no
+  service mounts the library writable must still pass.
+- **REQ-003 is split by owner, not by feature** — WORK-005 backend, WORK-006 frontend — because
+  the two have different acceptance criteria and can be verified independently.
+
+## Decisions needed
+
+- **The PRD delivery roadmap has no 0.3.5 row.** PRD §8 goes 0.3 Analysis straight to 0.4
+  Planning, so this release is authorised by the kickoff brief and by CAT-07 P1, not by the
+  roadmap. The owner decides whether PRD §8 gains a 0.3.5 milestone with its own gate; if so,
+  product-manager makes the edit, since `docs/PRD.md` is its to own. Leaving it unrecorded means
+  the roadmap and the shipped versions disagree from here on.
+- **The waveform storage shape, and whether it needs an ADR** — principal-architect. A new table
+  for versioned peak envelopes is a data-model change, which is an explicit `consult_before`
+  trigger on this project.
+- **Which worker pool peak generation runs in** — principal-architect. PRD §5.7 JOB-02 specifies
+  independent pools for discovery, local analysis, external lookups and execution; whether this is
+  local analysis or a new bounded pool of its own is an architectural call, and it determines how
+  the concurrency cap interacts with duplicate analysis.
+
+## Out of scope
+
+- Side-by-side comparison of two files (REQ-006, deferred). WORK-005's envelope data and WORK-001's
+  media endpoint are deliberately built to be reusable by it, but no comparison UI, no stacked
+  waveform view and no A/B switching ships here.
+- Any full-library waveform precompute. Envelopes are generated only for tracks actually
+  requested, and the player must be fully usable while one is pending.
+- Playback state surviving anything other than SPA navigation. A page refresh, a browser restart,
+  a second device or a different account all start from nothing, queue included.
+
+## Required agents
+
+- **backend-developer** — WORK-001, the media endpoint and its range, path-resolution and
+  revalidation behaviour; WORK-005, peak generation, caching, invalidation and its migration.
+- **frontend-developer** — WORK-002 the shell-level player, WORK-003 the row controls, WORK-004
+  the queue, WORK-006 the waveform rendering and seeking.
+- **test-engineer** — every item. The range-parsing, path-escape and auth failure paths on
+  WORK-001; the navigation-continuity assertion on WORK-002; the distinct-physical-copy identity
+  test on WORK-003; the unplayable-item skip on WORK-004; the invalidation, concurrency and
+  timeout paths on WORK-005; the pending and failed fallbacks on WORK-006. Also owns `fixtures/`,
+  which needs synthetic audio with known leading and trailing silence for WORK-005.
+- **principal-architect** — required before WORK-005 starts. Two `consult_before` triggers fire:
+  a data-model change for envelope storage, and the decoding approach where a new dependency would
+  otherwise be introduced. Also worth a look at WORK-001 as a new cross-cutting pattern, since it
+  is the first streaming response in the codebase.
+
+## Verification bar
+
+`<testing.policy_document>` is `CONTRIBUTING.md`, and its Definition of done applies to every item
+below in full: `make verify` passes and was actually run, tests cover the new behaviour including
+its failure paths, migrations round-trip `upgrade head` / `downgrade base` / `upgrade head` with no
+model drift, documentation and `.env.example` match the code, `CHANGELOG.md` carries the release
+entry, this verification bar records what was actually verified, and no secrets, credentials or
+real music are committed. Per item, additionally:
+
+- **WORK-001** — A fixture-backed test for each of: 206 with correct Content-Range, 416 on an
+  unsatisfiable range, 200 with no Range header, HEAD parity, and each malformed range class.
+  Traversal, absolute path, symlink escape, excluded directory and quarantine subtree each
+  rejected, each with its own test. Unauthenticated and expired-session requests start no stream.
+  A changed-on-disk file does not stream. No filesystem path or credential appears in any error.
+  A test asserts chunked transfer rather than whole-file buffering, and that a range request does
+  not re-hash the file. The Compose read-only assertion still passes.
+- **WORK-002** — A test asserts the audio element is not remounted across navigation between
+  Catalogue, Duplicates, Jobs and file detail, and across a filter and a page change. Sign-out and
+  authentication loss each clear all playback state including the queue. An undecodable codec
+  produces an explicit error rather than silence.
+- **WORK-003** — A test with two catalogue rows for the same recording asserts only the playing
+  physical file is marked. A test asserts activating a control neither navigates nor changes
+  selection. Non-playable classifications offer no control. Keyboard operable with accessible
+  labels.
+- **WORK-004** — Tests for advance-on-end, stop-on-empty, the visible skip of an unplayable item,
+  termination rather than looping on an all-unplayable queue, and the bounded-history semantics
+  including what previous does partway through a track.
+- **WORK-005** — A fixture with known leading and trailing silence proves the envelope covers the
+  real duration and preserves relative timing. Tests prove: a repeat request performs no second
+  decode; two distinct files sharing artist, title and duration get different envelopes; a changed
+  audio input and a bumped algorithm version each invalidate; concurrent requests for one revision
+  generate once; a decode timeout and a malformed stream record a failure without hanging the
+  worker; no database transaction is held during decoding; and source bytes are unchanged with the
+  mount still read-only. Migration round-trip is **mandatory** here, since this item changes the
+  schema.
+- **WORK-006** — Tests for click-to-seek, drag-to-seek, the pending-envelope fallback and the
+  generation-failure fallback. A test asserts no interval timer drives the display. No synthesised
+  shape is ever rendered in place of real envelope data.
+
+## Blockers
+
+None. WORK-001 gating the other five is sequencing within the release, not a blocker, and nothing
+here waits on an external dependency or on a spike.
+
+The architect consultation on WORK-005 is a required step rather than a blocker: WORK-001 through
+WORK-004 can all proceed while it happens, and only WORK-005 and WORK-006 wait on it.

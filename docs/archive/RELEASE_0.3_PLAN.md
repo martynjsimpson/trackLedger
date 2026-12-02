@@ -63,15 +63,15 @@ Recorded as ADRs where they deviate from a specification or constrain later rele
 
 | # | Decision | ADR |
 |---|---|---|
-| D1 | FFmpeg and Chromaprint arrive in 0.3, invoked as separate programs, never linked. Both are optional capabilities: absent, the mechanisms that need them report `unavailable`, and the rest of the release works | [ADR-0016](adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md) |
-| D2 | Encoded-payload hashing is per container and codec, versioned, and fails closed. MP3 excludes a leading Xing/Info/VBRI header frame, because it carries no audio | [ADR-0017](adr/0017-encoded-payload-hash-domains.md) |
-| D3 | Decoded-audio hashing is computed for **lossless codecs only**. For lossy audio it is recorded `unsupported` with its reason: it is decoder-specific and adds nothing over payload equality | [ADR-0017](adr/0017-encoded-payload-hash-domains.md) |
-| D4 | Exact relations are grouped, never pair-enumerated. Fuzzy and acoustic evidence is pair-level and never merged transitively | [ADR-0018](adr/0018-equality-groups-and-fuzzy-pairs.md) |
-| D5 | One library operation at a time, through an explicit reservation row rather than a status count, with the job lease as its fence | [ADR-0019](adr/0019-one-library-operation-at-a-time.md) |
-| D6 | Cross-codec quality is `INCOMPARABLE` by default and held for review. The single exception is a lossy file below a configurable floor against a lossless one | [ADR-0020](adr/0020-cross-codec-quality-is-held-for-review.md) |
-| D7 | *Added during the work.* An equality group skips the quality step entirely: its audio is identical by construction, so comparing bitrates inside one produces a wrong answer | [ADR-0020](adr/0020-cross-codec-quality-is-held-for-review.md) |
-| D8 | *Added during the work.* A pair already in an equality group does not also become a candidate. One relationship with several kinds of evidence is one question | [ADR-0018](adr/0018-equality-groups-and-fuzzy-pairs.md) |
-| D9 | *Added during the work.* Acoustic coverage is measured against the **longer** fingerprint, or a radio edit reads as a full-track match | [ADR-0021](adr/0021-fingerprint-thresholds-and-coverage.md) |
+| D1 | FFmpeg and Chromaprint arrive in 0.3, invoked as separate programs, never linked. Both are optional capabilities: absent, the mechanisms that need them report `unavailable`, and the rest of the release works | [ADR-0016](../adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md) |
+| D2 | Encoded-payload hashing is per container and codec, versioned, and fails closed. MP3 excludes a leading Xing/Info/VBRI header frame, because it carries no audio | [ADR-0017](../adr/0017-encoded-payload-hash-domains.md) |
+| D3 | Decoded-audio hashing is computed for **lossless codecs only**. For lossy audio it is recorded `unsupported` with its reason: it is decoder-specific and adds nothing over payload equality | [ADR-0017](../adr/0017-encoded-payload-hash-domains.md) |
+| D4 | Exact relations are grouped, never pair-enumerated. Fuzzy and acoustic evidence is pair-level and never merged transitively | [ADR-0018](../adr/0018-equality-groups-and-fuzzy-pairs.md) |
+| D5 | One library operation at a time, through an explicit reservation row rather than a status count, with the job lease as its fence | [ADR-0019](../adr/0019-one-library-operation-at-a-time.md) |
+| D6 | Cross-codec quality is `INCOMPARABLE` by default and held for review. The single exception is a lossy file below a configurable floor against a lossless one | [ADR-0020](../adr/0020-cross-codec-quality-is-held-for-review.md) |
+| D7 | *Added during the work.* An equality group skips the quality step entirely: its audio is identical by construction, so comparing bitrates inside one produces a wrong answer | [ADR-0020](../adr/0020-cross-codec-quality-is-held-for-review.md) |
+| D8 | *Added during the work.* A pair already in an equality group does not also become a candidate. One relationship with several kinds of evidence is one question | [ADR-0018](../adr/0018-equality-groups-and-fuzzy-pairs.md) |
+| D9 | *Added during the work.* Acoustic coverage is measured against the **longer** fingerprint, or a radio edit reads as a full-track match | [ADR-0021](../adr/0021-fingerprint-thresholds-and-coverage.md) |
 | D10 | *Added during the work.* A full reanalysis reuses nothing. The first implementation only retried failures, which is an incremental run with a different name | — |
 
 ---

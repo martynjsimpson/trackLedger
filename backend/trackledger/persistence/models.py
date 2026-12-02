@@ -175,7 +175,8 @@ class WorkerHeartbeat(Base):
     :attr:`probes` carries results the API cannot obtain itself. The assets mount
     is the motivating case: the API holds it read-only by design, so it cannot
     demonstrate writability, and the worker that does hold it writable records
-    the outcome here instead. See ``docs/RELEASE_0.1_PLAN.md`` §2.3.
+    the outcome here instead. See
+    ``docs/adr/0022-the-worker-proves-the-assets-mount-writable.md``.
     """
 
     __tablename__ = "worker_heartbeat"

@@ -115,8 +115,10 @@ Agent ownership is declared once in the manifest and generated into `.claude/age
 generated agent file: change the manifest and re-run `/work-init --repair`. If you are about to record a
 project fact in a command or an agent file, it belongs in the manifest instead.
 
-Do not add planning files, phase documents or side-car backlogs. The four files above are the whole system,
-and `docs/RELEASE_*_PLAN.md` are superseded by it — kept as history, not read as current intent.
+Do not add planning files, phase documents or side-car backlogs. The four files above are the whole system.
+The per-release plans and the old progress tracker it replaces now live in
+[`docs/archive/`](docs/archive/) — kept as the historical record of releases 0.1 to 0.3.1, and not read as
+current intent.
 
 ## Verification
 
@@ -233,7 +235,10 @@ A change is done when:
 - [ ] Tests cover the new behaviour, including its failure paths.
 - [ ] Migrations are reproducible: `upgrade head`, `downgrade base`, `upgrade head` again, with no model drift.
 - [ ] Documentation and `.env.example` match the code.
-- [ ] [`docs/PROGRESS.md`](docs/PROGRESS.md) records the work, decisions, known issues and actual test results.
+- [ ] [`CHANGELOG.md`](CHANGELOG.md) records what shipped, and the verification bar in
+      [`docs/work/active-release.md`](docs/work/active-release.md) records what was actually verified — executed
+      results, not impressions. Material decisions go to [`docs/adr/`](docs/adr/); anything noticed and left
+      undone goes to [`docs/work/requests.md`](docs/work/requests.md).
 - [ ] [`CHANGELOG.md`](CHANGELOG.md) has an entry for the release, if this change is shipping in one.
 - [ ] No secrets, credentials or real music committed.
 - [ ] No scope from a later release crept in.
