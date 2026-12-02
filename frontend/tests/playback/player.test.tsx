@@ -336,3 +336,50 @@ it.each(['pending', 'unavailable', 'ready'])('seeks the media duration with %s p
   fireEvent.keyDown(seek, { key: 'ArrowRight' });
   expect(element.currentTime).toBe(155);
 });
+
+it('Previous partway through a track returns to the preceding copy and Next restores the interrupted copy', async () => {
+  const { element, control } = await mount();
+  const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  press('Start flac-a');
+  press('Start flac-b');
+  act(() => {
+    control.loadMetadata(100);
+    control.canPlay();
+    control.tick(37);
+  });
+  press('Previous track');
+  expect(element.src).toContain('/flac-a/audio');
+  expect(screen.getByLabelText('Elapsed').textContent).toBe('0:00');
+  expect(screen.getByRole('button', { name: 'Queue (1)' })).toBeTruthy();
+  press('Next track');
+  expect(element.src).toContain('/flac-b/audio');
+  expect(screen.getByRole('button', { name: 'Queue (0)' })).toBeTruthy();
+  press('Mute');
+  expect(element.muted).toBe(true);
+  press('Unmute');
+  expect(element.muted).toBe(false);
+  fireEvent.keyDown(screen.getByRole('slider', { name: 'Volume' }), { key: 'ArrowLeft' });
+  expect(element.volume).toBeLessThan(1);
+});
+
+it('polls only the current file and distinguishes a status check from a generation request', async () => {
+  const path = `${API}/catalogue/files/flac-a/peaks`;
+  const { requests } = await mount({
+    [path]: (r) =>
+      r.url.includes('poll=true')
+        ? json({ status: 'unavailable', reason: 'cancelled', retryable: true })
+        : json({ status: 'pending', retry_after_ms: 1000 }),
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Start flac-a' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Add Copy to queue' })[0] as HTMLElement);
+  await waitFor(
+    () => {
+      expect(requests.filter((r) => r.url.includes('/peaks')).map((r) => r.url)).toEqual([
+        path,
+        path + '?poll=true',
+      ]);
+    },
+    { timeout: 3000 },
+  );
+  expect(screen.getByRole('slider', { name: 'Seek' }).querySelector('svg')).toBeNull();
+});

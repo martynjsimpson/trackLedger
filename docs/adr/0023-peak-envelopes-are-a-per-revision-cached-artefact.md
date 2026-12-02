@@ -422,3 +422,8 @@ The browser supplies the expected revision to both media endpoints. The peaks
 endpoint can also report revision_stale, cancelled or the shared resolver's
 more specific refusal codes. The Compose service is named media. Each replica
 handles one job at a time.
+
+While waiting for a generation, the browser requests `poll=true`. A poll
+returns a cancelled generation as unavailable, even though it is retryable.
+Reopening the track or explicitly retrying the job can start a new generation.
+An expired worker lease still permits recovery during polling.

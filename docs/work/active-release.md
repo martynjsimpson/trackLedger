@@ -600,6 +600,36 @@ range requests, within the skipped macOS test's tolerance of three. This was
 a separate container check. Chrome checks were local and outside CI. The
 release workflow YAML and notes script syntax were checked locally.
 
+## Acceptance recheck — 2 December 2026
+
+This follow-up covers the 97 criteria across the eight selected items in
+backlog.yml, PRD CAT-07 and the Audition milestone, the architecture decisions
+and the definition of done. The earlier verification entries record the
+results at those commits.
+
+| Item | Local evidence and findings |
+| --- | --- |
+| WORK-001 | Range, MIME, identity, containment, refusal, authentication, resource use and read-only checks in test_media_streaming.py and test_compose_safety.py. The descriptor test now counts live descriptors on macOS too. ADR-0024's external-writer race remains. |
+| WORK-002 | Chrome and mounted tests cover shell continuity, layout, errors and session loss. In a disposable copy, remounting the provider on page changes made the actual navigation test fail at Catalogue. Added mounted volume and mute checks. |
+| WORK-003 | Added missing candidate-pair controls using current revision and catalogue eligibility. Tests exercise real same-title catalogue rows, no drawer opening, no review decision and a stale pair side. |
+| WORK-004 | Mounted Previous at 37 seconds and Next verify the interrupted copy returns through the queue. Reducer and player tests cover editing, repeated copies, history, skips and exhaustion. |
+| WORK-005 | Status polling now preserves cancellation. Added tests for running cancellation and recovery after an expired lease. Nine peak tests cover these and the generation, caching and refusal cases above. |
+| WORK-006 | Tests cover current-file-only polling, real extrema, pending and unavailable fallbacks, media-driven position, dragging and keyboard seeking. |
+| WORK-024 | With an unused loopback port, make verify and direct pytest each passed 572 backend tests and skipped the same 405 cases. Compared the class and case names from both JUnit reports. The required-database run and wrong-credential checks exercise the failure policy. |
+| WORK-027 | PostgreSQL tests reproduce rejection on 0004 and verify complete fingerprints, comparison, grouping, currentness and full synthetic analysis at head. Rollback after recording oversized values requires the pre-upgrade backup. |
+
+With isolated PostgreSQL 16, `TRACKLEDGER_REQUIRE_TEST_DATABASE=1 make verify
+DEV_DB_PORT=55935` exited 0. All 977 backend and 87 frontend tests passed
+with zero skips. The run included migration round-trip and model drift checks,
+lint, type checks, frontend build and both Compose validations.
+
+Rebuilt local images passed the production Compose smoke gate with fresh
+storage and an unchanged synthetic music tree. Chrome repeated the four-width
+layout and navigation checks. A file-detail FLAC and a duplicate-group MP3
+each played and sought to three different positions. Keyboard activation on
+candidate cards queued one copy while idle and played another without posting
+a decision.
+
 ### Owner acceptance after publication
 
 Back up PostgreSQL and deploy the tagged stack through Portainer. Check health,

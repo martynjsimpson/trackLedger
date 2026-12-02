@@ -1542,11 +1542,22 @@ class TestRangesDoNotReadTheWholeFile:
         assert ledger.bytes_read < BIG_SIZE // 10
 
     def test_resolution_does_not_leak_descriptors(self, env: Env, track: Seeded) -> None:
-        """The resolver closes the descriptor it opens (ADR-0024). Linux only,
-        because it counts ``/proc/self/fd``."""
+        """Count live descriptors on Linux and macOS (ADR-0024)."""
         fd_dir = Path("/proc/self/fd")
         if not fd_dir.is_dir():
-            pytest.skip("/proc/self/fd is not available on this platform")
+            fd_dir = Path("/dev/fd")
+        if not fd_dir.is_dir():
+            pytest.skip("No descriptor directory on this platform")
+        # Some systems expose a fixed list of slots. Prove this directory
+        # reports live descriptors before relying on it for the leak check.
+        from contextlib import ExitStack
+
+        baseline = len(list(fd_dir.iterdir()))
+        with ExitStack() as opened:
+            for _ in range(8):
+                opened.enter_context(track.path.open("rb"))
+            assert len(list(fd_dir.iterdir())) >= baseline + 5
+
         env.client.get(env.url(track))  # warm-up: pools, imports
         before = len(list(fd_dir.iterdir()))
 

@@ -344,7 +344,7 @@ exactly as read — including unknown and custom frames — and its embedded art
 
 ## Listening while reviewing
 
-Use ▶ in Catalogue, file detail or duplicate review to play that physical copy. Use ＋ to
+Use ▶ in Catalogue, file detail, duplicate groups or candidate pairs to play that physical copy. Use ＋ to
 append it without interrupting playback. Each activation adds one occurrence, including
 a double click. The player stays mounted through navigation. Playback uses the original
 file and requires browser support for its codec. A changed revision requires a fresh selection.

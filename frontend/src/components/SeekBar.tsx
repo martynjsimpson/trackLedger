@@ -2,7 +2,7 @@ import { useMemo, type PointerEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
 import { formatClock } from '../playback/describe';
-import { seekTime, waveform } from '../playback/envelope';
+import { type Envelope, seekTime, waveform } from '../playback/envelope';
 
 export function SeekBar({
   fileId,
@@ -19,7 +19,9 @@ export function SeekBar({
 }) {
   const { data } = useQuery({
     queryKey: ['peaks', fileId, revision],
-    queryFn: () => api.peaks(fileId, revision),
+    // A status poll must never restart a job the owner just cancelled.
+    queryFn: ({ client, queryKey }) =>
+      api.peaks(fileId, revision, client.getQueryData<Envelope>(queryKey)?.status === 'pending'),
     gcTime: 0,
     retry: false,
     refetchOnWindowFocus: false,

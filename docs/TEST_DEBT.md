@@ -484,9 +484,8 @@ itself worth recording.
 
 - [x] Local Chrome checks confirmed footer spacing and control hit targets at 320, 390, 768 and
       1440 pixels, plus drawer and queue interaction. The browser journey is outside CI.
-- [ ] Criterion 1's identity assertion is proven able to fail only by a control experiment on a toy tree
-      (`navigation.test.tsx`), not by mutating `App.tsx` so the player sits inside the page switch. Mutating
-      source is outside test-engineer's paths.
+- [x] In a disposable copy of App.tsx, keying PlaybackProvider by page made the real navigation
+      test fail the audio node identity assertion immediately on opening Catalogue.
 
 ### P2
 
@@ -494,4 +493,4 @@ itself worth recording.
       the queue is React state in the provider, so "gone after unmount" is structural rather than asserted.
 - [ ] The `loading` status is reachable only through the pure reducer (`mediaState.test.ts`): through the UI
       a browser's `play()` with no data emits `waiting` straight after `play`, so a mounted test sees `buffering`.
-- [ ] Volume and mute changes passed in Chrome and still need mounted regression tests. WORK-006 covers dragging in jsdom and Chrome.
+- [x] Volume and mute changes passed in Chrome and in the mounted player test. WORK-006 covers dragging in jsdom and Chrome.

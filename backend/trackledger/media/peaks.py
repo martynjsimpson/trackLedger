@@ -42,7 +42,12 @@ def unavailable(reason: str) -> dict[str, Any]:
 
 
 def request_peaks(
-    session: Session, settings: Settings, source: ResolvedFile, *, retry_job: UUID | None = None
+    session: Session,
+    settings: Settings,
+    source: ResolvedFile,
+    *,
+    retry_job: UUID | None = None,
+    poll: bool = False,
 ) -> dict[str, Any]:
     """Insert once, then serialize invalidation and enqueue under that row's lock."""
     rev = source.revision_id
@@ -98,7 +103,7 @@ def request_peaks(
             truncated=False,
             computed_at=row.computed_at,
         )
-    if fresh and row.status == "failed" and not row.detail.get("retryable"):
+    if fresh and row.status == "failed" and (poll or not row.detail.get("retryable")):
         return dict(**identity, **unavailable(row.detail["reason"]))
     job = session.get(Job, row.job_id) if row.job_id and fresh and row.status == "pending" else None
     if job and job.state in JobState.terminal():

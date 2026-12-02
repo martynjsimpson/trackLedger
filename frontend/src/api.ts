@@ -398,6 +398,11 @@ export interface GroupDetail {
 }
 
 export interface PairSide {
+  playable: boolean;
+  codec: string | null;
+  bitrate_mode: string | null;
+  bit_depth: number | null;
+  sample_rate_hz: number | null;
   file_id: string;
   revision_id: string;
   path: string;
@@ -736,7 +741,10 @@ export const api = {
 
   /** The range-aware audio stream for one catalogue file (ADR-0024). Handed
    * to an audio element, never fetched by `request`: the response is bytes. */
-  peaks: (id: string, revision?: string) => request<import("./playback/envelope").Envelope>(`/catalogue/files/${encodeURIComponent(id)}/peaks${revision ? "?revision="+encodeURIComponent(revision) : ""}`),
+  peaks: (id: string, revision?: string, poll = false) =>
+    request<import('./playback/envelope').Envelope>(
+      `/catalogue/files/${encodeURIComponent(id)}/peaks${query({revision, poll: poll ? 'true' : undefined})}`,
+    ),
   audioUrl: (fileId: string, revision?: string) => `${BASE}/catalogue/files/${encodeURIComponent(fileId)}/audio${revision ? "?revision="+encodeURIComponent(revision) : ""}`,
 
   /**

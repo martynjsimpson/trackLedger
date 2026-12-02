@@ -1,3 +1,4 @@
+import { FileControls } from '../components/FileControls';
 import { useState } from 'react';
 import {
   Alert, Badge, Button, Card, Code, Group, Loader, Modal, Pagination, SegmentedControl,
@@ -710,6 +711,7 @@ function PairCard({
                   <Text fz="xs" style={{ wordBreak: 'break-all' }}>
                     {side.path}
                   </Text>
+                  <FileControls file={side} />
                   <Text fz="xs" c="dimmed">
                     {side.artist ?? '—'} — {side.title ?? '—'}
                   </Text>

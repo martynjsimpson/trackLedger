@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest';
 
 import { App } from '../../src/App';
-import { appRoutes, installDomPolyfills, mockFetch, renderWithProviders } from '../support/app';
+import { API, catalogueFile, fileDetail, json, appRoutes, installDomPolyfills, mockFetch, renderWithProviders } from '../support/app';
 import { withMediaFake, type MediaFake } from '../support/media';
 
 vi.mock('../../src/pages/OverviewPage', () => import('../support/harnessOverview'));
@@ -150,4 +150,43 @@ describe('the audio element across navigation (WORK-002 criteria 1 and 2)', () =
     expect(element.currentTime).toBe(37);
     expect(seen).toEqual([]);
   });
+});
+
+it('keeps same-title catalogue rows independent and never opens a drawer on play or append', async () => {
+  const files = ['one', 'two', 'missing'].map(id =>
+    catalogueFile(id, { title: 'Twin', playable: id !== 'missing', revision_id: id + '-rev' }));
+  mockFetch(appRoutes({
+    [`${API}/catalogue/files`]: r => r.url.split('?')[0] === `${API}/catalogue/files`
+      ? json({ total: 3, page: 1, page_size: 50, pages: 1, files })
+      : json(fileDetail('one')),
+  }));
+  renderWithProviders(<App />);
+  await screen.findByRole('button', { name: 'Start flac-a' });
+  await goTo('Catalogue');
+  const buttons = await screen.findAllByRole('button', { name: 'Play Twin' });
+  expect(buttons).toHaveLength(2);
+  fireEvent.click(buttons[0] as HTMLElement);
+  expect(buttons[0]?.getAttribute('aria-current')).toBe('true');
+  expect(buttons[1]?.getAttribute('aria-current')).toBe('false');
+  fireEvent.click(screen.getAllByRole('button', { name: 'Add Twin to queue' })[1] as HTMLElement);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Queue (1)' })).toBeTruthy();
+  expect(fake.audio().element.src).toContain('/one/audio?revision=one-rev');
+});
+
+it('auditions a candidate without making a review decision or exposing a stale side', async () => {
+  const side = { title:'Title x', path:'x.flac', container:'flac', audio_codec:'flac', file_id:'x', revision_id:'rev', playable:true };
+  const { requests } = mockFetch(appRoutes({
+    [`${API}/duplicates/pairs`]: () => json({total:1, pages:1, pairs:[{
+      id:'edge', meaning:{}, evidence:{}, score:null, decision:null, a:side,
+      b:{...side, file_id:'y',revision_id:'old',playable:false}
+    }]}),
+  }));
+  renderWithProviders(<App />);
+  await screen.findByRole('button', { name: 'Start flac-a' });
+  await goTo('Duplicates');
+  fireEvent.click(screen.getByText(/^Candidates/));
+  fireEvent.click(await screen.findByRole('button', { name: 'Play Title x' }));
+  expect(fake.audio().element.src).toContain('/x/audio?revision=rev');
+  expect(requests.some(r => r.method === 'POST')).toBe(false);
 });

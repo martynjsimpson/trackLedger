@@ -139,6 +139,7 @@ def peaks(
     settings: SettingsDep,
     _owner: OwnerDep,
     revision: uuid.UUID | None = None,
+    poll: bool = False,
 ) -> dict[str, object]:
     from trackledger.media.peaks import request_peaks, unavailable
 
@@ -152,6 +153,6 @@ def peaks(
         return dict(
             file_id=str(file_id), revision_id=str(revision), **unavailable("revision_stale")
         )
-    result = request_peaks(session, settings, source)
+    result = request_peaks(session, settings, source, poll=poll)
     session.commit()
     return result

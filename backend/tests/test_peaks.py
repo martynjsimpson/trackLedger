@@ -200,3 +200,43 @@ def test_no_control_or_envelope_for_refused_file(env: Env, path: str, reason: st
     endpoint = url(env, item)
     assert env.client.get(endpoint).json()["reason"] == reason
     assert env.client.get(endpoint.removesuffix("/peaks")).json()["playable"] is False
+
+
+def test_running_cancellation_survives_status_polls(env: Env) -> None:
+    from trackledger.jobs.handlers import JobAborted
+    from trackledger.jobs.queue import cancel, claim
+
+    endpoint = url(env, add(env, "cancel.flac"))
+    pending = env.client.get(endpoint).json()
+    job = claim(env.session, pool="media", worker_id=uuid4(), lease_seconds=60)
+    assert job and str(job.job_id) == pending["job_id"]
+    cancel(env.session, job.job_id)
+    env.session.commit()
+    context = Mock(payload=job.payload)
+    context.should_stop.return_value = True
+    with pytest.raises(JobAborted):
+        peaks.make_peak_handler(env.settings, sessionmaker(env.engine))(context)
+    for _ in range(2):
+        result = env.client.get(endpoint + "?poll=true").json()
+        assert result["reason"] == "cancelled" and result["retryable"]
+    assert env.client.get(endpoint).json()["job_id"] != pending["job_id"]
+
+
+def test_expired_generation_cannot_publish_after_recovery(env: Env) -> None:
+    from datetime import timedelta
+
+    from trackledger.jobs.queue import claim
+    from trackledger.persistence.base import utc_now
+
+    endpoint = url(env, add(env, "restart.flac"))
+    pending = env.client.get(endpoint).json()
+    claimed = claim(env.session, pool="media", worker_id=uuid4(), lease_seconds=60)
+    assert claimed
+    job = env.session.get(Job, claimed.job_id)
+    assert job
+    job.lease_expires_at = utc_now() - timedelta(seconds=1)
+    env.session.commit()
+    fresh = env.client.get(endpoint + "?poll=true").json()
+    assert fresh["job_id"] != pending["job_id"]
+    assert run(env, pending)["status"] == "superseded"
+    assert run(env, fresh)["status"] == "ok"

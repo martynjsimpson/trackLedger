@@ -1,24 +1,26 @@
 import { ActionIcon, Group } from '@mantine/core';
-import type { CatalogueFile, GroupMember } from '../api';
+import type { CatalogueFile, GroupMember, PairSide } from '../api';
 import { usePlayback } from '../playback/PlaybackProvider';
 import { toPlaybackItem, type PlaybackItem } from '../playback/playbackState';
 import { displayTitle } from '../playback/describe';
 import { isPlayRequested } from '../playback/mediaState';
 
-export function FileControls({ file }: { file: CatalogueFile | GroupMember }) {
+export function FileControls({ file }: { file: CatalogueFile | GroupMember | PairSide }) {
   if (!file.playable) return null;
   const item = toPlaybackItem(
     'id' in file
       ? file
-      : {
-          ...file,
-          id: file.file_id,
-          title: file.tags.title ?? null,
-          artist: file.tags.artist ?? null,
-          album: file.tags.album ?? null,
-          codec: null,
-          bitrate_mode: null,
-        },
+      : !('tags' in file)
+        ? { ...file, id: file.file_id }
+        : {
+            ...file,
+            id: file.file_id,
+            title: file.tags.title ?? null,
+            artist: file.tags.artist ?? null,
+            album: file.tags.album ?? null,
+            codec: null,
+            bitrate_mode: null,
+          },
   );
   return <Controls item={item} />;
 }
