@@ -47,7 +47,7 @@ from trackledger.analysis.review import (
     recommendation_for,
 )
 from trackledger.analysis.review import revoke_decision as revoke
-from trackledger.api.deps import OwnerDep, SessionDep
+from trackledger.api.deps import OwnerDep, SessionDep, SettingsDep
 from trackledger.logging import get_logger
 from trackledger.persistence.analysis import (
     DuplicateEdge,
@@ -1001,6 +1001,7 @@ def record_pair_decision(
     edge_id: uuid.UUID,
     body: PairDecisionRequest,
     session: SessionDep,
+    settings: SettingsDep,
     _owner: OwnerDep,
 ) -> dict[str, Any]:
     """Accept or reject one candidate pair.
@@ -1038,9 +1039,7 @@ def record_pair_decision(
         # find out which copy it suggests.
         from trackledger.analysis.keeper import recommend_keeper
         from trackledger.analysis.review import store_recommendation
-        from trackledger.config import get_settings
 
-        settings = get_settings()
         candidates = candidates_for_group(session, library.id, group_key)
         if len(candidates) == 2:
             keeper = recommend_keeper(

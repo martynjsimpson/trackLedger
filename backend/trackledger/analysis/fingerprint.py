@@ -259,9 +259,7 @@ def generate(
                 "describe, so this file has no fingerprint. Its byte, payload and "
                 "decoded evidence are unaffected."
             ) from exc
-        raise FingerprintFailedError(
-            f"fpcalc could not fingerprint this file: {detail}"
-        ) from exc
+        raise FingerprintFailedError(f"fpcalc could not fingerprint this file: {detail}") from exc
     except OSError as exc:
         raise FingerprintFailedError(f"could not run {fpcalc_path}: {exc}") from exc
 

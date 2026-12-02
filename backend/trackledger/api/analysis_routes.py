@@ -29,7 +29,7 @@ from sqlalchemy import func, select
 from trackledger.analysis.capabilities import Capability, capability_report
 from trackledger.analysis.engine import DEFAULT_MECHANISMS
 from trackledger.analysis.payload import PAYLOAD_ALGORITHMS
-from trackledger.api.deps import OwnerDep, SessionDep
+from trackledger.api.deps import OwnerDep, SessionDep, SettingsDep
 from trackledger.logging import get_logger
 from trackledger.persistence.analysis import (
     AnalysisRun,
@@ -129,16 +129,13 @@ def _eligible_count(session: Session, library_id: Any) -> int:
 
 
 @analysis_router.get("/analysis/status")
-def analysis_status(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
+def analysis_status(session: SessionDep, settings: SettingsDep, _owner: OwnerDep) -> dict[str, Any]:
     """Coverage, freshness and capability, per mechanism.
 
     Deliberately verbose. An owner looking at duplicate counts needs to know
     what those counts are *of*, and the honest answer is usually "most of the
     library, with these gaps" rather than "the library".
     """
-    from trackledger.config import get_settings
-
-    settings = get_settings()
     library = session.execute(select(Library).limit(1)).scalar_one_or_none()
     if library is None:
         raise HTTPException(

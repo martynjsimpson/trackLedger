@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from trackledger.logging import get_logger
@@ -93,6 +93,15 @@ def reclaim_stale(session: Session) -> int:
     - **The lease expired.** For a worker that vanished while its job still
       reads as running. This is the same expiry the queue uses to decide a job
       is abandoned, so the two cannot disagree about who is alive.
+    - **Neither a job nor a lease.** A leftover that nothing can vouch for.
+
+    A row with **no job but a live lease** is deliberately *not* stale: that is
+    an operation running outside the queue — the engine driven directly, as
+    tests and one-off maintenance do — and it is renewing its lease, which is
+    the only evidence of liveness a jobless holder can offer. An earlier
+    version treated every jobless row as stale, which meant two direct runs
+    could reclaim each other's reservation and proceed over the same library at
+    the same time.
 
     Called before every acquisition rather than on a timer. A stale reservation
     only matters when somebody wants the library, and at that moment the cost
@@ -105,8 +114,11 @@ def reclaim_stale(session: Session) -> int:
             LibraryOperation.released_at.is_(None),
             or_(
                 LibraryOperation.job_id.in_(terminal),
-                LibraryOperation.job_id.is_(None),
                 LibraryOperation.lease_expires_at < func.now(),
+                and_(
+                    LibraryOperation.job_id.is_(None),
+                    LibraryOperation.lease_expires_at.is_(None),
+                ),
             ),
         )
         .values(released_at=func.now(), release_reason="reclaimed_stale")
@@ -153,12 +165,19 @@ def blocking_operation(session: Session, library_id: UUID) -> LibraryOperation |
     if operation is None:
         return None
 
-    if operation.job_id is None:
+    if operation.job_id is None and operation.lease_expires_at is None:
         return None
     if operation.lease_expires_at is not None:
         expired = session.execute(select(operation.lease_expires_at < func.now())).scalar_one()
         if expired:
             return None
+
+    if operation.job_id is None:
+        # No job, but a lease that has not expired: an operation running
+        # outside the queue and renewing it. Blocking, and it has to be — a
+        # jobless row has no job state to look up, so falling through to the
+        # query below would read "no such job" as "nothing is running".
+        return operation
 
     state = session.execute(
         select(Job.state).where(Job.id == operation.job_id)

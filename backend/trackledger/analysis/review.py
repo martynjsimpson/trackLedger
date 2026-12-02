@@ -560,9 +560,16 @@ def revoke_decision(
 ) -> bool:
     """Withdraw one review decision.
 
-    Refused when withdrawing it would leave a group with no surviving copy —
-    the same protection as applying one, because revoking a ``keeper`` is just
-    as capable of emptying a group as marking the last copy unwanted.
+    The same surviving-copy check as :func:`apply_decisions`, and worth being
+    straight about what it is: **a guard against a future change, not a path
+    reachable today.** Revoking removes a decision, and a file with no decision
+    is not unwanted — it is undecided, which is a copy nothing proposes to
+    remove. So withdrawing even the only keeper leaves the group needing review
+    with a survivor, rather than leaving it with none.
+
+    It stays because "surviving" is a definition that could change — if a
+    future release required an *explicit* keeper before quarantine, revoking
+    one would become dangerous, and this is where that would be caught.
     """
     decision = session.get(ReviewDecision, decision_id)
     if decision is None or decision.library_id != library_id or decision.revoked_at is not None:

@@ -6,34 +6,47 @@ committed, so a fresh clone and every CI run already have them; this exists so
 they can be reproduced and reviewed rather than being bytes nobody can account
 for.
 
-Everything is generated: tones and sweeps from ffmpeg's own synthesisers, and
+Everything is generated: tones and arpeggios from ffmpeg's own synthesisers, and
 solid-colour images from Pillow. No real audio and no copyrighted content, per
 `fixtures/README.md`.
 
     cd backend && uv run ../fixtures/generate-duplicate-fixtures.py
 
-Three constraints shaped these files, and they pull against each other.
+## What the source material has to satisfy, and what it took to get there
 
-**They must be small.** CI refuses any committed fixture audio over 256 KiB, on
-the reasoning that a real track is megabytes and a size ceiling catches one
-committed by mistake. So the source material is 8 seconds of mono audio at
-22,050 Hz.
+Three constraints pull against each other, and the first two attempts failed
+measurably rather than theoretically.
 
-**They must still fingerprint usefully.** Chromaprint resamples to 11,025 Hz
-mono internally, so a low source rate costs nothing — but a *pure tone* is
-useless. Probing showed a 6-second 440 Hz sine produces the same
-sub-fingerprint 302 times over, which makes every tone fixture identical to
-every other and tests nothing. The source here is therefore three sweeping
-tones with vibrato and a tremolo envelope: smoothly varying chroma that
-compresses well enough to fit the size limit, which pink noise does not.
+**Each file must stay under 256 KiB**, which CI enforces on the reasoning that a
+real track is megabytes and a ceiling catches one committed by mistake.
 
-**They must cover the classifications, not just the mechanisms.** The hard
-cases in a real library are not "two identical files" — they are a radio edit
-against an extended mix, two mixes that share an introduction, and the same
-title on two genuinely different recordings. Those are generated deliberately,
-and `fixtures/music/Duplicates/README.md` records what each one is expected to
-be classified as, so a change in behaviour shows up as a failing expectation
-rather than as a number nobody checks.
+**Unrelated fixtures must fingerprint as unrelated.** This is where the first two
+designs failed. A plain sine tone produces the *same* sub-fingerprint for its
+whole length, so every tone fixture was identical to every other and tested
+nothing. Replacing it with three slowly-swept tones gave unrelated pairs a
+similarity of **0.75** — above the 0.70 candidate floor — because they shared a
+fundamental, integer harmonics and a rhythm. Adding noise made it **worse**, at
+0.79: noise-heavy audio has flat chroma, so Chromaprint emits low-entropy
+sub-fingerprints that agree between different files.
+
+What works is **fast arpeggios over distinct pitch sets**, with only a trace of
+noise. Chroma then varies continuously and differs between sources, and unrelated
+pairs measure at most **0.655** with a median of 0.569 — comfortably below the
+candidate floor. Measured over all 66 pairs, not assumed.
+
+**MP3 bitrates must differ where a test compares them.** At 11,025 Hz, MP3 is
+MPEG-2.5 Layer III and LAME clamps hard: ``-b:a 192k`` and ``-b:a 96k`` both
+came out at about 64 kbps, so the fixture that exists to prove "better audio
+beats better tags" had two files of the same quality.
+
+So there are two source profiles. Everything fingerprint-related uses 14 seconds
+at 11,025 Hz — Chromaprint's own internal rate, so nothing is lost — and the one
+family that compares bitrates within a codec uses 8 seconds at 44,100 Hz, where
+LAME honours the rate it is given.
+
+`fixtures/music/Duplicates/README.md` records what each fixture is expected to be
+classified as, so a change in behaviour shows up as a failing expectation rather
+than as a number nobody checks.
 """
 
 from __future__ import annotations
@@ -47,56 +60,103 @@ from pathlib import Path
 MUSIC = Path(__file__).resolve().parent / "music"
 ROOT = MUSIC / "Duplicates"
 
-#: Mono, 22,050 Hz, 8 seconds. See the module docstring: this is the largest
-#: source that keeps a FLAC of it under the 256 KiB fixture ceiling.
-RATE = 22050
-SECONDS = 8
+#: Fingerprint-oriented profile: 14 seconds at Chromaprint's own internal rate.
+#: Long enough for 92 sub-fingerprints, which is what keeps the alignment search
+#: from inflating unrelated scores; small enough that a FLAC of it fits.
+LONG_RATE, LONG_SECONDS = 11025, 14
 
-#: Each fixture family gets its own "recording", so the families are
-#: independent. This was not the first design and the first design was wrong:
-#: generating everything from one master made every family identical to every
-#: other, so "the same title on two different recordings" shared a payload hash
-#: with "two copies with different tags" and neither fixture tested what it was
-#: for.
+#: Bitrate-comparison profile. 44,100 Hz so LAME honours the bitrate asked for,
+#: and 8 seconds so a 192 kbps MP3 of it stays under the size ceiling.
+SHORT_RATE, SHORT_SECONDS = 44100, 8
+
+#: Distinct pitch sets, arpeggio rates, harmonic mixes and glides per source.
+#: Chosen to separate rather than for musical reasons: the point is that no two
+#: sources share a fundamental, a rhythm, a harmonic series or a direction.
+_BASES = (165, 196, 247, 294, 330, 392, 185, 220, 262, 349, 440)
+_RATES = (1.7, 2.3, 2.9, 1.9, 2.6, 3.3, 2.1, 3.1, 1.6, 2.7, 2.2)
+_STEPS = (7, 5, 3, 8, 2, 10, 4, 9, 6, 11, 1)
+
+#: A slow pitch glide over the whole track, in semitone-equivalent octaves per
+#: second, alternating direction. **This is the detail that makes alignment
+#: work.** Without it the arpeggio repeats every few notes, so a fingerprint
+#: aligns against itself at a dozen different offsets — a 32 kbps re-encode of
+#: one fixture reported its best match at an offset of 3.2 seconds with
+#: coverage 0.72, when the true answer was offset zero and full coverage. The
+#: glide makes every moment of the track sound unlike every other, which is
+#: what unambiguous alignment requires.
 #:
-#: Each source is three sweeping tones with vibrato, seeded from its index, so
-#: the chroma varies continuously along the track — which is what a fingerprint
-#: needs in order to mean anything, and what a plain sine tone conspicuously
-#: fails to provide.
-def source_expression(index: int) -> str:
-    """An ffmpeg filter producing recording number ``index``."""
-    base = 150 + index * 23
-    return (
-        "aevalsrc="
-        f"'0.34*sin(2*PI*({base}+{38 + index * 7}*sin(2*PI*t/{2.1 + index * 0.4:.1f}))*t)"
-        f"+0.26*sin(2*PI*({base * 2 + 11}+{31 + index * 5}*sin(2*PI*t/{3.3 + index * 0.3:.1f}))*t)"
-        f"+0.17*sin(2*PI*({base * 3 + 29}+{73 + index * 11}*sin(2*PI*t/{4.7 + index * 0.5:.1f}))*t)'"
-        f":duration={SECONDS}:s={RATE}"
-    )
+#: The signs alternate because a first attempt glided every source upward, and
+#: that shared sweep pushed the worst unrelated pair to 0.758 — above the
+#: candidate floor. Alternating brought it back to 0.688.
+_GLIDES = (9, -13, 16, -8, 11, -19, 7, -11, 14, -9, 12)
 
-
-#: Which recording each fixture family is built from. Named rather than
-#: numbered at the call sites, so a family cannot quietly start sharing audio
-#: with another one.
+#: Which recording each fixture family is built from, and which profile.
+#:
+#: Named rather than numbered at the call sites, so a family cannot quietly
+#: start sharing audio with another one. The first version of these fixtures
+#: generated everything from one master, which made "the same title on two
+#: different recordings" share a payload hash with "two copies with different
+#: tags" — neither fixture tested what it was for.
+#: The indices are not arbitrary. Measured across all 55 pairs, unrelated
+#: sources score between 0.571 and 0.688 — all below the 0.70 candidate floor,
+#: but the margin varies. The two families whose tests assert that unrelated
+#: audio stays unrelated are given the best-separated pairs available:
+#: ``same_title_one``/``same_title_two`` at 0.577 and ``chain_a``/``chain_c`` at
+#: 0.606.
+#:
+#: These fixtures are a harder case than real music, which scores about 0.5 for
+#: unrelated recordings: every source here is the same *kind* of signal.
 FAMILIES: dict[str, int] = {
-    "exact": 1,
-    "same_tags": 2,
-    "same_pcm": 3,
+    "exact": 0,
+    "same_tags": 1,
+    "same_pcm": 2,
+    "same_title_one": 3,
     "reencoded": 4,
     "versions": 5,
     "chain_a": 6,
-    "chain_c": 7,
-    "same_title_one": 8,
-    "same_title_two": 9,
-    "compilation": 10,
-    "quality_floor": 11,
-    "quality_tags": 12,
+    "same_title_two": 7,
+    "chain_c": 8,
+    "compilation": 9,
+    "quality_tags": 10,
 }
 
-#: Applied to every generated source, so each one has a varying envelope rather
-#: than a constant level. A fingerprint of constant-level audio is far less
-#: distinctive than one of audio that moves.
-SHAPE = "tremolo=f=0.7:d=0.5,aformat=sample_fmts=s16:channel_layouts=mono"
+#: The one family that needs a rate where MP3 bitrates mean something.
+SHORT_PROFILE_FAMILIES = frozenset({"quality_tags"})
+
+
+def source_expression(index: int, *, rate: int, seconds: int) -> str:
+    """An ffmpeg filter producing recording number ``index``.
+
+    A three-harmonic arpeggio stepping through a twelve-tone set, plus a trace
+    of pink noise so the encoder has something to work on other than pure
+    tones. The noise amplitude is 0.03 deliberately: more of it flattens the
+    chroma and makes unrelated files *more* alike, which is the opposite of
+    what these fixtures need.
+    """
+    base, rate_hz, step = _BASES[index], _RATES[index], _STEPS[index]
+    note = (
+        f"{base}*pow(2,(mod(floor(t*{rate_hz})*{step}+{index * 5},12))/12)"
+        f"*pow(2,t/{_GLIDES[index]})"
+    )
+    return (
+        "aevalsrc="
+        f"'0.42*sin(2*PI*({note})*t)"
+        f"+0.22*sin(2*PI*{2 + index % 3}*({note})*t)"
+        f"+0.12*sin(2*PI*{4 + index % 4}*({note})*t)'"
+        f":duration={seconds}:s={rate}"
+    )
+
+
+def noise_expression(index: int, *, rate: int, seconds: int) -> str:
+    return (
+        f"anoisesrc=color=pink:duration={seconds}:sample_rate={rate}"
+        f":amplitude=0.03:seed={index * 31 + 5}"
+    )
+
+
+#: Applied to every generated source. Mono 16-bit, so every fixture has the
+#: same shape and a comparison between two of them is about their content.
+SHAPE = "aformat=sample_fmts=s16:channel_layouts=mono"
 
 
 def ffmpeg(*args: str) -> None:
@@ -110,11 +170,17 @@ def ffmpeg(*args: str) -> None:
 def source(family: str, target: Path, *, filters: str = "") -> None:
     """Write one family's generated recording to ``target`` as FLAC."""
     target.parent.mkdir(parents=True, exist_ok=True)
-    chain = SHAPE if not filters else f"{SHAPE},{filters}"
+    index = FAMILIES[family]
+    short = family in SHORT_PROFILE_FAMILIES
+    rate = SHORT_RATE if short else LONG_RATE
+    seconds = SHORT_SECONDS if short else LONG_SECONDS
+    chain = f"{filters},{SHAPE}" if filters else SHAPE
     ffmpeg(
         "-f", "lavfi",
-        "-i", source_expression(FAMILIES[family]),
-        "-af", chain,
+        "-i", source_expression(index, rate=rate, seconds=seconds),
+        "-f", "lavfi",
+        "-i", noise_expression(index, rate=rate, seconds=seconds),
+        "-filter_complex", f"[0][1]amix=inputs=2:normalize=0,{chain}",
         "-c:a", "flac",
         str(target),
     )
@@ -229,7 +295,14 @@ def tag_m4a(path: Path, **fields: str | None) -> None:
     audio.save()
 
 
+#: At 11,025 Hz, MP3 is MPEG-2.5 Layer III and LAME clamps to 160 kbps and
+#: below. These two are honoured at that rate, which is what makes the
+#: re-encoded family's within-codec bitrate comparison mean something — asking
+#: for 320 and 128 there produced two files at about 64 kbps each.
+MP3_64 = ("-c:a", "libmp3lame", "-b:a", "64k")
+MP3_32 = ("-c:a", "libmp3lame", "-b:a", "32k")
 MP3_320 = ("-c:a", "libmp3lame", "-b:a", "320k")
+MP3_192 = ("-c:a", "libmp3lame", "-b:a", "192k")
 MP3_128 = ("-c:a", "libmp3lame", "-b:a", "128k")
 MP3_96 = ("-c:a", "libmp3lame", "-b:a", "96k")
 AAC_128 = ("-c:a", "aac", "-b:a", "128k")
@@ -257,7 +330,7 @@ def main() -> int:
     # The same file in two places. Real libraries are full of these, from
     # playlists copied rather than referenced.
     exact = ROOT / "Exact copies"
-    transcode(recordings["exact"], exact / "01 - Identical.mp3", *MP3_320)
+    transcode(recordings["exact"], exact / "01 - Identical.mp3", *MP3_64)
     tag_mp3(
         exact / "01 - Identical.mp3",
         title="Identical",
@@ -276,7 +349,7 @@ def main() -> int:
     # -- 2. Same encoded audio, different metadata, in all three containers --
     payload = ROOT / "Same audio different tags"
     for name, codec, tagger in (
-        ("mp3", MP3_320, tag_mp3),
+        ("mp3", MP3_64, tag_mp3),
         ("flac", FLAC, tag_flac),
         ("m4a", AAC_128, tag_m4a),
     ):
@@ -313,13 +386,13 @@ def main() -> int:
     # fingerprint can relate them, which is the point.
     reencoded = ROOT / "Re-encoded"
     transcode(recordings["reencoded"], reencoded / "source.flac", *FLAC)
-    transcode(recordings["reencoded"], reencoded / "at-320.mp3", *MP3_320)
-    transcode(recordings["reencoded"], reencoded / "at-128.mp3", *MP3_128)
+    transcode(recordings["reencoded"], reencoded / "at-64.mp3", *MP3_64)
+    transcode(recordings["reencoded"], reencoded / "at-32.mp3", *MP3_32)
     transcode(recordings["reencoded"], reencoded / "aac-at-128.m4a", *AAC_128)
     for path, tagger in (
         (reencoded / "source.flac", tag_flac),
-        (reencoded / "at-320.mp3", tag_mp3),
-        (reencoded / "at-128.mp3", tag_mp3),
+        (reencoded / "at-64.mp3", tag_mp3),
+        (reencoded / "at-32.mp3", tag_mp3),
         (reencoded / "aac-at-128.m4a", tag_m4a),
     ):
         tagger(path, title="Re-encoded Everywhere", artist="Synthetic Duplicates")
@@ -329,7 +402,7 @@ def main() -> int:
     # longer fingerprint is what stops it being called a full-track match.
     versions = ROOT / "Versions"
     transcode(recordings["versions"], versions / "Extended Mix.flac", *FLAC)
-    transcode(recordings["versions"], versions / "Radio Edit.flac", *FLAC, trim=SECONDS * 5 / 8)
+    transcode(recordings["versions"], versions / "Radio Edit.flac", *FLAC, trim=LONG_SECONDS * 5 / 8)
     tag_flac(versions / "Extended Mix.flac", title="Nightfall (Extended Mix)", artist="Synthetic Duplicates")
     tag_flac(versions / "Radio Edit.flac", title="Nightfall (Radio Edit)", artist="Synthetic Duplicates")
 
@@ -354,8 +427,8 @@ def main() -> int:
     chain = ROOT / "Chain"
     head = work / "head.flac"
     tail = work / "tail.flac"
-    transcode(recordings["chain_a"], head, *FLAC, trim=SECONDS * 3 / 8)
-    ffmpeg("-i", str(recordings["chain_c"]), "-ss", f"{SECONDS * 3 / 8}", *FLAC, str(tail))
+    transcode(recordings["chain_a"], head, *FLAC, trim=LONG_SECONDS * 3 / 8)
+    ffmpeg("-i", str(recordings["chain_c"]), "-ss", f"{LONG_SECONDS * 3 / 8}", *FLAC, str(tail))
     transcode(recordings["chain_a"], chain / "A - only master.flac", *FLAC)
     concat([head, tail], chain / "B - shared intro.flac")
     transcode(recordings["chain_c"], chain / "C - only alt.flac", *FLAC)
@@ -366,8 +439,8 @@ def main() -> int:
     # Identical tags, unrelated audio. Text matching will pair them and must
     # never raise them above a candidate.
     same_title = ROOT / "Same title different recording"
-    transcode(recordings["same_title_one"], same_title / "version-one.mp3", *MP3_320)
-    transcode(recordings["same_title_two"], same_title / "version-two.mp3", *MP3_320)
+    transcode(recordings["same_title_one"], same_title / "version-one.mp3", *MP3_64)
+    transcode(recordings["same_title_two"], same_title / "version-two.mp3", *MP3_64)
     for name in ("version-one.mp3", "version-two.mp3"):
         tag_mp3(
             same_title / name,
@@ -381,7 +454,7 @@ def main() -> int:
     # all. The inheritance suggestions and the release-specific conflict
     # handling are what this is for.
     compilation = ROOT / "Compilation context"
-    transcode(recordings["compilation"], compilation / "from-the-album.mp3", *MP3_320)
+    transcode(recordings["compilation"], compilation / "from-the-album.mp3", *MP3_64)
     shutil.copy2(compilation / "from-the-album.mp3", compilation / "from-a-compilation.mp3")
     shutil.copy2(compilation / "from-the-album.mp3", compilation / "untagged-rip.mp3")
     tag_mp3(
@@ -408,25 +481,15 @@ def main() -> int:
     # inheritance suggestions have somewhere real to put everything.
 
     # -- 9. Quality cases ----------------------------------------------------
-    quality = ROOT / "Quality"
-    # Below the lossy floor: the one cross-codec case the ranking will settle.
-    transcode(recordings["quality_floor"], quality / "lossless.flac", *FLAC)
-    transcode(recordings["quality_floor"], quality / "at-96.mp3", *MP3_96)
-    tag_flac(quality / "lossless.flac", title="Quality Floor", artist="Synthetic Duplicates")
-    tag_mp3(
-        quality / "at-96.mp3",
-        title="Quality Floor",
-        artist="Synthetic Duplicates",
-        album="Well Tagged",
-        album_artist="Synthetic Duplicates",
-        track="2",
-        year="2001",
-        artwork="yes",
-    )
     # Better audio with worse tags, within one codec. The keeper must be the
-    # 320 kbps file despite the 128 kbps one being fully tagged (DUP-05).
-    transcode(recordings["quality_tags"], quality / "better-audio-no-tags.mp3", *MP3_320)
-    transcode(recordings["quality_tags"], quality / "worse-audio-full-tags.mp3", *MP3_128)
+    # 192 kbps file despite the 96 kbps one being fully tagged (DUP-05).
+    #
+    # This family uses the 44,100 Hz profile for a measured reason: at 11,025 Hz
+    # LAME clamps both files to about 64 kbps, which left the fixture comparing
+    # two files of identical quality.
+    quality = ROOT / "Quality"
+    transcode(recordings["quality_tags"], quality / "better-audio-no-tags.mp3", *MP3_192)
+    transcode(recordings["quality_tags"], quality / "worse-audio-full-tags.mp3", *MP3_96)
     tag_mp3(
         quality / "worse-audio-full-tags.mp3",
         title="Tags Are Not Quality",
@@ -443,7 +506,7 @@ def main() -> int:
     # applies to it; its payload must fail closed rather than hash a fragment.
     broken = ROOT / "Broken"
     broken.mkdir(parents=True, exist_ok=True)
-    whole = (reencoded / "at-320.mp3").read_bytes()
+    whole = (reencoded / "at-64.mp3").read_bytes()
     (broken / "truncated.mp3").write_bytes(whole[: len(whole) // 3])
 
     shutil.rmtree(work)

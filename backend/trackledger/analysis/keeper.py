@@ -579,8 +579,7 @@ def _decide_among_equals(
             -metadata_score(candidate),
             tuple(-value for value in _artwork_rank(candidate)),
             _path_rank(candidate, path_preferences),
-            candidate.sha256,
-            str(candidate.file_id),
+            _tie_break(candidate),
         ),
     )
     winner = ranked[0]
@@ -594,9 +593,7 @@ def _decide_among_equals(
                 "ranking": _ranking_detail(ranked),
             },
         )
-    criterion, reason_code, summary = _which_criterion_decided(
-        winner, ranked[1], path_preferences
-    )
+    criterion, reason_code, summary = _which_criterion_decided(winner, ranked[1], path_preferences)
 
     return KeeperDecision(
         outcome=KeeperOutcome.RECOMMENDED,
@@ -612,31 +609,39 @@ def _decide_among_equals(
     )
 
 
-def _path_rank(
-    candidate: KeeperCandidate, preferences: Sequence[str]
-) -> tuple[int, int, int, str]:
-    """Location preference, lowest first.
+def _path_rank(candidate: KeeperCandidate, preferences: Sequence[str]) -> tuple[int, int, int]:
+    """Location *preference*, lowest first. Criterion 5 of six.
 
     A configured prefix wins if one matches; otherwise the shallower path, then
-    the shorter one, then alphabetical. "Preferred file location" with nothing
-    configured still has to mean something, and both fallbacks earn their
-    place: a file two directories down is more likely to be the organised copy
-    than one five directories down in a dated import folder, and between
-    ``01 - Track.mp3`` and ``01 - Track (copy).mp3`` the shorter name is the
-    original. Sorting on the string alone would pick the copy, because ``(``
-    sorts before ``.``.
+    the shorter name. "Preferred file location" with nothing configured still
+    has to mean something, and both fallbacks earn their place: a file two
+    directories down is more likely to be the organised copy than one five
+    directories down in a dated import folder, and between ``01 - Track.mp3``
+    and ``01 - Track (copy).mp3`` the shorter name is the original.
+
+    Deliberately **not** including the path itself. An earlier version did, and
+    because a library's paths are unique it always separated two candidates —
+    which made criterion 6, the deterministic tie-breaker, unreachable. Two
+    copies at the same depth with the same name length are genuinely equally
+    preferred, and saying so is more honest than inventing a preference out of
+    alphabetical order.
     """
     matched = len(preferences)
     for index, prefix in enumerate(preferences):
         if candidate.relative_path.startswith(prefix):
             matched = index
             break
-    return (
-        matched,
-        candidate.path_depth,
-        len(candidate.relative_path),
-        candidate.relative_path,
-    )
+    return (matched, candidate.path_depth, len(candidate.relative_path))
+
+
+def _tie_break(candidate: KeeperCandidate) -> tuple[str, str, str]:
+    """Criterion 6: stable, arbitrary, and the same on every rerun.
+
+    Path first, because alphabetical order is something a person can predict;
+    then the content hash and the file id, which guarantee an answer even for
+    two files whose paths somehow compare equal.
+    """
+    return (candidate.relative_path, candidate.sha256, str(candidate.file_id))
 
 
 def _which_criterion_decided(

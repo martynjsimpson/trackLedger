@@ -1619,13 +1619,19 @@ class AnalysisEngine:
             run.blocks_capped = progress.blocks_capped
             run.pairs_capped = progress.pairs_capped
             run.finished_at = utc_now()
-            run.detail = {
-                **detail,
-                "pairs_already_established": dict(progress.already_established),
-                "recommendations": progress.recommendations,
-                "inheritance_suggestions": progress.suggestions,
-                "errors_sample": errors[:10],
-            }
+            # Written into the caller's mapping as well as the row, so the
+            # result a caller holds says the same thing the database does.
+            # Returning less than was recorded is how a counter ends up
+            # visible in one place and absent from the other.
+            detail.update(
+                {
+                    "pairs_already_established": dict(progress.already_established),
+                    "recommendations": progress.recommendations,
+                    "inheritance_suggestions": progress.suggestions,
+                    "errors_sample": errors[:10],
+                }
+            )
+            run.detail = dict(detail)
             if errors:
                 run.error = "; ".join(errors[:5])
 
