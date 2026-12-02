@@ -104,6 +104,22 @@ class TestProbeClassification:
         assert 0 < database_probe.PROBE_TIMEOUT_SECONDS <= 5
 
 
+class TestSkipReasonWording:
+    def test_skip_reason_contains_the_strings_ci_greps_for(self) -> None:
+        # COUPLING WITH .github/workflows/ci.yml: the CI gate there fails the job
+        # if any skipped test's message matches (case-insensitively)
+        # "TRACKLEDGER_TEST_DATABASE_URL" or "test database". It is the second line
+        # of defence against this guard skipping when the require flag is set.
+        # Rewording the message so both are lost would silently blind that gate
+        # while CI stays green. If you change these, change ci.yml with them.
+        outcome, reason = database_probe.decide(_refused_url(), required=False)
+        assert outcome == "skip"
+        assert reason is not None
+        lowered = reason.lower()
+        assert "trackledger_test_database_url" in lowered
+        assert "test database" in lowered
+
+
 class TestDecision:
     def test_absent_skips_when_not_required(self) -> None:
         outcome, reason = database_probe.decide(_refused_url(), required=False)

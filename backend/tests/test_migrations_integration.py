@@ -5,8 +5,9 @@ partial indexes, JSONB, `timestamptz` semantics and CHECK constraints, and the
 whole point of these tests is to prove *PostgreSQL* enforces what the models
 claim. A test against SQLite would pass while proving nothing about production.
 
-Skipped with an explanatory message when ``TRACKLEDGER_TEST_DATABASE_URL`` is
-unset. They never touch a real music library: nothing here reads the filesystem.
+Skipped with an explanatory message when no test database is reachable; see
+``tests/database_probe.py`` for when that skips and when it fails. They never touch a real music library:
+nothing here reads the filesystem.
 """
 
 from __future__ import annotations
