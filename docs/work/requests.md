@@ -67,6 +67,18 @@ Reviewed: 0 — last 0.3.1, half refined as WORK-023; the bulk-operations half w
 
 ---
 
+### REQ-025
+Request ID: REQ-025
+Title: Analysis aborts part-way through on the real library, so duplicate review cannot be used
+Type: bug
+Status: inbox
+Priority: high
+Summary: The first analysis run on the owner's real library fails outright with "RuntimeError: Analysis failed", leaving no results to review. The database rejects the acoustic fingerprint evidence the run is trying to record, because the fingerprint value is far too long to be indexed and the column it is written to carries an index. The library scan itself succeeded, so the failure is in analysis alone. This blocks all hands-on testing of the duplicate detection shipped in 0.3.0 and 0.3.1 — the feature cannot be exercised against a real collection at all until a run completes.
+Notes: Observed error: `psycopg.errors.ProgramLimitExceeded` — "index row size 7384 exceeds btree version 4 maximum 2704 for index ix_file_evidence_value" — raised on a 50-row batch INSERT into `file_evidence`. The failing rows are mechanism `fingerprint`, comparison domain `chromaprint:v1:algorithm2`, with `value` holding a ~10,000-character comma-separated Chromaprint vector; the `detail` JSONB already records `truncated: True`, so the stored value is a truncation of something longer still. PostgreSQL's hint suggests indexing a hash of the value or using full-text indexing. Affected run `e9e262cb-d48f-4740-9831-e5abc33782a5`, library `a691ff6d-a41b-48e6-8c0c-a28a76e4a820`. Note that this is an index limit rather than a column limit, so it will reproduce on any library containing tracks long enough to produce a large fingerprint, not just this one.
+Source: human request (direct), from a failed analysis run on the real NAS library
+
+---
+
 ## Refined requests
 
 ### REQ-001
