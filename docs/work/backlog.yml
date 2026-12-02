@@ -809,3 +809,151 @@ items:
     suggested_agents: [principal-architect]
     evidence: docs/PRD.md §9, §5.1 CAT-06; docs/TECHNICAL_ARCHITECTURE.md §13; docs/adr/0014-per-format-reader-versions.md
     done_in: []
+
+  # -------------------------------------------------------------------------
+  # Arrived from the archived release plans and progress tracker when those
+  # were retired to docs/archive (REQ-020..REQ-024). WORK-024 is the one that
+  # affects every other item in flight: it repairs the project's own
+  # verification command.
+  # -------------------------------------------------------------------------
+
+  - id: WORK-023
+    source_request: REQ-020
+    source_release: null
+    title: Configurable catalogue columns
+    type: feature
+    capability: Catalogue
+    status: ready
+    priority: medium
+    confidence: high
+    summary: >-
+      The catalogue table has a fixed set of columns - Artist, Title, Album, Format, Time, Rate,
+      Size and State - and the user cannot add, remove or reorder them. On a 50,000-file library
+      the useful column depends entirely on what is being reviewed, which is why CAT-09 asks for
+      configurable columns. This is the half of CAT-09 that can be specified without a product
+      decision; the bulk-operations half is still an open question on REQ-020 and is deliberately
+      not part of this item. The catalogue already stores far more per file than it shows -
+      container, codec, sample rate, channels, bit depth, bitrate mode, artwork presence, scan
+      status and error state among them - so this is a presentation capability over data that
+      exists, not new extraction.
+    acceptance:
+      - The user can add, remove and reorder catalogue columns from the available observed and technical fields, and the chosen set persists for the session at minimum.
+      - The available set is driven by what the catalogue actually holds, so a field the scanner records becomes offerable without a UI change listing it by hand.
+      - Removing every column is prevented, and a minimum identifying column is always retained.
+      - Sorting and filtering continue to work on a column whether or not it is currently displayed, so hiding a column never silently narrows a query. A test asserts this.
+      - A column showing a value that is unavailable, not applicable, not analysed or malformed renders that state distinctly rather than as an empty cell or a zero, per PRD CAT-04.
+      - Bitrate and other per-codec columns carry their codec context so no cross-codec comparison is implied, per ADR-0015.
+      - Column configuration does not change server-side pagination, cross-page selection scope or exact counts; a test asserts a selection survives a column change.
+      - Existing columns and their current default order are preserved as the default configuration, so a user who changes nothing sees exactly what they see today.
+      - make verify passes, and frontend tests cover the hidden-column sort/filter case and the selection-survives-reconfiguration case.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.1 CAT-09; docs/archive/RELEASE_0.2_PLAN.md ("Not done, and not claimed")
+    done_in: []
+
+  - id: WORK-024
+    source_request: REQ-022
+    source_release: null
+    title: Make the integration-test skip guard test database reachability, not variable presence
+    type: bug
+    capability: Developer tooling
+    status: ready
+    priority: high
+    confidence: high
+    summary: >-
+      `make verify` fails outright on any machine where `make dev-db` is not running, reporting
+      hundreds of errors that look like real failures. The backend integration tests are written
+      to skip with an explanatory message when no PostgreSQL is available and do exactly that
+      under plain pytest, but the Makefile exports TRACKLEDGER_TEST_DATABASE_URL unconditionally
+      at Makefile:24, so the guard at backend/tests/conftest.py:115 sees a URL, concludes a
+      database is available, and the tests then error on connection. Observed - `make verify`
+      gives 546 passed and 280 errors with no database up, where the same suite under pytest gives
+      544 passed and 282 skipped. Either the guard tests reachability rather than the presence of
+      the variable, or the Makefile exports the URL only for targets that have started the
+      database. This is listed first in the current release because every acceptance criterion in
+      flight is verified by `make verify`, and a command that fails by default is not a gate.
+    acceptance:
+      - With no test database running, `make verify` completes with integration tests skipped and an explanatory message, and a non-zero exit only for genuine failures.
+      - With a test database running, the same integration tests execute rather than skip, and a real connection failure still fails loudly rather than skipping.
+      - The skip decision is made on reachability or on a target that genuinely started the database - not on the mere presence of TRACKLEDGER_TEST_DATABASE_URL.
+      - A deliberately wrong but present database URL produces a clear failure, not a silent skip. This is the regression the fix must not introduce, and it has its own test.
+      - "`make verify-backend` and a direct pytest invocation agree on which tests skip, verified by comparing their collected skip sets."
+      - CI, where the database is always present, continues to run every integration test; a test or CI assertion proves the suite is not silently skipping there.
+      - The reachability probe is bounded by a short explicit timeout so a hung or firewalled host does not stall the suite.
+      - backend/README.md and docs/TEST_DEBT.md are updated to match the resulting behaviour, and the P1 entry for this is cleared or rewritten.
+      - make verify passes, and was run in both states - with and without the database up.
+    remaining: Whole item; nothing built. Owner choice of fix location (guard versus Makefile) is open but either satisfies the criteria.
+    dependencies: []
+    suggested_agents: [devops-engineer, test-engineer]
+    evidence: docs/archive/PROGRESS.md §8 K7; docs/TEST_DEBT.md; Makefile:24; backend/tests/conftest.py:115
+    done_in: []
+
+  - id: WORK-025
+    source_request: REQ-023
+    source_release: null
+    title: Spike - analysis throughput and resource cost on the real 50,000-file library
+    type: spike
+    capability: Duplicate discovery
+    status: ready
+    priority: medium
+    confidence: medium
+    summary: >-
+      Scan throughput is measured on the real library - 131 ms per MP3 on a full scan, 37 ms per
+      file on an incremental that finds nothing - but analysis throughput is not measured at all.
+      Release 0.3 added fingerprinting, payload hashing and decoded-audio comparison, none of
+      which has been timed at scale, and there is no 50,000-row scale test. Without a figure
+      nobody can say whether a full analysis run takes an hour or a weekend, whether the
+      31-minute incremental scan floor is still the dominant cost or has been overtaken, or
+      whether the NAS resource limits are adequate. This runs against the same single pass over
+      the real library that WORK-021 needs for its threshold measurements, so it depends on
+      WORK-021 and reports from that run rather than collecting the collection twice.
+    acceptance:
+      - docs/spikes/WORK-025.md exists with populated ## Findings and ## Recommendations sections.
+      - Findings report wall-clock time for a full analysis run and for an incremental run that finds nothing, per-file cost broken down by mechanism - payload hash, decoded comparison, fingerprint, text and duration candidates - and peak memory and CPU.
+      - Findings state for every figure whether it was measured on the NAS or on a development machine, and name the hardware, because the two are not comparable and the NAS is the deployment target.
+      - Findings compare the analysis cost against the known 31-minute incremental scan floor and say plainly which now dominates.
+      - Findings state whether the configured bounds - candidate blocking, block size, candidates per file, pairs per run, subprocess timeouts, concurrency and batch size - were hit during the run, since a cap that fires is reported as incomplete coverage and changes what the timing means.
+      - Findings say whether the NAS resource limits are adequate and how the cost scales as the library grows, with the scaling claim grounded in the measured per-file figures rather than asserted.
+      - The run is read-only; the document confirms nothing was written to the library.
+      - Recommendations are numbered R1, R2, ... and either state the current performance is acceptable with the evidence, or name specific changes - bound adjustments, a scale test to add, or resource limits to raise.
+      - Measurements come from the same analysis pass WORK-021 performs, not a second run over the real collection.
+      - No code ships and no version is bumped.
+    remaining: Whole investigation. Runs with WORK-021's pass over the real library.
+    dependencies: [WORK-021]
+    suggested_agents: [principal-architect]
+    evidence: docs/archive/PROGRESS.md §8 K9
+    done_in: []
+
+  - id: WORK-026
+    source_request: REQ-024
+    source_release: null
+    title: Establish a lawful DRM and video MP4 refusal fixture, or record that none is possible
+    type: maintenance
+    capability: Catalogue
+    status: ready
+    priority: low
+    confidence: medium
+    summary: >-
+      TrackLedger must refuse DRM-protected and video MP4 files rather than mis-parsing them, and
+      that refusal is currently covered only by a unit test of the codec-family mapping, never by
+      exercising a real file. The difficulty is genuine rather than neglect - a DRM-protected file
+      cannot be synthesised without the DRM, and a video MP4 fixture is redistributable only if
+      its content is. So the deliverable is either a lawful fixture or a plainly recorded limit,
+      and recording the limit is an acceptable outcome rather than a failure. Candidate
+      approaches - generate a video MP4 from synthetic frames under a permissive licence, or
+      construct a container whose atoms declare an encrypted or video track without carrying any
+      real protected content.
+    acceptance:
+      - Either a lawful fixture exists under fixtures/ exercising the refusal path end to end, or docs/TEST_DEBT.md records why none can be constructed and what the mapping test does and does not prove.
+      - Where a fixture is built, it is synthetic or explicitly redistributable, its provenance and licence are recorded in fixtures/README.md, and it contains no real protected content and no real music.
+      - Where a fixture is built, a test asserts the file is refused with a recorded parse error rather than parsed as audio, and that the refusal does not fail the surrounding scan - per PRD CAT-02, a supported extension over an unsupported stream is an explicit error.
+      - A video MP4 and a DRM-protected MP4 are treated as separate cases; a verdict on one is not reported as covering the other.
+      - Where the conclusion is that no lawful fixture is possible, that is stated as the outcome with its reasoning, the K10 entry is closed as accepted rather than left open, and the residual risk is named.
+      - The existing codec-family mapping unit test is retained either way.
+      - make verify passes.
+    remaining: Whole item; nothing built. Resolve before any release that writes to files, since a misidentified container is more dangerous once writes exist.
+    dependencies: []
+    suggested_agents: [test-engineer]
+    evidence: docs/archive/PROGRESS.md §8 K10; docs/TEST_DEBT.md; docs/PRD.md §5.1 CAT-02
+    done_in: []

@@ -56,56 +56,14 @@ a decision — do it, reject it, or park it against a named trigger.
 Request ID: REQ-020
 Title: Choose which catalogue columns you see, and act on a selection in bulk
 Type: feature
-Status: inbox
-Priority: high
-Summary: CAT-09 asks for reusable combined filters, sorting, grouping and configurable columns, together with selecting all matching records across all pages and acting on them. Most of it shipped in 0.2 — filters, sorting, cross-page selection with exact scope and counts, and artist and album browsing with drill-down all work. Two parts never did. Configurable columns do not exist: the catalogue table has a fixed set of Artist, Title, Album, Format, Time, Rate, Size and State, and the user cannot add, remove or reorder them, which matters on a 50,000-file library where the useful column depends entirely on what is being reviewed. Bulk operations, as distinct from bulk review, also do not exist: a selection can be made across pages but nothing can be done to it. Add column configuration that persists for the session at minimum, and the ability to act on a cross-page selection.
-Notes: Recorded as unbuilt in two places: docs/archive/PROGRESS.md states "configurable columns and bulk operations (as opposed to bulk review) are still unbuilt", and docs/archive/RELEASE_0.2_PLAN.md lists CAT-09's configurable columns under "Not done, and not claimed". PRD priority P0, hence high, though it has shipped three releases without blocking anything — so the P0 label and its actual urgency disagree, and that is worth a decision at refinement rather than inheriting. No target release: this was 0.2 scope that was consciously dropped and never rescheduled. Honest provenance: this requirement was missed by the /work-ingest verification pass, which classified PRD §5.1 as built from the presence of a working catalogue without reading the project's own record of what 0.2 did not finish.
-Work items: none yet
+Status: needs-refinement
+Priority: medium
+Summary: CAT-09 asks for reusable combined filters, sorting, grouping and configurable columns, together with selecting all matching records across all pages and acting on them. Most of it shipped in 0.2 — filters, sorting, cross-page selection with exact scope and counts, and artist and album browsing with drill-down all work. Two parts never did. Configurable columns do not exist: the catalogue table has a fixed set of Artist, Title, Album, Format, Time, Rate, Size and State, and the user cannot add, remove or reorder them, which matters on a 50,000-file library where the useful column depends entirely on what is being reviewed. Bulk operations, as distinct from bulk review, also do not exist: a selection can be made across pages but nothing can be done to it. The columns half is now specified as WORK-023 and needs nothing further. The bulk-operations half cannot be: in a read-only product the only things that can be applied to a catalogue selection are duplicate review decisions, which already exist as bulk review, and from 0.4 the generation of proposals from a filtered set, which WORK-008 already covers. So — which operation should a cross-page catalogue selection actually perform that it cannot today?
+Notes: Recorded as unbuilt in two places: docs/archive/PROGRESS.md states "configurable columns and bulk operations (as opposed to bulk review) are still unbuilt", and docs/archive/RELEASE_0.2_PLAN.md lists CAT-09's configurable columns under "Not done, and not claimed". Honest provenance: this requirement was missed by the /work-ingest verification pass, which classified PRD §5.1 as built from the presence of a working catalogue without reading the project's own record of what 0.2 did not finish. Priority lowered from high to medium at refinement, against the PRD's P0 label: the request's own note flags that the label and the actual urgency disagree, and the evidence supports the note — three releases have shipped without this blocking anything, and the missing half is a usability improvement on a library that is already reviewable. Raise it back if column choice is in practice what makes a 50,000-file review session workable. Kept at needs-refinement rather than refined because the bulk-operations half is a real product question, asked at the end of the Summary; WORK-023 can proceed regardless of the answer.
+Work items: WORK-023
 Source: docs/PRD.md §5.1 CAT-09
-
-### REQ-021
-Request ID: REQ-021
-Title: Confirm whether the published container images are actually public
-Type: chore
-Status: inbox
-Priority: medium
-Summary: The deployment model assumes the GHCR packages are public, so that Portainer on the NAS pulls them with no registry credentials. That has never been confirmed, and the available evidence is contradictory: an anonymous manifest request returns 404, which is what GHCR returns for a private package, yet the NAS pull succeeds. Either the packages are public and the probe is misleading, or they are private and Portainer is holding registry credentials nobody has written down. Both readings have consequences — the second means a fresh deployment on another machine would fail in a way that looks like a broken image. Check the package settings directly and record which it is, then either make them public or document the registry authentication the deployment depends on.
-Notes: Open since 0.2.0. Needs the owner to look at github.com/users/martynjsimpson/packages; it cannot be settled from inside the repository. Tracked as K6.
-Work items: none yet
-Source: docs/archive/PROGRESS.md §8 K6
-
-### REQ-022
-Request ID: REQ-022
-Title: make verify fails instead of skipping when the test database is not running
-Type: bug
-Status: inbox
-Priority: medium
-Summary: The backend integration tests are written to skip with an explanatory message when no PostgreSQL is available, and they do exactly that when pytest is invoked directly. Under make they do not: the Makefile exports TRACKLEDGER_TEST_DATABASE_URL unconditionally, so the skip guard sees a URL, concludes a database is available, and the tests then error on connection instead. The effect is that make verify fails outright on any machine where make dev-db is not currently running, reporting hundreds of errors that look like real failures. Observed directly: a make verify run produced 546 passed and 280 errors with no database up, and the same suite under plain pytest produced 544 passed and 282 skipped. The guard should test reachability rather than the presence of the variable, or the Makefile should only export the URL for targets that have started the database.
-Notes: Tracked as K7 and as a P1 entry in docs/TEST_DEBT.md. The cost is not cosmetic: a verification command that fails by default trains people to ignore its output, and it is the first thing a new contributor runs.
-Work items: none yet
-Source: docs/archive/PROGRESS.md §8 K7
-
-### REQ-023
-Request ID: REQ-023
-Title: How long does analysis take on the real 50,000-file library?
-Type: spike
-Status: inbox
-Priority: medium
-Summary: Scan throughput is measured on the owner's real library — 131 ms per MP3 on a full scan, 37 ms per file on an incremental that finds nothing. Analysis throughput is not measured at all. Release 0.3 added fingerprinting, payload hashing and decoded-audio comparison, none of which has been timed at scale, there is no 50,000-row scale test, and no figure has been published. Without it there is no way to say whether a full analysis run takes an hour or a weekend, whether the 31-minute incremental scan floor is still the dominant cost or has been overtaken, or whether resource limits on the NAS are adequate. Measure a full analysis run and an incremental one against the real collection, record wall-clock time, per-file cost by mechanism, peak memory and CPU, and state plainly which figures are owner-reported from the NAS rather than from a development machine. What does analysis actually cost at this scale, and is it acceptable as the library grows?
-Notes: Tracked as K9, which PROGRESS.md describes as narrowed by 0.2's measurements and then widened again by 0.3. Partially overlaps WORK-021, the ADR-0021 fingerprint threshold spike derived from REQ-018, which must run against the real library and will produce timing data as a by-product — worth sequencing the two together rather than running the collection twice. Read-only work; the prohibition in CONTRIBUTING.md is on testing write permissions.
-Work items: none yet
-Source: docs/archive/PROGRESS.md §8 K9
-
-### REQ-024
-Request ID: REQ-024
-Title: The refusal path for DRM and video MP4 files is untested against a real file
-Type: maintenance
-Status: inbox
-Priority: low
-Summary: TrackLedger must refuse DRM-protected and video MP4 files rather than mis-parsing them, and that refusal is currently covered only by a unit test of the codec-family mapping — not by exercising a real file. The difficulty is genuine rather than neglect: a DRM-protected file cannot be synthesised without the DRM, and a video MP4 fixture is redistributable only if its content is. So the question is whether a lawful fixture can be constructed at all, and if not, what the next best evidence is. Options worth establishing include generating a video MP4 from synthetic frames with a permissive licence, constructing a container whose atoms declare an encrypted or video track without carrying real protected content, or accepting the mapping test as the limit and recording that plainly.
-Notes: Tracked as K10, recorded as open and accepted. Low priority deliberately — it guards a refusal rather than a behaviour, and the failure mode is a file being rejected that should have been rejected anyway. Worth resolving before any release that writes to files, since a misidentified container is more dangerous once writes exist.
-Work items: none yet
-Source: docs/archive/PROGRESS.md §8 K10
+Parked since: 0.3.1
+Reviewed: 0 — last 0.3.1, half refined as WORK-023; the bulk-operations half waits on an answer to the question in the Summary.
 
 ---
 
@@ -306,6 +264,53 @@ Summary: Support is deliberately narrow: MP3, FLAC and M4A containing AAC or ALA
 Notes: A rare spike that can be largely answered from data the project already holds — the format distribution endpoint built for CAT-06 reports every inventoried extension, not only the analysed ones. Start there rather than from first principles. ADR-0014's per-format reader versions and the 0.2.5 promotion mechanism mean a format added later is reprocessed by the next incremental scan without re-reading existing files, so the upgrade path is already solved; the question is purely whether the reader work is justified.
 Work items: WORK-022
 Source: docs/PRD.md §9
+
+### REQ-021
+Request ID: REQ-021
+Title: Confirm whether the published container images are actually public
+Type: chore
+Status: blocked
+Priority: medium
+Summary: The deployment model assumes the GHCR packages are public, so that Portainer on the NAS pulls them with no registry credentials. That has never been confirmed, and the available evidence is contradictory: an anonymous manifest request returns 404, which is what GHCR returns for a private package, yet the NAS pull succeeds. Either the packages are public and the probe is misleading, or they are private and Portainer is holding registry credentials nobody has written down. Both readings have consequences — the second means a fresh deployment on another machine would fail in a way that looks like a broken image. Check the package settings directly and record which it is, then either make them public or document the registry authentication the deployment depends on.
+Notes: Open since 0.2.0. Needs the owner to look at github.com/users/martynjsimpson/packages; it cannot be settled from inside the repository. Tracked as K6. Not refined into a work item at refinement because the two possible answers produce different work — flipping a visibility setting, or documenting registry authentication in .env.example and the deployment docs — and writing criteria for both would mean specifying work that will half be thrown away. The owner check is a minute's work and unblocks it immediately.
+Work items: none yet
+Source: docs/archive/PROGRESS.md §8 K6
+Blocked on: The owner inspecting the GHCR package settings at github.com/users/martynjsimpson/packages and reporting whether the packages are public or private. No agent can read that page.
+Parked since: 0.3.1
+Reviewed: 0 — last 0.3.1, blocked at first refinement on an owner check that cannot be performed from inside the repository.
+
+### REQ-022
+Request ID: REQ-022
+Title: make verify fails instead of skipping when the test database is not running
+Type: bug
+Status: in-active-release
+Priority: high
+Summary: The backend integration tests are written to skip with an explanatory message when no PostgreSQL is available, and they do exactly that when pytest is invoked directly. Under make they do not: the Makefile exports TRACKLEDGER_TEST_DATABASE_URL unconditionally, so the skip guard sees a URL, concludes a database is available, and the tests then error on connection instead. The effect is that make verify fails outright on any machine where make dev-db is not currently running, reporting hundreds of errors that look like real failures. Observed directly: a make verify run produced 546 passed and 280 errors with no database up, and the same suite under plain pytest produced 544 passed and 282 skipped. The guard should test reachability rather than the presence of the variable, or the Makefile should only export the URL for targets that have started the database.
+Notes: Tracked as K7 and as a P1 entry in docs/TEST_DEBT.md. The cost is not cosmetic: a verification command that fails by default trains people to ignore its output, and it is the first thing a new contributor runs. Diagnosis confirmed at refinement against the code: Makefile:24 exports the variable unconditionally, and backend/tests/conftest.py:115 skips only when it is unset. Priority raised from medium to high, and selected into the current release ahead of the playback work: every acceptance criterion of every item in that release is verified by `make verify`, so a command that fails by default is not a gate. The one risk the fix must not introduce is a deliberately wrong database URL skipping silently instead of failing, which WORK-024 covers with its own criterion.
+Work items: WORK-024
+Source: docs/archive/PROGRESS.md §8 K7
+
+### REQ-023
+Request ID: REQ-023
+Title: How long does analysis take on the real 50,000-file library?
+Type: spike
+Status: refined
+Priority: medium
+Summary: Scan throughput is measured on the owner's real library — 131 ms per MP3 on a full scan, 37 ms per file on an incremental that finds nothing. Analysis throughput is not measured at all. Release 0.3 added fingerprinting, payload hashing and decoded-audio comparison, none of which has been timed at scale, there is no 50,000-row scale test, and no figure has been published. Without it there is no way to say whether a full analysis run takes an hour or a weekend, whether the 31-minute incremental scan floor is still the dominant cost or has been overtaken, or whether resource limits on the NAS are adequate. Measure a full analysis run and an incremental one against the real collection, record wall-clock time, per-file cost by mechanism, peak memory and CPU, and state plainly which figures are owner-reported from the NAS rather than from a development machine. What does analysis actually cost at this scale, and is it acceptable as the library grows?
+Notes: Tracked as K9, which PROGRESS.md describes as narrowed by 0.2's measurements and then widened again by 0.3. Partially overlaps WORK-021, the ADR-0021 fingerprint threshold spike derived from REQ-018, which must run against the real library and will produce timing data as a by-product — worth sequencing the two together rather than running the collection twice. Read-only work; the prohibition in CONTRIBUTING.md is on testing write permissions. Refined as a separate spike rather than merged into WORK-021, because the two answer genuinely different questions and merging would bury the performance answer inside a thresholds document. The shared cost is handled instead by making WORK-025 depend on WORK-021 and take its measurements from that same single pass over the real collection.
+Work items: WORK-025
+Source: docs/archive/PROGRESS.md §8 K9
+
+### REQ-024
+Request ID: REQ-024
+Title: The refusal path for DRM and video MP4 files is untested against a real file
+Type: maintenance
+Status: refined
+Priority: low
+Summary: TrackLedger must refuse DRM-protected and video MP4 files rather than mis-parsing them, and that refusal is currently covered only by a unit test of the codec-family mapping — not by exercising a real file. The difficulty is genuine rather than neglect: a DRM-protected file cannot be synthesised without the DRM, and a video MP4 fixture is redistributable only if its content is. So the question is whether a lawful fixture can be constructed at all, and if not, what the next best evidence is. Options worth establishing include generating a video MP4 from synthetic frames with a permissive licence, constructing a container whose atoms declare an encrypted or video track without carrying real protected content, or accepting the mapping test as the limit and recording that plainly.
+Notes: Tracked as K10, recorded as open and accepted. Low priority deliberately — it guards a refusal rather than a behaviour, and the failure mode is a file being rejected that should have been rejected anyway. Worth resolving before any release that writes to files, since a misidentified container is more dangerous once writes exist. Refined without needing a human decision, because the request already enumerates the candidate approaches and names recording the limit as an acceptable outcome; WORK-026 makes that explicit, so the item cannot stall on being unable to build a fixture. The DRM case and the video case are kept separate in the criteria, since a verdict on one does not cover the other.
+Work items: WORK-026
+Source: docs/archive/PROGRESS.md §8 K10
 
 ---
 

@@ -1,7 +1,7 @@
 # Active Release
 
 Version: TBD
-Status: proposed
+Status: approved
 
 
 <!--
@@ -69,8 +69,15 @@ paging; playable rows gain a play control and an add-to-queue control; a session
 holds what is coming next; and a real amplitude envelope of the whole track, generated from
 decoded audio and cached, renders in the player and is clickable to seek.
 
-Sequencing: WORK-001 is first and gates everything else, because nothing can play until audio
-can be fetched and the waveform generator reads through the same resolution and validation
+WORK-024 is carried alongside that goal rather than as part of it, and it goes first. Every
+acceptance criterion below is verified by `make verify`, and `make verify` currently fails by
+default on any machine without the development database running — 280 errors that are not
+failures. Fixing a gate the release is measured against is a prerequisite to the release, not a
+feature of it, which is why it appears here and not in a later cycle.
+
+Sequencing: WORK-024 first, so the verification command means something before six items are
+measured against it. Then WORK-001, which gates everything else, because nothing can play until
+audio can be fetched and the waveform generator reads through the same resolution and validation
 path. WORK-002 next, since it owns the audio element every other item drives. WORK-003 and
 WORK-004 land together — REQ-001's add-to-queue control and REQ-002's queue toggle both point
 at the queue, so neither is complete without it. WORK-005 and WORK-006 are the waveform, and
@@ -78,6 +85,20 @@ WORK-006 must ship its pending-and-failed fallback regardless of how WORK-005 pe
 player is usable before any envelope exists.
 
 ## Selected work items
+
+### WORK-024 — Make the integration-test skip guard test database reachability, not variable presence
+Source: REQ-022
+Type: bug | Priority: high | Status: ready
+The release prerequisite, and the only item here that is not playback. `make verify` fails
+outright without the development database up, because `Makefile:24` exports
+`TRACKLEDGER_TEST_DATABASE_URL` unconditionally while the guard at
+`backend/tests/conftest.py:115` skips only when that variable is unset — so the guard concludes
+a database is present and the tests error on connection. Measured: 546 passed and 280 errors
+under `make verify` with no database, against 544 passed and 282 skipped under plain pytest.
+Either the guard tests reachability or the Makefile exports the URL only for targets that
+started the database; either satisfies the criteria. The regression to avoid is the opposite
+failure — a deliberately wrong but present URL skipping silently instead of failing — and it
+carries its own criterion. Full acceptance criteria in `backlog.yml`.
 
 ### WORK-001 — Authorised audio streaming endpoint with HTTP byte-range support
 Source: REQ-005
@@ -182,14 +203,25 @@ audio. Full acceptance criteria in `backlog.yml`.
   service mounts the library writable must still pass.
 - **REQ-003 is split by owner, not by feature** — WORK-005 backend, WORK-006 frontend — because
   the two have different acceptance criteria and can be verified independently.
+- **0.3.5 is a deliberate intermediate release between 0.3 and 0.4, confirmed by the owner, and
+  PRD §8 now carries its row** — "0.3.5 Audition", with the scope and gate above, sitting between
+  0.3 Analysis and 0.4 Planning. PRD §5.1 CAT-07 is annotated `(0.3.5)` and records the reading
+  this release rests on: feature creep means playlists, shuffle, repeat, crossfade, gapless and
+  library-wide streaming, not seeking. The roadmap and the shipped versions now agree, so nothing
+  downstream has to re-derive where this release came from.
+- **No PRD §8.5 acceptance-criteria section was added for 0.3.5**, unlike §8.1 to §8.4 for the four
+  shipped releases. Those predate this work-management model, which puts testable criteria in
+  `backlog.yml` and what-was-verified in this file's verification bar. A §8.5 would be a second
+  copy of the seven items' criteria, and the copy that drifts. Say so if the PRD should remain the
+  single home for acceptance criteria and it will be written instead.
+- **WORK-024 is carried in this release as a prerequisite, not as scope.** It is the only
+  non-playback item here. The reasoning is narrow and does not generalise into a licence to attach
+  unrelated fixes to a themed release: this release's verification bar is `make verify`, and that
+  command currently fails by default. If the owner would rather keep the release purely about
+  playback, WORK-024 is cleanly separable — it shares no file and no dependency with the other six.
 
 ## Decisions needed
 
-- **The PRD delivery roadmap has no 0.3.5 row.** PRD §8 goes 0.3 Analysis straight to 0.4
-  Planning, so this release is authorised by the kickoff brief and by CAT-07 P1, not by the
-  roadmap. The owner decides whether PRD §8 gains a 0.3.5 milestone with its own gate; if so,
-  product-manager makes the edit, since `docs/PRD.md` is its to own. Leaving it unrecorded means
-  the roadmap and the shipped versions disagree from here on.
 - **The waveform storage shape, and whether it needs an ADR** — principal-architect. A new table
   for versioned peak envelopes is a data-model change, which is an explicit `consult_before`
   trigger on this project.
@@ -210,15 +242,20 @@ audio. Full acceptance criteria in `backlog.yml`.
 
 ## Required agents
 
+- **devops-engineer** — WORK-024, which owns the `Makefile` half of the fix. Goes first, before
+  any other agent is briefed, since everything after it is verified by the command it repairs.
 - **backend-developer** — WORK-001, the media endpoint and its range, path-resolution and
   revalidation behaviour; WORK-005, peak generation, caching, invalidation and its migration.
 - **frontend-developer** — WORK-002 the shell-level player, WORK-003 the row controls, WORK-004
   the queue, WORK-006 the waveform rendering and seeking.
-- **test-engineer** — every item. The range-parsing, path-escape and auth failure paths on
-  WORK-001; the navigation-continuity assertion on WORK-002; the distinct-physical-copy identity
-  test on WORK-003; the unplayable-item skip on WORK-004; the invalidation, concurrency and
-  timeout paths on WORK-005; the pending and failed fallbacks on WORK-006. Also owns `fixtures/`,
-  which needs synthetic audio with known leading and trailing silence for WORK-005.
+- **test-engineer** — every item. WORK-024's `backend/tests/conftest.py` guard, which is the half
+  of that fix outside the Makefile, plus the wrong-URL-must-still-fail regression test. The
+  range-parsing, path-escape and auth failure paths on WORK-001; the navigation-continuity
+  assertion on WORK-002; the distinct-physical-copy identity test on WORK-003; the unplayable-item
+  skip on WORK-004; the invalidation, concurrency and timeout paths on WORK-005; the pending and
+  failed fallbacks on WORK-006. Also owns `fixtures/`, which needs synthetic audio with known
+  leading and trailing silence for WORK-005, and `docs/TEST_DEBT.md`, whose P1 entry for the skip
+  guard WORK-024 clears.
 - **principal-architect** — required before WORK-005 starts. Two `consult_before` triggers fire:
   a data-model change for envelope storage, and the decoding approach where a new dependency would
   otherwise be introduced. Also worth a look at WORK-001 as a new cross-cutting pattern, since it
@@ -233,6 +270,14 @@ model drift, documentation and `.env.example` match the code, `CHANGELOG.md` car
 entry, this verification bar records what was actually verified, and no secrets, credentials or
 real music are committed. Per item, additionally:
 
+- **WORK-024** — `make verify` is run in **both** states and the result of each recorded here:
+  with no test database running it completes with integration tests skipped and an explanatory
+  message, and with one running those same tests execute. A deliberately wrong but present
+  database URL fails rather than skips, with its own test. `make verify-backend` and a direct
+  pytest invocation agree on their collected skip sets. CI, where a database is always present,
+  is proved not to be silently skipping. The reachability probe carries a short explicit timeout.
+  This item is verified before the other six are briefed, since it is what makes their own
+  verification meaningful.
 - **WORK-001** — A fixture-backed test for each of: 206 with correct Content-Range, 416 on an
   unsatisfiable range, 200 with no Range header, HEAD parity, and each malformed range class.
   Traversal, absolute path, symlink escape, excluded directory and quarantine subtree each
@@ -265,8 +310,10 @@ real music are committed. Per item, additionally:
 
 ## Blockers
 
-None. WORK-001 gating the other five is sequencing within the release, not a blocker, and nothing
-here waits on an external dependency or on a spike.
+None. WORK-024 running before the rest, and WORK-001 gating the five playback items after it, are
+sequencing within the release rather than blockers, and nothing here waits on an external
+dependency or on a spike.
 
-The architect consultation on WORK-005 is a required step rather than a blocker: WORK-001 through
-WORK-004 can all proceed while it happens, and only WORK-005 and WORK-006 wait on it.
+The architect consultation on WORK-005 is a required step rather than a blocker: WORK-024 and
+WORK-001 through WORK-004 can all proceed while it happens, and only WORK-005 and WORK-006 wait
+on it.
