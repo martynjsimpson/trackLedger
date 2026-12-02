@@ -86,8 +86,37 @@ It lives in `media/` rather than `api/` because the peak generator is its second
 
 The check order is part of the contract, because the reason the client is told depends on it: identity
 and kind first (cheapest, and the commonest honest "no"), then catalogue state, then path policy
-(exclusions and quarantine), then filesystem containment, then byte identity. A file that is both
-quarantined and missing reports `file_quarantined`, because that is the fact the owner needs.
+(exclusions and quarantine), then filesystem containment, then byte identity. **Catalogue state wins
+over path policy, with no exception.** The recorded state is the catalogue's own finding about why a file
+cannot be served, and a path prefix is an inference about the same question; where they disagree, the
+finding is the better answer.
+
+In particular, quarantine is reached by two different routes and only one of them is the path check:
+
+- **`state = 'quarantined'` reports `file_quarantined` at the state check.** This is the deliberate,
+  common case — the owner set this file aside — and it needs no help from path policy to be answered
+  correctly.
+- **`state = 'missing'` under the quarantine subtree reports `file_missing`.** This usually means a file
+  was quarantined and then removed from quarantine, and `file_missing` is the truthful answer: the bytes
+  are not in the library and are not in quarantine either, so "quarantined" would send the owner looking
+  in a place the file has also left. `MISSING` is additionally the stronger claim of the two, because
+  CAT-02 permits it only after a scan achieved complete coverage of the subtree, while a quarantine path
+  prefix proves nothing by itself.
+- **The path check is therefore a second guard, not the primary route to `file_quarantined`.** What it
+  catches is a path under the quarantine subtree, or under a configured exclusion, whose recorded state
+  does *not* say so — a disagreement between the catalogue and the tree. It refuses, reporting
+  `file_quarantined` or `path_excluded` respectively, and the disagreement is worth a log line because it
+  means a scan has not caught up with the filesystem.
+
+**Correction, 2026-12-02.** As first written, this section stated the order above and then added that "a
+file that is both quarantined and missing reports `file_quarantined`, because that is the fact the owner
+needs" — which the stated order does not produce, and which test-engineer correctly found by pinning the
+state-first reading in a test and leaving the collision unasserted. The order was right and that sentence
+was wrong about which check serves the case it had in mind: the deliberate-quarantine case it was
+reaching for is answered by the state check, as set out above. No reason code, no check order and no
+implementation changes as a result; the second case asserts `file_missing`. The sentence is replaced
+rather than quietly deleted, because a contradiction that was acted on should be visible to whoever reads
+this next.
 
 **Opening is part of resolving.** The function opens the file with `O_RDONLY | O_NOFOLLOW` and `fstat`s
 the descriptor, comparing `st_size` and `st_mtime_ns` with the revision before returning. Validating a
@@ -158,6 +187,15 @@ response; a file *deleted* in that window makes `FileResponse` raise, which surf
 states that filesystem checks cannot eliminate races with uncontrolled external writers, and the music
 mount is read-only to every service in this release, so the only writer is something outside TrackLedger
 editing the library during playback.
+
+It also bounds what can be tested, which is worth stating so that the gap is read as a known limit rather
+than an oversight. `FileResponse` re-opens through `io.open`, so a test that patches `os.open` observes
+the resolver's flags and not the re-open's: `O_NOFOLLOW` on the serving path is asserted where this
+decision puts it, at the resolver, and cannot be asserted at the second open at all. That is the same
+residual window described above seen from the other side — the re-open is both the thing we do not
+control and the thing we cannot observe. Nothing further is owed here; if the window ever has to be
+closed, the change is to serve from the validated descriptor instead, which means giving up the
+framework's range implementation and should be weighed as that trade rather than as a test fix.
 
 ## Consequences
 
