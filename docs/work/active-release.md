@@ -113,7 +113,7 @@ carries its own criterion. Full acceptance criteria in `backlog.yml`.
 
 ### WORK-001 — Authorised audio streaming endpoint with HTTP byte-range support
 Source: REQ-005
-Type: feature | Priority: high | Status: ready
+Type: feature | Priority: high | Status: done
 The dependency for the whole release. Serve a catalogue file's bytes by internal file ID,
 resolved and validated against the configured library root and the current catalogue revision,
 never by a browser-supplied path. Ordinary HTTP byte ranges with correct 206, 416, Content-Range
@@ -555,3 +555,54 @@ analysis window produces about 9,479 bytes against a 2,704-byte ceiling. Fingerp
 has therefore never been stored for a normal-length track in any shipped release, CI included.
 What hid it was the fixture set: short synthetic tones, one of which fpcalc rejects as an empty
 fingerprint outright.
+
+## Verification bar — WORK-001, verified
+
+Measured by the release coordinator on a private PostgreSQL container with nothing else
+touching it.
+
+- **Full tree:** `make verify` **exit 0, 966 passed, 1 skipped**; frontend 9 passed; both
+  Compose files valid.
+- **94 tests** in `backend/tests/test_media_streaming.py` against a real application and a
+  real database. Criteria 1–10 are covered there; criterion 11's read-only mount assertion is
+  covered by `test_compose_safety.py`, which passes unmodified.
+- **Criterion 9, chunked transfer — proved, not asserted.** `TestClient` reassembles the body
+  and cannot distinguish a stream from a buffer, so the tests drive the ASGI app directly and
+  inspect each `http.response.body` message, discarding bytes so the harness cannot become the
+  buffer. An 8 MiB file arrives in ≥128 messages of ≤64 KiB summing to its size, for both a
+  full GET and a range. The direct proof: when the first body message is sent, at most 128 KiB
+  of the 8 MiB file has been read. `tracemalloc` peak stays under a quarter of the file, and
+  four concurrent large ranges under half while serving twice the file in total. A separate
+  test confirms no database connection is held while the body streams.
+- **Criterion 10, no re-read or re-hash per range — proved with controls.** A read ledger hooks
+  `io.open`, `builtins.open`, `os.open` and `os.read`. Two positive controls run first — a full
+  GET registers ≥8 MiB, a deliberate whole-file hash exactly 8 MiB — because a ledger that
+  cannot be shown to see what it reports absent proves nothing. Ranges at the start, middle,
+  end, as a suffix and of one byte each read at most the range plus 4 KiB; twenty repeated
+  seeks stay under 82 KiB; HEAD and a stale revision read nothing. Independently, a revision
+  seeded with a SHA-256 that is not the file's real hash returns that recorded value as the
+  ETag — a re-hash would have changed it.
+- **Criterion 3, HEAD parity:** verified. FastAPI's `get()` yields `methods={'GET'}` where
+  Starlette's own `Route` yields `{'GET','HEAD'}`, so the route declares both explicitly. The
+  route table is not introspectable because included routers are wrapped, so the declaration is
+  checked through the `Allow` header on a 405.
+- **Criterion 5, path refusals:** traversal, absolute path, symlink escape, excluded directory
+  and quarantine subtree each refused, each with its own test. A symlink escaping the library
+  reports `path_escaped` rather than `symlink_refused`, because containment resolves links
+  first; both are 403.
+- **Criteria 6 and 8:** a file missing or changed on disk does not stream, and no response
+  names a filesystem path or a credential — asserted explicitly rather than assumed.
+  `Cache-Control: private, no-cache` with `Vary: Cookie` and `nosniff`; no token in any URL.
+- **Starlette behaviour pinned** where it is not obvious: more than 100 ranges are ignored and
+  return a plain 200 of the whole file rather than 400 or 416 — bounded, because the file is
+  read once; a reversed range is 400; a zero-length suffix is 416; an absurd end clamps to 206;
+  overlapping ranges merge into one 206.
+
+**Not verified, and the release should not pretend otherwise.** Reads are counted at the Python
+level, so a C extension bypassing those hooks would be invisible — nothing on this path does
+that, but the limit is real. The descriptor-leak test counts `/proc/self/fd` and therefore
+skips on macOS; it has never been observed running, and Linux CI is where it will first
+execute. `O_NOFOLLOW` is asserted at the resolver and cannot be asserted at `FileResponse`'s
+re-open, which goes through `io.open` — the same residual window ADR-0024 accepts, now recorded
+there as the limit of what is testable rather than an oversight. And `O_NOFOLLOW` behaviour on
+the owner's NAS filesystem remains open, as `TECHNICAL_ARCHITECTURE.md` §13 records.
