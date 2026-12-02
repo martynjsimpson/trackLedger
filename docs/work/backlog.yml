@@ -983,6 +983,15 @@ items:
       fingerprints go through _pair_stage (analysis/engine.py:452), which is similarity-and-
       coverage based per ADR-0021 and never looks a fingerprint up by equality. This item delivers
       the observable outcome - analysis completes on real-length tracks - and does not prescribe how.
+      A second cause sits on the same path and is folded in here rather than split off - once the
+      index no longer rejects the insert, _existing_evidence (analysis/engine.py:668) loads whole
+      file_evidence rows, fingerprint value included, for the whole library at once, though the
+      only consumer (_is_current) reads algorithm, version, config hash and status. At 45,000
+      files that is roughly 450 MB held on a NAS for a column nothing reads, so the run would fail
+      again on memory. A run that dies of memory does not satisfy the first criterion, so this is
+      the same defect failing a second way, and shipping the index fix alone would fail at the
+      next NAS attempt. The data model already says fingerprints never group by equality -
+      GroupRelation has three members against EvidenceMechanism's four.
       The shape of the fix (a restricted index predicate, an index over a hash of the value, or a
       separate hash column) is principal-architect's decision, in docs/adr/, and the implementer
       builds to that decision. Priority is critical because a shipped, headline capability is
@@ -997,6 +1006,9 @@ items:
       - Duplicate grouping results are unchanged for PAYLOAD and DECODED evidence. The existing grouping tests still pass unmodified, and no query that relied on an index over value for those mechanisms loses its index support.
       - The stored fingerprint is not shortened, truncated or otherwise altered to make it fit - the failure is cured on the index side, not by discarding evidence. Where that is not possible the reason is recorded in the ADR.
       - The fix does not rely on mocking, patching or lowering the constraint in the test configuration.
+      - A fixture that produces a full-length fingerprint exists under fixtures/ - synthetic audio of at least 60 seconds, which yields roughly 4.6 KB of serialized fingerprint against the 2704-byte limit - and the tests in the criteria above use it. It is owned by test-engineer rather than by whoever writes the migration, contains no real music, and its provenance is recorded in fixtures/README.md. The existing fixtures are short tones that fpcalc rejects as an empty fingerprint, which is why this defect reached a real library without CI noticing; the fixture is what stops the class recurring.
+      - The analysis run's memory use does not grow with the size of the stored fingerprint values. Loading existing evidence to decide whether a file is current reads only the columns that decision uses, not whole rows carrying the fingerprint value, so that a 45,000-file library does not hold hundreds of megabytes of fingerprint strings for the length of the fingerprint stage. A test asserts the current-ness check does not load the value column, or that its peak memory is independent of value size; the fingerprint itself continues to be fetched through its bounded cache.
+      - The docstring on the existing-evidence loader no longer claims the fingerprint value is needed there, and states what the result is used for.
       - An Alembic migration carries any schema change, and round-trips cleanly - upgrade head, downgrade base, upgrade head - with no model drift reported. The round-trip is run, not assumed, and its result recorded in the active release's verification bar.
       - The migration applies to a database already holding file_evidence rows from earlier runs, preserves every existing row, and where it adds anything derived (for example a hash) backfills existing rows rather than leaving them unindexed or null.
       - A test covers the failure path as well as the success path - for example that a database with the old index in place reproduces the rejection, or that evidence which cannot be recorded for any reason fails the run with a diagnosable message naming the cause rather than a bare "Analysis failed".

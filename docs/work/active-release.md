@@ -192,7 +192,11 @@ for fingerprints, which are compared by similarity per ADR-0021. Criteria are be
 a run completes on oversized fingerprints, with a regression test proving the INSERT now succeeds
 and the value round-trips unaltered - because the shape of the fix is principal-architect's
 decision, to be recorded in `docs/adr/` before the migration is written. The stored fingerprint is
-not to be shortened to fit. Full acceptance criteria in `backlog.yml`.
+not to be shortened to fit. Two further obligations ride with it: the run must not exhaust memory
+once unblocked - `_existing_evidence` loads whole evidence rows, fingerprint included, for the
+whole library though nothing reads the value - and a synthetic fixture of at least 60 seconds,
+owned by test-engineer, must exist so the defect cannot recur unseen. Full acceptance criteria in
+`backlog.yml`.
 
 ## Decisions
 
@@ -283,7 +287,8 @@ not to be shortened to fit. Full acceptance criteria in `backlog.yml`.
   range-parsing, path-escape and auth failure paths on WORK-001; the navigation-continuity
   assertion on WORK-002; the distinct-physical-copy identity test on WORK-003; the unplayable-item
   skip on WORK-004; the invalidation, concurrency and timeout paths on WORK-005; the pending and
-  failed fallbacks on WORK-006; the oversized-fingerprint regression on WORK-027. Also owns `fixtures/`, which needs synthetic audio with known
+  failed fallbacks on WORK-006; the oversized-fingerprint regression on WORK-027, plus the full-length synthetic fixture
+  under `fixtures/` it depends on. Also owns `fixtures/`, which needs synthetic audio with known
   leading and trailing silence for WORK-005, and `docs/TEST_DEBT.md`, whose P1 entry for the skip
   guard WORK-024 clears.
 - **principal-architect** — required before WORK-027 is implemented: the shape of the fix is its
@@ -345,7 +350,9 @@ real music are committed. Per item, additionally:
   is recorded as having failed on the pre-fix schema. A second test drives a full analysis run on a
   fixture track long enough to produce an oversized fingerprint and asserts it completes. A
   fingerprint comparison gives the same score as before, and the existing grouping tests pass
-  unmodified. The stored value is not shortened. A failure path is tested, and a run that fails on
+  unmodified. The stored value is not shortened. The 60-second-plus synthetic fixture exists with provenance
+  recorded. A test shows the current-ness check does not load the fingerprint value column, and the
+  loader's docstring no longer says the value is needed. A failure path is tested, and a run that fails on
   a database rejection says so rather than reporting a bare "Analysis failed". Migration round-trip
   is **mandatory** and must be run with a database up, against one already holding `file_evidence`
   rows. The ADR exists before the migration does. A completed run on the owner's real library is
