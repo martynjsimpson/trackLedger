@@ -344,3 +344,75 @@ fixture `Various/windows-media-player-tags.mp3` now carries the two hazards that
 - [ ] **The progress line is not asserted end to end.** The tests cover the builder; nothing checks that
       a running scan's `job.progress.stage` reaches the Jobs page carrying it. The smoke gate asserts a
       synthetic job reports checkpointed progress, but not its wording.
+
+---
+
+## Release 0.3 — duplicate discovery and review
+
+The suite went from 478 to 822 tests. What follows is what is **not** covered, deliberately or
+otherwise. Nothing here bears on read-only safety, data integrity or a release gate; those are
+covered and are listed under "Closed by 0.3".
+
+### Closed by 0.3
+
+- [x] ~~Cancellation is tested at the queue and API boundaries, not through a running scan.~~
+      **Done** for analysis — `TestCancellation` stops a real run part-way and asserts the catalogue is
+      consistent, the run is recorded cancelled and the library reservation is released. Still not done
+      for a *scan* mid-traversal; carried forward below.
+- [x] ~~Nothing asserts the frontend's format column and bitrate caveat.~~ **Partly done, by
+      execution rather than by unit test.** The review interface was driven in a browser against the
+      production-topology stack: the group drawer, the bitrate provenance tooltip, the overlapping-group
+      refusal and the radio-edit classification were each observed. There are still no frontend unit
+      tests — see below.
+- [x] ~~`library.mount_identity` is never populated.~~ **Done.** The worker records it at the start of a
+      scan or analysis and verifies it before analysing; a mismatch fails the run with a message naming
+      both identities. Asserted in `TestTheRunItself`.
+
+### P1 — worth writing before 0.4
+
+- [ ] **No frontend unit tests exist, and 0.3 roughly doubled the frontend.** The API contracts the
+      Duplicates page consumes are tested; the rendering is not. The specific risks are the ones that
+      carry meaning rather than layout: that a bitrate is never rendered without its provenance, that a
+      text score is never labelled as audio similarity, and that a refusal's conflicting groups are
+      shown. All three were verified in a browser once, which is not the same as being guarded.
+- [ ] **Scan cancellation mid-traversal is still untested.** Analysis cancellation now is; the scan's
+      equivalent is the same mechanism and a different handler.
+- [ ] **The 50,000-row seeded-catalogue scale test is not written.** The plan called for one, asserting
+      no quadratic pair enumeration and recording measured timing. What exists instead is the
+      architectural guarantee — grouping is `GROUP BY`, candidate generation is blocked and capped, and
+      a cap that fires is reported — plus measurements on a 50-file fixture library. **This is the
+      largest gap in 0.3's verification**, and it is why no throughput figure is published. The owner's
+      NAS acceptance is what will produce one.
+- [ ] **Concurrency above one is untested.** `TRACKLEDGER_ANALYSIS_CONCURRENCY` defaults to 1 and the
+      code path is sequential at that setting. Raising it is configuration nobody has exercised.
+- [ ] **No test drives two workers against one library simultaneously.** The reservation's unique index
+      is asserted by two sequential acquisitions, which proves the constraint but not the race it exists
+      to settle.
+- [ ] **Restart recovery mid-analysis is untested end to end.** A killed container's reservation is
+      reclaimed and its evidence is committed in batches, both asserted in isolation; killing a worker
+      part-way through a real run and restarting it is not.
+
+### P2
+
+- [ ] **MP4 edge cases are covered by the parser's own tests, not by files.** Multi-track audio, an
+      encrypted track, a QuickTime version 1 or 2 sound entry and a `co64` chunk table are each refused
+      or handled by code paths exercised through constructed input rather than a real fixture. Several
+      cannot be synthesised without the thing being refused (**K10**).
+- [ ] **A FLAC with an appended APEv2 tag has no fixture.** ID3v1 does; the APE path is covered by a
+      synthetic byte-pattern test of the trailing-tag walk.
+- [ ] **Oversized candidate blocks are tested by configuration, not by data.** The cap is asserted by
+      lowering it, not by a fixture library containing a 500-file block of identically-titled tracks.
+- [ ] **Chromaprint's `-algorithm` variants are not compared.** Algorithm 2 is pinned; nothing asserts
+      what happens if a future fpcalc changes its default, beyond the pin itself.
+- [ ] **Inheritance suggestions for artwork are tested through the API, not through a group whose
+      keeper genuinely lacks a cover and whose sibling has two of different sizes.**
+
+### Not a test gap, but tracked with them
+
+- **Analysis thresholds are tuned on synthetic fixtures and no accuracy is claimed beyond them.** The
+  fixtures are a harder case than real music — every source is the same kind of signal — but they are
+  not real music. Whether 0.85/0.80/5% is right for the owner's collection is a question only the
+  collection can answer, which is why all three are configuration.
+- **The backend image grew from 230 MB to 679 MB**, about 190 MB of which is a GPU filtering stack
+  pulled in by FFmpeg's dependencies and never used. Recorded in
+  [ADR-0016](adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md) with the reversal path.

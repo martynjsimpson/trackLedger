@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from trackledger.__about__ import __version__
+from trackledger.api.analysis_routes import analysis_router
 from trackledger.api.auth import (
     SESSION_COOKIE,
     AuthenticationError,
@@ -33,6 +34,7 @@ from trackledger.api.auth import (
 )
 from trackledger.api.catalogue_routes import catalogue_router
 from trackledger.api.deps import OwnerDep, SessionDep
+from trackledger.api.duplicate_routes import duplicate_router
 from trackledger.api.status import assemble_status
 from trackledger.jobs import queue
 from trackledger.logging import bind_context, clear_context, get_logger
@@ -142,9 +144,12 @@ def create_app(settings: Settings, *, engine: Engine | None = None) -> FastAPI:
     _install_csrf(app)
     _install_exception_handlers(app)
     _install_routes(app, settings, resolved_engine, factory)
-    # Catalogue routes live in their own module; every one of them carries
-    # the owner dependency, which the route-enumeration test verifies.
+    # Catalogue, analysis and duplicate-review routes live in their own
+    # modules; every one of them carries the owner dependency, which the
+    # route-enumeration test verifies.
     app.include_router(catalogue_router, prefix=API_PREFIX)
+    app.include_router(analysis_router, prefix=API_PREFIX)
+    app.include_router(duplicate_router, prefix=API_PREFIX)
     return app
 
 
@@ -208,12 +213,38 @@ def _install_csrf(app: FastAPI) -> None:
 def _install_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException) -> JSONResponse:
+        """Return a structured error, preserving a structured detail.
+
+        A ``str`` detail becomes the message, which is what almost every route
+        raises. A ``dict`` detail is one this application constructed
+        deliberately and carries more than a sentence: release 0.3's refusals
+        name the review groups a decision would empty, and the interface needs
+        those to tell the owner which group to look at. Flattening it to
+        "Request failed." — which this did until 0.3 — threw that away.
+
+        Anything else is flattened, because a detail of an unexpected shape is
+        not one this code wrote and its text could embed anything.
+        """
         correlation = getattr(request.state, "correlation_id", None)
-        detail = exc.detail if isinstance(exc.detail, str) else "Request failed."
+        # Read through an untyped name: Starlette annotates `detail` as `str`,
+        # while FastAPI documents and accepts any JSON-serialisable value, so
+        # the dict branch below is reachable in fact and unreachable in types.
+        raw_detail: object = exc.detail
+        message = "Request failed."
+        details: dict[str, Any] | None = None
+        if isinstance(raw_detail, str):
+            message = raw_detail
+        elif isinstance(raw_detail, dict):
+            supplied = raw_detail.get("message")
+            message = supplied if isinstance(supplied, str) else message
+            details = {key: value for key, value in raw_detail.items() if key != "message"}
         return JSONResponse(
             status_code=exc.status_code,
             content=ErrorBody(
-                code=f"http_{exc.status_code}", message=detail, correlation_id=correlation
+                code=f"http_{exc.status_code}",
+                message=message,
+                correlation_id=correlation,
+                details=details,
             ).model_dump(),
         )
 

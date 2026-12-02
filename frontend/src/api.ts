@@ -250,6 +250,306 @@ export interface CatalogueFilter {
   page_size?: number;
 }
 
+
+// ---------------------------------------------------------------------------
+// Duplicate discovery and review (release 0.3)
+// ---------------------------------------------------------------------------
+
+/**
+ * What a relation or classification *claims*, served by the API rather than
+ * restated here.
+ *
+ * Deliberately not a lookup table in this file. The semantics of "identical
+ * bytes" versus "probably the same recording" are the heart of the release,
+ * and a second copy of them in the browser is a second copy to drift. The
+ * backend sends the label, the claim and the caution with every count.
+ */
+export interface EvidenceMeaning {
+  label?: string;
+  claim?: string;
+  caution?: string;
+}
+
+export type GroupRelation = 'bytes' | 'payload' | 'decoded';
+export type EdgeClassification = 'probable_recording' | 'related_candidate' | 'text_candidate';
+export type Disposition = 'keeper' | 'retain' | 'unwanted';
+export type KeeperOutcomeValue = 'recommended' | 'unresolved' | 'no_valid_file';
+
+export interface KeeperSummary {
+  outcome: KeeperOutcomeValue;
+  recommended_file_id: string | null;
+  reason_code: string;
+  summary: string | null;
+}
+
+export interface DuplicateGroupRow {
+  group_key: string;
+  /** One of {@link GroupRelation}. Typed as a string because the server is the
+   * authority on the set, and a client-side union that drifts would silently
+   * stop matching. */
+  relation: string;
+  relation_version: string;
+  comparison_domain: string;
+  meaning: EvidenceMeaning;
+  member_count: number;
+  total_bytes: number;
+  first_seen_at: string;
+  updated_at: string;
+  recommendation: KeeperSummary | null;
+  decided_members: number;
+  /** Members whose decision was made against a revision that has since changed. */
+  stale_decisions: number;
+  needs_review: boolean;
+}
+
+export interface GroupPage {
+  total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+  groups: DuplicateGroupRow[];
+}
+
+export interface MemberEvidence {
+  mechanism: string;
+  status: 'ok' | 'unsupported' | 'unavailable' | 'failed';
+  value: string | null;
+  comparison_domain: string;
+  algorithm: string;
+  algorithm_version: string;
+  computed_at: string;
+  duration_ms: number | null;
+  detail: Record<string, unknown>;
+}
+
+export interface GroupMember {
+  file_id: string;
+  revision_id: string;
+  path: string;
+  size_bytes: number;
+  sha256: string;
+  parse_status: string;
+  valid: boolean;
+  container: string | null;
+  audio_codec: string | null;
+  lossless: boolean | null;
+  bit_depth: number | null;
+  bitrate_bps: number | null;
+  /** Never rendered without this. An ALAC file's declared rate is the decoded
+   * PCM rate, so the number alone misleads. */
+  bitrate_source: string | null;
+  sample_rate_hz: number | null;
+  channels: number | null;
+  duration_seconds: number | null;
+  tags: Record<string, string | null>;
+  artwork: {
+    sha256: string;
+    width: number | null;
+    height: number | null;
+    size_bytes: number;
+    mime_type: string | null;
+    picture_type: number | null;
+    source: string | null;
+  }[];
+  evidence: MemberEvidence[];
+  disposition: Disposition | null;
+  decision_is_stale: boolean;
+}
+
+export interface InheritanceRow {
+  id: string;
+  field: string;
+  target_file_id: string;
+  source_file_id: string;
+  proposed_value: string | null;
+  proposed_asset_sha256: string | null;
+  conflict: boolean;
+  conflicting_values: { value: string; sources: string[] }[];
+  rationale: string | null;
+  intent: 'proposed' | 'accepted' | 'declined';
+}
+
+export interface GroupDetail {
+  group_key: string;
+  relation: string;
+  meaning: EvidenceMeaning;
+  member_count: number;
+  members: GroupMember[];
+  recommendation: (KeeperSummary & {
+    explanation: Record<string, unknown>;
+    computed_at: string;
+  }) | null;
+  stale_decisions: string[];
+  inheritance: InheritanceRow[];
+  decision_history: {
+    id: string;
+    file_id: string;
+    revision_id: string;
+    disposition: Disposition;
+    source: string;
+    rationale: string | null;
+    decided_at: string;
+    revoked_at: string | null;
+    revoke_reason: string | null;
+  }[];
+}
+
+export interface PairSide {
+  file_id: string;
+  revision_id: string;
+  path: string;
+  duration_seconds: number | null;
+  container: string | null;
+  audio_codec: string | null;
+  bitrate_bps: number | null;
+  bitrate_source: string | null;
+  lossless: boolean | null;
+  artist: string | null;
+  title: string | null;
+  album: string | null;
+}
+
+export interface CandidatePair {
+  id: string;
+  method: string;
+  method_version: string;
+  /** One of {@link EdgeClassification}. See the note on `relation` above. */
+  classification: string;
+  meaning: EvidenceMeaning;
+  /** Evidence, not a probability, and labelled as such wherever it is shown. */
+  score: number | null;
+  evidence: Record<string, unknown>;
+  a: PairSide | null;
+  b: PairSide | null;
+  decision: { verdict: 'distinct' | 'equivalent'; rationale: string | null; decided_at: string } | null;
+  review_group_key: string;
+  first_seen_at: string;
+}
+
+export interface PairPage {
+  total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+  pairs: CandidatePair[];
+}
+
+export interface DuplicateSummary {
+  groups: {
+    total: number;
+    by_relation: Record<string, number>;
+    reviewed: number;
+    awaiting_review: number;
+  };
+  candidate_pairs: { total: number; by_classification: Record<string, number> };
+  files: {
+    in_equality_groups: number;
+    with_any_evidence: number;
+    redundant_copies_in_equality_groups: number;
+  };
+  recommendations: Record<string, number>;
+  decisions: {
+    dispositions: Record<string, number>;
+    pair_verdicts: Record<string, number>;
+  };
+  meanings: {
+    relations: Record<string, EvidenceMeaning>;
+    classifications: Record<string, EvidenceMeaning>;
+  };
+}
+
+export interface MechanismCoverage {
+  mechanism: string;
+  label: string;
+  establishes: string;
+  needs: string;
+  available: boolean;
+  unavailable_reason: string | null;
+  eligible_files: number;
+  with_evidence: number;
+  /** Never conflated with "found nothing": nothing has looked at these. */
+  not_yet_analysed: number;
+  not_applicable: number;
+  unavailable: number;
+  failed: number;
+  algorithms: Record<string, string> | null;
+}
+
+export interface AnalysisRunSummary {
+  id: string;
+  mode: string;
+  status: string;
+  mechanisms: string[];
+  /** False when a cap fired, a program was missing or a file failed. */
+  coverage_complete: boolean;
+  files_considered: number;
+  evidence_computed: number;
+  evidence_reused: number;
+  evidence_unsupported: number;
+  evidence_unavailable: number;
+  evidence_failed: number;
+  groups_built: number;
+  candidate_pairs_examined: number;
+  pairs_recorded: number;
+  blocks_capped: number;
+  pairs_capped: boolean;
+  started_at: string;
+  finished_at: string | null;
+  error: string | null;
+  detail: Record<string, unknown>;
+}
+
+export interface AnalysisStatus {
+  library_id: string;
+  eligible_files: number;
+  capabilities: {
+    programs: { name: string; status: string; version: string | null; detail: string | null }[];
+    capabilities: Record<string, { available: boolean; detail: string | null }>;
+  };
+  mechanisms: MechanismCoverage[];
+  last_analysis: AnalysisRunSummary | null;
+  last_scan: {
+    id: string;
+    mode: string;
+    status: string;
+    finished_at: string | null;
+    files_seen: number;
+  } | null;
+  /** The catalogue changed since it was analysed. Not an error; a caveat. */
+  analysis_is_stale: boolean;
+  current_operation: { kind: string; job_id: string | null; acquired_at: string } | null;
+}
+
+export interface BulkPreview {
+  dry_run: boolean;
+  groups_requested: number;
+  groups_to_apply?: number;
+  groups_applied?: number;
+  files_affected?: number;
+  copies_to_mark_unwanted?: number;
+  preview?: {
+    group_key: string;
+    keeper_file_id: string;
+    unwanted_file_ids: string[];
+    members: number;
+    reason: string | null;
+  }[];
+  applied?: string[];
+  exceptions: { group_key: string; reason: string }[];
+}
+
+export interface GroupFilter {
+  [key: string]: string | number | undefined;
+  relation?: string;
+  decision_status?: string;
+  recommendation?: string;
+  min_members?: number;
+  sort?: string;
+  direction?: 'asc' | 'desc';
+  page?: number;
+  page_size?: number;
+}
+
 export const TERMINAL_JOB_STATES = ['succeeded', 'failed', 'cancelled'] as const;
 
 export function isTerminal(state: string): boolean {
@@ -261,6 +561,8 @@ export class ApiError extends Error {
     message: string,
     readonly status: number,
     readonly correlationId?: string,
+    /** Groups a refused decision would have left with no copy to keep. */
+    readonly conflicts?: { group_key: string; reason: string; members?: number }[],
   ) {
     super(message);
     this.name = 'ApiError';
@@ -276,6 +578,9 @@ interface ErrorBody {
   message?: string;
   correlation_id?: string;
   detail?: string | { msg?: string }[];
+  /** Structured refusal detail. Release 0.3's decision refusals name the
+   * review groups they would empty, and the interface has to show them. */
+  details?: { conflicts?: { group_key: string; reason: string; members?: number }[] } | null;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -290,16 +595,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     let message = `Request failed with HTTP ${response.status}`;
     let correlationId: string | undefined;
+    let conflicts: { group_key: string; reason: string; members?: number }[] | undefined;
     try {
       const body = (await response.json()) as ErrorBody;
       if (body.message) message = body.message;
       else if (typeof body.detail === 'string') message = body.detail;
       else if (Array.isArray(body.detail) && body.detail[0]?.msg) message = body.detail[0].msg;
       correlationId = body.correlation_id;
+      conflicts = body.details?.conflicts;
     } catch {
       // A non-JSON body (a proxy error page) is still an error; the status above is the useful part.
     }
-    throw new ApiError(message, response.status, correlationId);
+    throw new ApiError(message, response.status, correlationId, conflicts);
   }
 
   if (response.status === 204) return undefined as T;
@@ -361,6 +668,60 @@ export const api = {
   retryJob: (id: string) =>
     request<{ job_id: string; retry_of: string; state: string }>(`/jobs/${id}/retry`, {
       method: 'POST',
+    }),
+
+  // -- duplicate discovery and review (0.3) ---------------------------------
+
+  analysisStatus: () => request<AnalysisStatus>('/analysis/status'),
+  analysisRuns: () => request<{ runs: AnalysisRunSummary[] }>('/analysis/runs'),
+  startAnalysis: (mode: 'incremental' | 'full', mechanisms: string[] = []) =>
+    request<{ job_id: string; mode: string; mechanisms: string[] }>('/analysis/runs', {
+      method: 'POST',
+      body: JSON.stringify({ mode, mechanisms }),
+    }),
+
+  duplicateSummary: () => request<DuplicateSummary>('/duplicates/summary'),
+  duplicateGroups: (filter: GroupFilter) =>
+    request<GroupPage>(`/duplicates/groups${query(filter)}`),
+  /** The key carries colons and a hash, so it travels as a query parameter. */
+  duplicateGroup: (key: string) =>
+    request<GroupDetail>(`/duplicates/group?key=${encodeURIComponent(key)}`),
+  duplicatePairs: (filter: Record<string, string | number | undefined>) =>
+    request<PairPage>(`/duplicates/pairs${query(filter)}`),
+
+  recordGroupDecisions: (
+    groupKey: string,
+    decisions: { file_id: string; disposition: Disposition }[],
+    rationale?: string,
+  ) =>
+    request<{ group_key: string; recorded: number }>('/duplicates/group/decisions', {
+      method: 'POST',
+      body: JSON.stringify({ group_key: groupKey, decisions, rationale }),
+    }),
+  revokeDecision: (id: string) =>
+    request<{ revoked: boolean }>(`/duplicates/decisions/${id}/revoke`, { method: 'POST' }),
+  decidePair: (id: string, verdict: 'distinct' | 'equivalent', rationale?: string) =>
+    request<{ verdict: string; review_group_key: string; recommendation: KeeperSummary | null }>(
+      `/duplicates/pairs/${id}/decision`,
+      { method: 'POST', body: JSON.stringify({ verdict, rationale }) },
+    ),
+
+  /** Freezes the filter into explicit keys, so a bulk action acts on *those*. */
+  duplicateSelection: (filter: Omit<GroupFilter, 'sort' | 'direction' | 'page' | 'page_size'>) =>
+    request<{ count: number; truncated: boolean; group_keys: string[] }>(
+      '/duplicates/selection',
+      { method: 'POST', body: JSON.stringify(filter) },
+    ),
+  bulkAcceptKeepers: (groupKeys: string[], dryRun: boolean, expectedCount?: number) =>
+    request<BulkPreview>('/duplicates/bulk/accept-keepers', {
+      method: 'POST',
+      body: JSON.stringify({ group_keys: groupKeys, dry_run: dryRun, expected_count: expectedCount }),
+    }),
+
+  decideInheritance: (id: string, intent: 'accepted' | 'declined' | 'proposed') =>
+    request<{ intent: string; note: string }>(`/duplicates/inheritance/${id}`, {
+      method: 'POST',
+      body: JSON.stringify({ intent }),
     }),
 
   artworkUrl: (sha256: string, thumbnail = true) =>

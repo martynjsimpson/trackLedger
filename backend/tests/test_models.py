@@ -45,6 +45,18 @@ EXPECTED_TABLES = {
     "file_tags",
     "asset",
     "file_artwork",
+    # release 0.3 — duplicate discovery and review
+    "analysis_run",
+    "library_operation",
+    "file_evidence",
+    "evidence_block",
+    "duplicate_group",
+    "duplicate_group_member",
+    "duplicate_edge",
+    "keeper_recommendation",
+    "review_decision",
+    "pair_decision",
+    "inheritance_suggestion",
 }
 
 
@@ -59,21 +71,19 @@ class TestReleaseScope:
         """
         assert set(Base.metadata.tables) == EXPECTED_TABLES
 
-    def test_defines_no_release_0_3_plus_tables(self) -> None:
-        """Duplicates, planning and execution belong to later releases.
+    def test_defines_no_release_0_4_plus_tables(self) -> None:
+        """Planning, metadata and execution belong to later releases.
 
-        PRD.md §8.2 is explicit that 0.2 contains no duplicate grouping, no
-        fingerprints, no provider data and no proposals. Any of these tables
-        appearing would mean that boundary has been crossed.
+        0.3 added duplicate grouping, evidence and review decisions, so those
+        tables are no longer forbidden — they are in ``EXPECTED_TABLES`` above,
+        which is the deliberate act this tripwire exists to require.
+
+        What 0.3 must **not** have is a proposal, an action, a batch or a
+        journal. The brief is explicit that 0.3 captures review intent and does
+        not implement "the general proposal/action machinery early", and these
+        tables appearing is what that creeping in would look like.
         """
         forbidden = {
-            # 0.3 analysis
-            "duplicate_edge",
-            "duplicate_group",
-            "duplicate_group_member",
-            "audio_analysis",
-            "recording",
-            "recording_file",
             # 0.4 planning
             "policy",
             "action",
@@ -100,8 +110,17 @@ class TestReleaseScope:
         assert set(WORKER_POOLS) == {"analysis", "metadata"}
 
     def test_defines_only_the_expected_job_kinds(self) -> None:
-        """0.2 adds library_scan. Anything beyond these is later-release work."""
-        assert {kind.value for kind in JobKind} == {"synthetic_noop", "library_scan"}
+        """0.2 adds library_scan, 0.3 duplicate_analysis. Beyond these is later work.
+
+        No ``execute_batch`` and no ``provider_lookup``: the first is 0.7 and
+        the second 0.5, and a job kind is the most visible way either would
+        arrive early.
+        """
+        assert {kind.value for kind in JobKind} == {
+            "synthetic_noop",
+            "library_scan",
+            "duplicate_analysis",
+        }
 
     def test_no_column_references_music_file_mutation(self) -> None:
         """A column implying a planned file mutation would be 0.4+ scope."""

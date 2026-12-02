@@ -25,7 +25,13 @@ the code later.
 | [0012](0012-real-world-text-is-not-storable-text.md) | Real-world tag text is cleaned and fitted; each file is isolated in a savepoint | Accepted | No |
 | [0013](0013-issue-counts-are-about-audio.md) | Issue counts are about audio; files that are not audio get their own tile and filter | Accepted | No |
 | [0014](0014-per-format-reader-versions.md) | Reader versions are per format, and re-reading refreshes the observation | Accepted | Minor — see the ADR |
-| [0015](0015-bitrate-is-not-comparable-across-codecs.md) | A bitrate belongs to its codec, and is never compared across codecs | Accepted | No |
+| [0015](0015-bitrate-is-not-comparable-across-codecs.md) | A bitrate belongs to its codec, and is never compared across codecs | Accepted — extended by [0020](0020-cross-codec-quality-is-held-for-review.md) | No |
+| [0016](0016-ffmpeg-and-chromaprint-as-separate-programs.md) | FFmpeg and Chromaprint arrive in 0.3 as separate programs, and are optional at runtime | Accepted | No — discharges [0009](0009-no-ffmpeg-in-release-0-2.md) |
+| [0017](0017-encoded-payload-hash-domains.md) | What an encoded-payload hash covers, per container, and why decoded comparison is lossless-only | Accepted | No — resolves an open item |
+| [0018](0018-equality-groups-and-fuzzy-pairs.md) | Equality is grouped, similarity is paired, and group identity is derived | Accepted | No |
+| [0019](0019-one-library-operation-at-a-time.md) | One operation per library, through an explicit reservation | Accepted | No |
+| [0020](0020-cross-codec-quality-is-held-for-review.md) | Cross-codec quality is incomparable by default, with one configurable exception | Accepted | No |
+| [0021](0021-fingerprint-thresholds-and-coverage.md) | Acoustic classification needs similarity, coverage and duration; coverage is measured against the longer track | Accepted | No — resolves an open item |
 
 ## Status values
 

@@ -630,16 +630,20 @@ def overview(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
     ):
         measured(key, label, ISSUE_FILTERS[key], detail=detail)
 
+    # Duplicate analysis (0.3). Reported from its own evidence rather than from
+    # the scan, because the two are different questions: a library scanned an
+    # hour ago and analysed last week is a normal state. Before any analysis has
+    # run these read `not_analysed` with no count — never zero, which would
+    # claim the library has no duplicates when nothing has looked.
+    metrics.extend(_duplicate_metrics(session))
+
     # Stages that do not exist in this release. Reported as unavailable rather
     # than zero, so the page never implies the library is clean when it has
     # simply not been examined.
     # `missing_artwork` is deliberately absent: embedded artwork coverage is
     # measured above, for every supported format, because this release genuinely
     # reads it. What 0.6 adds is *retrieving* artwork that is not there.
-    for key, label, release in (
-        ("duplicates", "Duplicate groups", "0.3"),
-        ("missing_bpm_key", "Missing BPM or key", "0.6"),
-    ):
+    for key, label, release in (("missing_bpm_key", "Missing BPM or key", "0.6"),):
         metrics.append(
             MetricState(
                 key=key,
@@ -685,6 +689,112 @@ def overview(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
         ),
         "metrics": [metric.model_dump() for metric in metrics],
     }
+
+
+def _duplicate_metrics(session: Session) -> list[MetricState]:
+    """Duplicate counts for the Overview, honest about what has been examined.
+
+    Three states, and the distinction between the first two is the whole point:
+
+    - **not_analysed** — no analysis run has completed. Reported with no count.
+      Zero here would mean "I looked and found no duplicates", which is the most
+      misleading thing this page could say (CAT-08).
+    - **in_progress** — a run is going now, so any count is a partial one.
+    - **ok** — measured, with the count.
+
+    Groups and candidate pairs are reported separately and never summed. A
+    proven equality group and an acoustic candidate are different claims, and a
+    file can be in both at once — adding them would count it twice and imply
+    two removable copies where there is one.
+    """
+    from trackledger.persistence.analysis import (
+        AnalysisRun,
+        AnalysisStatus,
+        DuplicateEdge,
+        DuplicateGroup,
+        EdgeClassification,
+        ReviewDecision,
+    )
+
+    last_run = session.execute(
+        select(AnalysisRun).order_by(AnalysisRun.started_at.desc()).limit(1)
+    ).scalar_one_or_none()
+
+    if last_run is None:
+        return [
+            MetricState(
+                key=key,
+                label=label,
+                state="not_analysed",
+                detail=(
+                    "No duplicate analysis has run yet. Start one from the Duplicates "
+                    "page — nothing analyses on deployment."
+                ),
+            )
+            for key, label in (
+                ("duplicate_groups", "Identical copies"),
+                ("duplicate_candidates", "Possible duplicates"),
+            )
+        ]
+
+    running = last_run.status == AnalysisStatus.RUNNING.value
+    groups = int(session.execute(select(func.count()).select_from(DuplicateGroup)).scalar_one())
+    decided = int(
+        session.execute(
+            select(func.count(func.distinct(ReviewDecision.group_key))).where(
+                ReviewDecision.revoked_at.is_(None)
+            )
+        ).scalar_one()
+    )
+    candidates = int(
+        session.execute(
+            select(func.count())
+            .select_from(DuplicateEdge)
+            .where(
+                DuplicateEdge.classification.in_(
+                    [
+                        EdgeClassification.PROBABLE_RECORDING.value,
+                        EdgeClassification.RELATED_CANDIDATE.value,
+                    ]
+                )
+            )
+        ).scalar_one()
+    )
+
+    # A run that hit a cap, could not compute a mechanism or failed analysed
+    # less than the library. Said plainly beside the number rather than left
+    # for the reader to infer from a status badge somewhere else.
+    caveat = (
+        ""
+        if last_run.coverage_complete
+        else (
+            " Coverage was incomplete on the last run, so this is a partial picture — "
+            "see the Duplicates page for what was missed."
+        )
+    )
+
+    return [
+        MetricState(
+            key="duplicate_groups",
+            label="Identical copies",
+            state="in_progress" if running else "ok",
+            count=groups,
+            detail=(
+                f"Groups of files proven identical by bytes, encoded audio or decoded "
+                f"audio. {decided} of {groups} reviewed.{caveat}"
+            ),
+        ),
+        MetricState(
+            key="duplicate_candidates",
+            label="Possible duplicates",
+            state="in_progress" if running else "ok",
+            count=candidates,
+            detail=(
+                "Acoustically similar pairs awaiting your judgement. Similarity is "
+                "evidence, not proof, and these are never decided automatically." + caveat
+            ),
+        ),
+    ]
 
 
 @catalogue_router.get("/catalogue/browse")

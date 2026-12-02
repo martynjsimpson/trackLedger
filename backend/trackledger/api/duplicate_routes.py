@@ -1,0 +1,1256 @@
+"""The duplicate review API.
+
+Four properties this module exists to get right, each of them a requirement
+that is easy to satisfy incorrectly.
+
+**Counts use distinct files and never double-count overlapping evidence.** A
+file is routinely in several groups at once — byte-identical to one copy,
+payload-identical to another, acoustically matched to a third. Adding up group
+sizes would report it three times and imply three removable copies where there
+is one. :func:`summary` counts distinct files, and keeps candidates, confirmed
+equality, reviewed equivalence and keeper decisions apart as separate figures
+rather than summing them into one "duplicates" number.
+
+**Filters and sort keys are allowlisted**, exactly as the catalogue's are. A
+query parameter never reaches SQL as an identifier.
+
+**Bulk selection is frozen, not re-evaluated.** "Accept the recommended keeper
+for all 412 exact matches" has to mean *those* 412. A filter re-run at apply
+time would silently include groups built since, which is how a bulk action ends
+up settling something nobody reviewed. So selection returns explicit group keys
+and the apply step takes them, with a preview and its exceptions first.
+
+**Nothing stale is presented as current.** A decision made against a revision
+that has since changed is reported as stale rather than as intent, a group
+containing one is flagged, and a capped analysis run is reported as incomplete
+coverage. "Never present stale, incomplete, failed, unsupported or unanalysed
+evidence as a clean result" is the brief's wording and this is where it is kept.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import TYPE_CHECKING, Annotated, Any
+
+from fastapi import APIRouter, HTTPException, Query, status
+from pydantic import BaseModel, Field
+from sqlalchemy import func, or_, select, union
+
+from trackledger.analysis.review import (
+    DecisionRefusedError,
+    apply_decisions,
+    bulk_acceptable,
+    candidates_for_group,
+    decide_pair,
+    group_state,
+    pair_group_key,
+    recommendation_for,
+)
+from trackledger.analysis.review import revoke_decision as revoke
+from trackledger.api.deps import OwnerDep, SessionDep, SettingsDep
+from trackledger.logging import get_logger
+from trackledger.persistence.analysis import (
+    DuplicateEdge,
+    DuplicateGroup,
+    DuplicateGroupMember,
+    EdgeClassification,
+    EvidenceMechanism,
+    FileEvidence,
+    GroupRelation,
+    InheritanceIntent,
+    InheritanceSuggestion,
+    KeeperOutcome,
+    KeeperRecommendation,
+    PairDecision,
+    PairVerdict,
+    ReviewDecision,
+    ReviewDisposition,
+)
+from trackledger.persistence.base import utc_now
+from trackledger.persistence.catalogue import (
+    Asset,
+    File,
+    FileArtwork,
+    FileRevision,
+    FileTags,
+    Library,
+)
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
+
+__all__ = ["duplicate_router"]
+
+_logger = get_logger(__name__)
+
+duplicate_router = APIRouter(tags=["duplicates"])
+
+MAX_PAGE_SIZE = 100
+MAX_SELECTION = 20_000
+
+#: How groups may be sorted. Allowlisted: a sort key never arrives as a string
+#: and reaches SQL.
+GROUP_SORTS: dict[str, Any] = {
+    "members": DuplicateGroup.member_count,
+    "size": DuplicateGroup.total_bytes,
+    "first_seen": DuplicateGroup.first_seen_at,
+    "key": DuplicateGroup.group_key,
+}
+
+#: What each relation claims, in the words the review shows. Served with every
+#: group so the interface never has to restate the semantics — and so "identical
+#: bytes" is never rendered as "duplicate".
+RELATION_MEANING: dict[str, dict[str, str]] = {
+    GroupRelation.BYTES.value: {
+        "label": "Identical files",
+        "claim": "Byte-for-byte identical, including tags and artwork.",
+        "caution": (
+            "Identical bytes are strong identity evidence. They are not permission "
+            "to remove a file: two copies in different places can both be wanted."
+        ),
+    },
+    GroupRelation.PAYLOAD.value: {
+        "label": "Identical audio",
+        "claim": (
+            "The same encoded audio under one documented rule for this codec. Tags "
+            "and artwork differ."
+        ),
+        "caution": (
+            "The audio is the same. The album, artwork and context may be deliberately different."
+        ),
+    },
+    GroupRelation.DECODED.value: {
+        "label": "Identical when decoded",
+        "claim": (
+            "The decoded samples are identical, at the same sample rate and channel "
+            "count. The stored bytes differ."
+        ),
+        "caution": (
+            "These play identically. That does not make them the same release, and "
+            "it is not evidence about provenance."
+        ),
+    },
+}
+
+CLASSIFICATION_MEANING: dict[str, dict[str, str]] = {
+    EdgeClassification.PROBABLE_RECORDING.value: {
+        "label": "Probably the same recording",
+        "claim": (
+            "Aligned acoustic similarity, with coverage and duration corroborating. "
+            "Review before deciding."
+        ),
+        "caution": (
+            "A score is evidence, not a probability. Confirm it yourself before any "
+            "copy is marked unwanted."
+        ),
+    },
+    EdgeClassification.RELATED_CANDIDATE.value: {
+        "label": "Related",
+        "claim": (
+            "Acoustically similar, but coverage, duration or a version marker "
+            "contradicts a full-track match."
+        ),
+        "caution": (
+            "This is what a radio edit against an extended mix looks like, and what "
+            "two mixes sharing an introduction look like. Usually both are wanted."
+        ),
+    },
+    EdgeClassification.TEXT_CANDIDATE.value: {
+        "label": "Similar tags",
+        "claim": "Artist, title, filename and duration agree closely.",
+        "caution": (
+            "Text never establishes that two files hold the same recording. A "
+            "different recording of the same song looks exactly like this."
+        ),
+    },
+}
+
+
+# ---------------------------------------------------------------------------
+# Request bodies
+# ---------------------------------------------------------------------------
+
+
+class MemberDecision(BaseModel):
+    """One file's disposition within a group."""
+
+    file_id: uuid.UUID
+    disposition: Annotated[str, Field(pattern="^(keeper|retain|unwanted)$")]
+
+
+class GroupDecisionRequest(BaseModel):
+    """Record dispositions for members of one review group."""
+
+    group_key: Annotated[str, Field(min_length=1, max_length=256)]
+    decisions: list[MemberDecision] = Field(min_length=1)
+    rationale: str | None = Field(default=None, max_length=2000)
+
+
+class PairDecisionRequest(BaseModel):
+    """Accept or reject one candidate pair."""
+
+    verdict: Annotated[str, Field(pattern="^(distinct|equivalent)$")]
+    rationale: str | None = Field(default=None, max_length=2000)
+
+
+class SelectionRequest(BaseModel):
+    """Freeze the current group filter into explicit keys."""
+
+    relation: str | None = None
+    decision_status: str | None = None
+    recommendation: str | None = None
+    min_members: int | None = Field(default=None, ge=2)
+
+
+class BulkAcceptRequest(BaseModel):
+    """Accept the recommended keeper across a frozen selection of groups."""
+
+    group_keys: list[str] = Field(min_length=1, max_length=MAX_SELECTION)
+    #: What the owner was shown. A mismatch refuses the whole action rather
+    #: than applying a different number of changes than they approved.
+    expected_count: int | None = None
+    #: When true, nothing is changed and the preview is returned.
+    dry_run: bool = True
+
+
+class InheritanceDecisionRequest(BaseModel):
+    """Accept or decline one suggested transfer."""
+
+    intent: Annotated[str, Field(pattern="^(accepted|declined|proposed)$")]
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _library(session: Session) -> Library:
+    library = session.execute(select(Library).limit(1)).scalar_one_or_none()
+    if library is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="No library is configured. Set one in Settings first.",
+        )
+    return library
+
+
+def _member_detail(session: Session, library_id: uuid.UUID, group_key: str) -> list[dict[str, Any]]:
+    """Every member of a group, with what the review compares side by side."""
+    candidates = candidates_for_group(session, library_id, group_key)
+    if not candidates:
+        return []
+
+    revision_ids = [candidate.revision_id for candidate in candidates]
+    artwork: dict[uuid.UUID, list[dict[str, Any]]] = {}
+    for revision_id, sha256, width, height, size, mime, picture_type, source in session.execute(
+        select(
+            FileArtwork.revision_id,
+            FileArtwork.asset_sha256,
+            Asset.width,
+            Asset.height,
+            Asset.size_bytes,
+            Asset.mime_type,
+            FileArtwork.picture_type,
+            FileArtwork.source,
+        )
+        .join(Asset, Asset.sha256 == FileArtwork.asset_sha256)
+        .where(FileArtwork.revision_id.in_(revision_ids))
+        .order_by(FileArtwork.position)
+    ).all():
+        artwork.setdefault(revision_id, []).append(
+            {
+                "sha256": sha256,
+                "width": width,
+                "height": height,
+                "size_bytes": size,
+                "mime_type": mime,
+                "picture_type": picture_type,
+                "source": source,
+            }
+        )
+
+    evidence: dict[uuid.UUID, list[dict[str, Any]]] = {}
+    for row in session.execute(
+        select(FileEvidence).where(FileEvidence.revision_id.in_(revision_ids))
+    ).scalars():
+        evidence.setdefault(row.revision_id, []).append(_evidence_payload(row))
+
+    state = group_state(session, library_id, group_key)
+    return [
+        {
+            "file_id": str(candidate.file_id),
+            "revision_id": str(candidate.revision_id),
+            "path": candidate.relative_path,
+            "size_bytes": candidate.size_bytes,
+            "sha256": candidate.sha256,
+            "parse_status": candidate.parse_status,
+            "valid": candidate.is_valid,
+            "container": candidate.container,
+            "audio_codec": candidate.audio_codec,
+            "lossless": candidate.lossless,
+            "bit_depth": candidate.bit_depth,
+            "bitrate_bps": candidate.bitrate_bps,
+            # Never sent without its source. An ALAC file's container-declared
+            # bitrate is the decoded PCM rate, and the number alone misleads.
+            "bitrate_source": candidate.bitrate_source,
+            "sample_rate_hz": candidate.sample_rate_hz,
+            "channels": candidate.channels,
+            "duration_seconds": candidate.duration_seconds,
+            "tags": dict(candidate.tags),
+            "artwork": artwork.get(candidate.revision_id, []),
+            "evidence": evidence.get(candidate.revision_id, []),
+            "disposition": state.dispositions.get(candidate.file_id),
+            "decision_is_stale": candidate.file_id in state.stale_files,
+        }
+        for candidate in candidates
+    ]
+
+
+def _evidence_payload(row: FileEvidence) -> dict[str, Any]:
+    """One evidence row as the review shows it.
+
+    The fingerprint's own value is deliberately omitted: it is a thousand
+    integers that mean nothing to a reader, and sending it would make every
+    group response large for no benefit. Its measurements are in the detail.
+    """
+    value = row.value
+    if row.mechanism == EvidenceMechanism.FINGERPRINT.value and value:
+        value = None
+    return {
+        "mechanism": row.mechanism,
+        "status": row.status,
+        "value": value,
+        "comparison_domain": row.comparison_domain,
+        "algorithm": row.algorithm,
+        "algorithm_version": row.algorithm_version,
+        "computed_at": row.computed_at.isoformat(),
+        "duration_ms": row.duration_ms,
+        "detail": dict(row.detail),
+    }
+
+
+def _group_row(
+    session: Session,
+    library_id: uuid.UUID,
+    group: DuplicateGroup,
+    recommendation: KeeperRecommendation | None,
+) -> dict[str, Any]:
+    state = group_state(session, library_id, group.group_key)
+    return {
+        "group_key": group.group_key,
+        "relation": group.relation,
+        "relation_version": group.relation_version,
+        "comparison_domain": group.comparison_domain,
+        "meaning": RELATION_MEANING.get(group.relation, {}),
+        "member_count": group.member_count,
+        "total_bytes": group.total_bytes,
+        "first_seen_at": group.first_seen_at.isoformat(),
+        "updated_at": group.updated_at.isoformat(),
+        "recommendation": (
+            None
+            if recommendation is None
+            else {
+                "outcome": recommendation.outcome,
+                "recommended_file_id": (
+                    str(recommendation.recommended_file_id)
+                    if recommendation.recommended_file_id
+                    else None
+                ),
+                "reason_code": recommendation.reason_code,
+                "summary": recommendation.explanation.get("summary"),
+            }
+        ),
+        "decided_members": len(state.dispositions),
+        "stale_decisions": len(state.stale_files),
+        "needs_review": not state.dispositions,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Summary
+# ---------------------------------------------------------------------------
+
+
+@duplicate_router.get("/duplicates/summary")
+def summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
+    """Headline counts, with each kind of thing counted separately.
+
+    There is deliberately no single "duplicates" number. A file byte-identical
+    to one copy and acoustically similar to another is one file in two
+    different situations, and the useful answer is both figures rather than
+    their sum.
+    """
+    library = _library(session)
+
+    groups_by_relation = dict(
+        session.execute(
+            select(DuplicateGroup.relation, func.count())
+            .where(DuplicateGroup.library_id == library.id)
+            .group_by(DuplicateGroup.relation)
+        ).all()
+    )
+    pairs_by_classification = dict(
+        session.execute(
+            select(DuplicateEdge.classification, func.count())
+            .where(DuplicateEdge.library_id == library.id)
+            .group_by(DuplicateEdge.classification)
+        ).all()
+    )
+
+    # Distinct files, across both kinds of evidence. A UNION rather than a sum:
+    # summing would count a file in three groups three times and imply three
+    # removable copies.
+    in_groups = (
+        select(DuplicateGroupMember.file_id.label("file_id"))
+        .join(DuplicateGroup, DuplicateGroup.id == DuplicateGroupMember.group_id)
+        .where(DuplicateGroup.library_id == library.id)
+    )
+    edge_a = select(DuplicateEdge.file_a_id.label("file_id")).where(
+        DuplicateEdge.library_id == library.id
+    )
+    edge_b = select(DuplicateEdge.file_b_id.label("file_id")).where(
+        DuplicateEdge.library_id == library.id
+    )
+    files_in_groups = int(
+        session.execute(
+            select(func.count()).select_from(in_groups.distinct().subquery())
+        ).scalar_one()
+    )
+    files_with_any_evidence = int(
+        session.execute(
+            select(func.count()).select_from(union(in_groups, edge_a, edge_b).subquery())
+        ).scalar_one()
+    )
+
+    #: Removable copies, if every group's recommendation were accepted. Members
+    #: minus one per group, over proven equality groups only — the honest
+    #: reading of "how much is genuinely duplicated".
+    redundant = int(
+        session.execute(
+            select(func.coalesce(func.sum(DuplicateGroup.member_count - 1), 0)).where(
+                DuplicateGroup.library_id == library.id
+            )
+        ).scalar_one()
+    )
+
+    recommendations = dict(
+        session.execute(
+            select(KeeperRecommendation.outcome, func.count())
+            .where(KeeperRecommendation.library_id == library.id)
+            .group_by(KeeperRecommendation.outcome)
+        ).all()
+    )
+    dispositions = dict(
+        session.execute(
+            select(ReviewDecision.disposition, func.count())
+            .where(
+                ReviewDecision.library_id == library.id,
+                ReviewDecision.revoked_at.is_(None),
+            )
+            .group_by(ReviewDecision.disposition)
+        ).all()
+    )
+    verdicts = dict(
+        session.execute(
+            select(PairDecision.verdict, func.count())
+            .where(
+                PairDecision.library_id == library.id,
+                PairDecision.revoked_at.is_(None),
+            )
+            .group_by(PairDecision.verdict)
+        ).all()
+    )
+
+    decided_group_keys = int(
+        session.execute(
+            select(func.count(func.distinct(ReviewDecision.group_key))).where(
+                ReviewDecision.library_id == library.id,
+                ReviewDecision.revoked_at.is_(None),
+            )
+        ).scalar_one()
+    )
+    total_groups = sum(groups_by_relation.values())
+
+    return {
+        "groups": {
+            "total": total_groups,
+            "by_relation": {
+                relation.value: groups_by_relation.get(relation.value, 0)
+                for relation in GroupRelation
+            },
+            "reviewed": decided_group_keys,
+            "awaiting_review": max(total_groups - decided_group_keys, 0),
+        },
+        "candidate_pairs": {
+            "total": sum(pairs_by_classification.values()),
+            "by_classification": {
+                classification.value: pairs_by_classification.get(classification.value, 0)
+                for classification in EdgeClassification
+            },
+        },
+        "files": {
+            "in_equality_groups": files_in_groups,
+            "with_any_evidence": files_with_any_evidence,
+            "redundant_copies_in_equality_groups": redundant,
+        },
+        "recommendations": {
+            outcome.value: recommendations.get(outcome.value, 0) for outcome in KeeperOutcome
+        },
+        "decisions": {
+            "dispositions": {
+                disposition.value: dispositions.get(disposition.value, 0)
+                for disposition in ReviewDisposition
+            },
+            "pair_verdicts": {
+                verdict.value: verdicts.get(verdict.value, 0) for verdict in PairVerdict
+            },
+        },
+        "meanings": {
+            "relations": RELATION_MEANING,
+            "classifications": CLASSIFICATION_MEANING,
+        },
+    }
+
+
+# ---------------------------------------------------------------------------
+# Groups
+# ---------------------------------------------------------------------------
+
+
+def _group_query(
+    library_id: uuid.UUID,
+    *,
+    relation: str | None,
+    decision_status: str | None,
+    recommendation: str | None,
+    min_members: int | None,
+) -> Any:
+    query = select(DuplicateGroup).where(DuplicateGroup.library_id == library_id)
+
+    if relation:
+        if relation not in {member.value for member in GroupRelation}:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=(
+                    f"Unknown relation '{relation}'. Expected one of: "
+                    f"{', '.join(member.value for member in GroupRelation)}."
+                ),
+            )
+        query = query.where(DuplicateGroup.relation == relation)
+
+    if min_members is not None:
+        query = query.where(DuplicateGroup.member_count >= min_members)
+
+    if decision_status:
+        decided = select(ReviewDecision.group_key).where(
+            ReviewDecision.library_id == library_id,
+            ReviewDecision.revoked_at.is_(None),
+        )
+        if decision_status == "undecided":
+            query = query.where(DuplicateGroup.group_key.notin_(decided))
+        elif decision_status == "decided":
+            query = query.where(DuplicateGroup.group_key.in_(decided))
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Unknown decision_status. Expected 'decided' or 'undecided'.",
+            )
+
+    if recommendation:
+        if recommendation not in {member.value for member in KeeperOutcome}:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=(
+                    f"Unknown recommendation '{recommendation}'. Expected one of: "
+                    f"{', '.join(member.value for member in KeeperOutcome)}."
+                ),
+            )
+        matching = select(KeeperRecommendation.group_key).where(
+            KeeperRecommendation.library_id == library_id,
+            KeeperRecommendation.outcome == recommendation,
+        )
+        query = query.where(DuplicateGroup.group_key.in_(matching))
+
+    return query
+
+
+@duplicate_router.get("/duplicates/groups")
+def list_groups(
+    session: SessionDep,
+    _owner: OwnerDep,
+    relation: Annotated[str | None, Query(max_length=16)] = None,
+    decision_status: Annotated[str | None, Query(max_length=16)] = None,
+    recommendation: Annotated[str | None, Query(max_length=24)] = None,
+    min_members: Annotated[int | None, Query(ge=2)] = None,
+    sort: Annotated[str, Query(max_length=16)] = "members",
+    direction: Annotated[str, Query(pattern="^(asc|desc)$")] = "desc",
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = 25,
+) -> dict[str, Any]:
+    """A page of equality groups, filtered and sorted server-side."""
+    library = _library(session)
+    column = GROUP_SORTS.get(sort)
+    if column is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Cannot sort by '{sort}'. Expected one of: {', '.join(sorted(GROUP_SORTS))}.",
+        )
+
+    query = _group_query(
+        library.id,
+        relation=relation,
+        decision_status=decision_status,
+        recommendation=recommendation,
+        min_members=min_members,
+    )
+    total = int(session.execute(select(func.count()).select_from(query.subquery())).scalar_one())
+    ordering = column.desc() if direction == "desc" else column.asc()
+    groups = (
+        session.execute(
+            query.order_by(ordering, DuplicateGroup.group_key)
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+        .scalars()
+        .all()
+    )
+
+    keys = [group.group_key for group in groups]
+    recommendations: dict[str, KeeperRecommendation] = {}
+    if keys:
+        recommendations = {
+            row.group_key: row
+            for row in session.execute(
+                select(KeeperRecommendation).where(
+                    KeeperRecommendation.library_id == library.id,
+                    KeeperRecommendation.group_key.in_(keys),
+                )
+            ).scalars()
+        }
+
+    return {
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "pages": (total + page_size - 1) // page_size if total else 0,
+        "groups": [
+            _group_row(session, library.id, group, recommendations.get(group.group_key))
+            for group in groups
+        ],
+    }
+
+
+@duplicate_router.get("/duplicates/group")
+def get_group(
+    session: SessionDep,
+    _owner: OwnerDep,
+    key: Annotated[str, Query(min_length=1, max_length=256)],
+) -> dict[str, Any]:
+    """One review group in full: members side by side, evidence and reasoning.
+
+    Taken as a query parameter rather than a path segment because a group key
+    contains colons and a hash, and URL-encoding it through a path is a source
+    of bugs for no benefit.
+    """
+    library = _library(session)
+    members = _member_detail(session, library.id, key)
+    if not members:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=(
+                "No such review group. It may have been rebuilt by a later analysis "
+                "run; reload the list."
+            ),
+        )
+
+    group = session.execute(
+        select(DuplicateGroup).where(
+            DuplicateGroup.library_id == library.id,
+            DuplicateGroup.group_key == key,
+        )
+    ).scalar_one_or_none()
+    recommendation = recommendation_for(session, library.id, key)
+    state = group_state(session, library.id, key)
+
+    suggestions = (
+        session.execute(
+            select(InheritanceSuggestion).where(
+                InheritanceSuggestion.library_id == library.id,
+                InheritanceSuggestion.group_key == key,
+            )
+        )
+        .scalars()
+        .all()
+    )
+    decisions = (
+        session.execute(
+            select(ReviewDecision)
+            .where(
+                ReviewDecision.library_id == library.id,
+                ReviewDecision.group_key == key,
+            )
+            .order_by(ReviewDecision.decided_at.desc())
+        )
+        .scalars()
+        .all()
+    )
+
+    return {
+        "group_key": key,
+        "relation": group.relation if group else "confirmed_pair",
+        "meaning": (
+            RELATION_MEANING.get(group.relation, {})
+            if group
+            else {
+                "label": "Confirmed equivalent",
+                "claim": "You confirmed these two hold the same recording.",
+                "caution": (
+                    "This is your judgement, not the algorithm's. The evidence that "
+                    "prompted it is shown with the pair."
+                ),
+            }
+        ),
+        "member_count": len(members),
+        "members": members,
+        "recommendation": (
+            None
+            if recommendation is None
+            else {
+                "outcome": recommendation.outcome,
+                "recommended_file_id": (
+                    str(recommendation.recommended_file_id)
+                    if recommendation.recommended_file_id
+                    else None
+                ),
+                "reason_code": recommendation.reason_code,
+                "explanation": dict(recommendation.explanation),
+                "computed_at": recommendation.computed_at.isoformat(),
+            }
+        ),
+        "stale_decisions": [str(file_id) for file_id in sorted(state.stale_files, key=str)],
+        "inheritance": [
+            {
+                "id": str(row.id),
+                "field": row.field,
+                "target_file_id": str(row.target_file_id),
+                "source_file_id": str(row.source_file_id),
+                "proposed_value": row.proposed_value,
+                "proposed_asset_sha256": row.proposed_asset_sha256,
+                "conflict": row.conflict,
+                "conflicting_values": list(row.conflicting_values),
+                "rationale": row.rationale,
+                "intent": row.intent,
+            }
+            for row in suggestions
+        ],
+        "decision_history": [
+            {
+                "id": str(row.id),
+                "file_id": str(row.file_id),
+                "revision_id": str(row.revision_id),
+                "disposition": row.disposition,
+                "source": row.source,
+                "rationale": row.rationale,
+                "decided_at": row.decided_at.isoformat(),
+                "revoked_at": row.revoked_at.isoformat() if row.revoked_at else None,
+                "revoke_reason": row.revoke_reason,
+            }
+            for row in decisions
+        ],
+    }
+
+
+@duplicate_router.post("/duplicates/group/decisions")
+def record_group_decisions(
+    body: GroupDecisionRequest, session: SessionDep, _owner: OwnerDep
+) -> dict[str, Any]:
+    """Record dispositions for members of one group, or refuse the whole set."""
+    library = _library(session)
+    wanted = {
+        decision.file_id: ReviewDisposition(decision.disposition) for decision in body.decisions
+    }
+    try:
+        recorded = apply_decisions(
+            session,
+            library.id,
+            body.group_key,
+            wanted,
+            rationale=body.rationale,
+        )
+    except DecisionRefusedError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": str(exc), "conflicts": exc.conflicts},
+        ) from exc
+    session.commit()
+    return {
+        "group_key": body.group_key,
+        "recorded": len(recorded),
+        "dispositions": {str(file_id): d.value for file_id, d in wanted.items()},
+    }
+
+
+@duplicate_router.post("/duplicates/decisions/{decision_id}/revoke")
+def revoke_group_decision(
+    decision_id: uuid.UUID, session: SessionDep, _owner: OwnerDep
+) -> dict[str, Any]:
+    """Withdraw one review decision.
+
+    Refused when it would leave a group with no copy to keep — revoking a
+    keeper can empty a group exactly as marking the last copy unwanted can.
+    """
+    library = _library(session)
+    try:
+        revoked = revoke(session, library.id, decision_id)
+    except DecisionRefusedError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": str(exc), "conflicts": exc.conflicts},
+        ) from exc
+    if not revoked:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No such active decision.",
+        )
+    session.commit()
+    return {"decision_id": str(decision_id), "revoked": True}
+
+
+# ---------------------------------------------------------------------------
+# Candidate pairs
+# ---------------------------------------------------------------------------
+
+
+@duplicate_router.get("/duplicates/pairs")
+def list_pairs(
+    session: SessionDep,
+    _owner: OwnerDep,
+    classification: Annotated[str | None, Query(max_length=24)] = None,
+    method: Annotated[str | None, Query(max_length=24)] = None,
+    decision: Annotated[str | None, Query(max_length=16)] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = 25,
+) -> dict[str, Any]:
+    """A page of candidate pairs, newest and strongest first."""
+    library = _library(session)
+    query = select(DuplicateEdge).where(DuplicateEdge.library_id == library.id)
+
+    if classification:
+        if classification not in {member.value for member in EdgeClassification}:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=(
+                    f"Unknown classification '{classification}'. Expected one of: "
+                    f"{', '.join(member.value for member in EdgeClassification)}."
+                ),
+            )
+        query = query.where(DuplicateEdge.classification == classification)
+    if method:
+        if method not in {EvidenceMechanism.FINGERPRINT.value, EvidenceMechanism.TEXT.value}:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Unknown method. Expected 'fingerprint' or 'text'.",
+            )
+        query = query.where(DuplicateEdge.method == method)
+
+    if decision:
+        decided = select(PairDecision.revision_a_id, PairDecision.revision_b_id).where(
+            PairDecision.library_id == library.id,
+            PairDecision.revoked_at.is_(None),
+        )
+        if decision in {member.value for member in PairVerdict}:
+            decided = decided.where(PairDecision.verdict == decision)
+            pairs = {(a, b) for a, b in session.execute(decided).all()}
+            if pairs:
+                query = query.where(
+                    or_(
+                        *[
+                            (DuplicateEdge.revision_a_id == a) & (DuplicateEdge.revision_b_id == b)
+                            for a, b in pairs
+                        ]
+                    )
+                )
+            else:
+                # No pair carries this verdict, so the answer is an empty page
+                # rather than every pair. A false predicate on a real column,
+                # because `where(False)` is a Python bool and not SQL.
+                query = query.where(DuplicateEdge.id.is_(None))
+        elif decision == "undecided":
+            pairs = {(a, b) for a, b in session.execute(decided).all()}
+            if pairs:
+                query = query.where(
+                    ~or_(
+                        *[
+                            (DuplicateEdge.revision_a_id == a) & (DuplicateEdge.revision_b_id == b)
+                            for a, b in pairs
+                        ]
+                    )
+                )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Unknown decision. Expected 'distinct', 'equivalent' or 'undecided'.",
+            )
+
+    total = int(session.execute(select(func.count()).select_from(query.subquery())).scalar_one())
+    edges = (
+        session.execute(
+            query.order_by(DuplicateEdge.score.desc().nullslast(), DuplicateEdge.id)
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+        .scalars()
+        .all()
+    )
+
+    return {
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "pages": (total + page_size - 1) // page_size if total else 0,
+        "pairs": [_pair_row(session, edge) for edge in edges],
+    }
+
+
+def _pair_row(session: Session, edge: DuplicateEdge) -> dict[str, Any]:
+    sides = {
+        revision_id: {
+            "file_id": str(file_id),
+            "revision_id": str(revision_id),
+            "path": path,
+            "duration_seconds": duration,
+            "container": container,
+            "audio_codec": codec,
+            "bitrate_bps": bitrate,
+            "bitrate_source": bitrate_source,
+            "lossless": lossless,
+            "artist": artist,
+            "title": title,
+            "album": album,
+        }
+        for (
+            file_id,
+            revision_id,
+            path,
+            duration,
+            container,
+            codec,
+            bitrate,
+            bitrate_source,
+            lossless,
+            artist,
+            title,
+            album,
+        ) in session.execute(
+            select(
+                File.id,
+                FileRevision.id,
+                File.relative_path,
+                FileRevision.duration_seconds,
+                FileRevision.container,
+                FileRevision.audio_codec,
+                FileRevision.bitrate_bps,
+                FileRevision.bitrate_source,
+                FileRevision.lossless,
+                FileTags.artist,
+                FileTags.title,
+                FileTags.album,
+            )
+            .join(FileRevision, FileRevision.file_id == File.id)
+            .join(FileTags, FileTags.revision_id == FileRevision.id, isouter=True)
+            .where(FileRevision.id.in_((edge.revision_a_id, edge.revision_b_id)))
+        ).all()
+    }
+
+    verdict = session.execute(
+        select(PairDecision).where(
+            PairDecision.revision_a_id == edge.revision_a_id,
+            PairDecision.revision_b_id == edge.revision_b_id,
+            PairDecision.revoked_at.is_(None),
+        )
+    ).scalar_one_or_none()
+
+    return {
+        "id": str(edge.id),
+        "method": edge.method,
+        "method_version": edge.method_version,
+        "classification": edge.classification,
+        "meaning": CLASSIFICATION_MEANING.get(edge.classification, {}),
+        "score": edge.score,
+        "evidence": dict(edge.evidence),
+        "a": sides.get(edge.revision_a_id),
+        "b": sides.get(edge.revision_b_id),
+        "decision": (
+            None
+            if verdict is None
+            else {
+                "verdict": verdict.verdict,
+                "rationale": verdict.rationale,
+                "decided_at": verdict.decided_at.isoformat(),
+            }
+        ),
+        "review_group_key": pair_group_key(edge.revision_a_id, edge.revision_b_id),
+        "first_seen_at": edge.first_seen_at.isoformat(),
+    }
+
+
+@duplicate_router.post("/duplicates/pairs/{edge_id}/decision")
+def record_pair_decision(
+    edge_id: uuid.UUID,
+    body: PairDecisionRequest,
+    session: SessionDep,
+    settings: SettingsDep,
+    _owner: OwnerDep,
+) -> dict[str, Any]:
+    """Accept or reject one candidate pair.
+
+    ``distinct`` is the durable rejection: a rerun must not ask again.
+    ``equivalent`` promotes the pair into a review group of two, from which
+    keeper decisions become available.
+    """
+    library = _library(session)
+    edge = session.get(DuplicateEdge, edge_id)
+    if edge is None or edge.library_id != library.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such pair.")
+
+    try:
+        decision = decide_pair(
+            session,
+            library.id,
+            edge.revision_a_id,
+            edge.revision_b_id,
+            PairVerdict(body.verdict),
+            rationale=body.rationale,
+        )
+    except DecisionRefusedError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": str(exc), "conflicts": exc.conflicts},
+        ) from exc
+
+    group_key = pair_group_key(edge.revision_a_id, edge.revision_b_id)
+    recommended: dict[str, Any] | None = None
+    if decision.verdict == PairVerdict.EQUIVALENT.value:
+        # Confirming equivalence makes a keeper question available, so answer it
+        # now rather than making the owner wait for the next analysis run to
+        # find out which copy it suggests.
+        from trackledger.analysis.keeper import recommend_keeper
+        from trackledger.analysis.review import store_recommendation
+
+        candidates = candidates_for_group(session, library.id, group_key)
+        if len(candidates) == 2:
+            keeper = recommend_keeper(
+                candidates,
+                lossy_floor_bps=settings.keeper_lossy_floor_bps,
+                path_preferences=settings.keeper_path_preference_list,
+                # A confirmed pair is deliberately *not* treated as identical
+                # audio: the owner judged two different encodings to be the
+                # same recording, so which is better quality is the open
+                # question this ranking exists to answer.
+                audio_is_identical=False,
+            )
+            store_recommendation(session, library.id, group_key, keeper)
+            recommended = {
+                "outcome": keeper.outcome.value,
+                "recommended_file_id": (
+                    str(keeper.recommended_file_id) if keeper.recommended_file_id else None
+                ),
+                "reason_code": keeper.reason_code,
+                "summary": keeper.explanation.get("summary"),
+            }
+
+    session.commit()
+    return {
+        "pair_id": str(edge_id),
+        "verdict": decision.verdict,
+        "review_group_key": group_key,
+        "recommendation": recommended,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Selection and bulk
+# ---------------------------------------------------------------------------
+
+
+@duplicate_router.post("/duplicates/selection")
+def create_selection(
+    body: SelectionRequest, session: SessionDep, _owner: OwnerDep
+) -> dict[str, Any]:
+    """Freeze the current group filter into an explicit list of keys.
+
+    The same discipline the catalogue's selection uses, and for the same
+    reason: "all 412 exact matches" has to mean *those* 412. A filter re-run
+    when the action is applied would silently include groups built since, which
+    is how a bulk action settles something nobody looked at.
+
+    Selection spans every matching group, not the loaded page.
+    """
+    library = _library(session)
+    query = _group_query(
+        library.id,
+        relation=body.relation,
+        decision_status=body.decision_status,
+        recommendation=body.recommendation,
+        min_members=body.min_members,
+    )
+    keys = list(
+        session.execute(
+            query.with_only_columns(DuplicateGroup.group_key)
+            .order_by(DuplicateGroup.group_key)
+            .limit(MAX_SELECTION + 1)
+        ).scalars()
+    )
+    truncated = len(keys) > MAX_SELECTION
+    if truncated:
+        keys = keys[:MAX_SELECTION]
+    return {
+        "count": len(keys),
+        "truncated": truncated,
+        "group_keys": keys,
+        "filter": body.model_dump(exclude_none=True),
+    }
+
+
+@duplicate_router.post("/duplicates/bulk/accept-keepers")
+def bulk_accept_keepers(
+    body: BulkAcceptRequest, session: SessionDep, _owner: OwnerDep
+) -> dict[str, Any]:
+    """Accept the recommended keeper across a frozen selection of groups.
+
+    **Exact relations only**, and the restriction is not configurable. Byte,
+    payload and decoded equality are proven facts about the audio; acoustic and
+    text candidates are not, and the brief is explicit that weak candidates must
+    never be silently bulk-marked unwanted. A group of either kind in the
+    selection appears in the exceptions and is skipped.
+
+    Defaults to a dry run. The preview lists the groups that will be settled,
+    the files affected and every exception with its reason — before anything is
+    changed, not after.
+    """
+    library = _library(session)
+
+    if body.expected_count is not None and body.expected_count != len(body.group_keys):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"This request carries {len(body.group_keys)} groups but you were shown "
+                f"{body.expected_count}. Nothing was changed. Reload the selection."
+            ),
+        )
+
+    eligible, exceptions = bulk_acceptable(session, library.id, body.group_keys)
+
+    preview: list[dict[str, Any]] = []
+    affected_files = 0
+    for group_key in eligible:
+        recommendation = recommendation_for(session, library.id, group_key)
+        if recommendation is None or recommendation.recommended_file_id is None:
+            continue  # pragma: no cover - bulk_acceptable already filtered these
+        state = group_state(session, library.id, group_key)
+        unwanted = [
+            file_id
+            for file_id, _revision in state.members
+            if file_id != recommendation.recommended_file_id
+        ]
+        affected_files += len(state.members)
+        preview.append(
+            {
+                "group_key": group_key,
+                "keeper_file_id": str(recommendation.recommended_file_id),
+                "unwanted_file_ids": [str(file_id) for file_id in unwanted],
+                "members": len(state.members),
+                "reason": recommendation.explanation.get("summary"),
+            }
+        )
+
+    if body.dry_run:
+        return {
+            "dry_run": True,
+            "groups_requested": len(body.group_keys),
+            "groups_to_apply": len(preview),
+            "files_affected": affected_files,
+            "copies_to_mark_unwanted": sum(len(entry["unwanted_file_ids"]) for entry in preview),
+            "preview": preview,
+            "exceptions": exceptions,
+        }
+
+    applied: list[str] = []
+    failures: list[dict[str, Any]] = list(exceptions)
+    for entry in preview:
+        wanted = {
+            uuid.UUID(entry["keeper_file_id"]): ReviewDisposition.KEEPER,
+            **{
+                uuid.UUID(file_id): ReviewDisposition.UNWANTED
+                for file_id in entry["unwanted_file_ids"]
+            },
+        }
+        try:
+            apply_decisions(
+                session,
+                library.id,
+                entry["group_key"],
+                wanted,
+                source="bulk_accept",
+                rationale="Accepted the recommended keeper in a bulk action.",
+            )
+        except DecisionRefusedError as exc:
+            # One refusal must not abandon the rest, and must not be silent.
+            session.rollback()
+            failures.append({"group_key": entry["group_key"], "reason": str(exc)})
+            continue
+        applied.append(entry["group_key"])
+
+    session.commit()
+    _logger.info(
+        "bulk_keepers_accepted",
+        groups_applied=len(applied),
+        groups_skipped=len(failures),
+    )
+    return {
+        "dry_run": False,
+        "groups_requested": len(body.group_keys),
+        "groups_applied": len(applied),
+        "applied": applied,
+        "exceptions": failures,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Inheritance
+# ---------------------------------------------------------------------------
+
+
+@duplicate_router.post("/duplicates/inheritance/{suggestion_id}")
+def decide_inheritance(
+    suggestion_id: uuid.UUID,
+    body: InheritanceDecisionRequest,
+    session: SessionDep,
+    _owner: OwnerDep,
+) -> dict[str, Any]:
+    """Accept or decline one suggested transfer.
+
+    Accepting records intent and **writes nothing**. Release 0.3 has no tag
+    writer; 0.4 turns this into a proposal, and 0.7 must satisfy it before
+    quarantining the copy it came from.
+    """
+    library = _library(session)
+    suggestion = session.get(InheritanceSuggestion, suggestion_id)
+    if suggestion is None or suggestion.library_id != library.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such suggestion.")
+
+    intent = InheritanceIntent(body.intent)
+    suggestion.intent = intent.value
+    suggestion.decided_at = None if intent is InheritanceIntent.PROPOSED else utc_now()
+    session.commit()
+    return {
+        "suggestion_id": str(suggestion_id),
+        "intent": suggestion.intent,
+        "note": (
+            "Recorded as intent. Nothing has been written to any file — release 0.3 "
+            "has no write path at all."
+        ),
+    }

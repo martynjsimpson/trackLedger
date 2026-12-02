@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from trackledger.jobs import queue
+from trackledger.jobs.analysis_handler import make_analysis_handler
 from trackledger.jobs.handlers import HANDLERS, JobAborted, handler_for
 from trackledger.jobs.probes import probe_assets_writable, probe_music_mount
 from trackledger.jobs.scan_handler import make_scan_handler
@@ -139,11 +140,15 @@ class Worker:
         self._heartbeats = 0
         self._last_heartbeat: float | None = None
 
-        # The scan handler needs a session factory and the assets path, which
-        # the handler protocol deliberately does not provide. Registering it
-        # here keeps that dependency with the worker that owns both.
+        # The scan and analysis handlers need a session factory and the assets
+        # path, which the handler protocol deliberately does not provide.
+        # Registering them here keeps that dependency with the worker that owns
+        # both.
         self._handlers = dict(HANDLERS)
         self._handlers[JobKind.LIBRARY_SCAN.value] = make_scan_handler(settings, self._factory)
+        self._handlers[JobKind.DUPLICATE_ANALYSIS.value] = make_analysis_handler(
+            settings, self._factory
+        )
 
     # -- lifecycle ----------------------------------------------------------
 

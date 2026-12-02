@@ -1,9 +1,9 @@
 {
   "name": "trackledger-web",
   "private": true,
-  "version": "0.2.6",
+  "version": "0.3.0",
   "type": "module",
-  "description": "TrackLedger web interface \u2014 release 0.1 (deployment proof)",
+  "description": "TrackLedger web interface — release 0.1 (deployment proof)",
   "license": "Apache-2.0",
   "scripts": {
     "dev": "vite",

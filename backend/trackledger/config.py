@@ -208,6 +208,110 @@ class Settings(BaseSettings):
         default=3, ge=1, le=100, validation_alias="TRACKLEDGER_JOB_MAX_ATTEMPTS"
     )
 
+    # -- Duplicate analysis (release 0.3) ------------------------------------
+    # Every one of these is a bound, and every default is conservative. The NAS
+    # runs other services, and release 0.3 is the first one that decodes audio
+    # and starts subprocesses: a limit nobody set is a limit the owner's other
+    # containers discover for us.
+
+    #: External programs, by path or by name on PATH. Configurable so an
+    #: operator can point at their own build — an LGPL-only FFmpeg, say. Both
+    #: are optional: absent, the mechanisms needing them report unavailable.
+    #: See ADR-0016.
+    ffmpeg_path: str = Field(default="ffmpeg", validation_alias="TRACKLEDGER_FFMPEG_PATH")
+    fpcalc_path: str = Field(default="fpcalc", validation_alias="TRACKLEDGER_FPCALC_PATH")
+
+    #: How many CPU/IO-heavy analysis tasks may run at once. One by default,
+    #: which is a deliberate choice rather than an oversight: the owner's NAS
+    #: serves other things. It applies to subprocess mechanisms, where threads
+    #: genuinely parallelise; payload extraction is Python-bound and sequential.
+    analysis_concurrency: int = Field(
+        default=1, ge=1, le=8, validation_alias="TRACKLEDGER_ANALYSIS_CONCURRENCY"
+    )
+    #: A malformed or hostile file must not occupy a worker indefinitely.
+    analysis_subprocess_timeout_seconds: float = Field(
+        default=120.0,
+        gt=0,
+        le=3600,
+        validation_alias="TRACKLEDGER_ANALYSIS_SUBPROCESS_TIMEOUT_SECONDS",
+    )
+    #: Files per commit. Matches the scanner's batch, so a cancelled run loses
+    #: at most this much work.
+    analysis_batch_size: int = Field(
+        default=50, ge=1, le=1000, validation_alias="TRACKLEDGER_ANALYSIS_BATCH_SIZE"
+    )
+
+    #: Largest candidate block that will be expanded into pairs. A block of
+    #: 2,000 files called "Track 01" is quadratic on its own, so beyond this it
+    #: is reported as capped rather than silently expanded or silently dropped.
+    analysis_max_block_size: int = Field(
+        default=500, ge=2, le=100_000, validation_alias="TRACKLEDGER_ANALYSIS_MAX_BLOCK_SIZE"
+    )
+    #: Bounds how many candidates any one file contributes.
+    analysis_max_candidates_per_file: int = Field(
+        default=50, ge=1, le=10_000, validation_alias="TRACKLEDGER_ANALYSIS_MAX_CANDIDATES_PER_FILE"
+    )
+    #: Bounds a single run's recorded pairs.
+    analysis_max_pairs_per_run: int = Field(
+        default=250_000,
+        ge=1,
+        le=50_000_000,
+        validation_alias="TRACKLEDGER_ANALYSIS_MAX_PAIRS_PER_RUN",
+    )
+
+    #: Seconds of audio fingerprinted. Chromaprint's own default is 120, which
+    #: is long enough for alignment on a full track and bounds decode cost.
+    fingerprint_length_seconds: int = Field(
+        default=120, ge=10, le=3600, validation_alias="TRACKLEDGER_FINGERPRINT_LENGTH_SECONDS"
+    )
+    #: Similarity at or above which a pair may be classified as probably the
+    #: same recording — **only** with coverage and duration corroboration.
+    #: Measured on synthetic fixtures (ADR-0021); not a calibrated probability.
+    fingerprint_match_threshold: float = Field(
+        default=0.85, gt=0.5, le=1.0, validation_alias="TRACKLEDGER_FINGERPRINT_MATCH_THRESHOLD"
+    )
+    #: Similarity at or above which a pair is worth a human look, and nothing
+    #: more. Below it, nothing is recorded.
+    fingerprint_candidate_threshold: float = Field(
+        default=0.70, gt=0.5, le=1.0, validation_alias="TRACKLEDGER_FINGERPRINT_CANDIDATE_THRESHOLD"
+    )
+    #: Fraction of the *longer* fingerprint the aligned overlap must cover.
+    #: Against the longer one deliberately: a 20-second radio edit matches the
+    #: opening of a 40-second extended mix perfectly, and measuring coverage
+    #: against the shorter fingerprint would call that a full-track match.
+    fingerprint_min_coverage: float = Field(
+        default=0.80, gt=0.0, le=1.0, validation_alias="TRACKLEDGER_FINGERPRINT_MIN_COVERAGE"
+    )
+    #: Permitted duration difference, as a fraction of the longer duration.
+    fingerprint_duration_tolerance: float = Field(
+        default=0.05, gt=0.0, le=1.0, validation_alias="TRACKLEDGER_FINGERPRINT_DURATION_TOLERANCE"
+    )
+    #: Text similarity at or above which a pair becomes a text candidate.
+    #: Text never establishes equivalence, whatever this is set to.
+    text_match_threshold: float = Field(
+        default=0.88, gt=0.0, le=1.0, validation_alias="TRACKLEDGER_TEXT_MATCH_THRESHOLD"
+    )
+
+    #: Whether decoded-audio comparison runs at all. Separate from whether
+    #: FFmpeg is present, so an operator can decline the cost without
+    #: uninstalling anything.
+    decoded_comparison_enabled: bool = Field(
+        default=True, validation_alias="TRACKLEDGER_DECODED_COMPARISON_ENABLED"
+    )
+
+    #: The one cross-codec quality exception (ADR-0020). A lossy file whose
+    #: measured bitrate is below this loses to a lossless copy of the same
+    #: recording; at or above it, the comparison is held for review instead.
+    keeper_lossy_floor_bps: int = Field(
+        default=192_000, ge=0, le=10_000_000, validation_alias="TRACKLEDGER_KEEPER_LOSSY_FLOOR_BPS"
+    )
+    #: Ordered, comma-separated path prefixes preferred when quality, metadata
+    #: and artwork cannot separate two copies. Earlier wins. Empty means fall
+    #: through to the shallower path and then the deterministic tie-breaker.
+    keeper_path_preferences: str = Field(
+        default="", validation_alias="TRACKLEDGER_KEEPER_PATH_PREFERENCES"
+    )
+
     # -- Single-owner authentication (release 0.2) ---------------------------
     # PRD.md §8.2: deployment-configured credentials, no account setup UI, no
     # defaults. A default password on a NAS application is a vulnerability, not
@@ -312,6 +416,36 @@ class Settings(BaseSettings):
     def exclusion_list(self) -> list[str]:
         """Configured exclusions, split and cleaned."""
         return [part.strip().strip("/") for part in self.scan_exclusions.split(",") if part.strip()]
+
+    @property
+    def keeper_path_preference_list(self) -> list[str]:
+        """Preferred path prefixes, in order. Earlier wins.
+
+        Cleaned the same way exclusions are, so ``/Lossless/, Albums`` and
+        ``Lossless,Albums`` configure the same thing.
+        """
+        return [
+            part.strip().strip("/")
+            for part in self.keeper_path_preferences.split(",")
+            if part.strip()
+        ]
+
+    @property
+    def analysis_thresholds(self) -> dict[str, float]:
+        """Every threshold that changes how evidence is classified.
+
+        Collected in one place because they are hashed into the configuration
+        hash stored with each piece of evidence: changing a threshold has to
+        invalidate the classifications it produced, and a threshold that is not
+        in this mapping would silently fail to.
+        """
+        return {
+            "fingerprint_match": self.fingerprint_match_threshold,
+            "fingerprint_candidate": self.fingerprint_candidate_threshold,
+            "fingerprint_min_coverage": self.fingerprint_min_coverage,
+            "fingerprint_duration_tolerance": self.fingerprint_duration_tolerance,
+            "text_match": self.text_match_threshold,
+        }
 
     @property
     def version(self) -> str:
@@ -426,6 +560,29 @@ class Settings(BaseSettings):
                 "lease_seconds": self.job_lease_seconds,
                 "poll_interval_seconds": self.job_poll_interval_seconds,
                 "max_attempts": self.job_max_attempts,
+            },
+            "analysis": {
+                "ffmpeg_path": self.ffmpeg_path,
+                "fpcalc_path": self.fpcalc_path,
+                "concurrency": self.analysis_concurrency,
+                "subprocess_timeout_seconds": self.analysis_subprocess_timeout_seconds,
+                "batch_size": self.analysis_batch_size,
+                "max_block_size": self.analysis_max_block_size,
+                "max_candidates_per_file": self.analysis_max_candidates_per_file,
+                "max_pairs_per_run": self.analysis_max_pairs_per_run,
+                "decoded_comparison_enabled": self.decoded_comparison_enabled,
+                "fingerprint": {
+                    "length_seconds": self.fingerprint_length_seconds,
+                    "match_threshold": self.fingerprint_match_threshold,
+                    "candidate_threshold": self.fingerprint_candidate_threshold,
+                    "min_coverage": self.fingerprint_min_coverage,
+                    "duration_tolerance": self.fingerprint_duration_tolerance,
+                },
+                "text_match_threshold": self.text_match_threshold,
+                "keeper": {
+                    "lossy_floor_bps": self.keeper_lossy_floor_bps,
+                    "path_preferences": self.keeper_path_preference_list,
+                },
             },
         }
 

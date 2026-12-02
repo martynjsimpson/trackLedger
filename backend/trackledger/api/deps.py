@@ -21,11 +21,12 @@ from sqlalchemy.orm import Session
 
 from trackledger.api.auth import Session as Session_
 from trackledger.api.auth import SessionManager
+from trackledger.config import Settings
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-__all__ = ["OwnerDep", "SessionDep", "get_session", "require_owner"]
+__all__ = ["OwnerDep", "SessionDep", "SettingsDep", "get_session", "get_settings", "require_owner"]
 
 
 def get_session(request: Request) -> Iterator[Session]:
@@ -39,6 +40,23 @@ def get_session(request: Request) -> Iterator[Session]:
 
 
 SessionDep = Annotated[Session, Depends(get_session)]
+
+
+def get_settings(request: Request) -> Settings:
+    """The settings this application was created with.
+
+    From ``app.state`` rather than the process-wide cache, and the difference
+    matters. The cached loader reads the environment, which is correct for a
+    worker or the CLI and wrong for a request handler: the application already
+    holds validated settings, and a route that reloads them answers a different
+    question — "what does the environment say now?" — which under test is
+    "nothing", and in production could differ from what the app was built with.
+    """
+    settings: Settings = request.app.state.settings
+    return settings
+
+
+SettingsDep = Annotated["Settings", Depends(get_settings)]
 
 
 def require_owner(request: Request) -> Session_:

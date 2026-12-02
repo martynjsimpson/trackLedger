@@ -1,12 +1,11 @@
 # TrackLedger development progress
 
-**Current release:** 0.2.5 (published) | **Prepared, not released:** 0.2.6 | **Specifications:** PRD v0.8, architecture v0.4
-**Status:** Release 0.1 accepted. Release 0.2 (catalogue) feature-complete, awaiting NAS acceptance.
-Release 0.2.5 (native FLAC and M4A) **published 2026-12-01, awaiting NAS acceptance**. 0.2.6 fixes the
-Jobs page's live progress line, which reported a promotion scan as "0 new", and records the first measured
-scan performance on the owner's library (§6). **0.2.6 is not released**: the version is bumped so `main`
-stays releasable, and tagging is the owner's call.
-**Last updated:** 2026-12-01
+**Current release:** 0.3.0 (prepared) | **Specifications:** PRD v0.9, architecture v0.5
+**Status:** Release 0.1 accepted. Releases 0.2, 0.2.5 and 0.2.6 feature-complete, awaiting NAS
+acceptance. **Release 0.3 (duplicate discovery and review) is implemented and verified against the
+production-topology stack** — see §1d. It has **not** been deployed to the NAS and its owner
+acceptance gate is outstanding. Built to [`RELEASE_0.3_PLAN.md`](RELEASE_0.3_PLAN.md).
+**Last updated:** 2026-12-02
 
 > This document is the durable record of project state. It is maintained so that a developer or agent
 > arriving with no knowledge of previous conversations can resume from it alone.
@@ -199,6 +198,122 @@ stack, as the owner's bind mount will be.
   size-derived figure would be a different measurement wearing the same name.
 - Everything still open from 0.2 below remains open: `library.mount_identity`, configurable columns, and
   bulk operations.
+
+## 1c. Release 0.2.6 — released, and re-verified independently
+
+The owner confirms 0.2.6 complete. This section records what was checked rather than taking the earlier
+note at its word, because the earlier note said the opposite: it claimed "**0.2.6 is not released**: the
+version is bumped so `main` stays releasable, and tagging is the owner's call". That was true when it was
+written and had gone stale.
+
+Re-verified on 2026-12-01 by querying git and GitHub directly:
+
+| Claim | Checked by | Result |
+|---|---|---|
+| The tag exists and is pushed | `git ls-remote --tags origin` | `refs/tags/v0.2.6` → `e583663e3a12`, the same commit as `main` |
+| The release workflow ran and succeeded | `gh run list --workflow=release.yml` | Run 46692316279, `success`, 4 m 41 s |
+| The exact images passed the smoke gate | `gh run view 46692316279 --log` | "All smoke tests passed" in the verification gates, and "Image IDs are unchanged since the smoke gate" before publication |
+| The images were published | the same run's log | Both pushed after the gate, and the run's registry verification step succeeded |
+| A GitHub release exists | `gh release view v0.2.6` | Published 2026-12-01, with `sbom-backend.spdx.json` and `sbom-web.spdx.json` attached |
+| CI on `main` | `gh run list` | Run 46692219588, green |
+| The suite still passes here | `make test` | **478 passed** against PostgreSQL 16.16 |
+
+**Not verified, and not claimed:** GHCR package visibility. An anonymous manifest request still returns
+HTTP 401, exactly as it did at 0.1.0. That is **K6**, unchanged, and it is the owner's to check.
+
+**Not verified, and not claimed:** NAS acceptance of 0.2, 0.2.5 or 0.2.6. Those remain the owner's gates.
+Nothing in this session deployed to the NAS or observed the owner's collection.
+
+## 1d. Release 0.3 — duplicate discovery and review, implemented and awaiting acceptance
+
+Plan: [`RELEASE_0.3_PLAN.md`](RELEASE_0.3_PLAN.md).
+
+| # | Work item | Status |
+|---|---|---|
+| W1 | Reconcile the repository; 0.2.6 release evidence re-verified | ✅ Complete — §1c |
+| W2 | FFmpeg and Chromaprint in the image, capability detection, licence review | ✅ Complete — [ADR-0016](adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md), closes the FFmpeg half of **K4** |
+| W3 | Analysis schema, migration `0004` | ✅ Complete — eleven tables, additive, reversible |
+| W4 | Encoded-payload extraction, one rule per container | ✅ Complete — [ADR-0017](adr/0017-encoded-payload-hash-domains.md) |
+| W5 | Decoded-audio hashing and acoustic fingerprints | ✅ Complete — [ADR-0017](adr/0017-encoded-payload-hash-domains.md), [ADR-0021](adr/0021-fingerprint-thresholds-and-coverage.md) |
+| W6 | Text, filename and duration candidates with version tokens | ✅ Complete |
+| W7 | The analysis engine: reservations, mount identity, incremental reuse, grouping, pairs, caps | ✅ Complete — [ADR-0018](adr/0018-equality-groups-and-fuzzy-pairs.md), [ADR-0019](adr/0019-one-library-operation-at-a-time.md) |
+| W8 | Keeper recommendations | ✅ Complete — [ADR-0020](adr/0020-cross-codec-quality-is-held-for-review.md) |
+| W9 | Decisions, last-keeper protection, staleness, bulk review | ✅ Complete |
+| W10 | Analysis and duplicate-review API | ✅ Complete |
+| W11 | The review interface | ✅ Complete — driven in a browser, see below |
+| W12 | Fixtures, 336 new tests, release gate extended | ✅ Complete |
+| W13 | Documentation, specifications, release 0.3.0 | ✅ Complete |
+| W14 | **NAS acceptance — human gate, owner only** | ⬜ **Outstanding** |
+
+### Verified for 0.3, by execution
+
+Everything below was run. Nothing here is an expectation.
+
+| Property | Evidence |
+|---|---|
+| Suite | **822 tests pass** (478 before 0.3), including integration tests against PostgreSQL 16.16; ruff, mypy strict over 97 files, eslint, tsc and vite build all clean |
+| Migration `0004` | `upgrade`, `downgrade base`, `upgrade` again, and `alembic check` reports no drift |
+| The same audio with different tags hashes the same | In **all three containers**, and the pairs are not byte-identical so the test proves something. Growing an MP3's ID3v2 tag by 20 KB of artwork — which moves every audio byte — leaves the digest unchanged |
+| FLAC and ALAC of one master decode identically | `781324bd…` for both. This was the open risk in the plan: ALAC's encoder delay could have made cross-container lossless equality impossible |
+| A radio edit is **related**, not established | 1.000 similarity at **0.53 coverage** of the longer fingerprint, durations differing by 5.3 s. Measuring coverage against the shorter one would have called it a full-track match |
+| The A~B~C chain stays three files | B relates to A and to C; A and C are not related at all; **no group contains two of the three** |
+| Unrelated fixtures stay unrelated | All 55 unrelated pairs between **0.571 and 0.688**, against a 0.70 candidate floor |
+| Better audio beats better tags | A 320 kbps file with no tags wins over a 128 kbps file with a full tag set and artwork |
+| Cross-codec quality is held, not guessed | 256 kbps AAC against 320 kbps MP3 is incomparable; so is lossless against a 320 kbps MP3. An unresolved group is **not** then settled by the lossy file's better tags |
+| Quality comparison is antisymmetric | Asserted across the whole matrix, and the recommendation does not depend on member order |
+| Last-keeper protection, across overlapping groups | Marking all three copies unwanted was refused **in a browser**, naming both the byte group and the payload group it would empty |
+| Decisions survive a rerun | The release gate records a decision, re-runs analysis and asserts it is unchanged |
+| Incremental reuse | An unchanged library computes **nothing** and reuses everything. A full reanalysis recomputes everything |
+| One operation per library | Two acquisitions: the second raises. An analysis started while a scan holds the library refuses, naming the scan |
+| Mount identity | Populated at last — the dormant 0.2 column. Observed `0:45:virtiofs` on the dev stack and verified before analysing |
+| **Library bytes unchanged** | Every fixture hashed before and after several full analyses — which decode every lossless file and fingerprint every readable one. Identical. Asserted again in the release gate |
+| No write call exists | A test reads the payload package's own source and asserts it contains none |
+| Release gate | **All 11 sections pass** against the production-topology stack, including the new section 9: real analysis, all three relations grouped, 55 candidates of which 9 related, a keeper recommended with reasoning, a refused decision set, bulk preview, and decisions surviving a rerun |
+
+### Four defects found by running it, not by reasoning about it
+
+Each was invisible to the tests that existed when it was written.
+
+- **`job.progress_stage` is `varchar(64)` and the analysis progress line overflowed it.** The checkpoint
+  raised `DataError` — not an `OSError`, so it escaped the handler — and failed an analysis run that had
+  computed all its evidence correctly. Only PostgreSQL could show this. Progress lines are now fitted to
+  the column in the queue, where no future handler can reintroduce it. This is
+  [ADR-0012](adr/0012-real-world-text-is-not-storable-text.md)'s lesson a second time: a value that fits
+  in development and overflows in production.
+- **`mode="full"` was not a full reanalysis.** It only retried previously failed evidence and reused
+  everything that looked current — an incremental run with a different name. The brief asks for "a
+  deliberate full reanalysis option", and now it is one.
+- **Quality was reported incomparable inside groups whose audio is identical by construction.** Two AAC
+  files with the same payload hash hold the same audio, and an AAC bitrate is a container claim that
+  cannot be compared, so the group came back "unresolved" over a settled question.
+- **Pairs already proven equal were re-listed as acoustic candidates**, which is the "five unrelated
+  duplicate lists" the brief rules out. On the fixtures this took recorded pairs from 361 to 55.
+
+Two more came from writing the tests: structured API errors were being flattened to "Request failed.",
+so a refusal naming the groups it would empty arrived with nothing to show; and the deterministic
+tie-breaker was unreachable, because the location rank included the full path and a library's paths are
+unique.
+
+### Known gaps in 0.3
+
+- **No 50,000-row scale test exists.** The plan called for one. What exists is the architectural
+  guarantee — grouping is one `GROUP BY` per relation, candidate generation is blocked and capped, and a
+  cap that fires is reported as incomplete coverage — plus measurements on a 50-file fixture library.
+  **This is the largest gap in 0.3's verification, and it is why no throughput figure is published.**
+  Tracked with K9.
+- **Thresholds are tuned on synthetic fixtures.** They are a harder case than real music, and they are
+  not real music. All three are configuration for that reason.
+- **The backend image grew from 230 MB to 679 MB**, measured by building both. About 190 MB is LLVM,
+  Mesa and Z3, pulled in through FFmpeg's dependency on a GPU filtering stack this project never uses.
+  Purging them was tried and rejected — `libflite1` is a hard dependency of the ffmpeg binary and a
+  hand-broken package state is a trap for 0.6. The apt layer is stable across releases, so subsequent
+  pulls are about 124 MB. [ADR-0016](adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md).
+- **There are still no frontend unit tests**, and 0.3 roughly doubled the frontend. The interface was
+  driven in a browser once; that is not the same as being guarded.
+- **Concurrency above 1 is untested**, and restart recovery mid-analysis is tested in parts rather than
+  end to end. Both in `TEST_DEBT.md`.
+- Everything still open from 0.2 and 0.2.5 remains open except `library.mount_identity`, which 0.3
+  closed: configurable columns and bulk *operations* (as opposed to bulk review) are still unbuilt.
 
 ## 2. Release 0.1 — complete
 
@@ -461,8 +576,8 @@ immediately afterwards.
 | K1 | Compose feature support behind Portainer on DSM | **Resolved.** `service_completed_successfully` and `create_host_path: false` both work on Portainer CE 2.45.3 |
 | K2 | amd64 images cannot be natively verified on the arm64 development machine | Accepted. CI builds and smoke-tests on amd64 runners |
 | ~~K3~~ | ~~Audio dependencies untested on Python 3.13~~ | **Resolved for 0.2**: mutagen 1.48.1 and pillow 13.0.0 verified in production use. Essentia (0.6) remains untested under K4 |
-| K9 | ~~**Performance is unmeasured**~~ → **narrowed 2026-12-01.** 0.2's throughput is now measured on the owner's 50,100-file library: 131 ms per MP3 on a full scan, 37 ms per file on an incremental that finds nothing (§6). What remains unmeasured is the 0.2.5 promotion scan, and whether the 31-minute incremental floor is acceptable as the library grows | Partly open. Promotion cost measured at 0.2.5 NAS acceptance; the incremental floor is a 0.3 optimisation question, not a defect |
-| K4 | Essentia (AGPL-3.0) and FFmpeg build licensing vs Apache-2.0 | Open. Neither is a dependency yet; assess before 0.3 and 0.6. **0.2.5 added no dependency**, so the position is unchanged and ADR-0009 stands |
+| K9 | ~~**Performance is unmeasured**~~ → **narrowed 2026-12-01, widened again by 0.3.** 0.2's throughput is now measured on the owner's 50,100-file library: 131 ms per MP3 on a full scan, 37 ms per file on an incremental that finds nothing (§6). What remains unmeasured is the 0.2.5 promotion scan, and whether the 31-minute incremental floor is acceptable as the library grows | Partly open. Promotion cost measured at 0.2.5 NAS acceptance. **0.3 adds a second unmeasured thing: analysis throughput.** No 50,000-row scale test exists, and no figure is published. The first real measurement comes from NAS acceptance |
+| K4 | ~~Essentia (AGPL-3.0) and FFmpeg build licensing vs Apache-2.0~~ → **narrowed 2026-12-02.** The FFmpeg and Chromaprint half is **resolved**: both are in the 0.3 image as unmodified Debian packages, invoked as separate programs and optional at runtime, with versions, terms and source location recorded in [ADR-0016](adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md) and `NOTICE`. Debian's ffmpeg is effectively GPL-3.0-or-later; Chromaprint is Expat. **Essentia remains unassessed** and is not a dependency | Partly open. Essentia assessed before 0.6, if it is wanted at all |
 | K10 | **No DRM-protected or video MP4 fixture.** The refusal path is covered by a unit test of the codec-family mapping, not by a real file | Open, accepted. Neither can be synthesised without the thing being refused |
 | K5 | Owner's host paths, bind address and port | Resolved at deployment |
 | K6 | **GHCR package visibility not confirmed.** An anonymous manifest request returns 404, which is what GHCR returns for a private package. The NAS pull succeeded, so either the packages are public and the probe is misleading, or Portainer holds registry credentials | **Open — needs the owner to check** `github.com/users/martynjsimpson/packages`. If private, either make them public or document registry authentication |
@@ -488,6 +603,8 @@ immediately afterwards.
 
 | Version | Date | Notes |
 |---|---|---|
+| 0.3.0 | 2026-12-02 | **Prepared, awaiting owner release and NAS acceptance.** Duplicate discovery and review. Five kinds of evidence — byte, encoded-payload per container and codec, decoded PCM for lossless codecs, Chromaprint, and text with duration — each recording its algorithm, version, configuration and limitations, and presented as **one** review rather than five lists. Equality is grouped and similarity is paired, so a group of 500 identical files is 501 rows and a pair that resembles two others never becomes a group of three. Group identity is derived from the relation, domain and hash, so decisions survive regrouping. Keeper ranking admits when quality is not comparable rather than guessing, and an equality group skips the quality step entirely because its audio is identical by construction. Last-keeper protection checks every group an affected file belongs to, not only the one on screen. Scans and analysis now share one exclusive library reservation, and `library.mount_identity` — dormant since 0.2 — is populated and verified. FFmpeg and Chromaprint arrive as separate programs, optional at runtime, with the licence position recorded. Four defects were found by running the engine and the gate rather than by reasoning about it; see §1d |
+| 0.2.6 | 2026-12-01 | **Released.** The Jobs page's live progress line reported a promotion scan as "0 new", because it listed added and unchanged only — complete when it was written, and no longer complete once 0.2.5 added promotion. The one screen showing live progress was hiding the number the upgrade is about. Also records the first measured scan performance on the owner's library (§6): 131 ms per MP3 on a full scan, 37 ms per file on an incremental that finds nothing. Release evidence re-verified in §1c |
 | 0.2.5 | 2026-12-01 | **Released.** Native FLAC and M4A. Three formats are read through their own metadata vocabularies — ID3 frames, Vorbis comments, MP4 atoms — with container and codec recorded separately, so AAC and ALAC are distinguished although both are `.m4a`. Three Mutagen behaviours found by probing changed the design: an ALAC file's declared bitrate is the *decoded* PCM rate (1,411,200 bps for a file storing ~139 kbps), AAC's reported bit depth is meaningless, and FLAC picture dimensions of 0 mean undeclared. So every bitrate carries its source, the below-192-kbps filter is scoped to MP3, bit depth is lossless-only, and there is no cross-codec quality figure. Reader versions are per format, so the owner's 43,502 MP3 observations stay valid and no MP3 is re-read on upgrade; migration `0003` backfills their new columns in SQL. Previously unsupported FLAC and M4A entries are promoted by the next incremental scan — verified on a real upgrade from v0.2.4 with zero id or history drift. Also fixes a re-read that never converged, and a smoke gate that could pass against a stale scan run |
 | 0.2.4 | 2026-12-01 | **Released.** 0.2 closeout. Issue counts restricted to audio (ADR-0013); scan cancellation, artist/album browsing and format/bitrate distribution shipped |
 | 0.2.3 | 2026-12-01 | **Released.** First real-library fixes. A `PRIV` frame carrying a UTF-16 payload produces a mutagen frame key containing NUL, which PostgreSQL refuses; that `DataError` escaped the scanner's per-file handler and stopped the owner's 20,000-file scan at 50 catalogued files, discarding the uncommitted batch. Tag text is now cleaned and fitted to its column, every file is written inside its own savepoint, a failed scan no longer claims complete coverage, and job and scan failures are returned by the API and shown in the interface |

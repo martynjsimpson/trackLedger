@@ -22,7 +22,7 @@ audio analysis."
 from __future__ import annotations
 
 import random
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 from uuid import UUID, uuid4
 
 from sqlalchemy import delete, func, select, text, update
@@ -300,6 +300,35 @@ def renew_lease(session: Session, job: ClaimedJob, *, lease_seconds: float) -> b
     return renewed
 
 
+#: Declared length of ``job.progress_stage``, read from the model rather than
+#: repeated, so widening the column cannot leave a stale constant here.
+_STAGE_LIMIT: Final = (
+    Job.__table__.columns["progress_stage"].type.length  # type: ignore[attr-defined]
+)
+
+
+def _fit_stage(stage: str) -> str:
+    """Truncate a progress line to what the column can hold.
+
+    **A progress line must never be able to fail a job.** Release 0.3 found this
+    the hard way: the analysis handler's line reads
+    ``"fingerprint evidence · 45 of 45 · 89 computed · 43 not applicable"``,
+    which is 62 characters on a 50-file fixture library and comfortably over 64
+    once the counts reach six digits. The checkpoint raised ``DataError``,
+    which is not an ``OSError``, so it escaped the handler and failed an
+    analysis run that had done all its work correctly.
+
+    Truncated here rather than in each handler, so no future handler can
+    reintroduce it — the same reasoning ADR-0012 applies to tag text, and the
+    same failure: a value that fits in development and overflows in production.
+    """
+    if _STAGE_LIMIT is None or len(stage) <= _STAGE_LIMIT:  # pragma: no cover - column is sized
+        return stage
+    # An ellipsis rather than a hard cut, so a reader can tell the line was
+    # shortened instead of wondering why it stops mid-word.
+    return stage[: _STAGE_LIMIT - 1].rstrip() + "…"
+
+
 def checkpoint(
     session: Session,
     job: ClaimedJob,
@@ -321,7 +350,7 @@ def checkpoint(
     if total is not None:
         values["progress_total"] = total
     if stage is not None:
-        values["progress_stage"] = stage
+        values["progress_stage"] = _fit_stage(stage)
     if lease_seconds is not None:
         values["lease_expires_at"] = func.now() + _interval(lease_seconds)
 

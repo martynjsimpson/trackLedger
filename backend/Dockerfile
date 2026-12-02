@@ -71,6 +71,23 @@ ENV PYTHONUNBUFFERED=1 \
 RUN groupadd --system --gid 10001 trackledger \
     && useradd --system --uid 10001 --gid trackledger --home-dir /app --no-create-home trackledger
 
+# Audio decoding and acoustic fingerprinting, for release 0.3's decoded-audio
+# comparison and Chromaprint fingerprints. Both are invoked as **separate
+# programs**, never linked, and both are optional at runtime: with neither
+# installed the image still runs and the mechanisms that need them report
+# `unavailable` with the reason. See docs/adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md
+# for the licence position — Debian's ffmpeg is built --enable-gpl, and these
+# are unmodified Debian packages aggregated into the image, not linked into
+# TrackLedger. The SBOM published with each release records the exact versions.
+#
+# --no-install-recommends matters here: the recommends of these two pull in
+# documentation and a long tail of unrelated tooling.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ffmpeg \
+        libchromaprint-tools \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 COPY --from=builder --chown=root:root /app/.venv /app/.venv
 
