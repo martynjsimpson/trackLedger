@@ -1,7 +1,9 @@
 # Release 0.3 plan — duplicate discovery and review
 
 **Version:** 0.3.0 | **Starting point:** v0.2.6 (released and verified, see §1) | **Specifications:** PRD v0.8, architecture v0.4
-**Status:** in progress. This document is kept current as work lands; `docs/PROGRESS.md` holds the durable record of what was verified.
+**Status:** **W1–W13 complete; W14, the owner's NAS acceptance, is outstanding.** `docs/PROGRESS.md` §1d
+holds the durable record of what was verified by execution, including the four defects found by running
+the engine and the release gate rather than by reasoning about them.
 
 0.3 answers one question: **which files may represent the same audio or recording, what evidence
 supports that relationship, and which copies should I retain?**
@@ -67,6 +69,10 @@ Recorded as ADRs where they deviate from a specification or constrain later rele
 | D4 | Exact relations are grouped, never pair-enumerated. Fuzzy and acoustic evidence is pair-level and never merged transitively | [ADR-0018](adr/0018-equality-groups-and-fuzzy-pairs.md) |
 | D5 | One library operation at a time, through an explicit reservation row rather than a status count, with the job lease as its fence | [ADR-0019](adr/0019-one-library-operation-at-a-time.md) |
 | D6 | Cross-codec quality is `INCOMPARABLE` by default and held for review. The single exception is a lossy file below a configurable floor against a lossless one | [ADR-0020](adr/0020-cross-codec-quality-is-held-for-review.md) |
+| D7 | *Added during the work.* An equality group skips the quality step entirely: its audio is identical by construction, so comparing bitrates inside one produces a wrong answer | [ADR-0020](adr/0020-cross-codec-quality-is-held-for-review.md) |
+| D8 | *Added during the work.* A pair already in an equality group does not also become a candidate. One relationship with several kinds of evidence is one question | [ADR-0018](adr/0018-equality-groups-and-fuzzy-pairs.md) |
+| D9 | *Added during the work.* Acoustic coverage is measured against the **longer** fingerprint, or a radio edit reads as a full-track match | [ADR-0021](adr/0021-fingerprint-thresholds-and-coverage.md) |
+| D10 | *Added during the work.* A full reanalysis reuses nothing. The first implementation only retried failures, which is an incremental run with a different name | — |
 
 ---
 
@@ -309,7 +315,7 @@ environment reference and `.env.example`; migration and upgrade instructions; `T
 `backend/trackledger/__about__.py` and `frontend/package.json`. Publish `v0.3.0` through the existing
 workflow. No Portainer automation.
 
-### W14 — NAS acceptance — owner gate
+### W14 — NAS acceptance — owner gate — **OUTSTANDING**
 *Depends on: W13.*
 
 **The owner's, not the agent's.** Deploy `v0.3.0`; verify the existing catalogue and authentication survive;
