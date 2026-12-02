@@ -13,12 +13,12 @@ change plan.
 
 ---
 
-> ## Release 0.3 finds duplicates and lets you decide about them
+> ## Release 0.3.5 lets you audition the copies you review
 >
 > TrackLedger **reads** your library: it scans it, records every file with its native tags, technical
 > properties and embedded artwork, and gives you a searchable catalogue with an issue-driven overview.
 > Release 0.3 adds the next step — working out which files may be the same audio, what evidence says so,
-> and which copies to keep.
+> and which copies to keep. In 0.3.5 you can listen to each physical copy in the browser.
 >
 > **Three formats are read natively:** MP3, FLAC, and M4A containing either AAC or ALAC. Each is read
 > through its own metadata vocabulary — ID3 frames, Vorbis comments, MP4 atoms — and nothing is converted.
@@ -107,6 +107,7 @@ browser ──▶ web (nginx, SPA + /api proxy)
             api (FastAPI) ───────────────▶ db (PostgreSQL)
                                               ▲   ▲
             analysis worker ──────────────────┘   │
+            media worker ─────────────────────────┤
             metadata worker ──────────────────────┘
 
             migrate (one-shot, runs before the rest) ─▶ db
@@ -120,7 +121,7 @@ browser ──▶ web (nginx, SPA + /api proxy)
 | Jobs | PostgreSQL-backed durable queue (`FOR UPDATE SKIP LOCKED`, leases, heartbeats) |
 | Delivery | GitHub Actions → GitHub Container Registry → Portainer Git stack |
 
-Both workers run the **same backend image** with different commands. Only the web service publishes a host
+All three worker pools run the **same backend image** with different commands. Only the web service publishes a host
 port; the database, API and workers are reachable only on the stack's private network.
 
 Detailed design lives in [`docs/PRD.md`](docs/PRD.md) and
@@ -208,7 +209,7 @@ Open `http://<BIND_ADDRESS>:<WEB_PORT>`. Every indicator on the status page shou
 |---|---|
 | PostgreSQL | The database answered a real query |
 | Database migrations | The schema is at the revision this build expects |
-| Background workers | Both pools wrote a heartbeat within the staleness threshold |
+| Background workers | All three pools wrote a heartbeat within the staleness threshold |
 | Persistent data | The installation marker was found — your data directory is being used |
 | Application storage | A worker wrote, fsynced, read back and deleted a probe file |
 | Music library mount | The kernel reports the mount as `ro`, and it is readable |
@@ -264,6 +265,10 @@ Every setting comes from the environment, so one image serves development, CI an
 | `TRACKLEDGER_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR` |
 | `TRACKLEDGER_LOG_FORMAT` | `json` | `json` for production, `console` for development |
 | `TZ` | `UTC` | Affects log rendering only; timestamps are stored in UTC |
+| `TRACKLEDGER_MEDIA_CONCURRENCY` | `1` | Media worker replicas, 1–8 |
+| `TRACKLEDGER_PEAKS_BUCKET_COUNT` | `2000` | Maximum display buckets, 100–8000 |
+| `TRACKLEDGER_PEAKS_DECODE_TIMEOUT_SECONDS` | `300` | Wall-clock decode deadline, 1–3600 seconds |
+| `TRACKLEDGER_PEAKS_MAX_DECODED_SECONDS` | `7200` | Longest audio to display, 1–43200 seconds |
 | `TRACKLEDGER_WORKER_HEARTBEAT_SECONDS` | `10` | Seconds between worker heartbeats |
 | `TRACKLEDGER_WORKER_HEARTBEAT_STALE_SECONDS` | `45` | Age at which a worker is reported stale. Must exceed the interval above |
 | `TRACKLEDGER_JOB_LEASE_SECONDS` | `60` | Job lease duration. Must exceed the heartbeat interval |
@@ -336,6 +341,31 @@ so a future bulk operation acts on what you reviewed.
 
 Clicking a file shows its tags, its technical properties measured from the audio, its **raw ID3 frames**
 exactly as read — including unknown and custom frames — and its embedded artwork.
+
+## Listening while reviewing
+
+Use ▶ in Catalogue, file detail or duplicate review to play that physical copy. Use ＋ to
+append it without interrupting playback. Each activation adds one occurrence, including
+a double click. The player stays mounted through navigation. Playback uses the original
+file and requires browser support for its codec. A changed revision requires a fresh selection.
+
+Open the numbered queue in the player, or in the header when idle. Play now takes one
+occurrence out of the list. Move, remove and clear affect upcoming items only. Next and
+natural completion take the first upcoming item. Previous always starts the preceding
+copy from the beginning, even partway through a track, and puts the interrupted copy
+first in the queue. History and the visible list of skips each retain up to 50 entries.
+An unavailable copy is skipped with a reason. Playback stops when the queue runs out.
+
+Dismissing the player stops audio and keeps upcoming items. Refreshing the page,
+signing out or losing the session clears playback and queue state.
+
+Click or drag to seek. With the slider focused, use the arrow keys for five-second
+steps and Home or End for the endpoints. The seek bar works while a waveform is
+pending or unavailable. Only the current file requests a waveform. The media worker
+uses FFmpeg to measure the extrema across all channels at the native sample rate,
+including silence, without normalisation. PostgreSQL caches the result by revision and
+algorithm settings. An over-limit track keeps the seek bar. After fixing a decode
+problem, retry the failed job in Jobs and reopen the track.
 
 ### Finding duplicates
 
@@ -475,7 +505,7 @@ The release workflow then runs, in this order:
 2. Runs the full CI suite.
 3. Builds both images for `linux/amd64` — loaded locally, **not pushed**.
 4. Starts the real production topology against **those exact images**, on a non-default port.
-5. Runs the smoke test; verifies persistence across container replacement; probes `api` and `analysis`
+5. Runs the smoke test; verifies persistence across container replacement; probes `api`, `analysis` and `media`
    directly to confirm neither can write to the music mount.
 6. Confirms the image IDs have not changed since the smoke gate, then pushes with `X.Y.Z`, `X.Y`, `X` and
    `sha-<short>` tags.
@@ -692,6 +722,7 @@ Releases are independently deployable.
 | 0.2 | Catalogue: auth, read-only scanning, tags, artwork, issue-driven overview, search | ✅ Released |
 | **0.2.5** | **Native FLAC and M4A support: native metadata and artwork, container and codec detection, format-aware statistics** | ✅ **Released** |
 | 0.3 | **Duplicate discovery and review:** five kinds of evidence in one review, explainable keepers, durable decisions, metadata inheritance suggestions. No writes | ✅ Released — awaiting NAS acceptance |
+| 0.3.5 | Audition physical copies, queue upcoming tracks and seek through cached waveforms | Release candidate |
 | 0.4 | Planning: policy simulation, action queue, projection, approvals | Next |
 | 0.5 | Metadata: provider adapters, candidates, per-field decisions | Not started |
 | 0.6 | Enrichment: artwork, BPM and key analysis, quality hints | Not started |

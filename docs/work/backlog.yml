@@ -48,7 +48,7 @@ items:
     title: Authorised audio streaming endpoint with HTTP byte-range support
     type: feature
     capability: Media delivery
-    status: ready
+    status: done
     priority: high
     confidence: high
     summary: >-
@@ -75,11 +75,11 @@ items:
       - The library mount stays read-only; no executor, write mount or music-tree write is introduced. The existing Compose assertion that no service mounts the library writable still passes.
       - make verify passes, and tests cover the failure paths above as well as the success path, per CONTRIBUTING.md Definition of done.
       - Fixtures are synthetic and live under fixtures/; no real music is committed.
-    remaining: Whole item; nothing built.
+    remaining: None for local implementation. See the release record for owner acceptance.
     dependencies: []
     suggested_agents: [backend-developer, test-engineer]
     evidence: docs/PRD.md §5.1 CAT-07; docs/work/requests.md REQ-005
-    done_in: []
+    done_in: ["0.3.5"]
 
   - id: WORK-002
     source_request: REQ-002
@@ -87,7 +87,7 @@ items:
     title: Persistent docked player mounted in the authenticated app shell
     type: feature
     capability: Playback
-    status: ready
+    status: done
     priority: high
     confidence: high
     summary: >-
@@ -112,11 +112,11 @@ items:
       - A file the browser cannot decode surfaces an explicit, honest error naming the codec; the client does not infer playability from the filename extension and no server-side transcode is attempted.
       - Styling uses the existing dark theme tokens and accent colours; no light theme and no theme selector is added.
       - make verify passes, and frontend tests under frontend/tests cover navigation continuity and the error and sign-out paths.
-    remaining: Whole item; nothing built.
+    remaining: None for local implementation. See the release record for owner acceptance.
     dependencies: [WORK-001]
     suggested_agents: [frontend-developer, test-engineer]
     evidence: docs/PRD.md §5.1 CAT-07, §6; docs/work/requests.md REQ-002
-    done_in: []
+    done_in: ["0.3.5"]
 
   - id: WORK-003
     source_request: REQ-001
@@ -124,7 +124,7 @@ items:
     title: Play and add-to-queue controls on playable file rows
     type: feature
     capability: Playback
-    status: ready
+    status: done
     priority: high
     confidence: high
     summary: >-
@@ -147,11 +147,11 @@ items:
       - A file whose codec the browser cannot decode reports that honestly on activation rather than failing silently; playability is never inferred from the extension.
       - Controls are reachable and operable by keyboard, and carry accessible labels that name the track.
       - make verify passes, and frontend tests cover the distinct-identity, no-navigation and non-playable cases.
-    remaining: Whole item; nothing built.
+    remaining: None for local implementation. See the release record for owner acceptance.
     dependencies: [WORK-001, WORK-002, WORK-004]
     suggested_agents: [frontend-developer, test-engineer]
     evidence: docs/PRD.md §5.1 CAT-05, CAT-07; docs/work/requests.md REQ-001
-    done_in: []
+    done_in: ["0.3.5"]
 
   - id: WORK-004
     source_request: REQ-004
@@ -159,7 +159,7 @@ items:
     title: Session-scoped upcoming queue reachable from the player
     type: feature
     capability: Playback
-    status: ready
+    status: done
     priority: high
     confidence: high
     summary: >-
@@ -183,11 +183,11 @@ items:
       - Sign-out or loss of authentication clears the queue along with the rest of playback state.
       - No saved playlists, database-backed queue, shuffle, repeat, crossfade or gapless playback is introduced.
       - make verify passes, and frontend tests cover advance-on-end, the unplayable-item skip and the bounded-history semantics.
-    remaining: Whole item; nothing built.
+    remaining: None for local implementation. See the release record for owner acceptance.
     dependencies: [WORK-001, WORK-002]
     suggested_agents: [frontend-developer, test-engineer]
     evidence: docs/work/requests.md REQ-004
-    done_in: []
+    done_in: ["0.3.5"]
 
   - id: WORK-005
     source_request: REQ-003
@@ -195,7 +195,7 @@ items:
     title: Waveform peak envelope generation, caching and API
     type: feature
     capability: Playback
-    status: ready
+    status: done
     priority: high
     confidence: medium
     summary: >-
@@ -223,11 +223,11 @@ items:
       - Peak data is never conflated with the 0.3 acoustic fingerprints; they remain separate stores with separate versions.
       - Schema changes ship with an Alembic migration that round-trips - upgrade head, downgrade base, upgrade head - with no model drift, per CONTRIBUTING.md Definition of done.
       - make verify passes, and backend tests cover the timeout, malformed-stream, invalidation, concurrency and unsupported-format paths.
-    remaining: Whole item; nothing built. Storage shape and worker-pool placement need the architect's decision first.
+    remaining: None for local implementation. See the release record for owner acceptance.
     dependencies: [WORK-001]
     suggested_agents: [principal-architect, backend-developer, test-engineer]
     evidence: docs/work/requests.md REQ-003; docs/adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md
-    done_in: []
+    done_in: ["0.3.5"]
 
   - id: WORK-006
     source_request: REQ-003
@@ -235,7 +235,7 @@ items:
     title: Waveform display and click-to-seek in the player
     type: feature
     capability: Playback
-    status: ready
+    status: done
     priority: high
     confidence: high
     summary: >-
@@ -258,11 +258,11 @@ items:
       - Rendering respects the reported channel reduction and scaling from WORK-005 rather than assuming them.
       - Seeking is operable by keyboard with an accessible label reporting the current position.
       - make verify passes, and frontend tests cover click-to-seek, the pending fallback and the generation-failure fallback.
-    remaining: Whole item; nothing built.
+    remaining: None for local implementation. See the release record for owner acceptance.
     dependencies: [WORK-002, WORK-005]
     suggested_agents: [frontend-developer, test-engineer]
     evidence: docs/work/requests.md REQ-003
-    done_in: []
+    done_in: ["0.3.5"]
 
   # -------------------------------------------------------------------------
   # Planning (REQ-007, REQ-008). PRD milestone 0.4. Read-only throughout: the
@@ -858,7 +858,7 @@ items:
     title: Make the integration-test skip guard test database reachability, not variable presence
     type: bug
     capability: Developer tooling
-    status: ready
+    status: done
     priority: high
     confidence: high
     summary: >-
@@ -883,11 +883,11 @@ items:
       - The reachability probe is bounded by a short explicit timeout so a hung or firewalled host does not stall the suite.
       - backend/README.md and docs/TEST_DEBT.md are updated to match the resulting behaviour, and the P1 entry for this is cleared or rewritten.
       - make verify passes, and was run in both states - with and without the database up.
-    remaining: Whole item; nothing built. Owner choice of fix location (guard versus Makefile) is open but either satisfies the criteria.
+    remaining: None for local implementation. See the release record for owner acceptance.
     dependencies: []
     suggested_agents: [devops-engineer, test-engineer]
     evidence: docs/archive/PROGRESS.md §8 K7; docs/TEST_DEBT.md; Makefile:24; backend/tests/conftest.py:115
-    done_in: []
+    done_in: ["0.3.5"]
 
   - id: WORK-025
     source_request: REQ-023
@@ -964,7 +964,7 @@ items:
     title: Analysis run fails on real tracks because fingerprint evidence exceeds the index row limit
     type: bug
     capability: Duplicate discovery
-    status: ready
+    status: done
     priority: critical
     confidence: high
     summary: >-
@@ -1016,21 +1016,8 @@ items:
       - Principal-architect's decision on the fix's shape is recorded in docs/adr/ before the migration is written, and the implementation matches it. The ADR answers whether truncated - true in the evidence detail means stored fingerprints are incomplete.
       - docs/TECHNICAL_ARCHITECTURE.md, backend/README.md and .env.example are updated if the decision changes anything they describe, and CHANGELOG.md records the fix.
       - make verify passes, and was run with the test database up so the integration and migration tests execute rather than skip.
-    remaining: >-
-      Whole item; nothing built. Two criteria depend on principal-architect's pending decision
-      and are deliberately stated as behaviour rather than mechanism - the backfill criterion
-      applies only if the chosen fix adds a derived column or expression, and the downgrade path
-      differs by option. The decision also answers a question this item cannot - whether
-      `truncated: true` in the evidence detail means stored values are damaged. PM reading from the
-      code (analysis/fingerprint.py:291) is that it records the configured analysis-length window
-      being reached, so the fingerprint describes the opening of a long track by design and is
-      complete for that window; it is not evidence of value truncation on write, since a Text
-      column does not truncate. The architect confirms or corrects this. If it is corrected - if
-      stored values are in fact damaged - this item grows to include repair and re-analysis and is
-      re-planned rather than shipped as written. Repair of existing rows is otherwise judged out of
-      scope because the failed INSERT rolled back and no oversized
-      row was ever stored, and any rows that exist came from tracks short enough to fit.
+    remaining: None for local implementation. See the release record for owner acceptance.
     dependencies: []
     suggested_agents: [principal-architect, backend-developer, test-engineer]
     evidence: docs/work/requests.md REQ-025; backend/trackledger/persistence/analysis.py:439; backend/trackledger/analysis/grouping.py:232-238; backend/trackledger/analysis/engine.py:452; backend/trackledger/analysis/fingerprint.py:291; ADR-0021
-    done_in: []
+    done_in: ["0.3.5"]

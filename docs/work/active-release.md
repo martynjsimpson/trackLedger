@@ -2,7 +2,7 @@
 
 Version: 0.3.5
 Branch: release/trackledger-0.3.5
-Status: in-progress
+Status: ready-for-release
 
 
 <!--
@@ -61,55 +61,23 @@ Section skeleton for a proposed release:
 
 ## Release goal
 
-Make it possible to hear a file from the page you are already on. Today the catalogue, the
-duplicate review and the file detail views present evidence about audio that the owner cannot
-listen to — there is no media endpoint in the backend at all. This release adds one: an
-authenticated, range-aware stream served by catalogue file ID, and the player that consumes it.
-A docked player lives in the authenticated shell so audio survives navigation, filtering and
-paging; playable rows gain a play control and an add-to-queue control; a session-scoped queue
-holds what is coming next; and a real amplitude envelope of the whole track, generated from
-decoded audio and cached, renders in the player and is clickable to seek.
+Audition a specific physical copy in the catalogue, duplicate review or file
+detail. Stream original audio over authenticated byte ranges, preserve playback
+through navigation and let the owner queue copies and seek through a waveform.
+Keep all music mounts read-only.
 
-WORK-024 is carried alongside that goal rather than as part of it, and it goes first. Every
-acceptance criterion below is verified by `make verify`, and `make verify` currently fails by
-default on any machine without the development database running — 280 errors that are not
-failures. Fixing a gate the release is measured against is a prerequisite to the release, not a
-feature of it, which is why it appears here and not in a later cycle.
-
-Sequencing: WORK-024 first, so the verification command means something before six items are
-measured against it. Then WORK-001, which gates everything else, because nothing can play until
-audio can be fetched and the waveform generator reads through the same resolution and validation
-path. WORK-002 next, since it owns the audio element every other item drives. WORK-003 and
-WORK-004 land together — REQ-001's add-to-queue control and REQ-002's queue toggle both point
-at the queue, so neither is complete without it. WORK-005 and WORK-006 are the waveform, and
-WORK-006 must ship its pending-and-failed fallback regardless of how WORK-005 performs, so the
-player is usable before any envelope exists.
-
-WORK-027 sits outside that chain. It shares no file and no dependency with the other seven: it
-touches `backend/trackledger/persistence/` and `analysis/` plus a migration, where WORK-001 and
-WORK-005 build a new `media/` package and a separate peaks table. It can therefore run in parallel
-with the playback work, after WORK-024 so that its integration and migration tests actually
-execute under `make verify`. It is not optional and it must land before the release ships -
-0.3's duplicate analysis cannot complete a run on a real-length track, and releasing 0.3.5 on
-top of that is the thing the owner decided against. One coordination point rather than a
-dependency - WORK-005 also adds a migration, so the two must be sequenced onto a single
-Alembic head and not both branched from the current one.
+WORK-024 restored the verification gate. WORK-027 fixes analysis of long
+tracks on PostgreSQL. Migration 0005 precedes the waveform cache in 0006,
+keeping a single Alembic head.
 
 ## Selected work items
 
 ### WORK-024 — Make the integration-test skip guard test database reachability, not variable presence
 Source: REQ-022
 Type: bug | Priority: high | Status: done
-The release prerequisite, and the only item here that is not playback. `make verify` fails
-outright without the development database up, because `Makefile:24` exports
-`TRACKLEDGER_TEST_DATABASE_URL` unconditionally while the guard at
-`backend/tests/conftest.py:115` skips only when that variable is unset — so the guard concludes
-a database is present and the tests error on connection. Measured: 546 passed and 280 errors
-under `make verify` with no database, against 544 passed and 282 skipped under plain pytest.
-Either the guard tests reachability or the Makefile exports the URL only for targets that
-started the database; either satisfies the criteria. The regression to avoid is the opposite
-failure — a deliberately wrong but present URL skipping silently instead of failing — and it
-carries its own criterion. Full acceptance criteria in `backlog.yml`.
+The integration guard now probes PostgreSQL. An absent development database
+can skip integration tests locally. An incorrect explicit configuration fails,
+and CI requires database coverage. See the verification record below.
 
 ### WORK-001 — Authorised audio streaming endpoint with HTTP byte-range support
 Source: REQ-005
@@ -126,7 +94,7 @@ criteria in `backlog.yml`.
 
 ### WORK-002 — Persistent docked player mounted in the authenticated app shell
 Source: REQ-002
-Type: feature | Priority: high | Status: ready
+Type: feature | Priority: high | Status: done
 Mount the audio element once, above the router, in the authenticated shell, so SPA navigation,
 filter and page changes, duplicate group selection and detail views never restart it. Dock it
 across the bottom spanning the full app width including the navigation column, reserving layout
@@ -139,7 +107,7 @@ acceptance criteria in `backlog.yml`.
 
 ### WORK-003 — Play and add-to-queue controls on playable file rows
 Source: REQ-001
-Type: feature | Priority: high | Status: ready
+Type: feature | Priority: high | Status: done
 Play/pause and a separate add-to-queue control on playable physical-file rows, after State where
 the layout allows, with every existing column retained. Same controls in duplicate review and
 file detail; no bulk playback on artist or album aggregates. The current-file indicator resolves
@@ -149,7 +117,7 @@ and quarantined entries offer no control at all. Full acceptance criteria in `ba
 
 ### WORK-004 — Session-scoped upcoming queue reachable from the player
 Source: REQ-004
-Type: feature | Priority: high | Status: ready
+Type: feature | Priority: high | Status: done
 A client-side, session-scoped queue behind the player's queue toggle, shown as a compact overlay
 consistent with existing UI patterns — not a route and not a column. Append without interrupting;
 current track shown separately from upcoming; play, remove, reorder and clear. End of track
@@ -159,20 +127,18 @@ different physical copy. Full acceptance criteria in `backlog.yml`.
 
 ### WORK-005 — Waveform peak envelope generation, caching and API
 Source: REQ-003
-Type: feature | Priority: high | Status: ready
+Type: feature | Priority: high | Status: done
 A versioned min/max peak envelope over time buckets, computed from decoded audio of the whole
 file, returned as a compact summary — never full PCM. Bounded decode time, memory and subprocess
 lifetime with conservative configurable defaults. Cached on file content or revision plus
 algorithm version, never on artist, title or path; invalidated when the audio input or the
 algorithm version changes; concurrent requests for one revision collapse to a single generation.
 Lazy and per requested track through a bounded worker — no full-library precompute and no
-library-wide waveform job. Storage is PostgreSQL or application-managed storage; nothing is
-written inside the music tree. Carries a migration. This is the item with an architect
-dependency — see Decisions needed. Full acceptance criteria in `backlog.yml`.
+library-wide waveform job. Migration 0006 stores the envelope in PostgreSQL. The music tree remains read-only. Full acceptance criteria in `backlog.yml`.
 
 ### WORK-006 — Waveform display and click-to-seek in the player
 Source: REQ-003
-Type: feature | Priority: high | Status: ready
+Type: feature | Priority: high | Status: done
 Render the envelope across most of the player width, separating played from unplayed audio and
 marking position, with elapsed and total duration alongside. Click and drag seek to the
 corresponding time in the playing file, across its real duration, without touching the queue.
@@ -224,14 +190,13 @@ owned by test-engineer, must exist so the defect cannot recur unseen. Full accep
 - **The 0.3 acoustic fingerprints are not waveforms** and the two stores stay separate, with
   separate versions. They are not interchangeable and must not be treated as such.
 - **Peak generation should reuse the separate-process pattern ADR-0016 established for FFmpeg**
-  rather than introduce a new decoding dependency. Subject to the architect's confirmation, which
-  is why principal-architect is required on WORK-005.
+  as confirmed in ADR-0023.
 - **The waveform fallback is a requirement, not a degradation.** WORK-006 ships a working
   conventional seek bar for the pending and failed states, so playback never waits on an envelope.
 - **The queue is client-side and session-scoped.** It survives SPA navigation and nothing else —
   not a page refresh, not a browser restart, not another device. No saved playlists and no
   database-backed queue.
-- **API and analysis workers keep read-only library access.** No executor, no write mount and no
+- **The API, media and analysis workers keep read-only library access.** No executor, no write mount and no
   music-tree write is introduced by this release, and the existing Compose assertion that no
   service mounts the library writable must still pass.
 - **REQ-003 is split by owner, not by feature** — WORK-005 backend, WORK-006 frontend — because
@@ -242,26 +207,12 @@ owned by test-engineer, must exist so the defect cannot recur unseen. Full accep
   this release rests on: feature creep means playlists, shuffle, repeat, crossfade, gapless and
   library-wide streaming, not seeking. The roadmap and the shipped versions now agree, so nothing
   downstream has to re-derive where this release came from.
-- **No PRD §8.5 acceptance-criteria section was added for 0.3.5**, unlike §8.1 to §8.4 for the four
-  shipped releases. Those predate this work-management model, which puts testable criteria in
-  `backlog.yml` and what-was-verified in this file's verification bar. A §8.5 would be a second
-  copy of the seven items' criteria, and the copy that drifts. Say so if the PRD should remain the
-  single home for acceptance criteria and it will be written instead.
-- **WORK-024 is carried in this release as a prerequisite, not as scope.** It is the only
-  non-playback item here. The reasoning is narrow and does not generalise into a licence to attach
-  unrelated fixes to a themed release: this release's verification bar is `make verify`, and that
-  command currently fails by default. If the owner would rather keep the release purely about
-  playback, WORK-024 is cleanly separable — it shares no file and no dependency with the other six.
+- The eight items have their acceptance criteria in backlog.yml and verification here.
 
 ## Decisions needed
 
-- **The waveform storage shape, and whether it needs an ADR** — principal-architect. A new table
-  for versioned peak envelopes is a data-model change, which is an explicit `consult_before`
-  trigger on this project.
-- **Which worker pool peak generation runs in** — principal-architect. PRD §5.7 JOB-02 specifies
-  independent pools for discovery, local analysis, external lookups and execution; whether this is
-  local analysis or a new bounded pool of its own is an architectural call, and it determines how
-  the concurrency cap interacts with duplicate analysis.
+None for implementation. ADR-0023 selects PostgreSQL storage per revision
+and a separate bounded media worker pool.
 
 ## Out of scope
 
@@ -388,13 +339,10 @@ real music are committed. Per item, additionally:
 
 ## Blockers
 
-None. WORK-024 running before the rest, and WORK-001 gating the five playback items after it, are
-sequencing within the release rather than blockers, and nothing here waits on an external
-dependency or on a spike.
-
-The architect consultation on WORK-005 is a required step rather than a blocker: WORK-024 and
-WORK-001 through WORK-004 can all proceed while it happens, and only WORK-005 and WORK-006 wait
-on it.
+No known implementation blocker. For this release the owner's instructions
+override the merge and publication defaults in project.yml. Open a PR only
+on request. The owner merges. After that, wait for a separate instruction
+to create and push v0.3.5. The owner deploys and performs all NAS acceptance.
 
 ## Deferred items for PM
 
@@ -606,3 +554,57 @@ execute. `O_NOFOLLOW` is asserted at the resolver and cannot be asserted at `Fil
 re-open, which goes through `io.open` — the same residual window ADR-0024 accepts, now recorded
 there as the limit of what is testable rather than an oversight. And `O_NOFOLLOW` behaviour on
 the owner's NAS filesystem remains open, as `TECHNICAL_ARCHITECTURE.md` §13 records.
+
+## Local handoff verification — 2 December 2026
+
+The as-is recovery commit is `87465bd`. WORK-002 through WORK-004 are
+integrated in `da9764e`. WORK-005 is in `22caa96` and WORK-006 in `1e574ed`.
+
+- **WORK-002 and WORK-003.** Mounted tests cover navigation, physical copy
+  identity, activation without opening a row, authentication loss and dismissal.
+  Local Chrome exercised catalogue, file detail and duplicate controls, Jobs
+  navigation, volume, mute and sign-out. At 320, 390, 768 and 1440 pixels
+  the shell reserved the footer height and the player controls were unobscured.
+- **WORK-004.** Tests cover idle append, repeated copies, queue edits, bounded
+  history, advance and visible skips through exhaustion. Chrome exercised
+  direct queue playback. Previous always returns to the preceding copy and
+  puts the interrupted copy first in upcoming. History and skip notices each
+  retain up to 50 entries.
+- **WORK-005.** Seven PostgreSQL tests exercised concurrent requests, exact
+  stereo extrema and silence, equal tags with different audio, cache reuse,
+  version and revision changes, obsolete row cleanup, cancellation and explicit
+  retry, a timeout, malformed input, duration limits and unavailable files.
+  The test checks that no connection remains checked out at decode checkpoints.
+- **WORK-006.** Mounted tests cover pointer and keyboard seeking with ready,
+  pending and unavailable data. Malformed or unrecognised envelopes fall back
+  to the seek bar. Chrome exercised dragging across the real media duration.
+  MP3, FLAC and AAC played. Chrome reported ALAC as unsupported. All four
+  generated waveforms.
+
+Final `make verify DEV_DB_PORT=55935` exited 0 with isolated PostgreSQL 16.
+Backend checks passed with 973 tests and one platform skip. All 83 frontend
+tests passed, along with lint, type checks, the production build and both
+Compose validations. Alembic upgraded to 0006, downgraded to base and
+upgraded again. The model drift check passed. No integration tests skipped
+for lack of a database.
+
+Local development and production Compose smoke runs passed with fresh fixture
+databases and locally built images. The production run used the release-test
+override and local image names. It verified worker heartbeats, duplicate
+analysis, an authenticated range response, a decoded waveform and unchanged
+fixture bytes. Reusing a database from an earlier smoke run hit an existing
+review decision. Use fresh storage for the full smoke gate.
+
+The Linux API process held 17 descriptors before and 18 after 50 ten-byte
+range requests, within the skipped macOS test's tolerance of three. This was
+a separate container check. Chrome checks were local and outside CI. The
+release workflow YAML and notes script syntax were checked locally.
+
+### Owner acceptance after publication
+
+Back up PostgreSQL and deploy the tagged stack through Portainer. Check health,
+authenticated system status, all three pools and the read-only mount. Confirm
+playback, seeking and file identity on the NAS, rerun real-library duplicate
+analysis for WORK-027, and measure long-track waveform generation against
+the 300-second default timeout. NAS filesystem behaviour and throughput remain
+open until the owner performs these checks.

@@ -118,6 +118,22 @@ services:
     depends_on:
       db: {condition: service_healthy}
     restart: unless-stopped
+  media:
+    image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER}/trackledger-backend:${TRACKLEDGER_VERSION:?set TRACKLEDGER_VERSION}
+    user: "${PUID:-10001}:${PGID:-10001}"
+    command: [worker, --pool, media]
+    environment:
+      DB_HOST: db
+      DB_NAME: ${DB_NAME:-trackledger}
+      DB_USER: ${DB_USER:-trackledger}
+      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+      DATABASE_URL: ${DATABASE_URL:-}
+    volumes:
+      - ${MUSIC_PATH:?set MUSIC_PATH}:/music:ro
+      - ${ASSETS_PATH:?set ASSETS_PATH}:/assets:ro
+    depends_on:
+      db: {condition: service_healthy}
+    restart: unless-stopped
   metadata:
     image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER}/trackledger-backend:${TRACKLEDGER_VERSION:?set TRACKLEDGER_VERSION}
     user: "${PUID:-10001}:${PGID:-10001}"
@@ -208,7 +224,7 @@ The supplied `docker-compose.yml` and `publish-image.yml` are a second deploymen
 
 Pre-create and validate host directories, permissions, capacity and non-overlap with the music tree; prefer long-form bind mounts with `create_host_path: false` where supported by the tested Portainer/Compose version. Back up PostgreSQL using supported database backup procedures, not a live raw directory copy. Preserve the same paths on updates; do not change PostgreSQL major version without a migration plan. All published host ports must be environment-configurable. API, database and workers need no published ports; keep internal service ports stable and use service DNS names. Any future optional published port must be explicitly enabled and configurable. Examples are illustrative, not actual NAS paths. Portainer environment variables are configuration, not a dedicated secret vault; restrict administrator access and prefer supported secret files where practical.
 
-Backend runtime identity is shared across API, analysis/metadata workers and migration service using the shared Compose backend fragment. Validate non-root IDs, music readability and assets permissions; document preparation of the dedicated assets directory for the selected identity. Do not change ownership or ACLs of the music library automatically. PostgreSQL and web container identities remain independent. Test both default and overridden backend identities.
+Backend runtime identity is shared across API, analysis, media and metadata workers and migration service using the shared Compose backend fragment. Validate non-root IDs, music readability and assets permissions; document preparation of the dedicated assets directory for the selected identity. Do not change ownership or ACLs of the music library automatically. PostgreSQL and web container identities remain independent. Test both default and overridden backend identities.
 
 Local development uses `compose.dev.yaml` with build overrides and developer-specific settings; production configuration must remain independently usable without those overrides.
 

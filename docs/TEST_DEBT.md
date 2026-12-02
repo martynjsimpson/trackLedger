@@ -482,9 +482,8 @@ itself worth recording.
 
 ### P1
 
-- [ ] The player's layout is unverified by any test: the footer spanning the navigation column, reserved space
-      so no row, paging control or dialog is covered, and the narrow-width heights. jsdom has no layout, so
-      this needs a real browser (an E2E journey under Playwright, per §11) or the owner's manual pass.
+- [x] Local Chrome checks confirmed footer spacing and control hit targets at 320, 390, 768 and
+      1440 pixels, plus drawer and queue interaction. The browser journey is outside CI.
 - [ ] Criterion 1's identity assertion is proven able to fail only by a control experiment on a toy tree
       (`navigation.test.tsx`), not by mutating `App.tsx` so the player sits inside the page switch. Mutating
       source is outside test-engineer's paths.
@@ -495,4 +494,4 @@ itself worth recording.
       the queue is React state in the provider, so "gone after unmount" is structural rather than asserted.
 - [ ] The `loading` status is reachable only through the pure reducer (`mediaState.test.ts`): through the UI
       a browser's `play()` with no data emits `waiting` straight after `play`, so a mounted test sees `buffering`.
-- [ ] Volume and mute controls and the seek slider's drag path are not exercised in jsdom (WORK-006 owns drag).
+- [ ] Volume and mute changes passed in Chrome and still need mounted regression tests. WORK-006 covers dragging in jsdom and Chrome.

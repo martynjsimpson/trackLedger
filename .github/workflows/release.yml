@@ -280,7 +280,7 @@ jobs:
       - name: Verify no container can write to the music library
         run: |
           set -euo pipefail
-          for service in api analysis; do
+          for service in api analysis media; do
             result=$(docker compose --env-file /tmp/release-test.env \
               -f docker-compose.yml -f compose.release-test.yaml \
               exec -T "${service}" python -c "
@@ -413,7 +413,10 @@ jobs:
           MUSIC_PATH=/volume1/music
           DB_DATA_PATH=/volume1/docker/trackledger/postgres
           ASSETS_PATH=/volume1/docker/trackledger/assets
-          DB_PASSWORD=<a strong password>
+          DB_PASSWORD=<migration password>
+          DB_API_PASSWORD=<separate API password>
+          DB_WORKER_PASSWORD=<separate worker password>
+          TRACKLEDGER_OWNER_PASSWORD=<owner password>
           \`\`\`
 
           Pre-create \`DB_DATA_PATH\` and \`ASSETS_PATH\` before deploying: the stack
@@ -434,12 +437,9 @@ jobs:
 
           ### What this release does
 
-          Release 0.1 is a **deployment proof**. It performs no music processing:
-          no scanning, no tag reading, no fingerprinting, no file changes. Your
-          music library is mounted read-only and no container can write to it.
-
-          There is **no authentication** in this release. Deploy it on a trusted
-          private network or behind an authenticating reverse proxy.
+          See the [versioned changelog](https://github.com/${{ github.repository }}/blob/v${VERSION}/CHANGELOG.md)
+          for changes and upgrade instructions. Back up PostgreSQL before upgrading.
+          Configure owner authentication and use HTTPS. The music mount stays read-only.
           EOF
 
       - name: Create the GitHub release

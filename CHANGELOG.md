@@ -15,4 +15,19 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
-Nothing yet.
+## 0.3.5 — Audition
+
+### Added
+
+- Authenticated byte-range playback of original catalogue files and a persistent player in the signed-in shell.
+- Play and queue controls in the catalogue, file detail and duplicate review. Upcoming items stay in the current browser session.
+- Full-track waveform seeking with a conventional seek bar during generation or failure. Migration 0006 adds a revision cache and the media worker pool.
+
+### Fixed
+
+- Migration 0005 removes full acoustic fingerprints from the equality index. Analysis preserves the full value and can store evidence for long tracks.
+- Local integration tests check database reachability. CI requires its PostgreSQL tests to run.
+
+### Upgrade
+
+Back up PostgreSQL before redeploying. Include the new media service and keep the music mount read-only. Waveforms are generated on demand. Rerun any analysis that previously failed on fingerprint storage.
