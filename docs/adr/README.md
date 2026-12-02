@@ -2,7 +2,7 @@
 
 Material decisions are recorded here so that the reasoning survives the conversation it happened in.
 
-[`PRD.md`](../../PRD.md) and [`TECHNICAL_ARCHITECTURE.md`](../../TECHNICAL_ARCHITECTURE.md) are the agreed
+[`PRD.md`](../PRD.md) and [`TECHNICAL_ARCHITECTURE.md`](../TECHNICAL_ARCHITECTURE.md) are the agreed
 baseline. An ADR records a decision that **deviates from that baseline**, **resolves something the baseline
 left open**, or **chose between materially different options** where the rationale would not be obvious from
 the code later.
@@ -32,6 +32,7 @@ the code later.
 | [0019](0019-one-library-operation-at-a-time.md) | One operation per library, through an explicit reservation | Accepted | No |
 | [0020](0020-cross-codec-quality-is-held-for-review.md) | Cross-codec quality is incomparable by default, with one configurable exception | Accepted | No |
 | [0021](0021-fingerprint-thresholds-and-coverage.md) | Acoustic classification needs similarity, coverage and duration; coverage is measured against the longer track | Accepted | No — resolves an open item |
+| [0022](0022-the-worker-proves-the-assets-mount-writable.md) | The worker proves the assets mount is writable, because the API holds it read-only | Accepted | No |
 
 ## Status values
 

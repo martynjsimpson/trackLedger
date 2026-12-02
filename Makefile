@@ -44,9 +44,13 @@ verify: verify-backend verify-frontend verify-compose ## Run every check CI runs
 	@echo "Not covered here: the container stack smoke test. Run 'make stack' then 'make smoke'."
 
 .PHONY: verify-frontend
-verify-frontend: ## Frontend lint, type check and production build
+verify-frontend: ## Frontend lint, type check, tests and production build
 	cd frontend && npm run lint
 	cd frontend && npm run typecheck
+# Before the build, deliberately: a failing assertion should stop the run
+# without first spending time bundling. Tests render through react-dom/server
+# and need no browser, so there is nothing to start first.
+	cd frontend && npm run test
 	cd frontend && npm run build
 
 .PHONY: verify-compose

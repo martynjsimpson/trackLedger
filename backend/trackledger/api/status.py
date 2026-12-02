@@ -306,7 +306,9 @@ def _check_assets_storage(session: Session, settings: Settings) -> Check:
 
     Readability is probed here; **writability is reported from the worker**. The
     API mounts assets read-only by design, so it cannot demonstrate writability
-    for itself — see ``docs/RELEASE_0.1_PLAN.md`` §2.3. The worker performs a
+    for itself — see
+    ``docs/adr/0022-the-worker-proves-the-assets-mount-writable.md``.
+    The worker performs a
     write, fsync, read-back and delete, and records the outcome with its
     heartbeat.
     """

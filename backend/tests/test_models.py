@@ -67,7 +67,7 @@ class TestReleaseScope:
         """A new table here is either 0.2 scope creep or an undocumented change.
 
         If this fails because a table was added deliberately, the release plan
-        and PROGRESS.md should say why before this list is widened.
+        and the release record should say why before this list is widened.
         """
         assert set(Base.metadata.tables) == EXPECTED_TABLES
 

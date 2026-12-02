@@ -10,6 +10,7 @@ writing code.
 - [Safety rules](#safety-rules)
 - [Development environment](#development-environment)
 - [Project layout](#project-layout)
+- [Work management](#work-management)
 - [Verification](#verification)
 - [Branches and commits](#branches-and-commits)
 - [Pull requests](#pull-requests)
@@ -22,8 +23,8 @@ writing code.
 1. **One release at a time.** The roadmap in [`README.md`](README.md#roadmap) is deliberately sequential.
    Do not implement a later release's functionality because it looks convenient — including "just the
    model" or "just the abstraction for it".
-2. **Do not silently change the specification.** [`PRD.md`](PRD.md) and
-   [`TECHNICAL_ARCHITECTURE.md`](TECHNICAL_ARCHITECTURE.md) are the agreed baseline. A material deviation
+2. **Do not silently change the specification.** [`docs/PRD.md`](docs/PRD.md) and
+   [`docs/TECHNICAL_ARCHITECTURE.md`](docs/TECHNICAL_ARCHITECTURE.md) are the agreed baseline. A material deviation
    needs an [ADR](#architecture-decision-records) and maintainer agreement, not a quiet commit.
 3. **Do not report unverified results.** "Tests pass" means you ran them and watched them pass. Distinguish
    verified results from assumptions, in commits, pull requests and documentation alike.
@@ -80,8 +81,6 @@ Per-component setup is documented in `backend/` and `frontend/` as those land.
 
 ```text
 trackledger/
-  PRD.md                      agreed product requirements
-  TECHNICAL_ARCHITECTURE.md   agreed implementation baseline
   VERSION                     single source of truth for the release version
   docker-compose.yml          production stack: published images, Portainer Git deployment
   compose.dev.yaml            local development build overrides
@@ -89,12 +88,37 @@ trackledger/
   backend/                    Python: FastAPI API, workers, persistence, migrations
   frontend/                   React, TypeScript, Mantine, Vite
   fixtures/                   synthetic and redistributable test data only
+  docs/PRD.md                 agreed product requirements
+  docs/TECHNICAL_ARCHITECTURE.md  agreed implementation baseline
   docs/                       ADRs, runbooks, progress tracker
+  docs/work/                  work-management manifest, intake, backlog, active release
   .github/workflows/          CI and release automation
 ```
 
 Domain rules must be testable without HTTP or filesystem mutation. Do not reimplement business rules in the
 frontend; the backend owns them.
+
+## Work management
+
+Delivery runs on the work-management model: requests are refined into work items, a selected group of work
+items *is* the active release. Everything project-specific about it — paths, ownership, release mechanics,
+version files — lives in one manifest at [`docs/work/project.yml`](docs/work/project.yml), and nowhere else.
+
+| File | Holds |
+|---|---|
+| [`docs/work/project.yml`](docs/work/project.yml) | the manifest; every project fact the model needs |
+| [`docs/work/requests.md`](docs/work/requests.md) | human intake — bugs, ideas, annoyances. Rough is fine |
+| [`docs/work/backlog.yml`](docs/work/backlog.yml) | refined work items with testable acceptance criteria |
+| [`docs/work/active-release.md`](docs/work/active-release.md) | the single current delivery scope |
+
+Agent ownership is declared once in the manifest and generated into `.claude/agents/`. Do not hand-edit a
+generated agent file: change the manifest and re-run `/work-init --repair`. If you are about to record a
+project fact in a command or an agent file, it belongs in the manifest instead.
+
+Do not add planning files, phase documents or side-car backlogs. The four files above are the whole system.
+The per-release plans and the old progress tracker it replaces now live in
+[`docs/archive/`](docs/archive/) — kept as the historical record of releases 0.1 to 0.3.1, and not read as
+current intent.
 
 ## Verification
 
@@ -119,8 +143,22 @@ with an explanatory message rather than failing silently when it is unavailable.
 
 ## Branches and commits
 
-`main` is the default branch and is always expected to be deployable. Work happens on a branch and merges via
-pull request so that CI gates every change.
+`main` is the default branch and is always expected to be deployable. Work happens on a branch, never directly
+on `main`.
+
+How that branch reaches `main` depends on who is doing the work:
+
+- **Release sessions.** The release coordinator cuts the release branch, commits to it, merges it back into
+  `main` with `--no-ff`, pushes, and tags. No pull request is involved, and the release branch is kept rather
+  than deleted. The gate is the release workflow rather than a reviewer: the `vX.Y.Z` tag push runs the full CI
+  suite as a required job, builds both images, and smoke-tests **those exact images** against a real
+  production topology before anything is published. A failing gate stops publication.
+- **Everything else.** Outside contributions, and any change not made through a release session, merge via pull
+  request so CI gates the change before `main` moves.
+
+This is configured rather than conventional — it is the `vcs.stages` block in
+[`docs/work/project.yml`](docs/work/project.yml). To put releases behind a pull request too, set
+`merge: none` and `pull_request: agent` there and re-run `/work-init --repair`.
 
 | Prefix | Use |
 |---|---|
@@ -144,9 +182,13 @@ execution, and anything deliberately left undone.
 Write commits that explain **why**. "fix bug" tells a future maintainer nothing; the person reading it is
 most often you, a year later, during an incident.
 
-Never force-push a shared branch, rewrite published history, or push directly to `main`.
+Never force-push a shared branch or rewrite published history. Never commit directly on `main`: the only thing
+that advances it is a merge, and the only merge that skips review is a release session's own, gated by the
+release workflow as described above.
 
 ## Pull requests
+
+Required for every change except a release session's own merge, as described above.
 
 A pull request should state:
 
@@ -168,8 +210,15 @@ the code in six months.
 
 ## Versioning and releases
 
-[Semantic Versioning](https://semver.org/). The root [`VERSION`](VERSION) file is the single source of truth;
-CI asserts that a pushed `vX.Y.Z` tag matches it.
+[Semantic Versioning](https://semver.org/). The root [`VERSION`](VERSION) file is the single source of truth.
+[`backend/trackledger/__about__.py`](backend/trackledger/__about__.py) and
+[`frontend/package.json`](frontend/package.json) mirror it, and CI asserts that all three agree with the pushed
+`vX.Y.Z` tag. The manifest records which file is which, under `version.file` and `version.mirrors`.
+
+The number is assigned at the **start** of a release, not at the end, and all three files are written before
+any implementation begins — so everything built during the session already carries the version it will ship as.
+A consequence worth knowing: an abandoned release has already bumped the version, and restoring it is part of
+abandoning the release rather than optional tidying.
 
 Releases are cut by pushing a tag on `main`, which triggers the release workflow: full verification, image
 builds, a mandatory smoke test of **those exact images**, publication to GHCR, and a GitHub release. Images
@@ -186,7 +235,11 @@ A change is done when:
 - [ ] Tests cover the new behaviour, including its failure paths.
 - [ ] Migrations are reproducible: `upgrade head`, `downgrade base`, `upgrade head` again, with no model drift.
 - [ ] Documentation and `.env.example` match the code.
-- [ ] [`docs/PROGRESS.md`](docs/PROGRESS.md) records the work, decisions, known issues and actual test results.
+- [ ] [`CHANGELOG.md`](CHANGELOG.md) records what shipped, and the verification bar in
+      [`docs/work/active-release.md`](docs/work/active-release.md) records what was actually verified — executed
+      results, not impressions. Material decisions go to [`docs/adr/`](docs/adr/); anything noticed and left
+      undone goes to [`docs/work/requests.md`](docs/work/requests.md).
+- [ ] [`CHANGELOG.md`](CHANGELOG.md) has an entry for the release, if this change is shipping in one.
 - [ ] No secrets, credentials or real music committed.
 - [ ] No scope from a later release crept in.
 

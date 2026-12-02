@@ -4,7 +4,9 @@ Two mounts, two very different questions.
 
 **Assets** must be *writable*, and the worker is the only process that can prove
 it: the API mounts assets read-only by design, so it cannot demonstrate
-writability for itself (``docs/RELEASE_0.1_PLAN.md`` §2.3). The worker writes,
+writability for itself
+(``docs/adr/0022-the-worker-proves-the-assets-mount-writable.md``).
+The worker writes,
 fsyncs, reads back and deletes inside a dedicated subdirectory, and reports the
 result with its heartbeat for the API to surface.
 

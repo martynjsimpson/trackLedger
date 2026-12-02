@@ -1,0 +1,368 @@
+# Work-management manifest — the single source of project facts.
+# Commands, skills, and generated agents all read from this file. If you're
+# about to record a project fact in a command or agent file instead, it
+# belongs here.
+#
+# (required) fields must be set. Optional fields may be omitted or left
+# null — commands degrade gracefully when they're absent.
+
+# Schema version this manifest is written against. Every command checks it
+# before reading anything else and refuses to run on a mismatch, rather than
+# risk misreading a field that has moved.
+#
+# Don't hand-edit this. `/work-init --upgrade` migrates an older manifest and
+# bumps it for you.
+model_version: 5
+
+# ---------------------------------------------------------------------------
+# Project identity
+# ---------------------------------------------------------------------------
+project:
+  # (required) Replaces every hardcoded project name in agent prompts.
+  name: TrackLedger
+  # (required) One line. Goes into every agent's system prompt.
+  description: self-hosted music library reconciliation for large, imperfect collections
+  # (required) The product truth source that planned work is checked against.
+  primary_reference: docs/PRD.md
+  # (optional) File of invariant domain rules (calculations, business
+  # constants, naming laws). Generated agents link to it rather than
+  # restating it.
+  #
+  # Null deliberately: the invariants live in PRD.md, in
+  # TECHNICAL_ARCHITECTURE.md and as individual ADRs under docs/adr — e.g.
+  # ADR-0015 (bitrate is not comparable across codecs) and ADR-0013 (issue
+  # counts are about audio). A fourth copy here would be the one that drifts.
+  domain_rules: null
+
+# ---------------------------------------------------------------------------
+# Project boundary.
+#
+# Set `root` when this project is ONE MEMBER of a larger repository — an app
+# in a monorepo, a package in a workspace. It separates the two roots the
+# model otherwise conflates:
+#
+#   VCS root      where .git lives; where branch, tag and push happen
+#   project root  where this project's world begins and ends
+#
+# Leave `root` null on an ordinary single-project repository. The two roots
+# are then the same and nothing below changes.
+# ---------------------------------------------------------------------------
+scope:
+  # TrackLedger is the whole repository: the VCS root and the project root
+  # are the same directory, so there is no second boundary to enforce.
+  root: null
+
+  # Paths OUTSIDE the project root this project may WRITE. Inert while
+  # `root` is null — there is no outside.
+  writes_outside: []
+
+  # Where /work-init writes .claude/agents/*.md when `root` is set. Inert
+  # here, for the same reason. Agent names are correspondingly NOT
+  # slug-prefixed: there is no sibling project to be confused with.
+  agents_dir: project
+
+# ---------------------------------------------------------------------------
+# Paths. All relative to the PROJECT ROOT — here, the repository root.
+#
+# A leading slash would anchor a path to the VCS ROOT instead, exactly as it
+# does in .gitignore. Nothing here needs one, since the two roots coincide.
+#
+# Set to null if not used.
+# ---------------------------------------------------------------------------
+paths:
+  work: docs/work                        # (required) requests.md, backlog.yml, active-release.md
+  spikes: docs/spikes                    # (required) one file per spike work item
+  # docs/TECHNICAL_ARCHITECTURE.md §13 names several open questions as requiring
+  # implementation spikes — NAS filesystem semantics, payload extraction,
+  # fingerprint thresholds, provider policies — so docs/spikes has work
+  # waiting for it rather than being speculative scaffolding.
+  architecture: docs/TECHNICAL_ARCHITECTURE.md
+  decisions: docs/adr                    # the existing ADR tree, NNNN-short-title.md
+  product: docs/PRD.md
+  changelog: CHANGELOG.md
+
+# ---------------------------------------------------------------------------
+# Identifiers
+# ---------------------------------------------------------------------------
+ids:
+  request_prefix: REQ
+  work_prefix: WORK
+  pad: 3                                 # REQ-001 with pad 3; REQ-0001 with pad 4
+
+# ---------------------------------------------------------------------------
+# Taxonomy. Statuses are fixed by the model, not configurable — see the
+# work-model skill. Types and priorities are per project.
+#
+# request_types / work_types must be supersets of whatever already appears in
+# requests.md / backlog.yml, or validation reports drift. Both files start
+# empty here, so these are the model's defaults unmodified.
+#
+# Note that docs/TEST_DEBT.md ranks its entries P0/P1/P2. That is its own
+# scheme for tests not yet written and is deliberately not mirrored here —
+# a work item's priority is about delivery order, not about blast radius.
+# ---------------------------------------------------------------------------
+taxonomy:
+  request_types: [feature, bug, improvement, maintenance, chore, spike]
+  work_types: [feature, bug, improvement, maintenance, chore, audit, docs, security, refactor, spike]
+  priorities: [critical, high, medium, low]
+
+# ---------------------------------------------------------------------------
+# Version control.
+#
+# STAGES. A release performs six things, in this order, and each one says
+# separately whether it happens and who does it:
+#
+#   none    it does not happen
+#   agent   the release coordinator does it
+#   human   the session STOPS, tells you exactly what to run, waits for your
+#           confirmation, VERIFIES it, and continues
+#
+# "agent" means who acts — the AI rather than you. It does not mean a
+# sub-agent gets spawned: the release coordinator is a persona /work-release
+# adopts, and there is never a release-manager agent on this project.
+#
+# Rules the manifest is checked against:
+#   - commit: human forces every LATER stage to human or none.
+#   - commit: none is invalid. A release that commits nothing is not one.
+#   - merge and pull_request may not both be active — pick an integration.
+#   - either one requires branch to be active; pull_request also requires push.
+#   - tag: none requires version.file to be set.
+#   - any stage set to human makes /work-crunch refuse: an unattended loop
+#     cannot wait on you.
+# ---------------------------------------------------------------------------
+vcs:
+  system: git
+
+  stages:
+    # Cut a release branch from HEAD.
+    branch: agent
+    # Commit the work.
+    commit: agent
+    # Publish to the remote. One owner covers every push, the branch and the
+    # tag alike.
+    push: agent
+    # Merge the release branch into the branch it was cut from (--no-ff).
+    #
+    # Deliberate, and a deviation from the pull-request route CONTRIBUTING.md
+    # requires of everything else: a release session merges into main itself
+    # and pushes it. The gate is the release workflow rather than a reviewer
+    # — the vX.Y.Z tag push runs the full CI suite as a required job, then
+    # builds, starts and smoke-tests those exact images before publishing
+    # anything. CONTRIBUTING.md's "Branches and commits" section records the
+    # split. Set this to none and pull_request to agent to reverse it.
+    merge: agent
+    # Open a pull request instead of merging. Mutually exclusive with merge.
+    pull_request: none
+    # Create the version tag. Comes AFTER integration.
+    tag: agent
+
+  # Every release branch from 0.1 onwards is still present locally and
+  # several are still on origin, so keeping them matches how this repository
+  # has actually been worked.
+  delete_branch: never
+
+# ---------------------------------------------------------------------------
+# Versioning — deliberately separate from vcs and release. A project can be
+# versioned without being under version control, or vice versa.
+#
+# /work-release writes the version at the START of a release, right after
+# scope is approved, so everything built during the session already carries
+# the new number.
+# ---------------------------------------------------------------------------
+version:
+  scheme: semver-v                       # tags are v0.1.0 … v0.3.1
+  owner: agent                           # the release coordinator derives it from scope
+
+  # The deployment source of truth, per CONTRIBUTING.md and
+  # backend/trackledger/__about__.py's own docstring.
+  file: VERSION
+
+  # The other two files the release workflow's `validate` job asserts against
+  # the tag. All three must agree or the release fails before it builds, so
+  # these are not optional mirrors — they are part of the same fact.
+  #
+  # backend/pyproject.toml is NOT listed: it declares dynamic = ["version"]
+  # and sources it from __about__.py via hatch, so it carries no literal to
+  # keep in step.
+  mirrors:
+    - backend/trackledger/__about__.py
+    - frontend/package.json
+
+  # Null renders the version alone per `scheme`, giving v0.3.1 — which is
+  # what the existing tags use and what .github/workflows/release.yml filters
+  # on (`tags: ["v*"]`). Changing this without widening that filter would
+  # produce a release that tags cleanly and builds nothing.
+  tag_template: null
+
+# ---------------------------------------------------------------------------
+# Release mechanics — what happens around shipping, beyond versioning and
+# version control. The release coordinator is a PERSONA /work-release adopts
+# for the session, never a sub-agent.
+# ---------------------------------------------------------------------------
+release:
+  changelog: required
+
+  pipeline:
+    definition: .github/workflows/release.yml
+    trigger: tag-push
+    # Null deliberately: the definition file above is read at release time,
+    # so a prose description here would be a second copy that goes stale.
+    does: null
+
+  # Performed by the human after the tag has built and published.
+  deploy_steps:
+    - Update TRACKLEDGER_VERSION in the Portainer stack environment to the new version
+    - Redeploy the stack from refs/tags/v<version>
+    - Verify /healthz and the authenticated system status page on the NAS
+
+# ---------------------------------------------------------------------------
+# Testing. This manifest does not define what needs coverage — that's a
+# codebase fact and belongs in the project's own technical docs.
+# ---------------------------------------------------------------------------
+testing:
+  # CONTRIBUTING.md's "Verification" and "Definition of done" sections are
+  # the written policy; its "Safety rules" constrain how tests may be
+  # written at all (never against a real library).
+  policy_document: CONTRIBUTING.md
+  agent: test-engineer
+
+# ---------------------------------------------------------------------------
+# Agent roster. /work-init generates .claude/agents/<name>.md from these
+# entries; scope-enforcement tables are DERIVED from `owns` — never
+# hand-write them.
+#
+# Ownership must not overlap: after `excludes` is applied, every path
+# belongs to exactly one agent.
+#
+# Note that docs/ is never claimed wholesale. Each of docs/work, docs/adr,
+# docs/spikes, docs/archive and docs/TEST_DEBT.md has exactly one owner.
+#
+# docs/archive holds the per-release plans for 0.1 to 0.3.1 and the progress
+# tracker they were recorded in, retired once this model replaced them. It is
+# owned so nothing in docs/ is ownerless, but it is frozen history: nothing
+# should be edited there, and agents do not read it for current intent.
+# ---------------------------------------------------------------------------
+agents:
+  - name: product-manager
+    role: Product Manager
+    model: sonnet
+    # docs/FEAT_AB-Player.md is a product requirements brief like PRD.md,
+    # and REQ-006 was ingested from it, so it belongs here rather than
+    # sitting unowned.
+    owns: [docs/PRD.md, docs/FEAT_AB-Player.md, README.md, docs/work, docs/archive]
+    excludes: []
+    reads: [docs/TECHNICAL_ARCHITECTURE.md, docs/adr, docs/TEST_DEBT.md, CONTRIBUTING.md]
+    stack: null
+    consult_before: []
+
+  - name: principal-architect
+    role: Principal Architect
+    model: opus
+    owns: [docs/TECHNICAL_ARCHITECTURE.md, docs/adr, docs/spikes]
+    excludes: []
+    reads: [docs/PRD.md, backend/trackledger, frontend/src, docker-compose.yml, CONTRIBUTING.md]
+    stack: null
+    # Triggers that require this agent to be engaged BEFORE implementers start.
+    consult_before:
+      - a data-model, schema or migration change
+      - a new dependency not already declared in backend/pyproject.toml or frontend/package.json
+      - a new cross-cutting pattern or architectural concern
+      - any change to library access mode, mount permissions or container capabilities
+      - any deviation from PRD.md or TECHNICAL_ARCHITECTURE.md
+
+  - name: backend-developer
+    role: Backend Developer
+    model: sonnet
+    owns: [backend]
+    # Carve-out: the test tree inside backend/ belongs to test-engineer.
+    # Declared on both sides so it is checkable rather than conventional.
+    excludes: [backend/tests]
+    reads: [docs/PRD.md, docs/TECHNICAL_ARCHITECTURE.md, docs/adr, frontend/src, fixtures]
+    stack: null
+    consult_before: []
+
+  - name: frontend-developer
+    role: Frontend Developer
+    model: sonnet
+    owns: [frontend]
+    # The matching half of test-engineer's frontend claim.
+    excludes: [frontend/tests, frontend/vitest.config.ts]
+    reads: [docs/PRD.md, docs/TECHNICAL_ARCHITECTURE.md, docs/adr, backend/trackledger/api]
+    stack: null
+    consult_before: []
+
+  - name: test-engineer
+    role: Test Engineer
+    model: sonnet
+    # Every entry is a plain path, deliberately: no globs anywhere in this
+    # roster. Frontend tests live in frontend/tests rather than beside the
+    # code they cover, mirroring backend/tests, precisely so this carve-out
+    # needs no pattern. A "frontend/src/**/*.test.ts" claim looks equivalent
+    # and is not — glob, fnmatch and filepath.Match disagree on whether "**/"
+    # can match zero directories, so the same pattern resolves differently
+    # depending on which checks it, and a test file beside its component
+    # would end up owned by the frontend developer about half the time.
+    owns:
+      - backend/tests
+      - frontend/tests
+      - frontend/vitest.config.ts
+      - fixtures
+      - docs/TEST_DEBT.md
+    excludes: []
+    reads: [backend/trackledger, frontend/src, CONTRIBUTING.md, docker-compose.yml]
+    stack: null
+    consult_before: []
+
+  - name: devops-engineer
+    role: DevOps Engineer
+    model: sonnet
+    # Repo-level infrastructure only. Each component's own Dockerfile and
+    # .dockerignore stay with its developer, since they describe how that
+    # component builds.
+    owns:
+      - .github
+      - Makefile
+      - scripts
+      - docker-compose.yml
+      - compose.dev.yaml
+      - compose.release-test.yaml
+      - .env.example
+      - .nvmrc
+      - .python-version
+      - .editorconfig
+      - .dockerignore
+    excludes: []
+    reads: [backend, frontend, CONTRIBUTING.md]
+    stack: null
+    consult_before: []
+
+# ---------------------------------------------------------------------------
+# Agents that deliberately do NOT exist on this project.
+#
+# Each of these is a role agents assume by default. Without an explicit
+# tombstone, work gets routed to a role with no owner and then waits.
+# ---------------------------------------------------------------------------
+inactive_agents:
+  - name: security-engineer
+    reason: Security is a property every change is held to rather than a separate role. CONTRIBUTING.md's safety rules and the CI security job enforce it.
+    redirect_to: the implementing developer, with principal-architect consulted
+
+  - name: technical-writer
+    reason: Documentation is owned by the agent that owns the document it describes.
+    redirect_to: the owning agent
+
+  - name: ux-designer
+    reason: The interface is assembled from Mantine components by the frontend developer; no separate design role exists.
+    redirect_to: frontend-developer
+
+  - name: data-engineer
+    reason: Schema, migrations and persistence are backend concerns; ADR-0006 and ADR-0010 record the model decisions.
+    redirect_to: backend-developer, with principal-architect consulted on schema changes
+
+# ---------------------------------------------------------------------------
+# Responsibilities held by the human, not any agent. Generated agents refuse
+# these and redirect to the human.
+# ---------------------------------------------------------------------------
+human_owns:
+  - approving proposed release scope
+  - verifying the deployed stack on the NAS before and after release

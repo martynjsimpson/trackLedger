@@ -20,10 +20,10 @@ acceptance gate is outstanding. Built to [`RELEASE_0.3_PLAN.md`](RELEASE_0.3_PLA
 
 1. [`PRD.md`](../PRD.md) — behavioural requirements. Authoritative.
 2. [`TECHNICAL_ARCHITECTURE.md`](../TECHNICAL_ARCHITECTURE.md) — implementation baseline. Authoritative.
-3. [`adr/`](adr/) — decisions taken, including deviations. **Read ADR-0005, 0007 and 0008 before touching
+3. [`adr/`](../adr/) — decisions taken, including deviations. **Read ADR-0005, 0007 and 0008 before touching
    anything to do with mounts or container users.**
-4. [`../CONTRIBUTING.md`](../CONTRIBUTING.md) — the safety rules are not optional.
-5. [`TEST_DEBT.md`](TEST_DEBT.md) — what is deliberately untested, now prioritised.
+4. [`CONTRIBUTING.md`](../../CONTRIBUTING.md) — the safety rules are not optional.
+5. [`TEST_DEBT.md`](../TEST_DEBT.md) — what is deliberately untested, now prioritised.
 6. [`RELEASE_0.1_PLAN.md`](RELEASE_0.1_PLAN.md) — the plan 0.1 was built to. Historical; §7 below is the
    authoritative record of what was delivered.
 
@@ -175,7 +175,7 @@ stack, as the owner's bind mount will be.
 - **A re-read never converged.** Re-reading unchanged bytes hit the `unique_observation` constraint, reused
   the existing revision and left its stale reader version in place, so the file would have been re-read on
   every scan for ever. The same bytes at the same path are one observation by design, so a newer reading now
-  refreshes that row and replaces its derived tags and artwork. [ADR-0014](adr/0014-per-format-reader-versions.md).
+  refreshes that row and replaces its derived tags and artwork. [ADR-0014](../adr/0014-per-format-reader-versions.md).
 - **The release smoke gate could pass against a stale scan.** It waited for "the newest run is completed",
   which a *previous* completed run satisfies before the worker has claimed the new job. On a persistent
   database every assertion after it was checking a stale catalogue — and it hid this release's entire
@@ -192,7 +192,7 @@ stack, as the owner's bind mount will be.
 - **FLAC `CUESHEET`, `SEEKTABLE` and `APPLICATION` blocks are recorded as present but not captured.** That
   is deliberate and disclosed in the file detail view; nothing in 0.2.5 needs their contents.
 - **`bitrate_mode` is NULL for FLAC and M4A.** Neither declares one, and inferring a value would record a
-  property of the codec as though it had been measured. [ADR-0015](adr/0015-bitrate-is-not-comparable-across-codecs.md).
+  property of the codec as though it had been measured. [ADR-0015](../adr/0015-bitrate-is-not-comparable-across-codecs.md).
 - **ALAC's declared bitrate is the decoded PCM rate**, not what the file stores. Recorded with
   `bitrate_source = container_header` and surfaced with a warning rather than corrected, because a
   size-derived figure would be a different measurement wearing the same name.
@@ -231,13 +231,13 @@ Plan: [`RELEASE_0.3_PLAN.md`](RELEASE_0.3_PLAN.md).
 | # | Work item | Status |
 |---|---|---|
 | W1 | Reconcile the repository; 0.2.6 release evidence re-verified | ✅ Complete — §1c |
-| W2 | FFmpeg and Chromaprint in the image, capability detection, licence review | ✅ Complete — [ADR-0016](adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md), closes the FFmpeg half of **K4** |
+| W2 | FFmpeg and Chromaprint in the image, capability detection, licence review | ✅ Complete — [ADR-0016](../adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md), closes the FFmpeg half of **K4** |
 | W3 | Analysis schema, migration `0004` | ✅ Complete — eleven tables, additive, reversible |
-| W4 | Encoded-payload extraction, one rule per container | ✅ Complete — [ADR-0017](adr/0017-encoded-payload-hash-domains.md) |
-| W5 | Decoded-audio hashing and acoustic fingerprints | ✅ Complete — [ADR-0017](adr/0017-encoded-payload-hash-domains.md), [ADR-0021](adr/0021-fingerprint-thresholds-and-coverage.md) |
+| W4 | Encoded-payload extraction, one rule per container | ✅ Complete — [ADR-0017](../adr/0017-encoded-payload-hash-domains.md) |
+| W5 | Decoded-audio hashing and acoustic fingerprints | ✅ Complete — [ADR-0017](../adr/0017-encoded-payload-hash-domains.md), [ADR-0021](../adr/0021-fingerprint-thresholds-and-coverage.md) |
 | W6 | Text, filename and duration candidates with version tokens | ✅ Complete |
-| W7 | The analysis engine: reservations, mount identity, incremental reuse, grouping, pairs, caps | ✅ Complete — [ADR-0018](adr/0018-equality-groups-and-fuzzy-pairs.md), [ADR-0019](adr/0019-one-library-operation-at-a-time.md) |
-| W8 | Keeper recommendations | ✅ Complete — [ADR-0020](adr/0020-cross-codec-quality-is-held-for-review.md) |
+| W7 | The analysis engine: reservations, mount identity, incremental reuse, grouping, pairs, caps | ✅ Complete — [ADR-0018](../adr/0018-equality-groups-and-fuzzy-pairs.md), [ADR-0019](../adr/0019-one-library-operation-at-a-time.md) |
+| W8 | Keeper recommendations | ✅ Complete — [ADR-0020](../adr/0020-cross-codec-quality-is-held-for-review.md) |
 | W9 | Decisions, last-keeper protection, staleness, bulk review | ✅ Complete |
 | W10 | Analysis and duplicate-review API | ✅ Complete |
 | W11 | The review interface | ✅ Complete — driven in a browser, see below |
@@ -278,7 +278,7 @@ Each was invisible to the tests that existed when it was written.
   raised `DataError` — not an `OSError`, so it escaped the handler — and failed an analysis run that had
   computed all its evidence correctly. Only PostgreSQL could show this. Progress lines are now fitted to
   the column in the queue, where no future handler can reintroduce it. This is
-  [ADR-0012](adr/0012-real-world-text-is-not-storable-text.md)'s lesson a second time: a value that fits
+  [ADR-0012](../adr/0012-real-world-text-is-not-storable-text.md)'s lesson a second time: a value that fits
   in development and overflows in production.
 - **`mode="full"` was not a full reanalysis.** It only retried previously failed evidence and reused
   everything that looked current — an incremental run with a different name. The brief asks for "a
@@ -319,7 +319,7 @@ unique.
   Mesa and Z3, pulled in through FFmpeg's dependency on a GPU filtering stack this project never uses.
   Purging them was tried and rejected — `libflite1` is a hard dependency of the ffmpeg binary and a
   hand-broken package state is a trap for 0.6. The apt layer is stable across releases, so subsequent
-  pulls are about 124 MB. [ADR-0016](adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md).
+  pulls are about 124 MB. [ADR-0016](../adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md).
 - **There are still no frontend unit tests**, and 0.3 roughly doubled the frontend. The interface was
   driven in a browser once; that is not the same as being guarded.
 - **Concurrency above 1 is untested**, and restart recovery mid-analysis is tested in parts rather than
@@ -392,7 +392,7 @@ Each of these cost real debugging time. They are not stylistic preferences.
 6. **Workers must not inherit the image's HEALTHCHECK.** It probes the API's HTTP endpoint; a worker serves
    no HTTP and sits permanently "unhealthy", masking real problems.
 7. **`PUID`/`PGID` apply to the four backend services only** — not `db`, not `web`. See
-   [ADR-0008](adr/0008-configurable-container-uid-gid.md).
+   [ADR-0008](../adr/0008-configurable-container-uid-gid.md).
 8. **`/health` must never touch a dependency.** It is the container health check; failing it during a
    database outage turns a recoverable outage into a restart loop.
 9. **Migrations import only SQLAlchemy, never `trackledger`.** A migration is history and must survive
@@ -403,12 +403,12 @@ Each of these cost real debugging time. They are not stylistic preferences.
     catalogue section when no library was configured, which is exactly the state a fresh deployment is in —
     so 0.2.0 and 0.2.1 both shipped unable to scan anything. Absent preconditions that *should* have been
     created by the deployment are failures, not skips. See
-    [ADR-0011](adr/0011-library-provisioned-from-configuration.md).
+    [ADR-0011](../adr/0011-library-provisioned-from-configuration.md).
 12. **Real tag text is not storable text, and one bad file must not cost the scan.** A `PRIV` frame with
     a UTF-16 payload gives mutagen a frame *key* containing NUL, which PostgreSQL refuses; a sixty-value
     genre overruns `varchar(256)`. Both raise `DataError`, which is not `OSError`, so before 0.2.3 they
     escaped the per-file handler and discarded the uncommitted batch. Every file is now written inside its
-    own savepoint. See [ADR-0012](adr/0012-real-world-text-is-not-storable-text.md).
+    own savepoint. See [ADR-0012](../adr/0012-real-world-text-is-not-storable-text.md).
 13. **`coverage_complete` must mean the whole tree was examined.** It previously recorded how far the
     traversal got before an exception, so a scan that died partway still claimed complete coverage — and
     marking files missing is gated on that flag.
@@ -425,7 +425,7 @@ Each of these cost real debugging time. They are not stylistic preferences.
     outer-joined rows, where an absent tags row reads as NULL and so matches every `IS NULL` test. Three of
     the seven filters were unaffected only by accident, which is why the rule is now explicit and enforced
     by the gate rather than left to the shape of each expression. See
-    [ADR-0013](adr/0013-issue-counts-are-about-audio.md).
+    [ADR-0013](../adr/0013-issue-counts-are-about-audio.md).
 
 17. **A capability nothing exposes is a capability you do not have.** Job cancellation was implemented,
     tested and honoured by the worker at safe boundaries from 0.2.0 — with no endpoint and no button. The
@@ -444,19 +444,19 @@ Each of these cost real debugging time. They are not stylistic preferences.
 
 | ADR | Decision | Deviation? |
 |---|---|---|
-| [0001](adr/0001-toolchain-and-runtime-versions.md) | Python 3.13, Node 24 LTS, TypeScript 6.0.3, PostgreSQL 16 | No |
-| [0002](adr/0002-apache-2-licence.md) | Apache-2.0 licence | No |
-| [0003](adr/0003-database-credential-contract.md) | Discrete `DB_*` canonical, `DATABASE_URL` an override | **Yes** — owner approved |
-| [0004](adr/0004-single-database-role-in-0-1.md) | Single application database role in 0.1 | **Yes** — owner approved |
-| [0005](adr/0005-read-only-mount-verification.md) | Read-only mount verified via kernel flags, never by writing | No |
-| [0006](adr/0006-synchronous-database-access.md) | Synchronous SQLAlchemy throughout | No |
-| [0007](adr/0007-library-access-mode-detection.md) | Library access is a detected mode, not a fixed assumption | No |
-| [0008](adr/0008-configurable-container-uid-gid.md) | Configurable container UID/GID (`PUID`/`PGID`) | No |
-| [0009](adr/0009-no-ffmpeg-in-release-0-2.md) | No FFmpeg in release 0.2 | **Yes** — owner approved |
-| [0010](adr/0010-technical-properties-on-the-revision.md) | Technical properties on the revision, not a separate analysis table | Minor — see the ADR |
-| [0011](adr/0011-library-provisioned-from-configuration.md) | The library is provisioned from configuration by the migration task | No |
-| [0012](adr/0012-real-world-text-is-not-storable-text.md) | Real-world tag text is cleaned and fitted; each file is isolated in a savepoint | No |
-| [0013](adr/0013-issue-counts-are-about-audio.md) | Issue counts are about audio; files that are not audio get their own tile and filter | No |
+| [0001](../adr/0001-toolchain-and-runtime-versions.md) | Python 3.13, Node 24 LTS, TypeScript 6.0.3, PostgreSQL 16 | No |
+| [0002](../adr/0002-apache-2-licence.md) | Apache-2.0 licence | No |
+| [0003](../adr/0003-database-credential-contract.md) | Discrete `DB_*` canonical, `DATABASE_URL` an override | **Yes** — owner approved |
+| [0004](../adr/0004-single-database-role-in-0-1.md) | Single application database role in 0.1 | **Yes** — owner approved |
+| [0005](../adr/0005-read-only-mount-verification.md) | Read-only mount verified via kernel flags, never by writing | No |
+| [0006](../adr/0006-synchronous-database-access.md) | Synchronous SQLAlchemy throughout | No |
+| [0007](../adr/0007-library-access-mode-detection.md) | Library access is a detected mode, not a fixed assumption | No |
+| [0008](../adr/0008-configurable-container-uid-gid.md) | Configurable container UID/GID (`PUID`/`PGID`) | No |
+| [0009](../adr/0009-no-ffmpeg-in-release-0-2.md) | No FFmpeg in release 0.2 | **Yes** — owner approved |
+| [0010](../adr/0010-technical-properties-on-the-revision.md) | Technical properties on the revision, not a separate analysis table | Minor — see the ADR |
+| [0011](../adr/0011-library-provisioned-from-configuration.md) | The library is provisioned from configuration by the migration task | No |
+| [0012](../adr/0012-real-world-text-is-not-storable-text.md) | Real-world tag text is cleaned and fitted; each file is isolated in a savepoint | No |
+| [0013](../adr/0013-issue-counts-are-about-audio.md) | Issue counts are about audio; files that are not audio get their own tile and filter | No |
 
 ### Owner decisions
 
@@ -589,7 +589,7 @@ immediately afterwards.
 | K2 | amd64 images cannot be natively verified on the arm64 development machine | Accepted. CI builds and smoke-tests on amd64 runners |
 | ~~K3~~ | ~~Audio dependencies untested on Python 3.13~~ | **Resolved for 0.2**: mutagen 1.48.1 and pillow 13.0.0 verified in production use. Essentia (0.6) remains untested under K4 |
 | K9 | ~~**Performance is unmeasured**~~ → **narrowed 2026-12-01, widened again by 0.3.** 0.2's throughput is now measured on the owner's 50,100-file library: 131 ms per MP3 on a full scan, 37 ms per file on an incremental that finds nothing (§6). What remains unmeasured is the 0.2.5 promotion scan, and whether the 31-minute incremental floor is acceptable as the library grows | Partly open. Promotion cost measured at 0.2.5 NAS acceptance. **0.3 adds a second unmeasured thing: analysis throughput.** No 50,000-row scale test exists, and no figure is published. The first real measurement comes from NAS acceptance |
-| K4 | ~~Essentia (AGPL-3.0) and FFmpeg build licensing vs Apache-2.0~~ → **narrowed 2026-12-02.** The FFmpeg and Chromaprint half is **resolved**: both are in the 0.3 image as unmodified Debian packages, invoked as separate programs and optional at runtime, with versions, terms and source location recorded in [ADR-0016](adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md) and `NOTICE`. Debian's ffmpeg is effectively GPL-3.0-or-later; Chromaprint is Expat. **Essentia remains unassessed** and is not a dependency | Partly open. Essentia assessed before 0.6, if it is wanted at all |
+| K4 | ~~Essentia (AGPL-3.0) and FFmpeg build licensing vs Apache-2.0~~ → **narrowed 2026-12-02.** The FFmpeg and Chromaprint half is **resolved**: both are in the 0.3 image as unmodified Debian packages, invoked as separate programs and optional at runtime, with versions, terms and source location recorded in [ADR-0016](../adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md) and `NOTICE`. Debian's ffmpeg is effectively GPL-3.0-or-later; Chromaprint is Expat. **Essentia remains unassessed** and is not a dependency | Partly open. Essentia assessed before 0.6, if it is wanted at all |
 | K10 | **No DRM-protected or video MP4 fixture.** The refusal path is covered by a unit test of the codec-family mapping, not by a real file | Open, accepted. Neither can be synthesised without the thing being refused |
 | K5 | Owner's host paths, bind address and port | Resolved at deployment |
 | K6 | **GHCR package visibility not confirmed.** An anonymous manifest request returns 404, which is what GHCR returns for a private package. The NAS pull succeeded, so either the packages are public and the probe is misleading, or Portainer holds registry credentials | **Open — needs the owner to check** `github.com/users/martynjsimpson/packages`. If private, either make them public or document registry authentication |
@@ -602,12 +602,12 @@ immediately afterwards.
 
 | # | Debt | Due | Source |
 |---|---|---|---|
-| ~~D1~~ | ~~Per-service database roles~~ | **Resolved in 0.2 (V1)** — three roles, enforced by PostgreSQL | [ADR-0004](adr/0004-single-database-role-in-0-1.md) |
-| D2 | TypeScript pinned to 6.0.3 pending `typescript-eslint` support for 7 | When upstream ships | [ADR-0001](adr/0001-toolchain-and-runtime-versions.md) |
-| D3 | Docker secrets instead of environment variables for the database password | Unscheduled | [ADR-0003](adr/0003-database-credential-contract.md) |
+| ~~D1~~ | ~~Per-service database roles~~ | **Resolved in 0.2 (V1)** — three roles, enforced by PostgreSQL | [ADR-0004](../adr/0004-single-database-role-in-0-1.md) |
+| D2 | TypeScript pinned to 6.0.3 pending `typescript-eslint` support for 7 | When upstream ships | [ADR-0001](../adr/0001-toolchain-and-runtime-versions.md) |
+| D3 | Docker secrets instead of environment variables for the database password | Unscheduled | [ADR-0003](../adr/0003-database-credential-contract.md) |
 | D4 | `linux/arm64` image publication | Post-0.1 | Specification §3.1 |
-| ~~D5~~ | ~~`TECHNICAL_ARCHITECTURE.md` §3.2 documents `DATABASE_URL` as required~~ | **Resolved 2026-12-01** — specification v0.3 now describes it as an optional override citing ADR-0003 | [ADR-0003](adr/0003-database-credential-contract.md) |
-| D6 | Test debt, now prioritised | Ongoing | [`TEST_DEBT.md`](TEST_DEBT.md) |
+| ~~D5~~ | ~~`TECHNICAL_ARCHITECTURE.md` §3.2 documents `DATABASE_URL` as required~~ | **Resolved 2026-12-01** — specification v0.3 now describes it as an optional override citing ADR-0003 | [ADR-0003](../adr/0003-database-credential-contract.md) |
+| D6 | Test debt, now prioritised | Ongoing | [`TEST_DEBT.md`](../TEST_DEBT.md) |
 
 ---
 

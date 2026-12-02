@@ -123,7 +123,8 @@ browser ──▶ web (nginx, SPA + /api proxy)
 Both workers run the **same backend image** with different commands. Only the web service publishes a host
 port; the database, API and workers are reachable only on the stack's private network.
 
-Detailed design lives in [`PRD.md`](PRD.md) and [`TECHNICAL_ARCHITECTURE.md`](TECHNICAL_ARCHITECTURE.md).
+Detailed design lives in [`docs/PRD.md`](docs/PRD.md) and
+[`docs/TECHNICAL_ARCHITECTURE.md`](docs/TECHNICAL_ARCHITECTURE.md).
 Decisions that deviate from them are recorded in [`docs/adr/`](docs/adr/).
 
 ## Deploying on a NAS with Portainer
@@ -716,7 +717,9 @@ Support is narrow on purpose. Each format needs its own verified reader, its own
 before anything is ever written — its own writer and an independent readback check. A file is never
 converted from one format to another.
 
-Current progress, decisions and known issues: [`docs/PROGRESS.md`](docs/PROGRESS.md).
+What shipped and when: [`CHANGELOG.md`](CHANGELOG.md). Current work and known issues:
+[`docs/work/`](docs/work/). Decisions: [`docs/adr/`](docs/adr/). Releases 0.1 to 0.3.1 predate this model and
+are recorded in [`docs/archive/PROGRESS.md`](docs/archive/PROGRESS.md).
 
 ## Contributing
 

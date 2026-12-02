@@ -1,0 +1,959 @@
+# Refined, agent-readable work items.
+#
+# Written by /work-plan. Implementers start here, never from a historical planning
+# document. Acceptance criteria must be strong enough to make that possible.
+#
+# Valid type values:     feature, bug, improvement, maintenance, chore, audit, docs, security, refactor, spike
+# Valid priority values: critical, high, medium, low
+#
+# Valid status values:
+#   needs-refinement  ready  needs-audit  shippable-candidate
+#   in-progress  needs-test  blocked  done  deferred
+#
+#   blocked  MUST carry blocked_on naming the dependency.
+#   deferred MUST NOT carry blocked_on — if there is a dependency, it is blocked.
+#   done     carries done_in; completion is never encoded in the status value.
+#
+#   done_in holds release versions. A spike bumps no version, so a completed spike
+#   records SPIKE: <ITEM-ID> instead — never a date and never free text, since this
+#   field is parsed as a version everywhere else. The document is derived from the ID
+#   as docs/spikes/<ITEM-ID>.md rather than stored, so it survives that path moving.
+#
+#   Provenance: exactly one of source_request / source_release is set. source_request
+#   names the human-facing ask this was refined from; source_release names the release
+#   that found it, for work no one asked for. An item with source_release and no
+#   source_request is upkeep or scope that arrived on its own — which is the point of
+#   keeping them as separate keys rather than one free-text field.
+#
+#   parked_since / reviewed track review pressure on blocked and deferred items. reviewed
+#   is incremented and REPLACED at each re-check, never appended to; at 5 the next review
+#   asks for a decision instead of restating the item.
+#
+# Fields: id, source_request, source_release, title, type, capability, status, priority,
+# confidence, summary, acceptance, remaining, dependencies, suggested_agents, evidence,
+# done_in, blocked_on, parked_since, reviewed. Full schema and field-by-field semantics:
+# work-model skill.
+
+model_version: 1
+
+items:
+  # -------------------------------------------------------------------------
+  # Browser audition (REQ-001..REQ-005). WORK-001 is the dependency for every
+  # other item here: nothing can play until audio can be fetched.
+  # -------------------------------------------------------------------------
+
+  - id: WORK-001
+    source_request: REQ-005
+    source_release: null
+    title: Authorised audio streaming endpoint with HTTP byte-range support
+    type: feature
+    capability: Media delivery
+    status: ready
+    priority: high
+    confidence: high
+    summary: >-
+      No path exists today to get audio out of the read-only library to a browser; there is
+      no range handling, no streaming response and no media endpoint anywhere in the backend.
+      Add an authenticated endpoint that serves a catalogue file's bytes by its internal file
+      ID, resolved and validated against the configured library root and the current catalogue
+      revision, and never by a browser-supplied filesystem path. It must support ordinary HTTP
+      byte-range requests so the browser can seek, stream in bounded chunks rather than
+      buffering whole tracks in application memory, and fail closed on anything it cannot
+      prove safe. This is the dependency for every other item in the audition work, and it is
+      also what the waveform generator reads through.
+    acceptance:
+      - A GET by internal catalogue file ID returns the file's bytes with a media MIME type derived from the detected container and codec, not from the filename extension.
+      - A request carrying an expected revision that no longer matches the catalogue's current revision for that file is rejected rather than served; a stale record never streams replacement bytes.
+      - Range requests return 206 with correct Content-Range and Content-Length; an unsatisfiable range returns 416; a request with no Range header returns 200 with the full length. HEAD returns the same headers with no body.
+      - Multi-range, zero-length, reversed, overlapping and absurdly large ranges are rejected or bounded, with a test for each; no range input can cause an unbounded read.
+      - Path resolution rejects traversal, absolute paths, symlink escapes beyond the library root, excluded directories and the configured quarantine subtree. Each rejection has a test.
+      - A file missing or replaced on disk since the last scan returns a clear error and does not stream; the response names no filesystem path and no credential.
+      - The endpoint requires an authenticated session and honours existing CSRF and same-origin cookie rules. An unauthenticated or expired-session request starts no stream.
+      - Responses carry cache headers that prevent sensitive audio being retained by a shared or unauthorised cache; no media URL is valid without the session cookie and no token appears in a URL or a log line.
+      - Memory use stays bounded while serving a large file concurrently to several range requests, demonstrated by a test asserting chunked transfer rather than whole-file buffering.
+      - Serving a byte range does not re-read or re-hash the whole file.
+      - The library mount stays read-only; no executor, write mount or music-tree write is introduced. The existing Compose assertion that no service mounts the library writable still passes.
+      - make verify passes, and tests cover the failure paths above as well as the success path, per CONTRIBUTING.md Definition of done.
+      - Fixtures are synthetic and live under fixtures/; no real music is committed.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [backend-developer, test-engineer]
+    evidence: docs/PRD.md §5.1 CAT-07; docs/work/requests.md REQ-005
+    done_in: []
+
+  - id: WORK-002
+    source_request: REQ-002
+    source_release: null
+    title: Persistent docked player mounted in the authenticated app shell
+    type: feature
+    capability: Playback
+    status: ready
+    priority: high
+    confidence: high
+    summary: >-
+      Audio must keep playing while the user navigates, filters, pages and opens detail views.
+      Mount the audio element and its state at the authenticated application-shell level, above
+      the router, so client-side navigation, catalogue page and filter changes, duplicate group
+      selection and detail views never restart it. Dock the player across the bottom of the
+      viewport, spanning the full app width including the navigation column, and reserve layout
+      space so it never covers rows, paging controls or dialogs. The bar stays hidden until the
+      first playback request. Styling follows TrackLedger's existing dark theme; the Beatport
+      web player is the owner's reference for interaction and spatial arrangement only, never
+      for branding, commerce controls or visual identity.
+    acceptance:
+      - The audio element is instantiated once in the authenticated shell; navigating between Catalogue, Duplicates, Jobs and a file detail view does not interrupt or restart playback, verified by a test asserting the element is not remounted.
+      - Changing a catalogue filter, changing page, or selecting a different duplicate group leaves playback and position untouched.
+      - The bar is absent from the DOM until playback is first requested, and the shell reserves space for it once shown so no row, paging control or dialog is obscured at desktop and narrow widths.
+      - The bar shows embedded artwork thumbnail with a fallback when absent, title and artist falling back to filename, elapsed time and duration, and container/codec plus a bitrate or lossless indicator so the user can tell which physical copy is playing.
+      - Controls present - play/pause, previous, next, volume with mute, current position, and a queue toggle. The waveform occupies its designated area and falls back to a conventional seek bar per WORK-006.
+      - Loading, buffering, playing, paused, ended and error states each render distinctly and are driven by real media events, never by a timer.
+      - A dismiss action stops audio and clears the current item while preserving the upcoming queue for the session. Pausing alone neither hides the bar nor loses position.
+      - Signing out, or losing authentication, stops playback and clears all playback state including the queue, with a test for each route out of an authenticated session.
+      - A file the browser cannot decode surfaces an explicit, honest error naming the codec; the client does not infer playability from the filename extension and no server-side transcode is attempted.
+      - Styling uses the existing dark theme tokens and accent colours; no light theme and no theme selector is added.
+      - make verify passes, and frontend tests under frontend/tests cover navigation continuity and the error and sign-out paths.
+    remaining: Whole item; nothing built.
+    dependencies: [WORK-001]
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.1 CAT-07, §6; docs/work/requests.md REQ-002
+    done_in: []
+
+  - id: WORK-003
+    source_request: REQ-001
+    source_release: null
+    title: Play and add-to-queue controls on playable file rows
+    type: feature
+    capability: Playback
+    status: ready
+    priority: high
+    confidence: high
+    summary: >-
+      Answering "what is this track" while reviewing a catalogue page or a duplicate group
+      should not mean leaving the page. Add a play/pause control and a separate add-to-queue
+      control to rows that represent a playable physical file, placed immediately after State
+      where the layout allows, without redesigning the table and without dropping any existing
+      column. The same two actions appear anywhere an individual playable file is exposed -
+      catalogue rows, duplicate review, file detail - while artist and album aggregate views
+      gain no bulk playback. Current-file highlighting is keyed on stable physical file
+      identity, so one playing file never lights up every other copy of the same recording.
+    acceptance:
+      - Playable physical-file rows show a play/pause control and a separate add-to-queue control; the existing Artist, Title, Album, Format, Time, Rate, Size and State columns all remain present.
+      - The same controls appear in duplicate review and file detail. Artist and album aggregate views gain no playback control.
+      - Play on a different file starts it immediately from the beginning and does not clear the upcoming queue. Play on the currently paused file resumes it. Pause on the current row pauses it.
+      - Play and add-to-queue remain distinct - add-to-queue never starts playback, and play never appends.
+      - The playing/paused indicator is resolved by catalogue file ID. A test with two catalogue rows for the same recording asserts only the row for the playing physical file is marked.
+      - Activating either control does not navigate, does not change row selection, and does not toggle a checkbox; verified by test.
+      - Rows for unsupported audio, ancillary or other classifications, and for files recorded as missing, excluded or quarantined, offer no playback control at all.
+      - A file whose codec the browser cannot decode reports that honestly on activation rather than failing silently; playability is never inferred from the extension.
+      - Controls are reachable and operable by keyboard, and carry accessible labels that name the track.
+      - make verify passes, and frontend tests cover the distinct-identity, no-navigation and non-playable cases.
+    remaining: Whole item; nothing built.
+    dependencies: [WORK-001, WORK-002, WORK-004]
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.1 CAT-05, CAT-07; docs/work/requests.md REQ-001
+    done_in: []
+
+  - id: WORK-004
+    source_request: REQ-004
+    source_release: null
+    title: Session-scoped upcoming queue reachable from the player
+    type: feature
+    capability: Playback
+    status: ready
+    priority: high
+    confidence: high
+    summary: >-
+      A client-side, session-scoped upcoming queue, reachable from the player through an icon
+      carrying a count and presented as a compact popover, drawer or panel consistent with the
+      current UI - not a permanent extra column and not a dedicated page. The add-to-queue
+      action appends a physical file without interrupting what is playing, and an idle queue
+      stays idle until an explicit play request. Unavailable, stale and unsupported entries are
+      handled visibly: skipped with a clear indication, never looped over indefinitely and
+      never silently substituted with a different physical copy.
+    acceptance:
+      - The player exposes a queue toggle showing the number of upcoming items; opening it shows a compact overlay consistent with existing UI patterns, not a new route or a table column.
+      - The current track is shown separately from upcoming items.
+      - Appending while something plays does not interrupt it. Appending while nothing plays leaves playback idle until an explicit play request.
+      - Items can be played directly, removed, reordered and cleared as a list, each verified by test.
+      - Natural end of track advances to the next queued item, and stops when the queue is empty.
+      - Previous and next traverse playback history and the upcoming queue consistently against documented semantics, including what previous does partway through a track. History is bounded.
+      - The same file may be queued more than once deliberately; a rapid double activation of add-to-queue does not produce a surprising result, with the chosen behaviour tested.
+      - An item whose file is missing, excluded, quarantined or undecodable by the browser is shown as such and skipped with a visible indication. A queue of only unplayable items terminates rather than looping.
+      - Queue state is client-side and session-scoped - it survives SPA navigation, and is not persisted across page refresh, browser restart, devices or accounts.
+      - Sign-out or loss of authentication clears the queue along with the rest of playback state.
+      - No saved playlists, database-backed queue, shuffle, repeat, crossfade or gapless playback is introduced.
+      - make verify passes, and frontend tests cover advance-on-end, the unplayable-item skip and the bounded-history semantics.
+    remaining: Whole item; nothing built.
+    dependencies: [WORK-001, WORK-002]
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: docs/work/requests.md REQ-004
+    done_in: []
+
+  - id: WORK-005
+    source_request: REQ-003
+    source_release: null
+    title: Waveform peak envelope generation, caching and API
+    type: feature
+    capability: Playback
+    status: ready
+    priority: high
+    confidence: medium
+    summary: >-
+      The player needs a real amplitude envelope of the whole selected file, generated from
+      decoded audio rather than invented or sampled from the currently audible sound. Produce a
+      versioned min/max peak envelope over time buckets, optionally with RMS, using bounded
+      sample decoding and returning a compact summary - never full PCM over the API. Cache the
+      result keyed on file content or revision plus algorithm version, invalidate when the audio
+      input changes, and collapse concurrent requests for the same revision so duplicate work is
+      not performed. Generation is lazy and per requested track through a bounded worker; there
+      is no full-library precompute and no automatic library-wide waveform job. Storage is
+      PostgreSQL or application-managed storage only.
+    acceptance:
+      - An authenticated endpoint returns a peak envelope for a catalogue file ID - bucketed min/max values, the sample-to-bucket mapping, the true total duration and the algorithm version - as a compact payload, with a test asserting no full PCM is returned.
+      - The envelope is computed from decoded audio of the whole file, covers its real duration including leading and trailing silence, and preserves relative timing. A fixture with known silence at both ends asserts this.
+      - Any channel reduction and any amplitude scaling applied is documented and reported in the response, so the client never has to guess how to render it.
+      - Decoding is bounded in time, memory and subprocess lifetime, with configurable conservative defaults; a timeout or a malformed stream records a generation failure rather than hanging or crashing the worker.
+      - Results are cached keyed on file content or revision plus algorithm version. A test asserts a repeat request performs no second decode.
+      - Cache keys never use artist, title or path. A test asserts two distinct files sharing artist, title and duration receive different envelopes.
+      - Changing the audio input invalidates the cached envelope; bumping the algorithm version invalidates every envelope. Both are tested.
+      - Concurrent requests for the same file revision result in one generation, with the others awaiting it; verified by test.
+      - Generation runs in a bounded worker with a configurable concurrency cap, is cancellable at a safe boundary and is restart-safe, consistent with the existing job contract. No database transaction is held open during decoding.
+      - Nothing is written inside the music tree - no sidecar, no cache file. A test asserts the library mount stays read-only and source bytes are unchanged.
+      - Requesting an envelope for a file that is missing, excluded, quarantined or of an unsupported format returns an explicit unavailable state, not a fabricated waveform.
+      - Peak data is never conflated with the 0.3 acoustic fingerprints; they remain separate stores with separate versions.
+      - Schema changes ship with an Alembic migration that round-trips - upgrade head, downgrade base, upgrade head - with no model drift, per CONTRIBUTING.md Definition of done.
+      - make verify passes, and backend tests cover the timeout, malformed-stream, invalidation, concurrency and unsupported-format paths.
+    remaining: Whole item; nothing built. Storage shape and worker-pool placement need the architect's decision first.
+    dependencies: [WORK-001]
+    suggested_agents: [principal-architect, backend-developer, test-engineer]
+    evidence: docs/work/requests.md REQ-003; docs/adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md
+    done_in: []
+
+  - id: WORK-006
+    source_request: REQ-003
+    source_release: null
+    title: Waveform display and click-to-seek in the player
+    type: feature
+    capability: Playback
+    status: ready
+    priority: high
+    confidence: high
+    summary: >-
+      Render the envelope from WORK-005 as a compact full-track waveform across most of the
+      player width, distinguishing played from unplayed portions and marking the current
+      position, with elapsed and total duration alongside. Clicking anywhere seeks to that time
+      in that physical file, repeatedly, and dragging does the same. Seeking covers the real
+      duration rather than a fixed preview window and never resets the queue. The display is
+      synchronised to real media events and currentTime, never to a timer standing in for
+      playback state. Playback must be fully usable before the envelope arrives, falling back
+      to a conventional seek bar while it is pending or if generation failed.
+    acceptance:
+      - The waveform spans most of the player width, visually separates played from unplayed audio, and shows the current position, with elapsed and total duration displayed nearby.
+      - A click at a horizontal position seeks to the corresponding time in the currently playing physical file, and repeated clicks continue to work. Dragging seeks continuously.
+      - Seeking addresses the file's whole real duration, not a preview segment, and does not alter or clear the upcoming queue.
+      - Position, played extent and duration are driven by media events and currentTime. A test asserts no interval timer drives the display.
+      - While the envelope is pending, or after a generation failure, a conventional seek bar renders in its place and remains fully usable for seeking; a test covers both states.
+      - No library-wide waveform job is triggered from the UI, and opening the player does not request envelopes for files other than the one playing.
+      - The rendered waveform is always derived from returned envelope data; there is no placeholder pattern or synthesised shape that could be mistaken for real audio.
+      - Rendering respects the reported channel reduction and scaling from WORK-005 rather than assuming them.
+      - Seeking is operable by keyboard with an accessible label reporting the current position.
+      - make verify passes, and frontend tests cover click-to-seek, the pending fallback and the generation-failure fallback.
+    remaining: Whole item; nothing built.
+    dependencies: [WORK-002, WORK-005]
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: docs/work/requests.md REQ-003
+    done_in: []
+
+  # -------------------------------------------------------------------------
+  # Planning (REQ-007, REQ-008). PRD milestone 0.4. Read-only throughout: the
+  # whole plan must be completable with no write access to the library.
+  # -------------------------------------------------------------------------
+
+  - id: WORK-007
+    source_request: REQ-007
+    source_release: null
+    title: Versioned policy rules and idempotent proposal simulation
+    type: feature
+    capability: Planning
+    status: ready
+    priority: high
+    confidence: medium
+    summary: >-
+      Nothing today turns duplicate and metadata evidence into a reviewable plan. Define
+      versioned rules for duplicate eligibility, keeper ranking, metadata preference and path
+      naming, and simulate them against real catalogue data to generate persistent proposals.
+      A proposal carries its reasons, evidence class or score, dependencies and current status.
+      Rerunning the same policy version against unchanged evidence must be idempotent rather
+      than multiplying actions. Projections are derived from actions, never from mutating
+      observed records, and observed state and evidence stay untouched. Storage-savings
+      projections are explicitly not wanted - the goal is library quality and organisation.
+    acceptance:
+      - Rule sets for duplicate eligibility, keeper ranking, metadata preference and path naming are each persisted with a version, and a proposal records the rule-set version it was produced under.
+      - Running a simulation produces persistent proposals, each carrying its reasons, evidence class or score, dependencies on other proposals, and status.
+      - Rerunning the same policy version against unchanged evidence produces no additional proposals and no duplicates, verified against a fixture by comparing proposal counts and IDs across two runs.
+      - Simulation output on a known fixture matches documented expected results per PRD §5.5 Acceptance, including before and after values per affected field.
+      - Unresolved conflicts between proposals are surfaced as conflicts with the competing proposals named, not silently resolved by ordering.
+      - Observed catalogue records and evidence are unchanged by simulation; a test compares them before and after a run.
+      - No storage-savings figure is computed or displayed anywhere.
+      - Simulation holds no database transaction across filesystem or audio work, and its cost is bounded and configurable with conservative defaults.
+      - Nothing is written to the music library. A test asserts source bytes are unchanged and the mount stays read-only.
+      - Schema changes ship with a round-tripping Alembic migration - upgrade head, downgrade base, upgrade head - with no model drift.
+      - make verify passes, and tests cover the idempotency, conflict-detection and observed-state-unchanged paths.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [principal-architect, backend-developer, test-engineer]
+    evidence: docs/PRD.md §5.5 PLAN-01, PLAN-02, PLAN-03
+    done_in: []
+
+  - id: WORK-008
+    source_request: REQ-007
+    source_release: null
+    title: Proposal review with bulk approve and reject against an exact selection preview
+    type: feature
+    capability: Planning
+    status: ready
+    priority: high
+    confidence: medium
+    summary: >-
+      A workspace for acting on proposals at the scale a 50,000-file library produces, without
+      requiring individual approval of each one. Support manual and bulk approve or reject,
+      scoped to a chosen action and evidence type, always against an exact selection preview
+      showing the frozen scope and count before anything is approved. Approval is separate from
+      execution and can be revoked at any time before it. The bulk scope is frozen when
+      previewed and revalidated at approval so a newly matching item cannot slip in.
+    acceptance:
+      - Proposals can be filtered and grouped by action type, evidence class, confidence and status, and reviewed individually.
+      - A bulk approve or reject presents a preview with an exact count, the affected groups and files enumerated, and any exceptions listed, before the action is confirmed.
+      - The previewed scope is frozen - items that start matching between preview and confirmation are not included, and a test asserts this by mutating evidence mid-flow.
+      - Bulk rules are scoped to the chosen action and evidence types, and cannot be applied across unrelated proposal kinds.
+      - An approval can be revoked while the plan has not executed, and revocation is recorded rather than deleted.
+      - Approving changes nothing on disk. A test asserts source bytes unchanged and no write attempt is made.
+      - The workspace functions with the library mounted read-only.
+      - make verify passes, with tests for the frozen-scope, revocation and exact-count behaviours.
+    remaining: Whole item; nothing built.
+    dependencies: [WORK-007]
+    suggested_agents: [backend-developer, frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.5 PLAN-03, PLAN-04, PLAN-08
+    done_in: []
+
+  - id: WORK-009
+    source_request: REQ-007
+    source_release: null
+    title: Approved projected state feeding downstream workflows, with invalidation and revalidation
+    type: feature
+    capability: Planning
+    status: ready
+    priority: high
+    confidence: medium
+    summary: >-
+      Three library states must be previewable and kept distinct - observed, approved projected,
+      and all-proposed projected - and the approved projection must then inform everything
+      downstream rather than sitting inert. Approved quarantine candidates are excluded from
+      routine enrichment; approved tag changes are used by later metadata analysis and path
+      previews. Any change to input revision, policy version or relevant evidence invalidates
+      affected approvals, and revocation or staleness recomputes affected projections and flags
+      dependent proposals for revalidation. Observed state and evidence remain unchanged
+      throughout.
+    acceptance:
+      - Each of the three states - observed, approved projected, all-proposed projected - is separately viewable, and every view that mixes them labels which it is showing.
+      - Approved quarantine candidates are excluded from routine enrichment selection, verified by a fixture test.
+      - Approved tag changes are visible to later metadata analysis and to path previews, verified by a fixture test asserting an approved artist value appears in a projected path.
+      - A change to a source file revision, to the policy version, or to the evidence a proposal rests on invalidates the affected approvals and marks them for revalidation. Each of the three triggers has its own test.
+      - Revoking an approval recomputes the affected projections and flags dependent proposals, rather than leaving a stale projection in place.
+      - Observed records and evidence are never mutated by projection. A test compares them before and after.
+      - Projections are derived from actions on demand or from a derived store that is rebuildable, never by writing projected values over observed ones.
+      - make verify passes, with tests for each invalidation trigger and for downstream exclusion.
+    remaining: Whole item; nothing built.
+    dependencies: [WORK-007, WORK-008]
+    suggested_agents: [principal-architect, backend-developer, test-engineer]
+    evidence: docs/PRD.md §5.5 PLAN-01, PLAN-04, PLAN-06
+    done_in: []
+
+  - id: WORK-010
+    source_request: REQ-007
+    source_release: null
+    title: Frozen execution batch review and explicit confirmation
+    type: feature
+    capability: Planning
+    status: ready
+    priority: high
+    confidence: medium
+    summary: >-
+      Before any plan can run, the user reviews a frozen batch - estimated operations, affected
+      files and outstanding conflicts - and confirms explicitly. Conflicting proposals must be
+      resolved before a plan can be assembled at all. Default unattended work is analysis only:
+      nothing schedules or triggers an execution. This item builds the batch and its
+      confirmation gate in release 0.4, where there is still no executor to hand it to, so the
+      confirmed batch is persisted and left waiting.
+    acceptance:
+      - A batch can be assembled only from approved, non-conflicting proposals; an unresolved conflict blocks assembly and names the proposals involved.
+      - The batch review shows the estimated operation count by kind, the affected files, and the dependencies between operations.
+      - The batch is frozen at assembly - later approvals or revocations do not silently alter a batch already under review, and a test asserts this.
+      - Confirmation is an explicit user action, recorded with a timestamp, and is distinct from approving the underlying proposals.
+      - No scheduled job, recurring task or unattended path can confirm or start a batch. A test asserts the only route to a confirmed batch is an explicit request.
+      - A confirmed batch is persisted and survives a restart without executing anything, since no executor exists in this milestone.
+      - Nothing is written to the music library at any point.
+      - make verify passes, with tests for conflict blocking, batch freezing and restart persistence.
+    remaining: Whole item; nothing built.
+    dependencies: [WORK-008]
+    suggested_agents: [backend-developer, frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.5 PLAN-04, PLAN-05
+    done_in: []
+
+  - id: WORK-011
+    source_request: REQ-007
+    source_release: null
+    title: Cleanup workspace states and guided next-step recommendation
+    type: feature
+    capability: Planning
+    status: ready
+    priority: medium
+    confidence: medium
+    summary: >-
+      Make the state of the cleanup legible and recommend what to do next, without imposing an
+      order. The Overview and review workspaces distinguish work ready for automated analysis,
+      processing, ready for bulk approval, ambiguous or manual review, approved awaiting
+      execution, and unresolved exceptions, and show projected remaining issues separately from
+      actual verified progress. Guided cleanup recommends the next useful step from available
+      evidence and approved state - exact and recording deduplication, metadata identification
+      and consistency, artwork and audio enrichment, organisation, then execution - while
+      letting the user work in any order. There is no mandatory up-front wizard and no required
+      configuration before starting.
+    acceptance:
+      - Every one of the six workspace states is represented with its own count, and each count opens the corresponding filtered workspace.
+      - Projected remaining issues and actual verified progress are shown as separate figures, never combined into one number or a composite health score.
+      - A next-step recommendation is derived from available evidence and approved state and names the specific reason it is being recommended.
+      - The user can act on any stage regardless of the recommendation; no stage is gated behind completing an earlier one, verified by test.
+      - No wizard or mandatory configuration step blocks first use, and defaults are offered rather than demanded.
+      - States correctly distinguish not analysed, in progress, unavailable and zero, per PRD §5.1 CAT-08; a library scanned but never analysed reports not analysed rather than zero.
+      - make verify passes, with tests asserting the any-order property and the not-analysed-versus-zero distinction.
+    remaining: Whole item; nothing built.
+    dependencies: [WORK-007, WORK-008]
+    suggested_agents: [frontend-developer, backend-developer, test-engineer]
+    evidence: docs/PRD.md §5.5 PLAN-07, PLAN-08; §5.1 CAT-08
+    done_in: []
+
+  - id: WORK-012
+    source_request: REQ-007
+    source_release: null
+    title: Audit that the whole plan is completable and durable on a read-only mount
+    type: audit
+    capability: Planning
+    status: needs-audit
+    priority: high
+    confidence: medium
+    summary: >-
+      PLAN-09 requires the entire change plan to be completable and approvable while the source
+      library is mounted read-only, with proposals, approvals and projected state surviving
+      permission changes, execution lock changes and stack redeployments. A permission change
+      alone must never discard approvals or trigger execution. This is the 0.4 release gate
+      expressed as its own work - "full planning and approval on read-only mount; zero writes"
+      - and it is an audit rather than a feature because its outcome is evidence that the other
+      planning items hold the property, plus whatever fixes that audit turns up.
+    acceptance:
+      - A full pass of simulate, review, approve, revoke, re-approve and batch-confirm completes with the library mounted read-only, demonstrated end to end on fixtures.
+      - Zero writes to the music tree occur during that pass; source bytes are compared before and after and the mount is asserted read-only from kernel mount flags or an EROFS assertion against a fixture, per CONTRIBUTING.md safety rules.
+      - Proposals, approvals and projected state survive a container restart and a stack recreation against the same bind paths.
+      - Changing the detected library access mode does not discard approvals, does not invalidate them, and does not start anything; a test covers read-only to read-write and back.
+      - Source identity and revisions are revalidated before a batch is confirmed, and a changed revision is reported rather than silently accepted.
+      - Any gap the audit finds is recorded as a defect against the responsible work item rather than fixed silently in this one.
+      - make verify passes, and the read-only-mount pass is added to the release gate per PRD §8.
+    remaining: Whole item; runs once WORK-007 through WORK-010 are in place.
+    dependencies: [WORK-007, WORK-008, WORK-009, WORK-010]
+    suggested_agents: [test-engineer, principal-architect]
+    evidence: docs/PRD.md §5.5 PLAN-09, §8 (0.4 gate); CONTRIBUTING.md Safety rules
+    done_in: []
+
+  - id: WORK-013
+    source_request: REQ-008
+    source_release: null
+    title: Deterministic folder and filename template engine with presets and collision detection
+    type: feature
+    capability: Organisation
+    status: ready
+    priority: high
+    confidence: high
+    summary: >-
+      The engine behind the organisation preview - configurable, deterministic, library-wide
+      folder and filename templates, independently selectable, with built-in presets and custom
+      templates. Supports flat, artist, alphabetical-artist and artist/album folder shapes, and
+      configurable filename patterns with numbering, special-character handling and
+      leading-article treatment. Unknown artist or album resolves to an explicit fallback value
+      rather than an invented one. Names are sanitised, the extension is preserved, and case and
+      Unicode collisions are detected rather than silently overwritten. Templates can never
+      target a reserved or excluded path, including the quarantine subtree. This half is
+      read-only computation; the moves it describes are release 0.7.
+    acceptance:
+      - Folder shape and filename pattern are configured independently, each with built-in presets and a custom option.
+      - The artist-centric preset renders `Artist/Artist - Title (feat. Guest) (Version).mp3` exactly as PRD EXEC-01 specifies, verified on a fixture.
+      - Flat, artist, alphabetical-artist and artist/album folder shapes are all supported, as are configurable numbering, special-character handling and leading-article treatment.
+      - The same inputs and template always produce the same path; a test asserts determinism across runs and processes.
+      - Unknown artist or album renders a configured explicit fallback; no value is invented and no field is silently dropped.
+      - The original file extension is preserved exactly, including case handling rules that are documented.
+      - Names are sanitised for the target filesystem, and case-insensitive and Unicode-normalisation collisions between two projected paths are detected and reported as collisions, not resolved by overwrite. Each collision class has a test.
+      - A template that would resolve inside the configured quarantine subtree, a user-excluded directory or outside the library root is rejected at configuration time, per PRD EXEC-12.
+      - Nothing is moved, renamed or written. A test asserts the library mount stays read-only and source bytes are unchanged.
+      - make verify passes, with tests for determinism, every fallback, and each collision class.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [backend-developer, test-engineer]
+    evidence: docs/PRD.md §5.6 EXEC-01, EXEC-12
+    done_in: []
+
+  - id: WORK-014
+    source_request: REQ-008
+    source_release: null
+    title: Template editor with live sample and full-library projected path preview
+    type: feature
+    capability: Organisation
+    status: ready
+    priority: high
+    confidence: high
+    summary: >-
+      The interface over WORK-013 - edit a template and see a sample render immediately, then
+      see where every file in the library would actually end up, computed from approved
+      metadata rather than observed tags. Supports bulk planning over that preview and an
+      explicit approval step, and surfaces collisions as blocking problems to resolve rather
+      than as warnings to scroll past.
+    acceptance:
+      - Editing a template updates a live sample render without requiring a save, and a malformed template reports its error rather than rendering a broken path.
+      - A full-library projected path preview is computed from approved metadata, is paginated and filterable, and states plainly which metadata state it used.
+      - The preview shows current path and projected path side by side, and marks files whose projected path is unchanged.
+      - Detected collisions are listed as a distinct, blocking category with the competing files named; a plan cannot be approved while an unresolved collision remains, verified by test.
+      - Bulk planning over a filtered preview uses the frozen-scope and exact-count behaviour from WORK-008, and approval is an explicit separate action.
+      - The preview works with the library mounted read-only and writes nothing.
+      - Performance is acceptable and bounded against a large-library fixture, with the measured figure recorded in the release's verification bar per CONTRIBUTING.md Definition of done.
+      - make verify passes, with frontend tests for the live sample, the collision block and the unchanged-path marking.
+    remaining: Whole item; nothing built.
+    dependencies: [WORK-013, WORK-009]
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.6 EXEC-01
+    done_in: []
+
+  # -------------------------------------------------------------------------
+  # Maintenance (REQ-012). PRD milestone 0.8. JOB-01..03 already shipped in
+  # 0.1 and 0.2; only the recurring and egress halves remain.
+  # -------------------------------------------------------------------------
+
+  - id: WORK-015
+    source_request: REQ-012
+    source_release: null
+    title: Scheduled incremental scans and enrichment with configurable quiet hours
+    type: feature
+    capability: Jobs
+    status: ready
+    priority: medium
+    confidence: high
+    summary: >-
+      The durable job system already supports queued, running, paused, completed, failed and
+      cancelled states, worker pools, checkpointing and restart-safe retries. What is missing is
+      recurring work. Add scheduled incremental scans and scheduled enrichment, including
+      ingestion of newly added tracks, with configurable quiet hours during which nothing runs.
+      A scheduled run may analyse and propose; it may never execute a filesystem change.
+    acceptance:
+      - Incremental scan and enrichment can each be scheduled independently, with the schedule configurable and persisted.
+      - Configurable quiet hours suppress scheduled starts; a run already in progress when quiet hours begin either pauses at a safe boundary or completes, per a documented and tested choice.
+      - A scheduled scan ingests files added since the previous scan, and does not re-read observations that remain valid.
+      - No scheduled path can execute a filesystem change, confirm an execution batch or unlock execution. A test asserts the only route to execution is an explicit user action.
+      - A scheduled run uses the existing job contract - it appears in Jobs with state, progress, stage and errors, is cancellable at a safe boundary, and is restart-safe.
+      - Two scheduled runs cannot overlap, and a scheduled run cannot start while a catalogue scan or duplicate analysis holds the exclusive library reservation, per ADR-0019.
+      - Schedule configuration is exposed in Settings and documented, with .env.example updated where a deployment variable is involved.
+      - Schema changes ship with a round-tripping Alembic migration, with no model drift.
+      - make verify passes, with tests for quiet-hours suppression, the no-execution assertion and the reservation conflict.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [backend-developer, test-engineer]
+    evidence: docs/PRD.md §5.7 JOB-04; docs/adr/0019-one-library-operation-at-a-time.md
+    done_in: []
+
+  - id: WORK-016
+    source_request: REQ-012
+    source_release: null
+    title: Catalogue, issue, decision and audit export with documented restore procedures
+    type: feature
+    capability: Jobs
+    status: ready
+    priority: medium
+    confidence: high
+    summary: >-
+      Get the data back out. Export the catalogue, issues, decisions, path mapping and audit
+      history as both CSV and JSON, and document the database and backup restore procedures that
+      make the export meaningful. This is the portability requirement applied to the operational
+      record, complementing the PRD invariant that the committed library stays useful without
+      TrackLedger.
+    acceptance:
+      - Catalogue, issues, decisions, path mapping and audit history each export as CSV and as JSON, with documented column and field meanings.
+      - An export runs as a durable job for a large library, is cancellable, and streams or chunks its output rather than buffering the whole result in memory.
+      - Exported CSV is correct for values containing commas, quotes, newlines and non-ASCII text, each with a test.
+      - No secret, credential or absolute host path appears in any export; a test asserts the database password appears nowhere in the output.
+      - Database and backup restore procedures are documented and verified by actually performing a restore into a disposable environment, with the result recorded in the release's verification bar.
+      - Exports are reachable only by an authenticated session.
+      - make verify passes, with tests covering the CSV escaping cases and the no-secrets assertion.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [backend-developer, devops-engineer, test-engineer]
+    evidence: docs/PRD.md §5.7 JOB-05; §4 invariant 11
+    done_in: []
+
+  # -------------------------------------------------------------------------
+  # Spikes (REQ-014..REQ-019). Investigation only - no code ships, no version
+  # is bumped, no test coverage is expected. Each produces
+  # docs/spikes/<ITEM-ID>.md with populated ## Findings and ## Recommendations,
+  # recommendations numbered R1, R2, ... Completion records SPIKE: <ITEM-ID>.
+  # These cannot be mixed into a /work-release release; they run via
+  # /work-spike.
+  # -------------------------------------------------------------------------
+
+  - id: WORK-017
+    source_request: REQ-014
+    source_release: null
+    title: Spike - local BPM and key library licensing and packaging
+    type: spike
+    capability: Audio analysis
+    status: ready
+    priority: medium
+    confidence: medium
+    summary: >-
+      AUD-01 requires local BPM and musical key analysis for release 0.6, no library has been
+      chosen, and the licensing question is open. ADR-0016 resolved FFmpeg and Chromaprint by
+      invoking them as separate processes, which keeps a dependency's licence from reaching the
+      application; Essentia is AGPL-3.0 and remains unassessed, which would be a material
+      constraint on an Apache-2.0 project publishing container images. Establish which libraries
+      compute tempo and key to a usable standard, under what licence, whether the separate-process
+      pattern applies to each, what that means for the published GHCR images, and the packaging
+      cost on the amd64 Synology target. The deliverable answers which library release 0.6 should
+      use and whether its licence permits TrackLedger's existing distribution model.
+    acceptance:
+      - docs/spikes/WORK-017.md exists with populated ## Findings and ## Recommendations sections.
+      - Findings name each candidate library with its licence, its tempo and key accuracy as reported by its own documentation or published evaluation, and whether it can be invoked as a separate process rather than linked.
+      - Findings state, for each candidate, the consequence for the published GHCR images under Apache-2.0, and whether the ADR-0016 separate-process pattern applies.
+      - Findings record the packaging cost on the amd64 Synology DS1621+ target - image size delta and build complexity - and note any ARM64 consequence.
+      - Recommendations are numbered R1, R2, ... and name one library for release 0.6, or state plainly that none is acceptable and what that means for AUD-01.
+      - Recommendations say whether a new ADR is required and what decision it would record, since a dependency choice with a compatibility reason is an ADR trigger per CONTRIBUTING.md.
+      - No code ships, no version is bumped and no dependency is added by this item.
+    remaining: Whole investigation.
+    dependencies: []
+    suggested_agents: [principal-architect]
+    evidence: docs/PRD.md §9; docs/TECHNICAL_ARCHITECTURE.md §13; docs/adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md
+    done_in: []
+
+  - id: WORK-018
+    source_request: REQ-015
+    source_release: null
+    title: Spike - metadata provider terms, obligations and caching constraints
+    type: spike
+    capability: Metadata
+    status: ready
+    priority: high
+    confidence: medium
+    summary: >-
+      Release 0.5 depends on MusicBrainz, AcoustID and optionally Discogs, and nothing about
+      their terms has been checked. Those rules constrain the design and not merely the
+      deployment - whether negative results may be cached and for how long, whether retrieved
+      metadata may be stored in the user's catalogue indefinitely, whether a self-hosted
+      single-user application needs its own registered application key, what user-agent and
+      contact identification is required, and what attribution must be displayed. Cover Art
+      Archive has separate terms again. The deliverable answers which providers release 0.5 can
+      use, under what obligations, and whether any of them rules out the caching model META-01
+      assumes.
+    acceptance:
+      - docs/spikes/WORK-018.md exists with populated ## Findings and ## Recommendations sections.
+      - Findings cover MusicBrainz, AcoustID, Cover Art Archive and Discogs separately, each with its licence or terms of use cited by URL and date consulted.
+      - For each provider, findings state - required credentials or application key, required user-agent and contact identification, rate limits, whether positive results may be cached and for how long, whether negative results may be cached, whether retrieved metadata may be stored indefinitely in the user's own catalogue, redistribution limits, and required attribution text and placement.
+      - Findings state explicitly whether META-01's cache-positive-and-negative-with-expiry model is permitted by each provider, and name any provider that rules it out.
+      - Findings confirm what the PRD §7 privacy requirement permits - external queries transmit only what is necessary, and full audio is never uploaded to a metadata service by default - against each provider's actual API shape.
+      - Recommendations are numbered R1, R2, ... and name which providers release 0.5 should integrate, in what order, and what obligation each imposes on the implementation.
+      - Recommendations name the documentation home for provider terms and attribution, which NOTICE already promises as "See docs/ for provider terms and attribution requirements as integrations are added".
+      - No provider is contacted with the owner's real library data, and no credential is committed.
+      - No code ships and no version is bumped.
+    remaining: Whole investigation.
+    dependencies: []
+    suggested_agents: [principal-architect]
+    evidence: docs/PRD.md §9, §5.3 META-01, §7; docs/TECHNICAL_ARCHITECTURE.md §13; NOTICE
+    done_in: []
+
+  - id: WORK-019
+    source_request: REQ-016
+    source_release: null
+    title: Spike - NAS write, rename and capacity guarantees for the 0.7 execution path
+    type: spike
+    capability: Execution
+    status: ready
+    priority: medium
+    confidence: medium
+    summary: >-
+      Release 0.7 is the first to write to the music library, and its safety requirements assume
+      filesystem behaviour never tested on the target hardware. ADR-0005 and ADR-0007 settled
+      read-only mount verification and access-mode detection; the write path raises separate
+      questions on a Synology NAS over a Docker bind mount - whether same-filesystem renames are
+      genuinely atomic, how the share behaves when PUID and PGID own the files but the share has
+      its own permission model, what an interrupted move leaves behind, whether extended
+      attributes and timestamps survive, how a full volume reports itself, and whether free-space
+      figures are trustworthy enough for the conservative estimates EXEC-13 requires. Also
+      establish the backup capacity a realistic batch needs, given tag writes go via temporary
+      copies and rollback retains backups. The deliverable answers whether the NAS supports the
+      guarantees EXEC-02 through EXEC-13 depend on, and which requirements must change if not.
+    acceptance:
+      - docs/spikes/WORK-019.md exists with populated ## Findings and ## Recommendations sections.
+      - Every test is run against a disposable test share, never the owner's real library. The document states which share was used and confirms the real library was not written to - CONTRIBUTING.md forbids testing write permissions against a real library without exception.
+      - Findings answer, with the method used and the observed result - same-filesystem rename atomicity; behaviour when PUID/PGID ownership and the Synology share permission model disagree; what an interrupted move leaves on disk; whether extended attributes and timestamps survive a move and a copy; how a full volume reports itself to the container; and whether reported free space is accurate enough for a conservative pre-flight estimate.
+      - Findings quantify the backup and temporary-copy capacity a realistic batch requires, separating same-filesystem renames (which EXEC-13 says must not be charged the full file size) from tag rewrites and cross-filesystem copies.
+      - Findings state the Synology DSM version, filesystem type and Docker bind-mount configuration they were measured against, so a later change invalidates them visibly.
+      - Recommendations are numbered R1, R2, ... and state for each of EXEC-02 through EXEC-13 that depends on a filesystem guarantee whether the guarantee holds, and where it does not, what the requirement must become.
+      - Recommendations say what this contributes to the separate explicit owner go/no-go that the 0.7 milestone requires after backup, restore and fault-injection tests.
+      - No code ships and no version is bumped.
+    remaining: Whole investigation. Needs a disposable test share provisioned on the NAS first.
+    dependencies: []
+    suggested_agents: [principal-architect, devops-engineer]
+    evidence: docs/PRD.md §9, §5.6 EXEC-02..EXEC-13; docs/TECHNICAL_ARCHITECTURE.md §12, §13; CONTRIBUTING.md Safety rules
+    done_in: []
+
+  - id: WORK-020
+    source_request: REQ-017
+    source_release: null
+    title: Spike - name clearance and the dependency licence inventory NOTICE already promises
+    type: spike
+    capability: Open-source release
+    status: ready
+    priority: high
+    confidence: high
+    summary: >-
+      Two pre-launch clearance questions are open. The name - TrackLedger is described as final,
+      yet the PRD states trademark availability has not been verified, and the GHCR images, the
+      repository and the published documentation all carry it. And dependency licence
+      compatibility - Apache-2.0 was approved subject to it, and it has never been established.
+      NOTICE currently asserts that "Third-party dependency licences are inventoried as part of
+      the release process", and no such inventory exists - there is no licence-scanning step in
+      either workflow and no licence tooling in the Python or Node manifests, so the CI security
+      job audits vulnerabilities only. A published legal notice asserting a process that does not
+      exist is the part worth fixing soonest, which is why this carries high priority despite
+      blocking no release.
+    acceptance:
+      - docs/spikes/WORK-020.md exists with populated ## Findings and ## Recommendations sections.
+      - Findings report a trademark search for TrackLedger in the relevant classes and jurisdictions, naming the registers searched and the date, and state plainly whether the name appears usable or carries a identified risk. Where the question needs professional advice, findings say so rather than offering an opinion.
+      - Findings deliver the full dependency licence inventory the NOTICE promises - every direct and transitive Python and Node dependency with its licence - and name every licence that is incompatible with, or imposes an obligation on, Apache-2.0 distribution.
+      - Findings cover the two external programs invoked as separate processes under ADR-0016 alongside the linked dependencies, since their licences reach the published images even though they do not reach the code.
+      - Findings state whether any obligation already applies to the published GHCR images and is currently unmet.
+      - Recommendations are numbered R1, R2, ... and include the specific correction NOTICE needs, and the licence-scanning step and tool the CI security job should gain so the NOTICE claim becomes true and stays true.
+      - Recommendations identify any dependency that must be replaced, and what it would be replaced with.
+      - No code ships and no version is bumped; the NOTICE correction and the CI step are follow-on work for the owning agents, not part of this item.
+    remaining: Whole investigation.
+    dependencies: []
+    suggested_agents: [principal-architect]
+    evidence: docs/PRD.md §9; docs/TECHNICAL_ARCHITECTURE.md §13; NOTICE; docs/adr/0002-apache-2-licence.md
+    done_in: []
+
+  - id: WORK-021
+    source_request: REQ-018
+    source_release: null
+    title: Spike - do the ADR-0021 fingerprint thresholds hold on the real 50,000-file library
+    type: spike
+    capability: Duplicate discovery
+    status: ready
+    priority: medium
+    confidence: medium
+    summary: >-
+      ADR-0021 set the acoustic fingerprint thresholds and coverage rules that release 0.3
+      shipped, and it did so on synthetic fixtures, with the PRD recording that it is to be
+      revisited against the real collection. Synthetic fixtures exercise known cases; a real
+      former-DJ library of roughly 50,000 files holds radio edits, extended mixes, bootlegs, live
+      versions, video rips and historical re-encodes in proportions nobody has measured. The
+      question is whether the current cutoffs produce a usable candidate set at that scale or
+      bury the owner in false pairs, and equally whether they miss matches a human would call
+      obvious. The deliverable answers whether the thresholds should change and to what.
+    acceptance:
+      - docs/spikes/WORK-021.md exists with populated ## Findings and ## Recommendations sections.
+      - The investigation is read-only against the real library; the prohibition in CONTRIBUTING.md is on testing write permissions, not on reading, and the document confirms nothing was written.
+      - Findings report the measured distribution of fingerprint similarity scores across the real library, not a sample chosen to illustrate a conclusion, and state the sample size and selection method.
+      - Findings characterise false positives and false negatives at the current cutoffs against a manually adjudicated sample, with the sample size stated and the adjudication criteria recorded.
+      - Findings report how often each documented conflict case - alternate edits, live versions, remix markers - actually fires, and what the blocking index costs in time and memory at 50,000 files.
+      - No real music is committed as a fixture. Any case worth keeping is described well enough to be reproduced synthetically, and the document names the synthetic fixture needed rather than attaching audio.
+      - Recommendations are numbered R1, R2, ... and either state that the thresholds should stand, with the evidence, or give specific replacement values with the measured consequence of each.
+      - Where a threshold change is recommended, recommendations address the migration question directly - existing duplicate decisions in the database were made against the old thresholds - and state that ADR-0021 would be superseded rather than edited.
+      - No code ships and no version is bumped.
+    remaining: Whole investigation.
+    dependencies: []
+    suggested_agents: [principal-architect]
+    evidence: docs/PRD.md §9; docs/adr/0021-fingerprint-thresholds-and-coverage.md
+    done_in: []
+
+  - id: WORK-022
+    source_request: REQ-019
+    source_release: null
+    title: Spike - which audio formats beyond MP3, FLAC and M4A are worth supporting
+    type: spike
+    capability: Catalogue
+    status: ready
+    priority: medium
+    confidence: high
+    summary: >-
+      Support is deliberately narrow - MP3, FLAC and M4A containing AAC or ALAC are first-class,
+      everything else is inventoried and counted but not parsed. The PRD lists whether to support
+      other formats as an open decision, and the architecture document requires any additional
+      format to get its own threat model and acceptance criteria, because each needs a verified
+      reader, its own native-metadata mapping and, before any write, its own writer and readback
+      verification. The evidence to decide already exists and has not been looked at - the
+      catalogue has inventoried the real library, so the actual counts of WAV, WMA, AIFF, OGG and
+      anything else are recorded, as is how much of the collection they represent. The deliverable
+      answers which additional formats, if any, should be scheduled, and for which release.
+    acceptance:
+      - docs/spikes/WORK-022.md exists with populated ## Findings and ## Recommendations sections.
+      - Findings start from the real inventory - the format distribution endpoint built for CAT-06 reports every inventoried extension, not only the analysed ones - and report actual file counts and share of the collection per unsupported format.
+      - For each unsupported format present in meaningful quantity, findings state what supporting it to the standard of the existing three would cost - the reader, the native-metadata vocabulary and its mapping, the technical-property extraction, the threat model the architecture document requires, and the writer plus readback verification that release 0.7 would additionally need.
+      - Findings note that ADR-0014's per-format reader versions and the 0.2.5 promotion mechanism already solve the upgrade path, so a format added later is reprocessed by the next incremental scan without re-reading existing files, and that the open question is therefore only whether the reader work is justified.
+      - Recommendations are numbered R1, R2, ... and give a per-format verdict - schedule it and for which release, or decline it with the count that justifies declining.
+      - A recommendation to support a format states what its acceptance criteria and threat model would have to cover, so a work item can be written from it directly.
+      - No code ships and no version is bumped.
+    remaining: Whole investigation.
+    dependencies: []
+    suggested_agents: [principal-architect]
+    evidence: docs/PRD.md §9, §5.1 CAT-06; docs/TECHNICAL_ARCHITECTURE.md §13; docs/adr/0014-per-format-reader-versions.md
+    done_in: []
+
+  # -------------------------------------------------------------------------
+  # Arrived from the archived release plans and progress tracker when those
+  # were retired to docs/archive (REQ-020..REQ-024). WORK-024 is the one that
+  # affects every other item in flight: it repairs the project's own
+  # verification command.
+  # -------------------------------------------------------------------------
+
+  - id: WORK-023
+    source_request: REQ-020
+    source_release: null
+    title: Configurable catalogue columns
+    type: feature
+    capability: Catalogue
+    status: ready
+    priority: medium
+    confidence: high
+    summary: >-
+      The catalogue table has a fixed set of columns - Artist, Title, Album, Format, Time, Rate,
+      Size and State - and the user cannot add, remove or reorder them. On a 50,000-file library
+      the useful column depends entirely on what is being reviewed, which is why CAT-09 asks for
+      configurable columns. This is the half of CAT-09 that can be specified without a product
+      decision; the bulk-operations half is still an open question on REQ-020 and is deliberately
+      not part of this item. The catalogue already stores far more per file than it shows -
+      container, codec, sample rate, channels, bit depth, bitrate mode, artwork presence, scan
+      status and error state among them - so this is a presentation capability over data that
+      exists, not new extraction.
+    acceptance:
+      - The user can add, remove and reorder catalogue columns from the available observed and technical fields, and the chosen set persists for the session at minimum.
+      - The available set is driven by what the catalogue actually holds, so a field the scanner records becomes offerable without a UI change listing it by hand.
+      - Removing every column is prevented, and a minimum identifying column is always retained.
+      - Sorting and filtering continue to work on a column whether or not it is currently displayed, so hiding a column never silently narrows a query. A test asserts this.
+      - A column showing a value that is unavailable, not applicable, not analysed or malformed renders that state distinctly rather than as an empty cell or a zero, per PRD CAT-04.
+      - Bitrate and other per-codec columns carry their codec context so no cross-codec comparison is implied, per ADR-0015.
+      - Column configuration does not change server-side pagination, cross-page selection scope or exact counts; a test asserts a selection survives a column change.
+      - Existing columns and their current default order are preserved as the default configuration, so a user who changes nothing sees exactly what they see today.
+      - make verify passes, and frontend tests cover the hidden-column sort/filter case and the selection-survives-reconfiguration case.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.1 CAT-09; docs/archive/RELEASE_0.2_PLAN.md ("Not done, and not claimed")
+    done_in: []
+
+  - id: WORK-024
+    source_request: REQ-022
+    source_release: null
+    title: Make the integration-test skip guard test database reachability, not variable presence
+    type: bug
+    capability: Developer tooling
+    status: ready
+    priority: high
+    confidence: high
+    summary: >-
+      `make verify` fails outright on any machine where `make dev-db` is not running, reporting
+      hundreds of errors that look like real failures. The backend integration tests are written
+      to skip with an explanatory message when no PostgreSQL is available and do exactly that
+      under plain pytest, but the Makefile exports TRACKLEDGER_TEST_DATABASE_URL unconditionally
+      at Makefile:24, so the guard at backend/tests/conftest.py:115 sees a URL, concludes a
+      database is available, and the tests then error on connection. Observed - `make verify`
+      gives 546 passed and 280 errors with no database up, where the same suite under pytest gives
+      544 passed and 282 skipped. Either the guard tests reachability rather than the presence of
+      the variable, or the Makefile exports the URL only for targets that have started the
+      database. This is listed first in the current release because every acceptance criterion in
+      flight is verified by `make verify`, and a command that fails by default is not a gate.
+    acceptance:
+      - With no test database running, `make verify` completes with integration tests skipped and an explanatory message, and a non-zero exit only for genuine failures.
+      - With a test database running, the same integration tests execute rather than skip, and a real connection failure still fails loudly rather than skipping.
+      - The skip decision is made on reachability or on a target that genuinely started the database - not on the mere presence of TRACKLEDGER_TEST_DATABASE_URL.
+      - A deliberately wrong but present database URL produces a clear failure, not a silent skip. This is the regression the fix must not introduce, and it has its own test.
+      - "`make verify-backend` and a direct pytest invocation agree on which tests skip, verified by comparing their collected skip sets."
+      - CI, where the database is always present, continues to run every integration test; a test or CI assertion proves the suite is not silently skipping there.
+      - The reachability probe is bounded by a short explicit timeout so a hung or firewalled host does not stall the suite.
+      - backend/README.md and docs/TEST_DEBT.md are updated to match the resulting behaviour, and the P1 entry for this is cleared or rewritten.
+      - make verify passes, and was run in both states - with and without the database up.
+    remaining: Whole item; nothing built. Owner choice of fix location (guard versus Makefile) is open but either satisfies the criteria.
+    dependencies: []
+    suggested_agents: [devops-engineer, test-engineer]
+    evidence: docs/archive/PROGRESS.md §8 K7; docs/TEST_DEBT.md; Makefile:24; backend/tests/conftest.py:115
+    done_in: []
+
+  - id: WORK-025
+    source_request: REQ-023
+    source_release: null
+    title: Spike - analysis throughput and resource cost on the real 50,000-file library
+    type: spike
+    capability: Duplicate discovery
+    status: ready
+    priority: medium
+    confidence: medium
+    summary: >-
+      Scan throughput is measured on the real library - 131 ms per MP3 on a full scan, 37 ms per
+      file on an incremental that finds nothing - but analysis throughput is not measured at all.
+      Release 0.3 added fingerprinting, payload hashing and decoded-audio comparison, none of
+      which has been timed at scale, and there is no 50,000-row scale test. Without a figure
+      nobody can say whether a full analysis run takes an hour or a weekend, whether the
+      31-minute incremental scan floor is still the dominant cost or has been overtaken, or
+      whether the NAS resource limits are adequate. This runs against the same single pass over
+      the real library that WORK-021 needs for its threshold measurements, so it depends on
+      WORK-021 and reports from that run rather than collecting the collection twice.
+    acceptance:
+      - docs/spikes/WORK-025.md exists with populated ## Findings and ## Recommendations sections.
+      - Findings report wall-clock time for a full analysis run and for an incremental run that finds nothing, per-file cost broken down by mechanism - payload hash, decoded comparison, fingerprint, text and duration candidates - and peak memory and CPU.
+      - Findings state for every figure whether it was measured on the NAS or on a development machine, and name the hardware, because the two are not comparable and the NAS is the deployment target.
+      - Findings compare the analysis cost against the known 31-minute incremental scan floor and say plainly which now dominates.
+      - Findings state whether the configured bounds - candidate blocking, block size, candidates per file, pairs per run, subprocess timeouts, concurrency and batch size - were hit during the run, since a cap that fires is reported as incomplete coverage and changes what the timing means.
+      - Findings say whether the NAS resource limits are adequate and how the cost scales as the library grows, with the scaling claim grounded in the measured per-file figures rather than asserted.
+      - The run is read-only; the document confirms nothing was written to the library.
+      - Recommendations are numbered R1, R2, ... and either state the current performance is acceptable with the evidence, or name specific changes - bound adjustments, a scale test to add, or resource limits to raise.
+      - Measurements come from the same analysis pass WORK-021 performs, not a second run over the real collection.
+      - No code ships and no version is bumped.
+    remaining: Whole investigation. Runs with WORK-021's pass over the real library.
+    dependencies: [WORK-021]
+    suggested_agents: [principal-architect]
+    evidence: docs/archive/PROGRESS.md §8 K9
+    done_in: []
+
+  - id: WORK-026
+    source_request: REQ-024
+    source_release: null
+    title: Establish a lawful DRM and video MP4 refusal fixture, or record that none is possible
+    type: maintenance
+    capability: Catalogue
+    status: ready
+    priority: low
+    confidence: medium
+    summary: >-
+      TrackLedger must refuse DRM-protected and video MP4 files rather than mis-parsing them, and
+      that refusal is currently covered only by a unit test of the codec-family mapping, never by
+      exercising a real file. The difficulty is genuine rather than neglect - a DRM-protected file
+      cannot be synthesised without the DRM, and a video MP4 fixture is redistributable only if
+      its content is. So the deliverable is either a lawful fixture or a plainly recorded limit,
+      and recording the limit is an acceptable outcome rather than a failure. Candidate
+      approaches - generate a video MP4 from synthetic frames under a permissive licence, or
+      construct a container whose atoms declare an encrypted or video track without carrying any
+      real protected content.
+    acceptance:
+      - Either a lawful fixture exists under fixtures/ exercising the refusal path end to end, or docs/TEST_DEBT.md records why none can be constructed and what the mapping test does and does not prove.
+      - Where a fixture is built, it is synthetic or explicitly redistributable, its provenance and licence are recorded in fixtures/README.md, and it contains no real protected content and no real music.
+      - Where a fixture is built, a test asserts the file is refused with a recorded parse error rather than parsed as audio, and that the refusal does not fail the surrounding scan - per PRD CAT-02, a supported extension over an unsupported stream is an explicit error.
+      - A video MP4 and a DRM-protected MP4 are treated as separate cases; a verdict on one is not reported as covering the other.
+      - Where the conclusion is that no lawful fixture is possible, that is stated as the outcome with its reasoning, the K10 entry is closed as accepted rather than left open, and the residual risk is named.
+      - The existing codec-family mapping unit test is retained either way.
+      - make verify passes.
+    remaining: Whole item; nothing built. Resolve before any release that writes to files, since a misidentified container is more dangerous once writes exist.
+    dependencies: []
+    suggested_agents: [test-engineer]
+    evidence: docs/archive/PROGRESS.md §8 K10; docs/TEST_DEBT.md; docs/PRD.md §5.1 CAT-02
+    done_in: []

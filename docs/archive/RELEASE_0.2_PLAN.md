@@ -176,7 +176,7 @@ Per your standing direction, not coverage-driven. Concentrated where failure is 
 
 ## 5. Decisions — settled 2026-12-01
 
-1. **Omit FFmpeg from 0.2.** Approved. [ADR-0009](adr/0009-no-ffmpeg-in-release-0-2.md) accepted.
+1. **Omit FFmpeg from 0.2.** Approved. [ADR-0009](../adr/0009-no-ffmpeg-in-release-0-2.md) accepted.
 2. **Database role migration on the live deployment.** Approved; must upgrade in place without data loss.
 3. **Synthetic fixtures only.** The owner's real library is **not** to be used during development. V13
    acceptance is the owner's own, on their own terms.
@@ -212,7 +212,7 @@ That distinction mattered: this plan's work items were all complete, and three P
 **Fixed in 0.2.4, found by the owner on their own library:**
 
 - Issue counts included every file the traversal inventoried, so artwork and playlists were reported as
-  missing their artist. See [ADR-0013](adr/0013-issue-counts-are-about-audio.md).
+  missing their artist. See [ADR-0013](../adr/0013-issue-counts-are-about-audio.md).
 - The worker reported itself dead during any job longer than the staleness window.
 - Long failure output filled the Jobs page; it is one line until expanded.
 
