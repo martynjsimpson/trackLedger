@@ -44,10 +44,10 @@ from trackledger.persistence.catalogue import (
     FileKind,
     FileRevision,
     FileState,
-    Library,
     ParseStatus,
     ScanRun,
 )
+from trackledger.persistence.library import resolve_library
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -136,7 +136,7 @@ def analysis_status(session: SessionDep, settings: SettingsDep, _owner: OwnerDep
     what those counts are *of*, and the honest answer is usually "most of the
     library, with these gaps" rather than "the library".
     """
-    library = session.execute(select(Library).limit(1)).scalar_one_or_none()
+    library = resolve_library(session)
     if library is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -311,7 +311,7 @@ def start_analysis(body: AnalysisRequest, session: SessionDep, _owner: OwnerDep)
     from trackledger.jobs import queue
     from trackledger.persistence.models import JobKind
 
-    library = session.execute(select(Library).limit(1)).scalar_one_or_none()
+    library = resolve_library(session)
     if library is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

@@ -219,14 +219,15 @@ jobs:
             -f docker-compose.yml -f compose.release-test.yaml \
             up -d --wait --wait-timeout 300
 
-      - name: Seed a library so the catalogue scan gate has something to scan
-        run: |
-          set -euo pipefail
-          docker compose --env-file /tmp/release-test.env \
-            -f docker-compose.yml -f compose.release-test.yaml \
-            exec -T db psql -U trackledger -d trackledger -q -c \
-            "INSERT INTO library (id, name, root_path, quarantine_path)
-             VALUES (gen_random_uuid(), 'Fixtures', '/music', '_quarantine');"
+      # No library is seeded here. Since ADR-0011 the migration task provisions
+      # it from configuration, and the smoke test asserts that it did — seeding
+      # one by hand produced a *second* library row, which no real deployment
+      # has. That is what failed the v0.3.0 release: with two rows, the
+      # application's unordered `SELECT ... LIMIT 1` resolved different
+      # libraries in different endpoints, and the duplicate review reported an
+      # empty catalogue over a fully analysed one. The resolution bug is fixed
+      # in the application; this stays removed so the gate keeps testing the
+      # shape a deployment actually has.
 
       - name: Smoke test the exact images
         env:

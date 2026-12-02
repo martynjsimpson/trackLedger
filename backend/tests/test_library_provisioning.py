@@ -14,12 +14,13 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from trackledger.config import load_settings
+from trackledger.persistence.base import utc_now
 from trackledger.persistence.catalogue import File, FileState, Library
-from trackledger.persistence.library import ensure_library
+from trackledger.persistence.library import ensure_library, resolve_library
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -180,3 +181,94 @@ class TestReconciliation:
             assert library.exclusions == ["podcasts"]
             # Unchanged settings must not be disturbed.
             assert library.previous_quarantine_paths == []
+
+
+class TestResolutionIsDeterministic:
+    """One deployment must not disagree with itself about which library it has.
+
+    This is the defect that failed the v0.3.0 release gate. Six call sites each
+    ran ``SELECT ... LIMIT 1`` with no ``ORDER BY``, which has no defined result
+    once a second row exists: PostgreSQL may return either. An ordinary
+    ``UPDATE`` is enough to change which one, because the rewritten tuple moves
+    in the heap and a sequential scan reaches a different row first.
+
+    Release 0.3 made that reachable by writing ``library.mount_identity`` for
+    the first time. The observed consequence was a deployment holding 45
+    catalogued files and 134 pieces of evidence reporting an empty catalogue and
+    no duplicate groups — zeros presented as a clean result, which is the one
+    thing this project's duplicate review must never do.
+    """
+
+    def test_resolves_the_oldest_library_and_keeps_doing_so_after_an_update(
+        self, db_session: Session, library_settings: Callable[..., Settings]
+    ) -> None:
+        settings = library_settings()
+        provisioned = ensure_library(db_session, settings)
+        # Its own transaction, as the migration task does it. PostgreSQL's
+        # now() is the transaction timestamp, so a row added in the same
+        # transaction would share created_at and be separated only by id.
+        db_session.commit()
+
+        second = Library(
+            name="Inserted by hand",
+            root_path=str(settings.music_dir),
+            quarantine_path="_quarantine",
+            previous_quarantine_paths=[],
+            exclusions=[],
+        )
+        db_session.add(second)
+        db_session.commit()
+
+        assert resolve_library(db_session) is not None
+        first_answer = resolve_library(db_session)
+        assert first_answer is not None
+        assert first_answer.id == provisioned.id
+
+        # An UPDATE large enough to relocate the row in the heap. Growing a
+        # jsonb column and shrinking it again is exactly the shape of the
+        # mount_identity write that exposed this, and it is what moved the
+        # tuple when this was reproduced against a running stack.
+        db_session.execute(
+            update(Library)
+            .where(Library.id == provisioned.id)
+            .values(exclusions=[f"pad-{n}" for n in range(400)])
+        )
+        db_session.commit()
+        db_session.execute(
+            update(Library).where(Library.id == provisioned.id).values(exclusions=[])
+        )
+        db_session.commit()
+        db_session.expire_all()
+
+        after = resolve_library(db_session)
+        assert after is not None, "the library disappeared after an ordinary update"
+        assert after.id == provisioned.id, (
+            "resolution moved to a different library after an UPDATE; every "
+            "endpoint would then report on a different library than the scan "
+            "and the analysis wrote to"
+        )
+
+    def test_rows_sharing_a_created_at_still_resolve_to_one_answer(
+        self, db_session: Session, library_settings: Callable[..., Settings]
+    ) -> None:
+        """``created_at`` alone is not a total order, so ``id`` breaks the tie."""
+        settings = library_settings()
+        shared = utc_now()
+        rows = [
+            Library(
+                name=f"Library {n}",
+                root_path=str(settings.music_dir),
+                quarantine_path="_quarantine",
+                previous_quarantine_paths=[],
+                exclusions=[],
+                created_at=shared,
+                updated_at=shared,
+            )
+            for n in range(3)
+        ]
+        db_session.add_all(rows)
+        db_session.commit()
+
+        expected = min((row.id for row in rows), key=str)
+        answers = {resolve_library(db_session).id for _ in range(5)}  # type: ignore[union-attr]
+        assert answers == {expected}

@@ -498,6 +498,22 @@ computed=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/analysis/runs" \
 [ "$computed" -gt 0 ] || fail "analysis computed no evidence at all"
 pass "analysis computed ${computed} pieces of evidence"
 
+# Every endpoint must still be talking about the same library. This is checked
+# *after* the analysis run, because the analysis is what writes
+# library.mount_identity, and that write is what exposed the defect that failed
+# the v0.3.0 release: the application resolved its library with an unordered
+# `SELECT ... LIMIT 1`, the UPDATE moved the row in the heap, and the review
+# endpoints then reported on a different library than the scan had filled —
+# an empty catalogue over 45 analysed files, with every count a clean zero.
+overview_library=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/catalogue/overview" \
+  | json 'd["library"]["id"]')
+analysis_library=$(curl -fsS "${auth[@]}" "${BASE_URL}/api/v1/analysis/status" \
+  | json 'd["library_id"]')
+[ -n "$overview_library" ] || fail "the overview reports no library after a scan and an analysis"
+[ "$overview_library" = "$analysis_library" ] || fail \
+  "endpoints disagree about the library: overview=${overview_library} analysis=${analysis_library}"
+pass "every endpoint resolves the same library (${overview_library})"
+
 # The fixture library contains three byte-identical copies of one file, the
 # same encoded audio under three containers, and the same PCM as FLAC and ALAC.
 # If grouping worked, all three relations are present.

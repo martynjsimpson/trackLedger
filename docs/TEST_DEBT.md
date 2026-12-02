@@ -416,3 +416,33 @@ covered and are listed under "Closed by 0.3".
 - **The backend image grew from 230 MB to 679 MB**, about 190 MB of which is a GPU filtering stack
   pulled in by FFmpeg's dependencies and never used. Recorded in
   [ADR-0016](adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md) with the reversal path.
+
+## Added 2026-12-02 — release 0.3.1, the library-resolution defect
+
+The v0.3.0 release gate caught a defect that every local check had missed, and the way it was missed is
+itself worth recording.
+
+### P1
+
+- [ ] **No test asserts that a deployment has exactly one library.** The fix makes resolution
+      deterministic, so a second row no longer splits the application's view, but nothing fails loudly
+      when one appears. A second library is misconfiguration, and the application now quietly works on
+      the oldest. The gate asserts that endpoints *agree*; it does not assert there is only one to agree
+      about.
+- [ ] **`docker compose down -v` does not give a fresh development database, and nothing says so.** The
+      dev database is a bind mount at `./.scratch/postgres`, which `-v` does not touch. Three gate runs
+      during this fix were believed to be against a clean deployment and were not: one failed on
+      decisions left by an earlier run, which read as a defect in the fix. The database must be reset by
+      removing that directory. A `make dev-reset` target, or a gate that refuses to start against a
+      non-empty database, would have turned fifteen minutes of false diagnosis into an error message.
+
+### Not a test gap, but tracked with them
+
+- **The dev stack's Postgres and the disposable test database both want port 55432.** Bringing the stack
+  up takes the port the Makefile's `TRACKLEDGER_TEST_DATABASE_URL` points at, and the integration suite
+  then connects to the stack's database under the wrong credentials and fails 280 tests with errors that
+  say nothing about the cause. They need distinct default ports.
+- **A verified image is not a verified source tree.** One two-library gate run appeared to prove the fix
+  worked when it had tested the previous image: `compose.dev.yaml` uses `trackledger-backend:dev`, which
+  is not rebuilt by `up`. The conclusion was wrong in the safe direction that time — the run failed — but
+  it could as easily have produced a false pass.

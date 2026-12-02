@@ -37,9 +37,38 @@ if TYPE_CHECKING:
 
     from trackledger.config import Settings
 
-__all__ = ["ensure_library"]
+__all__ = ["ensure_library", "resolve_library"]
 
 _logger = get_logger(__name__)
+
+
+def resolve_library(session: Session) -> Library | None:
+    """The configured library, resolved the same way by every caller.
+
+    ``SELECT ... LIMIT 1`` with no ``ORDER BY`` has **no defined result** once
+    more than one row matches. PostgreSQL may return either, and an ordinary
+    ``UPDATE`` is enough to change which: the rewritten tuple moves in the heap,
+    and a sequential scan then reaches a different row first.
+
+    Six call sites each made that undefined choice independently, which meant
+    they could disagree *within one deployment*. Release 0.3's first write to
+    ``library.mount_identity`` is exactly such an UPDATE. The 0.3.0 release gate
+    caught the consequence: a deployment holding 45 catalogued files and 134
+    pieces of evidence reported an empty catalogue and no duplicate groups,
+    because the scan and the analysis had resolved one library and the review
+    endpoints another. Zeros presented as a clean result is the specific failure
+    this project refuses to ship.
+
+    The order is ``created_at`` then ``id``. ``created_at`` alone is not enough:
+    rows inserted in one transaction share it, so ``id`` breaks the tie and
+    makes the answer total.
+
+    Returning the oldest row is deliberate — that is the one the migration task
+    provisioned from configuration.
+    """
+    return session.execute(
+        select(Library).order_by(Library.created_at, Library.id).limit(1)
+    ).scalar_one_or_none()
 
 
 def ensure_library(session: Session, settings: Settings) -> Library:
@@ -51,7 +80,7 @@ def ensure_library(session: Session, settings: Settings) -> Library:
     match configuration, and — if the quarantine path has changed — retains the
     previous one so its contents stay excluded.
     """
-    library = session.execute(select(Library).limit(1)).scalar_one_or_none()
+    library = resolve_library(session)
     root_path = str(settings.music_dir)
     quarantine = settings.quarantine_dir.strip().strip("/")
     exclusions = settings.exclusion_list

@@ -75,6 +75,7 @@ from trackledger.persistence.catalogue import (
     FileTags,
     Library,
 )
+from trackledger.persistence.library import resolve_library
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -225,7 +226,7 @@ class InheritanceDecisionRequest(BaseModel):
 
 
 def _library(session: Session) -> Library:
-    library = session.execute(select(Library).limit(1)).scalar_one_or_none()
+    library = resolve_library(session)
     if library is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
