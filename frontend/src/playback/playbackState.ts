@@ -1,13 +1,3 @@
-/**
- * The playback state container: what is current and what is queued.
- *
- * Framework-free (ADR-0026, part 3). The queue slice exists here, empty,
- * because dismiss-preserves-the-queue and sign-out-clears-it are criteria of
- * the docked player itself. The queue's operations (append, advance, skip,
- * history) and UI are WORK-004's and are deliberately absent: a reducer with
- * no action that writes `queue` is the honest state of this item.
- */
-
 import type { CatalogueFile } from '../api';
 
 /**
@@ -36,13 +26,19 @@ export interface PlaybackItem {
 export interface PlaybackState {
   /** The loaded item, or null when nothing is loaded (the bar is absent). */
   current: PlaybackItem | null;
-  /** Upcoming items. Operations on it arrive with WORK-004. */
+  history?: readonly PlaybackItem[];
+  skips?: readonly string[];
   queue: readonly PlaybackItem[];
 }
 
 export const INITIAL_PLAYBACK: PlaybackState = { current: null, queue: [] };
 
 export type PlaybackAction =
+  | { type: 'append'; item: PlaybackItem }
+  | { type: 'take' | 'remove'; index: number }
+  | { type: 'move'; index: number; delta: number }
+  | { type: 'previous' | 'clear' | 'acknowledge' }
+  | { type: 'skip'; message: string }
   /** Make this file current. Does not touch the queue. */
   | { type: 'play'; item: PlaybackItem }
   /** Stop and clear the current item. The queue is preserved. */
@@ -52,8 +48,38 @@ export type PlaybackAction =
 
 export function playbackReducer(state: PlaybackState, action: PlaybackAction): PlaybackState {
   switch (action.type) {
+    case 'append':
+      return { ...state, queue: [...state.queue, action.item] };
+    case 'clear':
+      return { ...state, queue: [] };
+    case 'acknowledge':
+      return { ...state, skips: [] };
+    case 'skip': {
+      const [next, ...queue] = state.queue;
+      return { ...state, current: next ?? state.current, queue,
+        skips: [...(state.skips ?? []).slice(-49), action.message] };
+    }
+    case 'previous': {
+      const history = [...(state.history ?? [])];
+      const current = history.pop();
+      return current ? { ...state, history, current,
+        queue: state.current ? [state.current, ...state.queue] : state.queue } : state;
+    }
+    case 'remove':
+    case 'take':
+    case 'move': {
+      const queue = [...state.queue];
+      if (!queue[action.index]) return state;
+      const item = queue.splice(action.index, 1)[0]; if (!item) return state;
+      if (action.type === 'move') queue.splice(Math.max(0, action.index + action.delta), 0, item);
+      return action.type === 'take'
+        ? playbackReducer({ ...state, queue }, { type: 'play', item })
+        : { ...state, queue };
+    }
     case 'play':
-      return { ...state, current: action.item };
+      return state.current ? { ...state, current: action.item,
+        history: [...(state.history ?? []).slice(-49), state.current] }
+        : { ...state, current: action.item };
     case 'dismiss':
       return state.current === null ? state : { ...state, current: null };
     case 'reset':
@@ -61,7 +87,7 @@ export function playbackReducer(state: PlaybackState, action: PlaybackAction): P
   }
 }
 
-export function toPlaybackItem(file: CatalogueFile): PlaybackItem {
+export function toPlaybackItem(file: Pick<CatalogueFile, "id" | "path" | "title" | "artist" | "album" | "container" | "audio_codec" | "codec" | "lossless" | "bitrate_bps" | "bitrate_mode" | "bit_depth" | "sample_rate_hz" | "duration_seconds">): PlaybackItem {
   return {
     fileId: file.id,
     path: file.path,

@@ -202,7 +202,7 @@ describe('the bar (WORK-002 criteria 3 to 5 and 7)', () => {
     expect(within(region).getByRole('img', { name: 'No artwork' })).toBeTruthy();
     expect(screen.getByLabelText('Elapsed').textContent).toBe('0:37');
     expect(screen.getByLabelText('Duration').textContent).toBe('3:20');
-    for (const name of ['Previous track', 'Next track', 'Queue (0)']) {
+    for (const name of ['Previous track', 'Next track']) {
       expect(within(region).getByRole('button', { name })).toHaveProperty('disabled', true);
     }
     for (const name of ['Seek', 'Volume']) expect(within(region).getAllByRole('slider', { name }).length).toBe(1);
@@ -251,4 +251,23 @@ describe('the bar (WORK-002 criteria 3 to 5 and 7)', () => {
     });
     expect(screen.queryByRole('region', { name: 'Player' })).toBeNull();
   });
+});
+
+it('isolates physical rows, advances on end and visibly skips failed copies until exhausted', async () => {
+  const {control,element} = await mount();
+  const plays = screen.getAllByRole('button',{name:'Play Copy'});
+  expect(plays).toHaveLength(2);
+  const add = screen.getAllByRole('button',{name:'Add Copy to queue'});
+  fireEvent.click(add[1] as HTMLElement);
+  fireEvent.click(add[0] as HTMLElement);
+  expect(screen.queryByRole('region',{name:'Player'})).toBeNull();
+  fireEvent.click(plays[0] as HTMLElement);
+  expect(screen.getAllByRole('button',{name:'Pause Copy'})).toHaveLength(1);
+  act(() => { control.loadMetadata(100); control.canPlay(); control.end(); });
+  expect(element.src).toContain('/two/audio');
+  act(() => control.fail(MEDIA_ERR_DECODE));
+  await waitFor(() => expect(element.src).toContain('/one/audio'));
+  act(() => control.fail(MEDIA_ERR_DECODE));
+  await screen.findByText(/2 skipped/);
+  expect(statusOf()).toBe('error');
 });

@@ -49,6 +49,7 @@ from trackledger.analysis.review import (
 from trackledger.analysis.review import revoke_decision as revoke
 from trackledger.api.deps import OwnerDep, SessionDep, SettingsDep
 from trackledger.logging import get_logger
+from trackledger.media.resolution import playable
 from trackledger.persistence.analysis import (
     DuplicateEdge,
     DuplicateGroup,
@@ -242,6 +243,16 @@ def _member_detail(session: Session, library_id: uuid.UUID, group_key: str) -> l
         return []
 
     revision_ids = [candidate.revision_id for candidate in candidates]
+    library = session.get(Library, library_id)
+    eligible = {
+        revision.id
+        for file, revision in session.execute(
+            select(File, FileRevision)
+            .join(FileRevision, FileRevision.id == File.current_revision_id)
+            .where(FileRevision.id.in_(revision_ids))
+        )
+        if playable(file, revision, library)
+    }
     artwork: dict[uuid.UUID, list[dict[str, Any]]] = {}
     for revision_id, sha256, width, height, size, mime, picture_type, source in session.execute(
         select(
@@ -280,6 +291,7 @@ def _member_detail(session: Session, library_id: uuid.UUID, group_key: str) -> l
     return [
         {
             "file_id": str(candidate.file_id),
+            "playable": candidate.revision_id in eligible,
             "revision_id": str(candidate.revision_id),
             "path": candidate.relative_path,
             "size_bytes": candidate.size_bytes,

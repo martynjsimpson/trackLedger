@@ -1,3 +1,4 @@
+import { FileControls } from '../components/FileControls';
 import { useState } from 'react';
 import {
   Alert, Badge, Button, Card, Group, Loader, Pagination, SegmentedControl, Select, Stack,
@@ -418,6 +419,7 @@ function Row({ file, onOpen }: { file: CatalogueFile; onOpen: () => void }) {
         </Text>
       </Table.Td>
       <Table.Td>
+        <FileControls file={file} />
         <Text size="sm" lineClamp={1}>
           {file.title ?? <Text span c="dimmed" ff="monospace" fz="xs">{file.path}</Text>}
         </Text>

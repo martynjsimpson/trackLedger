@@ -1,3 +1,4 @@
+import { FileControls } from '../components/FileControls';
 import { Alert, Badge, Code, Drawer, Group, Image, Loader, Stack, Table, Text, Title } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
@@ -37,6 +38,7 @@ export function FileDetailDrawer({
       {data && (
         <Stack gap="lg">
           <Stack gap={4}>
+            <FileControls file={data} />
             <Title order={4}>{data.title ?? data.path.split('/').pop()}</Title>
             <Text size="xs" c="dimmed" ff="monospace">
               {data.path}

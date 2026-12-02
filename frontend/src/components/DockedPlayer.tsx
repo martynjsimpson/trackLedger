@@ -1,3 +1,4 @@
+import { QueueToggle } from './QueueToggle';
 import { useState, type ReactNode } from 'react';
 import { ActionIcon, AppShell, Badge, Box, Flex, Group, Image, Loader, Slider, Stack, Text } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
@@ -29,7 +30,7 @@ import { STATUS_LABEL, isPlayRequested, type MediaStatus } from '../playback/med
  */
 
 /** Taller on narrow screens, where the controls wrap onto a second row. */
-export const PLAYER_FOOTER_HEIGHT = { base: 132, sm: 84 };
+export const PLAYER_FOOTER_HEIGHT = { base: 208, md: 104 };
 
 const ICON_PROPS = { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'currentColor', 'aria-hidden': true } as const;
 
@@ -69,13 +70,7 @@ function VolumeIcon({ muted }: { muted: boolean }) {
     </svg>
   );
 }
-function QueueIcon() {
-  return (
-    <svg {...ICON_PROPS}>
-      <path d="M3 6h14v2H3zM3 11h14v2H3zM3 16h9v2H3zM18 14v6l5-3z" />
-    </svg>
-  );
-}
+
 function CloseIcon() {
   return (
     <svg {...ICON_PROPS}>
@@ -155,7 +150,7 @@ function Control({
 
 /** The footer content. Render inside `AppShell` only while there is a current item. */
 export function DockedPlayer() {
-  const { state, media, togglePause, dismiss, seek, setVolume, setMuted } = usePlayback();
+  const { state, media, command, togglePause, dismiss, seek, setVolume, setMuted } = usePlayback();
   const clock = usePlaybackClock();
   const [scrub, setScrub] = useState<number | null>(null);
   const item = state.current;
@@ -171,7 +166,7 @@ export function DockedPlayer() {
 
   return (
     <AppShell.Footer p="xs" role="region" aria-label="Player">
-      <Flex h="100%" gap="sm" align="center" direction={{ base: 'column', sm: 'row' }} wrap="nowrap">
+      <Flex h="100%" gap="sm" align="center" direction={{ base: 'column', md: 'row' }} wrap="nowrap">
         {/* Which physical copy: artwork, title, artist, then format and quality. */}
         <Group gap="sm" wrap="nowrap" style={{ minWidth: 0, flex: '1 1 0', width: '100%' }}>
           <Artwork fileId={item.fileId} />
@@ -195,7 +190,7 @@ export function DockedPlayer() {
 
         <Stack gap={2} style={{ flex: '2 1 0', minWidth: 0, width: '100%' }}>
           <Group gap="xs" justify="center" wrap="nowrap">
-            <Control label="Previous track" size="md" disabled>
+            <Control label="Previous track" size="md" disabled={!state.history?.length} onClick={() => command({type:"previous"})}>
               <PreviousIcon />
             </Control>
             <Control
@@ -207,7 +202,7 @@ export function DockedPlayer() {
             >
               {playing ? <PauseIcon /> : <PlayIcon />}
             </Control>
-            <Control label="Next track" size="md" disabled>
+            <Control label="Next track" size="md" disabled={!state.queue.length} onClick={() => command({type:"take",index:0})}>
               <NextIcon />
             </Control>
           </Group>
@@ -254,7 +249,7 @@ export function DockedPlayer() {
             <VolumeIcon muted={clock.muted || clock.volume === 0} />
           </Control>
           <Slider
-            w={90}
+            w={70}
             size="sm"
             min={0}
             max={1}
@@ -268,10 +263,7 @@ export function DockedPlayer() {
             aria-label="Volume"
             thumbLabel="Volume"
           />
-          {/* The queue's operations and overlay arrive with WORK-004. */}
-          <Control label={`Queue (${state.queue.length})`} size="md" disabled>
-            <QueueIcon />
-          </Control>
+          <QueueToggle />
           <Control label="Dismiss player" size="md" onClick={dismiss}>
             <CloseIcon />
           </Control>

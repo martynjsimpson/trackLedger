@@ -1,3 +1,4 @@
+import { QueueToggle } from './components/QueueToggle';
 import { useCallback, useEffect, useState } from 'react';
 import { AppShell, Burger, Group, NavLink, ScrollArea, Stack, Text, UnstyledButton } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
@@ -123,6 +124,7 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
             </Text>
           </Group>
           <Group gap="sm">
+            {!playback.state.current && playback.state.queue.length > 0 && <QueueToggle />}
             <Text size="sm" c="dimmed">
               {username}
             </Text>

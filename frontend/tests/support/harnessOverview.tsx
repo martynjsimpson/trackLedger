@@ -1,3 +1,5 @@
+import { FileControls } from "../../src/components/FileControls";
+import type { CatalogueFile } from "../../src/api";
 /**
  * Stands in for OverviewPage in mounted-app tests, because the only way to
  * start playback before WORK-003 ships its row controls is a button that calls
@@ -25,6 +27,9 @@ export function OverviewPage() {
   return (
     <div>
       <h2>Overview</h2>
+      <div onClick={() => { throw new Error("row activated"); }}>
+        {["one","two","hidden"].map(id => <FileControls key={id} file={{id, path:id, title:"Copy", playable:id!=="hidden", audio_codec:"flac"} as CatalogueFile} />)}
+      </div>
       <output aria-label="Queue length">{state.queue.length}</output>
       {Object.entries(ITEMS).map(([key, item]) => (
         <button key={key} type="button" onClick={() => play(item)}>

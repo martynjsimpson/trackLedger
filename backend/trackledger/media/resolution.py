@@ -128,40 +128,8 @@ def resolve_library_file(session: Session, *, file_id: UUID, settings: Settings)
     if row is None:
         raise MediaUnavailable("not_found")
     file, revision = row
-    if file.kind != FileKind.AUDIO_SUPPORTED.value:
-        raise MediaUnavailable("not_audio")
-
-    # 2. Catalogue state. Quarantine is reported ahead of missing.
-    if file.state == FileState.QUARANTINED.value:
-        raise MediaUnavailable("file_quarantined")
-    if file.state == FileState.MISSING.value:
-        raise MediaUnavailable("file_missing")
-    if file.state != FileState.PRESENT.value:
-        raise MediaUnavailable("unsupported_format")
-    if revision is None:
-        raise MediaUnavailable("no_revision")
-    if revision.parse_status != ParseStatus.OK.value:
-        raise MediaUnavailable("unsupported_format")
-    # The type comes from the container and codec the reader detected, never
-    # from the extension.
-    media_type = media_type_for(revision.container, revision.audio_codec)
-    if media_type is None or revision.container is None or revision.audio_codec is None:
-        raise MediaUnavailable("unsupported_format")
-
-    # 3. Path policy: exclusions and the quarantine subtree, current and former.
-    library = session.get(Library, file.library_id)
-    if library is None:
-        raise MediaUnavailable("not_found")
-    rules = ExclusionRules.build(
-        quarantine_path=library.quarantine_path,
-        previous_quarantine_paths=[str(p) for p in library.previous_quarantine_paths],
-        exclusions=[str(p) for p in library.exclusions],
-    )
-    reason = rules.reason_for(file.relative_path)
-    if reason is SkipReason.QUARANTINED:
-        raise MediaUnavailable("file_quarantined")
-    if reason is not None:
-        raise MediaUnavailable("path_excluded")
+    media_type = catalogue_type(file, revision, session.get(Library, file.library_id))
+    assert revision and revision.container and revision.audio_codec
 
     # 4. Containment. The stored path is untrusted until proven otherwise.
     relative = PurePosixPath(file.relative_path)
@@ -207,3 +175,50 @@ def resolve_library_file(session: Session, *, file_id: UUID, settings: Settings)
         media_type=media_type,
         stat_result=fstat,
     )
+
+
+def catalogue_type(file: File, revision: FileRevision | None, library: Library | None) -> str:
+    """Catalogue eligibility shared by row controls and byte resolution."""
+    if file.kind != FileKind.AUDIO_SUPPORTED.value:
+        raise MediaUnavailable("not_audio")
+
+    # 2. Catalogue state. Quarantine is reported ahead of missing.
+    if file.state == FileState.QUARANTINED.value:
+        raise MediaUnavailable("file_quarantined")
+    if file.state == FileState.MISSING.value:
+        raise MediaUnavailable("file_missing")
+    if file.state != FileState.PRESENT.value:
+        raise MediaUnavailable("unsupported_format")
+    if revision is None:
+        raise MediaUnavailable("no_revision")
+    if revision.parse_status != ParseStatus.OK.value:
+        raise MediaUnavailable("unsupported_format")
+    # The type comes from the container and codec the reader detected, never
+    # from the extension.
+    media_type = media_type_for(revision.container, revision.audio_codec)
+    if media_type is None or revision.container is None or revision.audio_codec is None:
+        raise MediaUnavailable("unsupported_format")
+
+    # 3. Path policy: exclusions and the quarantine subtree, current and former.
+    if library is None:
+        raise MediaUnavailable("not_found")
+    rules = ExclusionRules.build(
+        quarantine_path=library.quarantine_path,
+        previous_quarantine_paths=[str(p) for p in library.previous_quarantine_paths],
+        exclusions=[str(p) for p in library.exclusions],
+    )
+    reason = rules.reason_for(file.relative_path)
+    if reason is SkipReason.QUARANTINED:
+        raise MediaUnavailable("file_quarantined")
+    if reason is not None:
+        raise MediaUnavailable("path_excluded")
+
+    return media_type
+
+
+def playable(file: File, revision: FileRevision | None, library: Library | None) -> bool:
+    try:
+        catalogue_type(file, revision, library)
+    except MediaUnavailable:
+        return False
+    return True

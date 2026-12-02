@@ -183,9 +183,10 @@ describe('a refusal that is not a dead session leaves the session alone', () => 
     act(() => {
       control.fail(MEDIA_ERR_SRC_NOT_SUPPORTED);
     });
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('quarantined'));
+    fireEvent.click(await screen.findByRole("button", {name:"Queue (1)"}));
+    await screen.findByText(/quarantined/); fireEvent.keyDown(document.body, {key:"Escape"});
     expect(screen.getByRole('region', { name: 'Player' })).toBeTruthy();
-    expect(screen.getByLabelText('Queue length').textContent).toBe('2');
+    expect(screen.getByLabelText('Queue length').textContent).toBe('1');
     expect(element.hasAttribute('src')).toBe(true);
     expect(state.sessionCalls).toBe(before);
     expect(queueLog).not.toContain(0);

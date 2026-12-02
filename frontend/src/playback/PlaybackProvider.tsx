@@ -12,11 +12,12 @@ import {
 } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
-import { classifyFailure, resolveDuration } from './describe';
+import { describeFailure, classifyFailure, resolveDuration } from './describe';
 import { IDLE_MEDIA, reduceMedia, type MediaDisplay, type MediaEventType } from './mediaState';
 import {
   INITIAL_PLAYBACK,
   playbackReducer,
+  type PlaybackAction,
   type PlaybackItem,
   type PlaybackState,
 } from './playbackState';
@@ -43,6 +44,7 @@ export interface PlaybackContextValue {
   media: MediaDisplay;
   /** Start `item`. The same file already loaded is resumed or restarted,
    * never reloaded. Does not touch the queue. */
+  command: (action: PlaybackAction) => void;
   play: (item: PlaybackItem) => void;
   /** Pause when audio is under way, otherwise play. Position is kept. */
   togglePause: () => void;
@@ -93,7 +95,13 @@ export function PlaybackProvider({
 }) {
   const queryClient = useQueryClient();
   const audioRef = useRef<HTMLAudioElement>(null);
-  const [state, dispatch] = useReducer(playbackReducer, initialState);
+  const [state, setState] = useState(initialState);
+  const latest = useRef(state);
+  const generation = useRef(0);
+  const dispatch = useCallback((action: PlaybackAction) => {
+    latest.current = playbackReducer(latest.current, action);
+    setState(latest.current);
+  }, []);
   const [media, setMedia] = useReducer(reduceMedia, IDLE_MEDIA);
   const [clock, setClock] = useState<PlaybackClock>({ currentTime: 0, duration: null, volume: 1, muted: false });
 
@@ -102,9 +110,8 @@ export function PlaybackProvider({
   const currentRef = useRef<PlaybackItem | null>(state.current);
   const mediaRef = useRef<MediaDisplay>(media);
   useEffect(() => {
-    currentRef.current = state.current;
     mediaRef.current = media;
-  }, [state.current, media]);
+  }, [media]);
 
   const syncClock = useCallback(() => {
     const el = audioRef.current;
@@ -129,6 +136,7 @@ export function PlaybackProvider({
     (item: PlaybackItem) => {
       const el = audioRef.current;
       if (!el) return;
+      const token = ++generation.current;
       setMedia({ type: 'source-changed' });
       el.src = api.audioUrl(item.fileId);
       setClock((c) => ({ ...c, currentTime: 0, duration: resolveDuration(NaN, item.durationSeconds) }));
@@ -140,13 +148,24 @@ export function PlaybackProvider({
         if (error instanceof DOMException && error.name === 'AbortError') return;
         // NotSupportedError also raises an `error` event, which carries the
         // diagnosis; only a policy refusal is settled here.
-        if (error instanceof DOMException && error.name === 'NotAllowedError') {
+        if (generation.current === token && error instanceof DOMException && error.name === 'NotAllowedError') {
           setMedia({ type: 'play-rejected' });
         }
       });
     },
     [],
   );
+
+  const command = useCallback((action: PlaybackAction) => {
+    const before = latest.current;
+    dispatch(action);
+    const item = latest.current.current;
+    if (item && before !== latest.current && (action.type === 'take' ||
+        action.type === 'previous' || (action.type === 'skip' && before.queue.length))) {
+      currentRef.current = item;
+      startLoad(item);
+    }
+  }, [dispatch, startLoad]);
 
   const play = useCallback(
     (item: PlaybackItem) => {
@@ -162,7 +181,7 @@ export function PlaybackProvider({
       currentRef.current = item;
       startLoad(item);
     },
-    [startLoad],
+    [startLoad, dispatch],
   );
 
   const togglePause = useCallback(() => {
@@ -178,19 +197,21 @@ export function PlaybackProvider({
 
   const dismiss = useCallback(() => {
     releaseSource();
+    generation.current++;
     currentRef.current = null;
     dispatch({ type: 'dismiss' });
     setMedia({ type: 'cleared' });
     setClock((c) => ({ ...c, currentTime: 0, duration: null }));
-  }, [releaseSource]);
+  }, [releaseSource, dispatch]);
 
   const reset = useCallback(() => {
     releaseSource();
+    generation.current++;
     currentRef.current = null;
     dispatch({ type: 'reset' });
     setMedia({ type: 'cleared' });
     setClock((c) => ({ ...c, currentTime: 0, duration: null }));
-  }, [releaseSource]);
+  }, [releaseSource, dispatch]);
 
   const seek = useCallback(
     (seconds: number) => {
@@ -242,28 +263,32 @@ export function PlaybackProvider({
       if (!currentRef.current) return;
       const errorCode = type === 'error' ? (el.error?.code ?? null) : null;
       setMedia({ type, paused: el.paused, ended: el.ended, errorCode });
+      if (type === 'ended' && el.ended) command({ type: 'take', index: 0 });
       if (type !== 'error') return;
 
       // The element says only "failed". Ask the server why, so the message is
       // honest about whether this is the codec, the file, or the session.
+      const token = generation.current;
       const failing = currentRef.current;
       void api.probeAudio(failing.fileId).then((probe) => {
-        if (currentRef.current?.fileId !== failing.fileId) return;
+        if (generation.current !== token) return;
         const failure = classifyFailure(errorCode, probe);
         setMedia({ type: 'failure-classified', failure });
         if (failure.kind === 'signed_out') {
           // Route out of the session: the media request itself was refused.
           reset();
           void queryClient.invalidateQueries({ queryKey: ['session'] });
+        } else {
+          command({ type: 'skip', message: failing.path + ' — ' + describeFailure(failure, failing) });
         }
       });
     },
-    [queryClient, reset],
+    [queryClient, reset, command],
   );
 
   const value = useMemo<PlaybackContextValue>(
-    () => ({ state, media, play, togglePause, dismiss, reset, seek, setVolume, setMuted }),
-    [state, media, play, togglePause, dismiss, reset, seek, setVolume, setMuted],
+    () => ({ state, media, command, play, togglePause, dismiss, reset, seek, setVolume, setMuted }),
+    [state, media, command, play, togglePause, dismiss, reset, seek, setVolume, setMuted],
   );
 
   return (

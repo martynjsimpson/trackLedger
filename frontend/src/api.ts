@@ -75,6 +75,7 @@ export interface Overview {
 }
 
 export interface CatalogueFile {
+  playable: boolean;
   id: string;
   path: string;
   state: string;
@@ -323,6 +324,7 @@ export interface MemberEvidence {
 }
 
 export interface GroupMember {
+  playable: boolean;
   file_id: string;
   revision_id: string;
   path: string;
