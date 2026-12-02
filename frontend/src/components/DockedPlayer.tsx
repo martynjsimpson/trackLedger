@@ -1,6 +1,19 @@
+import { SeekBar } from './SeekBar';
 import { QueueToggle } from './QueueToggle';
 import { useState, type ReactNode } from 'react';
-import { ActionIcon, AppShell, Badge, Box, Flex, Group, Image, Loader, Slider, Stack, Text } from '@mantine/core';
+import {
+  ActionIcon,
+  AppShell,
+  Badge,
+  Box,
+  Flex,
+  Group,
+  Image,
+  Loader,
+  Slider,
+  Stack,
+  Text,
+} from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
 import { usePlayback, usePlaybackClock } from '../playback/PlaybackProvider';
@@ -30,9 +43,15 @@ import { STATUS_LABEL, isPlayRequested, type MediaStatus } from '../playback/med
  */
 
 /** Taller on narrow screens, where the controls wrap onto a second row. */
-export const PLAYER_FOOTER_HEIGHT = { base: 208, md: 104 };
+export const PLAYER_FOOTER_HEIGHT = { base: 224, sm: 116 };
 
-const ICON_PROPS = { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'currentColor', 'aria-hidden': true } as const;
+const ICON_PROPS = {
+  width: 18,
+  height: 18,
+  viewBox: '0 0 24 24',
+  fill: 'currentColor',
+  'aria-hidden': true,
+} as const;
 
 function PlayIcon() {
   return (
@@ -66,7 +85,11 @@ function VolumeIcon({ muted }: { muted: boolean }) {
   return (
     <svg {...ICON_PROPS}>
       <path d="M4 9v6h4l5 4V5L8 9z" />
-      {muted ? <path d="M16 9l5 6M21 9l-5 6" stroke="currentColor" strokeWidth="2" fill="none" /> : <path d="M16 8a5 5 0 010 8" stroke="currentColor" strokeWidth="2" fill="none" />}
+      {muted ? (
+        <path d="M16 9l5 6M21 9l-5 6" stroke="currentColor" strokeWidth="2" fill="none" />
+      ) : (
+        <path d="M16 8a5 5 0 010 8" stroke="currentColor" strokeWidth="2" fill="none" />
+      )}
     </svg>
   );
 }
@@ -93,7 +116,11 @@ function StatusIndicator({ status }: { status: Exclude<MediaStatus, 'idle'> }) {
   const busy = status === 'loading' || status === 'buffering';
   return (
     <Group gap={6} wrap="nowrap" data-status={status}>
-      {busy ? <Loader size={12} color="gray" aria-hidden="true" /> : <span aria-hidden="true">{STATUS_GLYPH[status]}</span>}
+      {busy ? (
+        <Loader size={12} color="gray" aria-hidden="true" />
+      ) : (
+        <span aria-hidden="true">{STATUS_GLYPH[status]}</span>
+      )}
       <Text size="xs" c={status === 'error' ? 'red.4' : 'dimmed'}>
         {STATUS_LABEL[status]}
       </Text>
@@ -111,10 +138,22 @@ function Artwork({ fileId }: { fileId: string }) {
     <Box
       w={56}
       h={56}
-      style={{ flex: 'none', borderRadius: 'var(--mantine-radius-sm)', overflow: 'hidden', background: 'var(--mantine-color-dark-5)' }}
+      style={{
+        flex: 'none',
+        borderRadius: 'var(--mantine-radius-sm)',
+        overflow: 'hidden',
+        background: 'var(--mantine-color-dark-5)',
+      }}
     >
       {showImage ? (
-        <Image src={api.artworkUrl(art.sha256)} alt="Embedded artwork" w={56} h={56} fit="cover" onError={() => setFailed(art.sha256)} />
+        <Image
+          src={api.artworkUrl(art.sha256)}
+          alt="Embedded artwork"
+          w={56}
+          h={56}
+          fit="cover"
+          onError={() => setFailed(art.sha256)}
+        />
       ) : (
         <Flex h="100%" align="center" justify="center" c="dimmed" role="img" aria-label="No artwork">
           <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -142,7 +181,14 @@ function Control({
   variant?: 'subtle' | 'filled';
 }) {
   return (
-    <ActionIcon variant={variant} size={size} aria-label={label} title={label} onClick={onClick} disabled={disabled}>
+    <ActionIcon
+      variant={variant}
+      size={size}
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      disabled={disabled}
+    >
       {children}
     </ActionIcon>
   );
@@ -152,7 +198,6 @@ function Control({
 export function DockedPlayer() {
   const { state, media, command, togglePause, dismiss, seek, setVolume, setMuted } = usePlayback();
   const clock = usePlaybackClock();
-  const [scrub, setScrub] = useState<number | null>(null);
   const item = state.current;
   if (!item || media.status === 'idle') return null;
 
@@ -161,12 +206,18 @@ export function DockedPlayer() {
   const artist = displayArtist(item);
   const playing = isPlayRequested(status);
   const duration = clock.duration;
-  const shown = scrub ?? clock.currentTime;
+  const shown = clock.currentTime;
   const canSeek = duration !== null && status !== 'error';
 
   return (
     <AppShell.Footer p="xs" role="region" aria-label="Player">
-      <Flex h="100%" gap="sm" align="center" direction={{ base: 'column', md: 'row' }} wrap="nowrap">
+      <Flex
+        h="calc(100% - 36px)"
+        gap={4}
+        align="center"
+        direction={{ base: 'column', sm: 'row' }}
+        wrap="nowrap"
+      >
         {/* Which physical copy: artwork, title, artist, then format and quality. */}
         <Group gap="sm" wrap="nowrap" style={{ minWidth: 0, flex: '1 1 0', width: '100%' }}>
           <Artwork fileId={item.fileId} />
@@ -188,9 +239,14 @@ export function DockedPlayer() {
           </Stack>
         </Group>
 
-        <Stack gap={2} style={{ flex: '2 1 0', minWidth: 0, width: '100%' }}>
+        <Stack gap={2} style={{ flex: 'none' }}>
           <Group gap="xs" justify="center" wrap="nowrap">
-            <Control label="Previous track" size="md" disabled={!state.history?.length} onClick={() => command({type:"previous"})}>
+            <Control
+              label="Previous track"
+              size="md"
+              disabled={!state.history?.length}
+              onClick={() => command({ type: 'previous' })}
+            >
               <PreviousIcon />
             </Control>
             <Control
@@ -202,45 +258,15 @@ export function DockedPlayer() {
             >
               {playing ? <PauseIcon /> : <PlayIcon />}
             </Control>
-            <Control label="Next track" size="md" disabled={!state.queue.length} onClick={() => command({type:"take",index:0})}>
+            <Control
+              label="Next track"
+              size="md"
+              disabled={!state.queue.length}
+              onClick={() => command({ type: 'take', index: 0 })}
+            >
               <NextIcon />
             </Control>
           </Group>
-
-          {status === 'error' && media.failure ? (
-            <Text size="xs" c="red.4" role="alert" ta="center">
-              <span aria-hidden="true">✕ </span>
-              {describeFailure(media.failure, item)}
-            </Text>
-          ) : (
-            <Group gap="xs" wrap="nowrap" align="center">
-              <Text size="xs" c="dimmed" w={44} ta="right" aria-label="Elapsed">
-                {formatClock(shown)}
-              </Text>
-              {/* The designated waveform area. Until WORK-006 supplies the
-                  waveform this is the conventional seek bar it falls back to. */}
-              <Slider
-                style={{ flex: 1 }}
-                size="sm"
-                min={0}
-                max={duration ?? 1}
-                step={1}
-                value={Math.min(shown, duration ?? 1)}
-                disabled={!canSeek}
-                label={(v) => formatClock(v)}
-                onChange={setScrub}
-                onChangeEnd={(v) => {
-                  seek(v);
-                  setScrub(null);
-                }}
-                aria-label="Seek"
-                thumbLabel="Seek"
-              />
-              <Text size="xs" c="dimmed" w={44} aria-label="Duration">
-                {duration === null ? '–:––' : formatClock(duration)}
-              </Text>
-            </Group>
-          )}
         </Stack>
 
         <Group gap="xs" wrap="nowrap" justify="flex-end" style={{ flex: '1 1 0', width: '100%' }}>
@@ -250,6 +276,7 @@ export function DockedPlayer() {
           </Control>
           <Slider
             w={70}
+            style={{ minWidth: 35 }}
             size="sm"
             min={0}
             max={1}
@@ -269,6 +296,29 @@ export function DockedPlayer() {
           </Control>
         </Group>
       </Flex>
+      {status === 'error' && media.failure ? (
+        <Text size="xs" c="red.4" role="alert" ta="center" style={{ maxHeight: 40, overflowY: 'auto' }}>
+          <span aria-hidden="true">✕ </span>
+          {describeFailure(media.failure, item)}
+        </Text>
+      ) : (
+        <Group gap="xs" wrap="nowrap" align="center">
+          <Text size="xs" c="dimmed" w={44} ta="right" aria-label="Elapsed">
+            {formatClock(shown)}
+          </Text>
+          <SeekBar
+            revision={item.revision}
+            key={item.fileId}
+            fileId={item.fileId}
+            position={shown}
+            duration={canSeek ? duration : null}
+            seek={seek}
+          />
+          <Text size="xs" c="dimmed" w={44} aria-label="Duration">
+            {duration === null ? '–:––' : formatClock(duration)}
+          </Text>
+        </Group>
+      )}
     </AppShell.Footer>
   );
 }

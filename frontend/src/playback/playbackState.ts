@@ -6,6 +6,7 @@ import type { CatalogueFile } from '../api';
  */
 export interface PlaybackItem {
   fileId: string;
+  revision?: string;
   path: string;
   title: string | null;
   artist: string | null;
@@ -56,29 +57,35 @@ export function playbackReducer(state: PlaybackState, action: PlaybackAction): P
       return { ...state, skips: [] };
     case 'skip': {
       const [next, ...queue] = state.queue;
-      return { ...state, current: next ?? state.current, queue,
-        skips: [...(state.skips ?? []).slice(-49), action.message] };
+      return {
+        ...state,
+        current: next ?? state.current,
+        queue,
+        skips: [...(state.skips ?? []).slice(-49), action.message],
+      };
     }
     case 'previous': {
       const history = [...(state.history ?? [])];
       const current = history.pop();
-      return current ? { ...state, history, current,
-        queue: state.current ? [state.current, ...state.queue] : state.queue } : state;
+      return current
+        ? { ...state, history, current, queue: state.current ? [state.current, ...state.queue] : state.queue }
+        : state;
     }
     case 'remove':
     case 'take':
     case 'move': {
       const queue = [...state.queue];
       if (!queue[action.index]) return state;
-      const item = queue.splice(action.index, 1)[0]; if (!item) return state;
+      const item = queue.splice(action.index, 1)[0];
+      if (!item) return state;
       if (action.type === 'move') queue.splice(Math.max(0, action.index + action.delta), 0, item);
       return action.type === 'take'
         ? playbackReducer({ ...state, queue }, { type: 'play', item })
         : { ...state, queue };
     }
     case 'play':
-      return state.current ? { ...state, current: action.item,
-        history: [...(state.history ?? []).slice(-49), state.current] }
+      return state.current
+        ? { ...state, current: action.item, history: [...(state.history ?? []).slice(-49), state.current] }
         : { ...state, current: action.item };
     case 'dismiss':
       return state.current === null ? state : { ...state, current: null };
@@ -87,9 +94,29 @@ export function playbackReducer(state: PlaybackState, action: PlaybackAction): P
   }
 }
 
-export function toPlaybackItem(file: Pick<CatalogueFile, "id" | "path" | "title" | "artist" | "album" | "container" | "audio_codec" | "codec" | "lossless" | "bitrate_bps" | "bitrate_mode" | "bit_depth" | "sample_rate_hz" | "duration_seconds">): PlaybackItem {
+export function toPlaybackItem(
+  file: Pick<
+    CatalogueFile,
+    | 'revision_id'
+    | 'id'
+    | 'path'
+    | 'title'
+    | 'artist'
+    | 'album'
+    | 'container'
+    | 'audio_codec'
+    | 'codec'
+    | 'lossless'
+    | 'bitrate_bps'
+    | 'bitrate_mode'
+    | 'bit_depth'
+    | 'sample_rate_hz'
+    | 'duration_seconds'
+  >,
+): PlaybackItem {
   return {
     fileId: file.id,
+    revision: file.revision_id ?? undefined,
     path: file.path,
     title: file.title,
     artist: file.artist,

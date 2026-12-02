@@ -125,7 +125,7 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
           </Group>
           <Group gap="sm">
             {!playback.state.current && playback.state.queue.length > 0 && <QueueToggle />}
-            <Text size="sm" c="dimmed">
+            <Text size="sm" c="dimmed" visibleFrom="xs">
               {username}
             </Text>
             <UnstyledButton onClick={() => logout.mutate()}>

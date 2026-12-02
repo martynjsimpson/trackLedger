@@ -42,9 +42,9 @@ export interface PlaybackContextValue {
   state: PlaybackState;
   /** The display state reduced from the element's real events. */
   media: MediaDisplay;
+  command: (action: Exclude<PlaybackAction, { type: 'play' | 'reset' | 'dismiss' }>) => void;
   /** Start `item`. The same file already loaded is resumed or restarted,
    * never reloaded. Does not touch the queue. */
-  command: (action: PlaybackAction) => void;
   play: (item: PlaybackItem) => void;
   /** Pause when audio is under way, otherwise play. Position is kept. */
   togglePause: () => void;
@@ -89,8 +89,7 @@ export function PlaybackProvider({
   initialState = INITIAL_PLAYBACK,
 }: {
   children: ReactNode;
-  /** Seeds the container. The queue has no operations until WORK-004, so this
-   * is how a test (or a restored session) starts with one. */
+  /** Optional seed for mounted tests. */
   initialState?: PlaybackState;
 }) {
   const queryClient = useQueryClient();
@@ -103,7 +102,12 @@ export function PlaybackProvider({
     setState(latest.current);
   }, []);
   const [media, setMedia] = useReducer(reduceMedia, IDLE_MEDIA);
-  const [clock, setClock] = useState<PlaybackClock>({ currentTime: 0, duration: null, volume: 1, muted: false });
+  const [clock, setClock] = useState<PlaybackClock>({
+    currentTime: 0,
+    duration: null,
+    volume: 1,
+    muted: false,
+  });
 
   // Event handlers read these; commands update `currentRef` eagerly so a
   // handler firing before the next render still sees the new item.
@@ -132,46 +136,57 @@ export function PlaybackProvider({
     el.load();
   }, []);
 
-  const startLoad = useCallback(
-    (item: PlaybackItem) => {
-      const el = audioRef.current;
-      if (!el) return;
-      const token = ++generation.current;
-      setMedia({ type: 'source-changed' });
-      el.src = api.audioUrl(item.fileId);
-      setClock((c) => ({ ...c, currentTime: 0, duration: resolveDuration(NaN, item.durationSeconds) }));
-      // Called from the owner's click, so the autoplay policy allows it. A
-      // refusal is an event too: it settles the state to paused.
-      // `play()` returns undefined in environments without media support.
-      Promise.resolve(el.play()).catch((error: unknown) => {
-        // A newer source interrupting this one is not a failure.
-        if (error instanceof DOMException && error.name === 'AbortError') return;
-        // NotSupportedError also raises an `error` event, which carries the
-        // diagnosis; only a policy refusal is settled here.
-        if (generation.current === token && error instanceof DOMException && error.name === 'NotAllowedError') {
-          setMedia({ type: 'play-rejected' });
-        }
-      });
-    },
-    [],
-  );
+  const startLoad = useCallback((item: PlaybackItem) => {
+    const el = audioRef.current;
+    if (!el) return;
+    const token = ++generation.current;
+    setMedia({ type: 'source-changed' });
+    el.src = api.audioUrl(item.fileId, item.revision);
+    setClock((c) => ({ ...c, currentTime: 0, duration: resolveDuration(NaN, item.durationSeconds) }));
+    // Called from the owner's click, so the autoplay policy allows it. A
+    // refusal is an event too: it settles the state to paused.
+    // `play()` returns undefined in environments without media support.
+    Promise.resolve(el.play()).catch((error: unknown) => {
+      // A newer source interrupting this one is not a failure.
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      // NotSupportedError also raises an `error` event, which carries the
+      // diagnosis; only a policy refusal is settled here.
+      if (generation.current === token && error instanceof DOMException && error.name === 'NotAllowedError') {
+        setMedia({ type: 'play-rejected' });
+      }
+    });
+  }, []);
 
-  const command = useCallback((action: PlaybackAction) => {
-    const before = latest.current;
-    dispatch(action);
-    const item = latest.current.current;
-    if (item && before !== latest.current && (action.type === 'take' ||
-        action.type === 'previous' || (action.type === 'skip' && before.queue.length))) {
-      currentRef.current = item;
-      startLoad(item);
-    }
-  }, [dispatch, startLoad]);
+  const command = useCallback(
+    (action: PlaybackAction) => {
+      const before = latest.current;
+      dispatch(action);
+      const item = latest.current.current;
+      if (
+        item &&
+        before !== latest.current &&
+        (action.type === 'take' ||
+          action.type === 'previous' ||
+          (action.type === 'skip' && before.queue.length))
+      ) {
+        currentRef.current = item;
+        startLoad(item);
+      }
+    },
+    [dispatch, startLoad],
+  );
 
   const play = useCallback(
     (item: PlaybackItem) => {
       const el = audioRef.current;
       const loaded = currentRef.current;
-      if (loaded && loaded.fileId === item.fileId && el && mediaRef.current.status !== 'error') {
+      if (
+        loaded &&
+        loaded.fileId === item.fileId &&
+        loaded.revision === item.revision &&
+        el &&
+        mediaRef.current.status !== 'error'
+      ) {
         // The same physical file: resume or replay, never reload.
         if (mediaRef.current.status === 'ended') el.currentTime = 0;
         if (el.paused) void el.play().catch(() => undefined);
@@ -270,7 +285,7 @@ export function PlaybackProvider({
       // honest about whether this is the codec, the file, or the session.
       const token = generation.current;
       const failing = currentRef.current;
-      void api.probeAudio(failing.fileId).then((probe) => {
+      void api.probeAudio(failing.fileId, failing.revision).then((probe) => {
         if (generation.current !== token) return;
         const failure = classifyFailure(errorCode, probe);
         setMedia({ type: 'failure-classified', failure });

@@ -4,7 +4,13 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { App } from '../../src/App';
 import {
-  API, appRoutes, installDomPolyfills, json, mockFetch, refusal, renderWithProviders,
+  API,
+  appRoutes,
+  installDomPolyfills,
+  json,
+  mockFetch,
+  refusal,
+  renderWithProviders,
 } from '../support/app';
 import { MEDIA_ERR_DECODE, MEDIA_ERR_SRC_NOT_SUPPORTED, withMediaFake } from '../support/media';
 
@@ -36,7 +42,10 @@ describe('the six media states (WORK-002 criterion 6)', () => {
       const node = status() as Element;
       seen.set(expected, {
         text: node.textContent?.replace(/\s/g, '') ?? '',
-        glyph: node.querySelector('[aria-hidden="true"]')?.textContent ?? node.querySelector('svg, [class*="Loader"]')?.tagName ?? '',
+        glyph:
+          node.querySelector('[aria-hidden="true"]')?.textContent ??
+          node.querySelector('svg, [class*="Loader"]')?.tagName ??
+          '',
       });
     };
 
@@ -115,8 +124,8 @@ describe('the six media states (WORK-002 criterion 6)', () => {
       });
       expect(screen.getByLabelText('Elapsed').textContent).toBe('0:10');
       act(() => {
-      control.tick(41);
-    });
+        control.tick(41);
+      });
       expect(screen.getByLabelText('Elapsed').textContent).toBe('0:41');
     } finally {
       vi.useRealTimers();
@@ -145,7 +154,9 @@ describe('failures (WORK-002 criterion 9)', () => {
     act(() => {
       control.fail(MEDIA_ERR_DECODE);
     });
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/AAC \(aac-lc\).*could not be decoded/));
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toMatch(/AAC \(aac-lc\).*could not be decoded/),
+    );
   });
 
   it('never consults canPlayType or the extension: a .flac and a .m4a fail the same honest way', async () => {
@@ -174,7 +185,9 @@ describe('failures (WORK-002 criterion 9)', () => {
 
   it('settles to paused, not stuck loading, when the browser refuses play()', async () => {
     const { control } = await mount();
-    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockRejectedValue(new DOMException('blocked', 'NotAllowedError'));
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, 'play')
+      .mockRejectedValue(new DOMException('blocked', 'NotAllowedError'));
     fireEvent.click(screen.getByRole('button', { name: 'Start flac-a' }));
     await waitFor(() => expect(statusOf()).toBe('paused'));
     expect(play).toHaveBeenCalled();
@@ -186,7 +199,16 @@ describe('the bar (WORK-002 criteria 3 to 5 and 7)', () => {
   it('says which physical copy is playing, with honest fallbacks', async () => {
     const { control } = await mount({
       [`${API}/catalogue/files`]: (r) =>
-        r.url.endsWith('/audio') ? new Response(new Uint8Array(1), { status: 206 }) : json({ artwork: [], revisions: [], raw_frames: [], tag_versions: [], first_seen_at: '2026-01-01T00:00:00Z', normalised_path: '' }),
+        r.url.endsWith('/audio')
+          ? new Response(new Uint8Array(1), { status: 206 })
+          : json({
+              artwork: [],
+              revisions: [],
+              raw_frames: [],
+              tag_versions: [],
+              first_seen_at: '2026-01-01T00:00:00Z',
+              normalised_path: '',
+            }),
     });
     fireEvent.click(screen.getByRole('button', { name: 'Start aac' }));
     act(() => {
@@ -205,7 +227,8 @@ describe('the bar (WORK-002 criteria 3 to 5 and 7)', () => {
     for (const name of ['Previous track', 'Next track']) {
       expect(within(region).getByRole('button', { name })).toHaveProperty('disabled', true);
     }
-    for (const name of ['Seek', 'Volume']) expect(within(region).getAllByRole('slider', { name }).length).toBe(1);
+    for (const name of ['Seek', 'Volume'])
+      expect(within(region).getAllByRole('slider', { name }).length).toBe(1);
     expect(within(region).getByRole('button', { name: 'Mute' })).toBeTruthy();
   });
 
@@ -254,20 +277,62 @@ describe('the bar (WORK-002 criteria 3 to 5 and 7)', () => {
 });
 
 it('isolates physical rows, advances on end and visibly skips failed copies until exhausted', async () => {
-  const {control,element} = await mount();
-  const plays = screen.getAllByRole('button',{name:'Play Copy'});
+  const { control, element } = await mount();
+  const plays = screen.getAllByRole('button', { name: 'Play Copy' });
   expect(plays).toHaveLength(2);
-  const add = screen.getAllByRole('button',{name:'Add Copy to queue'});
+  const add = screen.getAllByRole('button', { name: 'Add Copy to queue' });
   fireEvent.click(add[1] as HTMLElement);
   fireEvent.click(add[0] as HTMLElement);
-  expect(screen.queryByRole('region',{name:'Player'})).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Player' })).toBeNull();
   fireEvent.click(plays[0] as HTMLElement);
-  expect(screen.getAllByRole('button',{name:'Pause Copy'})).toHaveLength(1);
-  act(() => { control.loadMetadata(100); control.canPlay(); control.end(); });
+  expect(screen.getAllByRole('button', { name: 'Pause Copy' })).toHaveLength(1);
+  act(() => {
+    control.loadMetadata(100);
+    control.canPlay();
+    control.end();
+  });
   expect(element.src).toContain('/two/audio');
   act(() => control.fail(MEDIA_ERR_DECODE));
   await waitFor(() => expect(element.src).toContain('/one/audio'));
   act(() => control.fail(MEDIA_ERR_DECODE));
   await screen.findByText(/2 skipped/);
   expect(statusOf()).toBe('error');
+});
+
+it.each(['pending', 'unavailable', 'ready'])('seeks the media duration with %s peaks', async (status) => {
+  const peaks = vi.fn(() =>
+    json({
+      status,
+      file_id: 'flac-a',
+      retry_after_ms: 60000,
+      bucket_count: 1,
+      full_scale: 32767,
+      truncated: false,
+      duration_ms: 90000,
+      encoding: 'int16le-minmax-interleaved',
+      channel_reduction: 'peak-across-channels',
+      amplitude_scaling: 'none',
+      sample_format: 's16le',
+      peaks: 'AID/fw==',
+    }),
+  );
+  const { control, element } = await mount({ [`${API}/catalogue/files/flac-a/peaks`]: peaks });
+  fireEvent.click(screen.getByRole('button', { name: 'Start flac-a' }));
+  act(() => {
+    control.loadMetadata(200);
+    control.canPlay();
+  });
+  await waitFor(() => expect(peaks).toHaveBeenCalledOnce());
+  const seek = screen.getByRole('slider', { name: 'Seek' });
+  if (status === 'ready') await waitFor(() => expect(seek.querySelector('path')).toBeTruthy());
+  else expect(seek.querySelector('svg')).toBeNull();
+  seek.getBoundingClientRect = () => new DOMRect(10, 0, 100, 32);
+  seek.setPointerCapture = vi.fn();
+  seek.hasPointerCapture = () => true;
+  fireEvent.pointerDown(seek, { button: 0, clientX: 35, pointerId: 1 });
+  expect(element.currentTime).toBe(50);
+  fireEvent.pointerMove(seek, { clientX: 85, pointerId: 1 });
+  expect(element.currentTime).toBe(150);
+  fireEvent.keyDown(seek, { key: 'ArrowRight' });
+  expect(element.currentTime).toBe(155);
 });

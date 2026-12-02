@@ -75,6 +75,7 @@ export interface Overview {
 }
 
 export interface CatalogueFile {
+  revision_id?: string | null;
   playable: boolean;
   id: string;
   path: string;
@@ -735,7 +736,8 @@ export const api = {
 
   /** The range-aware audio stream for one catalogue file (ADR-0024). Handed
    * to an audio element, never fetched by `request`: the response is bytes. */
-  audioUrl: (fileId: string) => `${BASE}/catalogue/files/${encodeURIComponent(fileId)}/audio`,
+  peaks: (id: string, revision?: string) => request<import("./playback/envelope").Envelope>(`/catalogue/files/${encodeURIComponent(id)}/peaks${revision ? "?revision="+encodeURIComponent(revision) : ""}`),
+  audioUrl: (fileId: string, revision?: string) => `${BASE}/catalogue/files/${encodeURIComponent(fileId)}/audio${revision ? "?revision="+encodeURIComponent(revision) : ""}`,
 
   /**
    * Ask the audio endpoint *why* a stream failed.
@@ -746,10 +748,10 @@ export const api = {
    * player asks for one byte and reads the structured envelope. Resolves with
    * `{ status: null }` when the request itself could not be made.
    */
-  probeAudio: async (fileId: string): Promise<AudioProbe> => {
+  probeAudio: async (fileId: string, revision?: string): Promise<AudioProbe> => {
     let response: Response;
     try {
-      response = await fetch(api.audioUrl(fileId), { headers: { range: 'bytes=0-0' } });
+      response = await fetch(api.audioUrl(fileId, revision), { headers: { range: 'bytes=0-0' } });
     } catch {
       return { status: null, reason: null };
     }

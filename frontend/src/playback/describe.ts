@@ -133,6 +133,7 @@ const REFUSAL_REASON: Record<string, string> = {
   path_escaped: 'This file resolves outside the library and is not served.',
   symlink_refused: 'This file is reached through a symbolic link and is not served.',
   changed_on_disk: 'This file has changed since the last scan. Rescan the library to play it.',
+  revision_stale: 'This copy has changed. Refresh the catalogue and select it again.',
   no_revision: 'This file has no analysed revision yet.',
 };
 
