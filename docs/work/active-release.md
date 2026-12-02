@@ -99,7 +99,7 @@ Alembic head and not both branched from the current one.
 
 ### WORK-024 — Make the integration-test skip guard test database reachability, not variable presence
 Source: REQ-022
-Type: bug | Priority: high | Status: ready
+Type: bug | Priority: high | Status: done
 The release prerequisite, and the only item here that is not playback. `make verify` fails
 outright without the development database up, because `Makefile:24` exports
 `TRACKLEDGER_TEST_DATABASE_URL` unconditionally while the guard at
@@ -316,6 +316,34 @@ real music are committed. Per item, additionally:
   is proved not to be silently skipping. The reachability probe carries a short explicit timeout.
   This item is verified before the other six are briefed, since it is what makes their own
   verification meaningful.
+
+  **Verified — measured by the release coordinator, not only reported by the implementer.**
+  All runs below were executed, and the final full run used a private PostgreSQL container on
+  port 55440 with no other process touching it, because the shared development database does
+  not tolerate concurrent runs (see the deferred items).
+
+  - `make verify` with no test database: **exit 0, 565 passed, 286 skipped, 0 errors.** The
+    recorded baseline was 546 passed and 280 errors, so the 280 errors are gone and the gate
+    now means something when run on a machine without `make dev-db`.
+  - `make verify` with a test database: **exit 0, 851 passed, 0 skipped** — the same
+    integration tests execute rather than skip.
+  - Skip sets from `make test` and a direct `pytest` with the variable unset: **284 lines
+    each, byte-identical** (`diff` empty). Compared manually; there is no automated test for
+    the comparison, and the criterion asked for the comparison rather than for a test of it.
+  - Wrong-but-present URL: the four `TestWrongButPresentDatabase` tests pass, failing rather
+    than skipping, with the password masked in the message (`trackledger:***@…`).
+  - `TRACKLEDGER_REQUIRE_TEST_DATABASE=1` with the database down: **18 errors, not skips**,
+    which is the mechanism the CI gate relies on.
+  - Probe suite with the database down: 21 passed, 4 skipped (the integration-marked ones).
+  - Final full tree, every agent's work in place, isolated database: **exit 0, 852 passed, 0
+    skipped; frontend 2 files, 9 tests passed; both Compose files valid.**
+
+  **Not verified, and it cannot be locally:** none of the CI behaviour has run on GitHub
+  Actions. `$RUNNER_TEMP` expansion, the heredoc inside the workflow's `run:` block and
+  `uv run python -` finding its interpreter are reasoned, not executed. The checker script
+  itself was extracted and run against real pytest junit output in both directions — clean
+  with a database up, exiting 1 and listing 18 skipped tests when pointed at a dead port. The
+  first real CI run is the test of the step.
 - **WORK-001** — A fixture-backed test for each of: 206 with correct Content-Range, 416 on an
   unsatisfiable range, 200 with no Range header, HEAD parity, and each malformed range class.
   Traversal, absolute path, symlink escape, excluded directory and quarantine subtree each
@@ -441,3 +469,39 @@ about concurrency and it should not be stretched to cover this.
 My read: specified work once someone picks the approach, but the approach is a genuine choice,
 so this is a decision for the owner before it becomes a backlog item. Not a blocker for 0.3.5 —
 the mitigation for the rest of this release is simply that I serialise verification runs.
+
+### The probe's default database URL is pinned to the Makefile only by two comments
+`DEFAULT_TEST_DATABASE_URL` in `backend/tests/database_probe.py` duplicates the URL the
+Makefile composes from `DEV_DB_USER`, `DEV_DB_PASSWORD`, `DEV_DB_PORT` and `DEV_DB_NAME`. The
+duplication is deliberate and I accepted it during WORK-024: without the fallback, `make`
+(which always exports the variable) and a direct `pytest` would disagree on what to probe
+whenever a database is up, and the criterion requiring their skip sets to match would fail.
+Neither side can reasonably compute the other — Make shelling out to `uv` on every invocation
+is worse than the duplication.
+
+Both sides now carry a comment saying so. What neither carries is enforcement, and
+test-engineer proposed the obvious closure: a test asserting the constant equals the URL the
+Makefile composes, which would turn a convention into a check. It could not add it, because
+reading the Makefile is outside its paths, and I declined to widen the item for it.
+
+I declined deliberately rather than from lack of time, and the reasoning is worth recording
+because it cuts the other way from a decision I made an hour earlier. I *did* ask for the
+equivalent pin on the CI gate's wording, because that gate fails silently — a reworded
+message leaves CI green while catching nothing, which is the worst shape a failure can take.
+This hazard is visibly different: if the constant drifts from the Makefile, integration tests
+skip, and a skip count is printed in every run. It is cheap to notice and cheap to fix. The
+CI pin bought protection against silence; this one would buy protection against something
+already loud.
+
+There is a second thing the comments do not record, raised by test-engineer and in my view the
+more substantive half: falling back to the `make dev-db` database when the variable is unset
+is a *project-level behaviour change*, because a direct `pytest` run now resets the public
+schema of whatever is listening on port 55432 instead of skipping. That is defensible — the
+port is non-standard precisely to avoid collisions, and the credentials must also match — but
+it is currently recorded only in a module docstring. A short paragraph in the project's
+testing notes would be the right home; a standalone ADR would be too much for it, and
+test-engineer and I agreed on that.
+
+My read: specified work, small, and it can go straight to `backlog.yml` with `source_release`
+set — type `chore` or `maintenance`, low priority. The behaviour-change note is the part worth
+doing first.
