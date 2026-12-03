@@ -13,7 +13,7 @@ other two mechanisms reporting ``unavailable`` and saying why. A missing program
 must therefore be a *reported capability*, never an import error and never a
 failed job.
 
-**A capability is probed once per process and cached.** The programs do not
+**Working programs are cached per process. Unusable programs are rechecked after a minute.** The programs do not
 appear and disappear underneath a running worker, and probing them per file
 would add two process starts to every file in a 45,000-file library.
 
@@ -28,6 +28,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import lru_cache
@@ -52,10 +53,9 @@ __all__ = [
 
 _logger = get_logger(__name__)
 
-#: How long a version probe may take. Far shorter than the analysis timeout: a
-#: program that cannot print its own version in two seconds is not one to hand
-#: a 60 MB FLAC to.
-_PROBE_TIMEOUT_SECONDS = 5.0
+# Allow for loading shared libraries on a cold start.
+_PROBE_TIMEOUT_SECONDS = 15.0
+_PROBE_RETRY_SECONDS = 60.0
 
 #: Cap on captured output. A version banner is a few hundred bytes; anything
 #: larger is a program misbehaving, and reading it unbounded is how a worker
@@ -304,7 +304,7 @@ def probe_program(name: str, configured_path: str, version_argument: str) -> Ext
 
 
 @lru_cache(maxsize=8)
-def _cached_report(ffmpeg_path: str, fpcalc_path: str) -> CapabilityReport:
+def _cached_report(ffmpeg_path: str, fpcalc_path: str) -> tuple[CapabilityReport, float]:
     report = CapabilityReport(
         ffmpeg=probe_program("ffmpeg", ffmpeg_path, "-version"),
         fpcalc=probe_program("fpcalc", fpcalc_path, "-version"),
@@ -316,12 +316,17 @@ def _cached_report(ffmpeg_path: str, fpcalc_path: str) -> CapabilityReport:
         fpcalc=report.fpcalc.status.value,
         fpcalc_version=report.fpcalc.version,
     )
-    return report
+    unusable = any(p.status is ProgramStatus.UNUSABLE for p in (report.ffmpeg, report.fpcalc))
+    return report, time.monotonic() + _PROBE_RETRY_SECONDS if unusable else float("inf")
 
 
 def capability_report(ffmpeg_path: str, fpcalc_path: str) -> CapabilityReport:
     """Probe both programs, cached per process and per configured path."""
-    return _cached_report(ffmpeg_path, fpcalc_path)
+    report, expires = _cached_report(ffmpeg_path, fpcalc_path)
+    if time.monotonic() >= expires:
+        _cached_report.cache_clear()
+        report, _ = _cached_report(ffmpeg_path, fpcalc_path)
+    return report
 
 
 def clear_capability_cache() -> None:

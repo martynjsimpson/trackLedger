@@ -305,6 +305,7 @@ class AnalysisEngine:
         self._factory = factory
         self._settings = settings
         self._should_stop = should_stop or (lambda: False)
+        self._next_checkpoint = 0.0
         self._on_progress = on_progress
         self._capabilities = capability_report(settings.ffmpeg_path, settings.fpcalc_path)
         self._fingerprints: OrderedDict[UUID, tuple[int, ...]] = OrderedDict()
@@ -596,6 +597,7 @@ class AnalysisEngine:
             if self._should_stop():
                 break
             progress.current = index
+            self._report_if_due(progress)
 
             plan = self._mechanism_plan(mechanism, subject)
             if plan is None:
@@ -1104,6 +1106,7 @@ class AnalysisEngine:
         for block_key, revision_ids in self._blocks(library_id, kind):
             if self._should_stop():
                 break
+            self._report_if_due(progress)
             if len(revision_ids) > self._settings.analysis_max_block_size:
                 progress.blocks_capped += 1
                 _logger.info(
@@ -1121,6 +1124,8 @@ class AnalysisEngine:
             ]
             per_file: dict[UUID, int] = {}
             for pair in pairs:
+                progress.current = progress.candidate_pairs_examined
+                self._report_if_due(progress)
                 if pair in seen:
                     continue
                 # Bound the contribution of any one file, so a popular title
@@ -1516,6 +1521,7 @@ class AnalysisEngine:
             if self._should_stop():
                 break
             progress.current = index
+            self._report_if_due(progress)
             try:
                 with self._factory() as session, session.begin():
                     candidates = candidates_for_group(session, library_id, group_key)
@@ -1563,6 +1569,7 @@ class AnalysisEngine:
             if self._should_stop():
                 break
             progress.current = index
+            self._report_if_due(progress)
             try:
                 with self._factory() as session, session.begin():
                     progress.suggestions += suggest_inheritance(
@@ -1602,6 +1609,11 @@ class AnalysisEngine:
 
     # -- completion -----------------------------------------------------------
 
+    def _report_if_due(self, progress: AnalysisProgress) -> None:
+        # Reused evidence and rejected pairs can fill an entire lease without a write.
+        if time.monotonic() >= self._next_checkpoint:
+            self._report(progress)
+
     def _report(self, progress: AnalysisProgress) -> None:
         """Report progress, and renew the library reservation with it.
 
@@ -1630,6 +1642,7 @@ class AnalysisEngine:
                 )
         if self._on_progress is not None:
             self._on_progress(progress)
+        self._next_checkpoint = time.monotonic() + self._settings.job_lease_seconds / 3
 
     def _finalise(
         self,
