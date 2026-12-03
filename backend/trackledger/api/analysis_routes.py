@@ -20,7 +20,7 @@ here is what is missing" instead of a number.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, Field
@@ -48,9 +48,6 @@ from trackledger.persistence.catalogue import (
     ScanRun,
 )
 from trackledger.persistence.library import resolve_library
-
-if TYPE_CHECKING:
-    from sqlalchemy.orm import Session
 
 __all__ = ["analysis_router"]
 
@@ -106,28 +103,6 @@ class AnalysisRequest(BaseModel):
     mechanisms: list[str] = Field(default_factory=list)
 
 
-def _eligible_count(session: Session, library_id: Any) -> int:
-    """Files that may participate in analysis.
-
-    The same predicate the engine uses, so the denominator on the Duplicates
-    page is the number the run actually worked through rather than a different
-    count that happens to be nearby.
-    """
-    return int(
-        session.execute(
-            select(func.count())
-            .select_from(File)
-            .join(FileRevision, File.current_revision_id == FileRevision.id)
-            .where(
-                File.library_id == library_id,
-                File.state == FileState.PRESENT.value,
-                File.kind == FileKind.AUDIO_SUPPORTED.value,
-                FileRevision.parse_status != ParseStatus.UNREADABLE.value,
-            )
-        ).scalar_one()
-    )
-
-
 @analysis_router.get("/analysis/status")
 def analysis_status(session: SessionDep, settings: SettingsDep, _owner: OwnerDep) -> dict[str, Any]:
     """Coverage, freshness and capability, per mechanism.
@@ -144,13 +119,24 @@ def analysis_status(session: SessionDep, settings: SettingsDep, _owner: OwnerDep
         )
 
     capabilities = capability_report(settings.ffmpeg_path, settings.fpcalc_path)
-    eligible = _eligible_count(session, library.id)
+    eligible_revisions = (
+        select(FileRevision.id)
+        .select_from(File)
+        .join(FileRevision, File.current_revision_id == FileRevision.id)
+        .where(
+            File.library_id == library.id,
+            File.state == FileState.PRESENT.value,
+            File.kind == FileKind.AUDIO_SUPPORTED.value,
+            FileRevision.parse_status != ParseStatus.UNREADABLE.value,
+        )
+    )
+    eligible = session.scalar(select(func.count()).select_from(eligible_revisions.subquery())) or 0
 
     counted = {
         (mechanism, state): count
         for mechanism, state, count in session.execute(
             select(FileEvidence.mechanism, FileEvidence.status, func.count())
-            .where(FileEvidence.library_id == library.id)
+            .where(FileEvidence.revision_id.in_(eligible_revisions))
             .group_by(FileEvidence.mechanism, FileEvidence.status)
         ).all()
     }

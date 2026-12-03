@@ -15,7 +15,15 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
-## 0.3.5 — Audition
+## 0.3.6 — Duplicate analysis fixes (Released)
+
+### Fixed
+
+- Duplicate analysis renews its lease during long stretches of evidence reuse and fingerprint comparison, so it can reach keeper selection even when few new matches are found.
+- The FFmpeg version check allows 15 seconds for startup. After an unsuccessful launch, the next capability check after one minute retries the probe. The dashboard now describes unavailable evidence checks accurately.
+- Duplicate coverage counts only the current revisions of eligible files. Evidence from earlier revisions could push coverage above 100%.
+
+## 0.3.5 — Audition (Released)
 
 ### Added
 

@@ -413,7 +413,7 @@ function Coverage({ status }: { status: NonNullable<Awaited<ReturnType<typeof ap
               {lastRun.evidence_failed > 0 &&
                 ` ${lastRun.evidence_failed.toLocaleString()} file(s) could not be analysed.`}
               {lastRun.evidence_unavailable > 0 &&
-                ` ${lastRun.evidence_unavailable.toLocaleString()} needed a program that is not installed.`}
+                ` ${lastRun.evidence_unavailable.toLocaleString()} evidence checks were unavailable.`}
               {lastRun.blocks_capped > 0 &&
                 ` ${lastRun.blocks_capped.toLocaleString()} oversized candidate block(s) were skipped.`}
               {lastRun.pairs_capped && ' The pair limit for one run was reached.'}

@@ -1,8 +1,16 @@
 # Active Release
 
+Version: 0.3.6
+Branch: 0.3.6
+Status: released
+
+Duplicate analysis lease renewal, FFmpeg probe recovery and dashboard coverage are recorded in the [changelog](../../CHANGELOG.md). The analysis and duplicates API suites passed all 102 tests.
+
+## Previous release — Audition
+
 Version: 0.3.5
 Branch: release/trackledger-0.3.5
-Status: ready-for-release
+Status: released
 
 
 <!--

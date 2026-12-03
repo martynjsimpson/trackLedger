@@ -53,6 +53,7 @@ from trackledger.persistence.catalogue import File, FileRevision, Library, ScanM
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from trackledger.analysis.engine import AnalysisProgress
     from trackledger.config import Settings
 
 pytestmark = pytest.mark.integration
@@ -227,6 +228,32 @@ class TestTheRunItself:
         """So a run that could not fingerprint says why, months later."""
         capabilities = analysed["result"].detail["capabilities"]
         assert {program["name"] for program in capabilities["programs"]} == {"ffmpeg", "fpcalc"}
+
+    def test_coverage_excludes_superseded_revisions(self, analysed: dict[str, Any]) -> None:
+        from unittest.mock import Mock
+
+        from trackledger.api.analysis_routes import analysis_status
+
+        with analysed["factory"]() as session:
+
+            def covered() -> int:
+                status = analysis_status(session, analysed["settings"], Mock())
+                return next(
+                    int(row["with_evidence"])
+                    for row in status["mechanisms"]
+                    if row["mechanism"] == "text"
+                )
+
+            before = covered()
+            file = session.execute(
+                select(File)
+                .join(FileEvidence, File.current_revision_id == FileEvidence.revision_id)
+                .where(FileEvidence.mechanism == "text", FileEvidence.status == "ok")
+                .limit(1)
+            ).scalar_one()
+            file.current_revision_id = None
+            session.flush()
+            assert covered() == before - 1
 
 
 class TestExactGrouping:
@@ -650,6 +677,29 @@ class TestIncrementalReuse:
         assert second.progress.evidence_computed == 0
         assert second.progress.evidence_reused > 0
 
+    def test_reused_evidence_and_pairs_checkpoint_before_stage_end(
+        self, analysed: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from itertools import count
+        from types import SimpleNamespace
+
+        # Advance only the analysis clock. The database lease still uses real time.
+        ticks = count(step=analysed["settings"].job_lease_seconds / 2)
+        monkeypatch.setattr(
+            "trackledger.analysis.engine.time", SimpleNamespace(monotonic=ticks.__next__)
+        )
+        checkpoints: dict[str, set[int]] = {}
+
+        def report(progress: AnalysisProgress) -> None:
+            checkpoints.setdefault(progress.stage, set()).add(progress.current)
+
+        engine = AnalysisEngine(analysed["factory"], analysed["settings"], on_progress=report)
+        result = engine.run(analysed["library_id"], mode="incremental")
+        assert result.status is AnalysisStatus.COMPLETED
+        for stage in ("text evidence", "text candidates"):
+            # The initial and final checkpoints alone would leave a long run unprotected.
+            assert len(checkpoints[stage]) > 2
+
     def test_a_second_run_records_no_duplicate_evidence_rows(
         self, analysed: dict[str, Any]
     ) -> None:
@@ -854,6 +904,33 @@ class TestReadOnlySafety:
 
 
 class TestCapabilityDegradation:
+    def test_transient_probe_failure_expires(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        from trackledger.analysis import capabilities
+
+        clock = Mock(return_value=0.0)
+        probe = Mock(
+            side_effect=[
+                capabilities.ExternalProgramTimeoutError("slow startup"),
+                (b"fpcalc version 1", ""),
+                (b"ffmpeg version 7", ""),
+                (b"fpcalc version 1", ""),
+            ]
+        )
+        monkeypatch.setattr(capabilities, "time", SimpleNamespace(monotonic=clock))
+        monkeypatch.setattr("trackledger.analysis.capabilities.shutil.which", lambda path: path)
+        monkeypatch.setattr(capabilities, "run_bounded", probe)
+        paths = ("retry-test-ffmpeg", "retry-test-fpcalc")
+        assert not capability_report(*paths).ffmpeg.is_available
+        assert not capability_report(*paths).ffmpeg.is_available
+        clock.return_value = 61.0
+        assert capability_report(*paths).ffmpeg.is_available
+        clock.return_value = 3600.0
+        assert capability_report(*paths).ffmpeg.is_available
+        assert probe.call_count == 4
+
     def test_a_missing_decoder_is_reported_not_fatal(self, analysed: dict[str, Any]) -> None:
         """ADR-0016's central requirement, exercised rather than asserted.
 

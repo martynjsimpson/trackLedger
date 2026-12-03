@@ -722,7 +722,8 @@ Releases are independently deployable.
 | 0.2 | Catalogue: auth, read-only scanning, tags, artwork, issue-driven overview, search | ✅ Released |
 | **0.2.5** | **Native FLAC and M4A support: native metadata and artwork, container and codec detection, format-aware statistics** | ✅ **Released** |
 | 0.3 | **Duplicate discovery and review:** five kinds of evidence in one review, explainable keepers, durable decisions, metadata inheritance suggestions. No writes | ✅ Released — awaiting NAS acceptance |
-| 0.3.5 | Audition physical copies, queue upcoming tracks and seek through cached waveforms | Release candidate |
+| 0.3.5 | Audition physical copies, queue upcoming tracks and seek through cached waveforms | ✅ Released |
+| 0.3.6 | Duplicate analysis lease renewal, FFmpeg probe recovery and accurate coverage counts | ✅ Released |
 | 0.4 | Planning: policy simulation, action queue, projection, approvals | Next |
 | 0.5 | Metadata: provider adapters, candidates, per-field decisions | Not started |
 | 0.6 | Enrichment: artwork, BPM and key analysis, quality hints | Not started |
