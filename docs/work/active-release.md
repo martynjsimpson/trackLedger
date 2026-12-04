@@ -1,8 +1,24 @@
 # Active Release
 
+Version: 0.3.8
+Branch: 0.3.8
+Status: ready-for-release
+
+## Verification — 0.3.8
+
+- The repository gate passed with 986 backend tests and 92 frontend tests. Both focused audio tests also passed, including the additional quiet-transition regression.
+
+- A disposable PostgreSQL library with 9,927 proven groups returned a preview of 5,553 suggestions in 0.24 seconds. After interruption, resumption, and one deliberately invalidated suggestion, the database contained 5,552 keeper decisions and 5,552 unwanted decisions. Repeating confirmation and running the worker again preserved those totals.
+- A generated MP3 with one second of added leading silence and 1.6 seconds of added trailing silence qualified under the default audio tolerances. A separately encoded version with changed music in the final second stayed in review.
+- Actionlint passed for CI, main verification and release. Local workflow checks exercised matching and stale PR evidence, a direct push, failed main verification and an off-main tag. Hosted workflow execution occurs after push.
+- The packaged stack passed all 73 smoke assertions using fixture music. Additional requests through the authenticated web proxy returned scan and analysis results, saved all eight eligible keeper groups, verified the candidate backlog and automatically matched two pairs.
+- A focused audio regression checks that quiet music mixed into the final second stays in review even when overall similarity exceeds 99%.
+
+## Previous release — Duplicate review
+
 Version: 0.3.7
 Branch: 0.3.7
-Status: ready-for-release
+Status: released
 
 ## Verification — 0.3.7
 

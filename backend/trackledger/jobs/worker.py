@@ -90,7 +90,7 @@ class _Context:
 
     @property
     def payload(self) -> dict[str, object]:
-        return self._job.payload
+        return {**self._job.payload, "job_id": str(self._job.job_id)}
 
     def checkpoint(
         self, *, current: int | None = None, total: int | None = None, stage: str | None = None
@@ -145,8 +145,12 @@ class Worker:
         # Registering them here keeps that dependency with the worker that owns
         # both.
         self._handlers = dict(HANDLERS)
+        from trackledger.jobs.keeper_batch import make_keeper_handler
+        from trackledger.jobs.recording_review import make_review_handler
         from trackledger.media.peaks import make_peak_handler
 
+        self._handlers["recording_review"] = make_review_handler(settings, self._factory)
+        self._handlers["accept_keepers"] = make_keeper_handler(self._factory)
         self._handlers[JobKind.PEAK_ENVELOPE.value] = make_peak_handler(settings, self._factory)
         self._handlers[JobKind.LIBRARY_SCAN.value] = make_scan_handler(settings, self._factory)
         self._handlers[JobKind.DUPLICATE_ANALYSIS.value] = make_analysis_handler(
@@ -320,7 +324,7 @@ class Worker:
                     retryable=False,
                 )
                 return
-            committed = queue.complete(session, job, worker_id=self.worker_id)
+            committed = queue.complete(session, job, worker_id=self.worker_id, result=result)
         if committed:
             _logger.info("job_finished", duration_seconds=round(elapsed, 3), result=result)
 

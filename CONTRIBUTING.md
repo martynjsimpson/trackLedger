@@ -220,9 +220,10 @@ any implementation begins — so everything built during the session already car
 A consequence worth knowing: an abandoned release has already bumped the version, and restoring it is part of
 abandoning the release rather than optional tidying.
 
-Releases are cut by pushing a tag on `main`, which triggers the release workflow: full verification, image
-builds, a mandatory smoke test of **those exact images**, publication to GHCR, and a GitHub release. Images
-are never rebuilt between passing the smoke gate and publication.
+Pull requests run the full suite. On a push to main, the verification workflow checks for a successful
+PR run that tested the merged source tree. If it cannot confirm that match, it runs the suite on main.
+A release tag waits for successful verification of its exact main commit. The release workflow then builds
+the images, smoke-tests those images, publishes them to GHCR and creates the GitHub release.
 
 Pre-release tags are not supported until an explicit policy exists.
 

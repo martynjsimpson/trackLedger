@@ -1,0 +1,39 @@
+name: Verify main
+on:
+  push:
+    branches: [main]
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+jobs:
+  provenance:
+    runs-on: ubuntu-latest
+    outputs:
+      reused: ${{ steps.check.outputs.reused }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - id: check
+        continue-on-error: true # An unavailable proof falls back to the full suite.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tree=$(git rev-parse HEAD^{tree})
+          api="repos/$GITHUB_REPOSITORY"
+          heads=$(gh api "$api/commits/$GITHUB_SHA/pulls" --jq ".[] | select(.merged_at and .base.ref == \"main\" and .merge_commit_sha == \"$GITHUB_SHA\") | .head.sha")
+          for head in $heads; do
+            runs=$(gh api "$api/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$head&status=success" --jq '.workflow_runs[].id')
+            for run in $runs; do
+              count=$(gh api "$api/actions/runs/$run/artifacts?name=tested-tree-$tree" --jq '.total_count')
+              if [ "$count" -gt 0 ]; then
+                echo "reused=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            done
+          done
+          echo "reused=false" >> "$GITHUB_OUTPUT"
+  verify:
+    needs: provenance
+    if: needs.provenance.outputs.reused != 'true'
+    uses: ./.github/workflows/ci.yml

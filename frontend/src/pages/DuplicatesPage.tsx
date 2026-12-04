@@ -1,5 +1,6 @@
 import { FileControls } from '../components/FileControls';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { RecordingRulePanel } from '../components/RecordingRulePanel';
 import { waveform, type Envelope } from '../playback/envelope';
 import {
   Alert, Badge, Button, Card, Code, Group, Loader, Modal, Pagination, SegmentedControl,
@@ -87,7 +88,7 @@ export function DuplicatesPage() {
   const [pairDecision, setPairDecision] = useState('undecided');
   const [pairPage, setPairPage] = useState(1);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
-  const [bulk, setBulk] = useState<{ keys: string[]; preview: BulkPreview } | null>(null);
+  const [bulk, setBulk] = useState<(BulkPreview & {batch_id:string}) | null>(null);
 
   const summary = useQuery({
     queryKey: ['duplicate-summary'],
@@ -162,29 +163,41 @@ export function DuplicatesPage() {
         ? 2000 : false,
   });
 
-  // Freeze the current filter into explicit keys, then preview. "Accept all
-  // 412 suggestions" must mean *those* 412, not a filter re-run later.
+  const [batchId, setBatchId] = useState(() => localStorage.getItem('keeperBatch'));
+  const [skipPage, setSkipPage] = useState(1);
+  const [showBatch, setShowBatch] = useState(false);
+  const batchStatus = useQuery({
+    queryKey: ['keeper-batch', batchId, skipPage],
+    enabled: !!batchId,
+    queryFn: () => api.keeperStatus(batchId ?? '', skipPage),
+    refetchInterval: (q) => (q.state.data && isTerminal(q.state.data.state) ? false : 2000),
+  });
+  useEffect(() => {
+    if (batchStatus.data && isTerminal(batchStatus.data.state)) {
+      for (const key of ['duplicate-groups', 'duplicate-summary', 'job-activity'])
+        void client.invalidateQueries({ queryKey: [key] });
+    }
+  }, [batchStatus.data, client]);
   const preview = useMutation({
-    mutationFn: async () => {
-      const selection = await api.duplicateSelection({
-        relation: relation || undefined,
-        decision_status: 'undecided',
-        recommendation: 'recommended',
-      });
-      const result = await api.bulkAcceptKeepers(selection.group_keys, true);
-      return { keys: selection.group_keys, preview: result };
-    },
+    mutationFn: () => api.keeperPreview(relation),
     onSuccess: setBulk,
   });
-
   const apply = useMutation({
-    mutationFn: (keys: string[]) => api.bulkAcceptKeepers(keys, false, keys.length),
-    onSuccess: () => {
+    mutationFn: api.confirmKeepers,
+    onSuccess: (_job, id) => {
+      localStorage.setItem('keeperBatch', id);
+      setBatchId(id);
+      setSkipPage(1);
+      setShowBatch(true);
       setBulk(null);
       refresh();
     },
   });
 
+  const resumeBatch = useMutation({
+    mutationFn: api.retryJob,
+    onSuccess: () => batchStatus.refetch(),
+  });
   const job = running.data;
 
   return (
@@ -290,7 +303,7 @@ export function DuplicatesPage() {
               multiline
               w={280}
               withArrow
-              label="Only proven equality groups can be accepted in bulk. Acoustic and tag candidates always need looking at individually."
+              label="Accept the recommended keeper across eligible proven equality groups."
             >
               <Button
                 size="xs"
@@ -335,6 +348,7 @@ export function DuplicatesPage() {
 
       {tab === 'candidates' && (
         <Stack gap="sm">
+          <RecordingRulePanel/>
           <Group gap="sm" align="flex-end">
             <Select
               size="xs"
@@ -351,7 +365,8 @@ export function DuplicatesPage() {
               size="xs"
               label="Your verdict"
               data={[
-                { value: 'undecided', label: 'Not yet judged' },
+                { value: 'undecided', label: 'Needs review' },
+                { value: 'automatic', label: 'Automatically matched' },
                 { value: 'equivalent', label: 'Confirmed the same' },
                 { value: 'distinct', label: 'Judged different' },
                 { value: '', label: 'Any' },
@@ -385,6 +400,19 @@ export function DuplicatesPage() {
         </Stack>
       )}
 
+      {preview.error && <Alert color="red">{preview.error.message}</Alert>}
+      {batchId && <Button variant="subtle" onClick={()=>setShowBatch(true)}>Keeper batch · {batchStatus.data?.state ?? 'Loading'} · {batchStatus.data?.saved ?? 0} saved</Button>}
+      <Modal opened={showBatch} onClose={()=>setShowBatch(false)} title="Keeper batch progress">
+        {batchStatus.error && <Alert color="red">{batchStatus.error.message}</Alert>}
+        {batchStatus.data && <Stack>
+          <Text>{batchStatus.data.state} · {batchStatus.data.processed} of {batchStatus.data.total} processed · {batchStatus.data.saved} saved · {batchStatus.data.processed-batchStatus.data.saved} skipped</Text>
+          {batchStatus.data.error && <Alert color="red">{batchStatus.data.error}</Alert>}
+          {batchStatus.data.skips.map(s=><Text key={s.group_key} size="xs">{s.group_key}: {s.reason}</Text>)}
+          {batchStatus.data.processed-batchStatus.data.saved>50 && <Pagination value={skipPage} onChange={setSkipPage} total={Math.ceil((batchStatus.data.processed-batchStatus.data.saved)/50)}/>}
+          {['failed','cancelled'].includes(batchStatus.data.state) && <Button loading={resumeBatch.isPending} onClick={()=>{if(batchStatus.data.job_id) resumeBatch.mutate(batchStatus.data.job_id);}}>Resume unfinished groups</Button>}
+          {resumeBatch.error && <Alert color="red">{resumeBatch.error.message}</Alert>}
+        </Stack>}
+      </Modal>
       <GroupDetailDrawer groupKey={openGroup} onClose={() => setOpenGroup(null)} />
 
       <Modal
@@ -393,7 +421,7 @@ export function DuplicatesPage() {
         title="Accept the suggested keeper in these groups"
         size="lg"
       >
-        {bulk && <BulkPreviewBody bulk={bulk} applying={apply.isPending} onApply={apply.mutate} />}
+        {apply.error && <Alert color="red">{apply.error.message}</Alert>}{bulk && <BulkPreviewBody preview={bulk} applying={apply.isPending} onApply={()=>apply.mutate(bulk.batch_id)} />}
       </Modal>
     </Stack>
   );
@@ -717,7 +745,7 @@ function PairCard({
             )}
             {pair.decision && (
               <Badge size="xs" color={pair.decision.verdict === 'distinct' ? 'gray' : 'green'}>
-                you judged: {pair.decision.verdict}
+                {pair.decision.automatic ? 'Automatically matched' : `you judged: ${pair.decision.verdict}`}
               </Badge>
             )}
           </Group>
@@ -768,6 +796,9 @@ function PairCard({
                     {side.path}
                   </Text>
                   <FileControls file={side} />
+                  {side.playable && pair.verification?.weakest_at !== undefined && !pair.decision && <details>
+                    <summary>Audition difference</summary><audio controls preload="none" src={api.audioUrl(side.file_id,side.revision_id)+ '#t='+Math.max(0,(index===1 ? pair.verification.weakest_b_at ?? pair.verification.weakest_at : pair.verification.weakest_at)-2)}/>
+                  </details>}
                   <Text fz="xs" c="dimmed">
                     {side.artist ?? '—'} — {side.title ?? '—'}
                   </Text>
@@ -813,8 +844,8 @@ function PairCard({
           )}
           {evidence.duration_delta_seconds !== undefined &&
             evidence.duration_delta_seconds !== null && (
-              <Text fz="xs" c={evidence.duration_corroborates ? 'dimmed' : 'yellow.4'}>
-                lengths differ by {evidence.duration_delta_seconds.toFixed(1)}s
+              <Text fz="xs" c={evidence.duration_corroborates === false ? 'yellow.4' : 'dimmed'}>
+                {evidence.duration_delta_seconds === 0 ? 'Durations match to recorded precision' : `Duration difference ${evidence.duration_delta_seconds.toFixed(2)} s`}
               </Text>
             )}
           {(evidence.contradictions ?? []).length > 0 && (
@@ -824,6 +855,9 @@ function PairCard({
           )}
         </Group>
 
+        {pair.decision?.automatic && <Text size="xs">{pair.decision.rationale}</Text>}
+        {pair.verification && <Text size="xs">{pair.verification.explanation}
+          {pair.verification.leading !== undefined && ` · Leading silence difference ${pair.verification.leading.toFixed(2)} s · Trailing silence difference ${pair.verification.trailing?.toFixed(2)} s · Musical duration difference ${pair.verification.duration?.toFixed(2)} s`}</Text>}
         {evidence.verdict && (
           <Text fz={10} c="dimmed">
             {evidence.verdict}
@@ -871,30 +905,31 @@ function CandidateWaveform({ side, envelope, seconds, longest, loading, error }:
  * settled, and reporting those afterwards is too late.
  */
 function BulkPreviewBody({
-  bulk,
+  preview,
   applying,
   onApply,
 }: {
-  bulk: { keys: string[]; preview: BulkPreview };
+  preview: BulkPreview;
   applying: boolean;
-  onApply: (keys: string[]) => void;
+  onApply: () => void;
 }) {
-  const { preview } = bulk;
+  const count = preview.groups_to_apply ?? 0;
   const applicable = preview.preview ?? [];
-  const keys = applicable.map((entry) => entry.group_key);
+
 
   return (
     <Stack gap="md">
       <Text size="sm">
-        {applicable.length === 0
+        {count === 0
           ? 'Nothing in this selection can be accepted in bulk.'
-          : `This will mark one copy as the keeper and ${preview.copies_to_mark_unwanted?.toLocaleString() ?? 0} as unwanted, across ${applicable.length.toLocaleString()} group(s) covering ${preview.files_affected?.toLocaleString() ?? 0} files.`}
+          : `This will mark one copy as the keeper and ${preview.copies_to_mark_unwanted?.toLocaleString() ?? 0} as unwanted, across ${count.toLocaleString()} group(s) covering ${preview.files_affected?.toLocaleString() ?? 0} files.`}
       </Text>
       <Text size="xs" c="dimmed">
         Recorded as what you want. Nothing is moved, changed or deleted by this.
       </Text>
 
-      {applicable.length > 0 && (
+      <Text size="xs">{preview.groups_requested.toLocaleString()} proven groups in scope · {(preview.groups_requested-count).toLocaleString()} already decided, stale or without an eligible keeper.</Text>
+      {count > 0 && (
         <Table fz="xs" striped withTableBorder>
           <Table.Thead>
             <Table.Tr>
@@ -916,9 +951,9 @@ function BulkPreviewBody({
           </Table.Tbody>
         </Table>
       )}
-      {applicable.length > 50 && (
+      {count > 50 && (
         <Text size="xs" c="dimmed">
-          Showing the first 50 of {applicable.length.toLocaleString()}.
+          Showing the first 50 of {count.toLocaleString()}.
         </Text>
       )}
 
@@ -942,10 +977,10 @@ function BulkPreviewBody({
       <Group justify="flex-end">
         <Button
           loading={applying}
-          disabled={applicable.length === 0}
-          onClick={() => onApply(keys)}
+          disabled={count === 0}
+          onClick={onApply}
         >
-          Accept {applicable.length.toLocaleString()} suggestion(s)
+          Accept {count.toLocaleString()} suggestion(s)
         </Button>
       </Group>
     </Stack>

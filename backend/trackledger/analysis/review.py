@@ -73,6 +73,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from trackledger.analysis.keeper import KeeperDecision
+    from trackledger.config import Settings
 
 __all__ = [
     "PAIR_KEY_PREFIX",
@@ -406,6 +407,11 @@ def group_state(session: Session, library_id: UUID, group_key: str) -> GroupStat
     )
 
 
+def lock_review(session: Session, library_id: UUID) -> None:
+    """Serialize overlapping keeper writes, including manual reviews."""
+    session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(str(library_id), 0))))
+
+
 def apply_decisions(
     session: Session,
     library_id: UUID,
@@ -426,6 +432,7 @@ def apply_decisions(
             changed since the review was loaded, or applying the set would leave
             some group containing these files with no valid surviving copy.
     """
+    lock_review(session, library_id)
     members = dict(group_members(session, library_id, group_key))
     if not members:
         raise DecisionRefusedError(
@@ -523,6 +530,24 @@ def apply_decisions(
     return recorded
 
 
+def recommend_for_pair(
+    session: Session, library_id: UUID, group_key: str, settings: Settings
+) -> KeeperDecision | None:
+    from trackledger.analysis.keeper import recommend_keeper
+
+    candidates = candidates_for_group(session, library_id, group_key)
+    if len(candidates) != 2:
+        return None
+    keeper = recommend_keeper(
+        candidates,
+        lossy_floor_bps=settings.keeper_lossy_floor_bps,
+        path_preferences=settings.keeper_path_preference_list,
+        audio_is_identical=False,
+    )
+    store_recommendation(session, library_id, group_key, keeper)
+    return keeper
+
+
 def decide_pair(
     session: Session,
     library_id: UUID,
@@ -540,6 +565,7 @@ def decide_pair(
     files actually changes — "persist until evidence changes", as DUP-04 words
     it.
     """
+    lock_review(session, library_id)
     first, second = sorted((revision_a, revision_b), key=str)
     rows = dict(
         session.execute(
@@ -603,6 +629,7 @@ def revoke_decision(
     future release required an *explicit* keeper before quarantine, revoking
     one would become dangerous, and this is where that would be caught.
     """
+    lock_review(session, library_id)
     decision = session.get(ReviewDecision, decision_id)
     if decision is None or decision.library_id != library_id or decision.revoked_at is not None:
         return False

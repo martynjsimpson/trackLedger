@@ -55,8 +55,12 @@ EXPECTED_TABLES = {
     "duplicate_group_member",
     "duplicate_edge",
     "keeper_recommendation",
+    "keeper_batch",
+    "keeper_batch_item",
     "review_decision",
     "pair_decision",
+    "recording_policy",
+    "recording_measurement",
     "inheritance_suggestion",
 }
 

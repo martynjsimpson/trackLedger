@@ -50,6 +50,7 @@ dependencies = [
   # TECHNICAL_ARCHITECTURE.md §6. MIT-licensed, ships manylinux wheels, and is
   # only ever applied *within* a candidate block — never across the library.
   "rapidfuzz>=3.14,<4",
+  "numpy>=2.2,<3",
 ]
 
 [project.urls]

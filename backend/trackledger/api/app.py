@@ -35,6 +35,7 @@ from trackledger.api.auth import (
 from trackledger.api.catalogue_routes import catalogue_router
 from trackledger.api.deps import OwnerDep, SessionDep
 from trackledger.api.duplicate_routes import duplicate_router
+from trackledger.api.job_table import router as job_table_router
 from trackledger.api.media_routes import media_router
 from trackledger.api.status import assemble_status
 from trackledger.jobs import queue
@@ -152,6 +153,7 @@ def create_app(settings: Settings, *, engine: Engine | None = None) -> FastAPI:
     app.include_router(analysis_router, prefix=API_PREFIX)
     app.include_router(duplicate_router, prefix=API_PREFIX)
     app.include_router(media_router, prefix=API_PREFIX)
+    app.include_router(job_table_router, prefix=API_PREFIX)
     return app
 
 
@@ -520,6 +522,15 @@ def _install_routes(
             session.commit()
             return {"job_id": result["job_id"], "retry_of": str(job_id), "state": "queued"}
 
+        batch = None
+        if job.kind == "accept_keepers":
+            from trackledger.persistence.analysis import KeeperBatch
+
+            batch = session.get_one(
+                KeeperBatch, uuid.UUID(job.payload["batch_id"]), with_for_update=True
+            )
+            if batch.job_id != job.id:
+                raise HTTPException(409, "This batch already has a newer job.")
         replacement = queue.enqueue(
             session,
             kind=job.kind,
@@ -527,6 +538,8 @@ def _install_routes(
             payload=dict(job.payload),
             max_attempts=job.max_attempts,
         )
+        if batch is not None:
+            batch.job_id = replacement.id
         new_id = replacement.id
         session.commit()
         _logger.info("job_retried", original_job_id=str(job_id), job_id=str(new_id), kind=job.kind)
@@ -543,11 +556,39 @@ def _install_routes(
             .scalars()
             .all()
         )
+        from trackledger.persistence.catalogue import File
+
+        legacy_ids = [
+            uuid.UUID(job.payload["file_id"])
+            for job in jobs
+            if job.kind == JobKind.PEAK_ENVELOPE
+            and job.payload.get("file_id")
+            and not job.payload.get("relative_path")
+        ]
+        paths = (
+            {
+                str(file_id): path
+                for file_id, path in session.execute(
+                    select(File.id, File.relative_path).where(File.id.in_(legacy_ids))
+                )
+            }
+            if legacy_ids
+            else {}
+        )
         return {
             "jobs": [
                 {
                     "job_id": str(job.id),
                     "kind": job.kind,
+                    "subject": {
+                        "file_id": job.payload.get("file_id"),
+                        "revision_id": job.payload.get("revision_id"),
+                        "path": job.payload.get("relative_path")
+                        or paths.get(job.payload.get("file_id", "")),
+                        "current_path": not bool(job.payload.get("relative_path")),
+                    }
+                    if job.kind == JobKind.PEAK_ENVELOPE
+                    else None,
                     "pool": job.pool,
                     "state": job.state,
                     "attempts": job.attempts,

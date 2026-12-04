@@ -79,3 +79,19 @@ it('reports a failed cache lookup without trying to generate either preview', as
   expect(await screen.findAllByText('Waveform unavailable')).toHaveLength(2);
   expect(net.requests.some(r => r.url.includes('/peaks'))).toBe(false);
 });
+
+it('confirms the entire frozen keeper batch when the modal displays only 50 examples', async () => {
+  localStorage.removeItem('keeperBatch');
+  const endpoint = API+'/duplicates/keeper-batches';
+  const net=mockFetch(appRoutes({
+    [endpoint]:()=>json({batch_id:'batch-1',groups_requested:9927,groups_to_apply:5553,files_affected:11106,
+      copies_to_mark_unwanted:5553,preview:Array.from({length:50},(_,i)=>({group_key:'bytes:'+i,members:2,reason:'Preferred location'})),exceptions:[]}),
+    [endpoint+'/batch-1']:({method})=>method==='POST'?json({job_id:'job-1'}):json({state:'running',total:5553,saved:100,processed:101,skips:[]}),
+  }));
+  await openDuplicates();
+  fireEvent.click(await screen.findByRole('button',{name:'Accept suggested keepers…'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Accept 5,553 suggestion(s)'}));
+  expect(await screen.findByText(/101 of 5553 processed/)).toBeTruthy();
+  expect(net.requests.filter(r=>r.method==='POST' && r.url===endpoint+'/batch-1')).toHaveLength(1);
+  localStorage.removeItem('keeperBatch');
+});

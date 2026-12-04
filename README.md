@@ -395,8 +395,24 @@ The page keeps these apart deliberately, because they support different conclusi
 | **Probably the same recording** | Aligned acoustic similarity, with coverage and duration agreeing | Anything on its own. A score is evidence, not a probability, and nothing acts on it without you |
 | **Similar tags** | Artist, title, filename and duration agree closely | Anything at all about the audio. A different recording of the same song looks exactly like this |
 
-The first three are proven and can be settled in bulk. The last two are candidates and always need your
-judgement — TrackLedger will never bulk-mark a weak match as unwanted.
+Under **Proven equality**, **Accept suggested keepers** previews all eligible groups in the selected
+relation. Confirm once to start a background job. Its progress dialog shows committed decisions and
+skipped groups. You can close the dialog, return to it, or resume unfinished work after a failure.
+
+Under **Candidates → Automatic recording matches**, enable audio matches, matching tags with verified
+audio, or both. Choose similarity, coverage, duration and leading/trailing silence limits. **Verify
+candidate audio** measures the current backlog. **Preview rules** shows how many pairs qualify and how
+many would return to review. **Apply rules to this library** records qualifying verdicts and enables
+the same checks after future duplicate analyses. Manual verdicts take precedence.
+
+**Needs review** shows unresolved pairs. A full-track check compares short audio windows through both
+fades. Extra near-digital silence can qualify within the configured allowance. A changed mix ending
+or an incomplete decode leaves the pair for review. The comparison currently checks mono and stereo recordings up to
+20 minutes. Choose **Automatically matched** to inspect the evidence or override a verdict.
+
+The **Jobs** page shows running work and a separate history of successes and failures. Each table has
+its own filters, sortable columns and pages. Expand a waveform job’s filename for its library path,
+file ID and revision ID.
 
 #### Choosing what to keep
 
@@ -729,7 +745,8 @@ Releases are independently deployable.
 | 0.3 | **Duplicate discovery and review:** five kinds of evidence in one review, explainable keepers, durable decisions, metadata inheritance suggestions. No writes | ✅ Released — awaiting NAS acceptance |
 | 0.3.5 | Audition physical copies, queue upcoming tracks and seek through cached waveforms | ✅ Released |
 | 0.3.6 | Duplicate analysis lease renewal, FFmpeg probe recovery and accurate coverage counts | ✅ Released |
-| 0.3.7 | Current-file candidates, side-by-side waveforms and clearer keeper review | Release candidate |
+| 0.3.8 | Release verification reuse, job history, recording rules and resumable keeper acceptance | Release candidate |
+| 0.3.7 | Current-file candidates, side-by-side waveforms and clearer keeper review | Released |
 | 0.4 | Planning: policy simulation, action queue, projection, approvals | Next |
 | 0.5 | Metadata: provider adapters, candidates, per-field decisions | Not started |
 | 0.6 | Enrichment: artwork, BPM and key analysis, quality hints | Not started |

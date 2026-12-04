@@ -156,7 +156,19 @@ export interface FilePage {
   files: CatalogueFile[];
 }
 
+export interface JobActivity extends Pick<Job,'job_id'|'kind'|'state'|'started_at'|'finished_at'|'subject'|'error'> {
+  mode: string | null;
+  coverage: boolean | null;
+  result: string | null;
+  progress_stage: string | null;
+  progress_current: number | null;
+  progress_total: number | null;
+  controllable: boolean;
+  errors: number | null;
+  inaccessible_paths: {path: string; error: string}[] | null;
+}
 export interface Job {
+  subject?: { file_id: string; revision_id: string; path: string | null; current_path: boolean } | null;
   job_id: string;
   kind: string;
   pool: string;
@@ -418,7 +430,33 @@ export interface PairSide {
   album: string | null;
 }
 
+export interface RecordingRules {
+  audio: boolean;
+  tags: boolean;
+  similarity: number;
+  coverage: number;
+  duration: number;
+  leading: number;
+  trailing: number;
+}
+export interface RulePreview {
+  audio: number;
+  tags: number;
+  review: number;
+  manual: number;
+  pending: number;
+  withdraw: number;
+  examples: [number, string, string, string][];
+}
 export interface CandidatePair {
+  verification?: {
+    explanation: string;
+    leading?: number;
+    trailing?: number;
+    duration?: number;
+    weakest_at?: number;
+    weakest_b_at?: number;
+  } | null;
   id: string;
   method: string;
   method_version: string;
@@ -430,11 +468,15 @@ export interface CandidatePair {
   evidence: Record<string, unknown>;
   a: PairSide | null;
   b: PairSide | null;
-  decision: { verdict: 'distinct' | 'equivalent'; rationale: string | null; decided_at: string } | null;
+  decision: {
+    automatic?: boolean;
+    verdict: 'distinct' | 'equivalent';
+    rationale: string | null;
+    decided_at: string;
+  } | null;
   review_group_key: string;
   first_seen_at: string;
 }
-
 export interface PairPage {
   total: number;
   page: number;
@@ -674,6 +716,7 @@ export const api = {
       body: JSON.stringify({ mode }),
     }),
 
+  jobActivity: (query: string) => request<{total: number; jobs: JobActivity[]}>(`/job-activity?${query}`),
   jobs: () => request<{ jobs: Job[] }>('/jobs'),
   job: (id: string) => request<Job & { events: { event: string; at: string }[] }>(`/jobs/${id}`),
   cancelJob: (id: string) =>
@@ -720,11 +763,41 @@ export const api = {
     ),
 
   /** Freezes the filter into explicit keys, so a bulk action acts on *those*. */
+  recordingRules: () => request<RecordingRules>('/duplicates/recording-rules'),
+  previewRules: (rules: RecordingRules) =>
+    request<RulePreview>('/duplicates/recording-rules/preview', {
+      method: 'POST',
+      body: JSON.stringify(rules),
+    }),
+  saveRules: (rules: RecordingRules) =>
+    request<{ job_id: string }>('/duplicates/recording-rules', {
+      method: 'PUT',
+      body: JSON.stringify(rules),
+    }),
+  verifyCandidates: () =>
+    request<{ job_id: string }>('/duplicates/recording-rules/verify', { method: 'POST' }),
   duplicateSelection: (filter: Omit<GroupFilter, 'sort' | 'direction' | 'page' | 'page_size'>) =>
     request<{ count: number; truncated: boolean; group_keys: string[] }>(
       '/duplicates/selection',
       { method: 'POST', body: JSON.stringify(filter) },
     ),
+  keeperPreview: (relation: string) =>
+    request<BulkPreview & { batch_id: string }>('/duplicates/keeper-batches', {
+      method: 'POST',
+      body: JSON.stringify({ relation: relation || null }),
+    }),
+  confirmKeepers: (id: string) =>
+    request<{ job_id: string }>(`/duplicates/keeper-batches/${id}`, { method: 'POST' }),
+  keeperStatus: (id: string, page = 1) =>
+    request<{
+      job_id: string | null;
+      state: string;
+      total: number;
+      processed: number;
+      saved: number;
+      error: string | null;
+      skips: { group_key: string; reason: string }[];
+    }>(`/duplicates/keeper-batches/${id}?page=${page}`),
   bulkAcceptKeepers: (groupKeys: string[], dryRun: boolean, expectedCount?: number) =>
     request<BulkPreview>('/duplicates/bulk/accept-keepers', {
       method: 'POST',

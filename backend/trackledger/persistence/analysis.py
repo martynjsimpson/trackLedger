@@ -819,6 +819,7 @@ class PairDecision(Base):
         ForeignKey("file.id", ondelete="CASCADE"), nullable=False
     )
 
+    automatic: Mapped[bool] = mapped_column(server_default=text("false"))
     verdict: Mapped[str] = mapped_column(String(16), nullable=False)
     rationale: Mapped[str | None] = mapped_column(Text, nullable=True)
 
@@ -904,3 +905,46 @@ class InheritanceSuggestion(Base):
         ForeignKey("analysis_run.id", ondelete="SET NULL"), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(nullable=False, server_default=utcnow_column())
+
+
+class KeeperBatch(Base):
+    """A frozen preview and its durable application cursor."""
+
+    __tablename__ = "keeper_batch"
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    library_id: Mapped[UUID] = mapped_column(ForeignKey("library.id", ondelete="CASCADE"))
+    job_id: Mapped[UUID | None] = mapped_column(ForeignKey("job.id", ondelete="SET NULL"))
+    total: Mapped[int]
+    processed: Mapped[int] = mapped_column(default=0)
+    saved: Mapped[int] = mapped_column(default=0)
+
+
+class KeeperBatchItem(Base):
+    __tablename__ = "keeper_batch_item"
+    batch_id: Mapped[UUID] = mapped_column(
+        ForeignKey("keeper_batch.id", ondelete="CASCADE"), primary_key=True
+    )
+    position: Mapped[int] = mapped_column(primary_key=True)
+    group_key: Mapped[str] = mapped_column(String(256))
+    keeper_id: Mapped[UUID]
+    members: Mapped[dict[str, Any]]
+    skip_reason: Mapped[str | None] = mapped_column(Text)
+
+
+class RecordingPolicy(Base):
+    __tablename__ = "recording_policy"
+    library_id: Mapped[UUID] = mapped_column(
+        ForeignKey("library.id", ondelete="CASCADE"), primary_key=True
+    )
+    rules: Mapped[dict[str, Any]]
+
+
+class RecordingMeasurement(Base):
+    __tablename__ = "recording_measurement"
+    revision_a_id: Mapped[UUID] = mapped_column(
+        ForeignKey("file_revision.id", ondelete="CASCADE"), primary_key=True
+    )
+    revision_b_id: Mapped[UUID] = mapped_column(
+        ForeignKey("file_revision.id", ondelete="CASCADE"), primary_key=True
+    )
+    evidence: Mapped[dict[str, Any]]
