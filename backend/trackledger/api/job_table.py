@@ -24,6 +24,7 @@ _ROWS = """
                 s.files_seen,s.files_added,s.files_updated,s.files_missing)
                 when a.id is not null then format('Examined %s pairs · Recorded %s · Built %s groups',
                 a.candidate_pairs_examined,a.pairs_recorded,a.groups_built)
+                when j.kind='accept_keepers' then j.progress_stage
                 when j.kind='recording_review' then format('Checked %s pairs', event.detail->>'checked')
                 when j.kind='peak_envelope' and event.detail->>'status'='superseded' then 'Superseded'
                 when p.status='ok' or (j.kind='peak_envelope' and event.detail->>'status'='ok') then 'Waveform recorded'
@@ -77,7 +78,7 @@ def activity(
         conditions.append("finished_at >= :since")
         params["since"] = since
     source = f" FROM ({_ROWS}) rows WHERE " + " AND ".join(conditions)
-    order = "coalesce(finished_at,now()) - started_at" if sort == "duration" else sort
+    order: str = "coalesce(finished_at,now()) - started_at" if sort == "duration" else sort
     order += " DESC" if descending else " ASC"
     total = session.scalar(text("SELECT count(*)" + source), params)
     rows = session.execute(

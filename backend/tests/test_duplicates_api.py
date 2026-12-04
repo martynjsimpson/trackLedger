@@ -855,3 +855,27 @@ def test_review_decisions_are_written_by_the_api_role(
             ).scalar_one()
             is not None
         )
+
+
+def test_durable_keeper_batch(client: TestClient, seeded: dict[str, Any]) -> None:
+    from types import SimpleNamespace
+
+    from sqlalchemy.orm import sessionmaker
+
+    from trackledger.jobs.keeper_batch import make_keeper_handler
+
+    preview = client.post("/api/v1/duplicates/keeper-batches", json={}).json()
+    assert preview["groups_to_apply"] == 1
+    url = "/api/v1/duplicates/keeper-batches/" + preview["batch_id"]
+    confirmed = client.post(url).json()
+    assert confirmed["job_id"] == client.post(url).json()["job_id"]
+    context = SimpleNamespace(
+        payload={"batch_id": preview["batch_id"]},
+        should_stop=lambda: False,
+        checkpoint=lambda **_kwargs: None,
+    )
+    run = make_keeper_handler(sessionmaker(seeded["engine"]))
+    assert run(context)["saved"] == 1
+    assert run(context)["saved"] == 1
+    assert client.get(url).json()["saved"] == 1
+    assert client.get("/api/v1/duplicates/summary").json()["groups"]["reviewed"] == 1

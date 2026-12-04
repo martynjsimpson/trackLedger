@@ -738,6 +738,9 @@ export const api = {
       '/duplicates/selection',
       { method: 'POST', body: JSON.stringify(filter) },
     ),
+  keeperPreview: (relation:string) => request<BulkPreview & {batch_id:string}>('/duplicates/keeper-batches',{method:'POST',body:JSON.stringify({relation:relation || null})}),
+  confirmKeepers: (id:string) => request<{job_id:string}>(`/duplicates/keeper-batches/${id}`,{method:'POST'}),
+  keeperStatus: (id:string,page=1) => request<{job_id:string|null;state:string; total:number; processed:number; saved:number; error:string|null; skips:{group_key:string;reason:string}[]}>(`/duplicates/keeper-batches/${id}?page=${page}`),
   bulkAcceptKeepers: (groupKeys: string[], dryRun: boolean, expectedCount?: number) =>
     request<BulkPreview>('/duplicates/bulk/accept-keepers', {
       method: 'POST',

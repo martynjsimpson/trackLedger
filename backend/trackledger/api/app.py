@@ -522,6 +522,15 @@ def _install_routes(
             session.commit()
             return {"job_id": result["job_id"], "retry_of": str(job_id), "state": "queued"}
 
+        batch = None
+        if job.kind == "accept_keepers":
+            from trackledger.persistence.analysis import KeeperBatch
+
+            batch = session.get_one(
+                KeeperBatch, uuid.UUID(job.payload["batch_id"]), with_for_update=True
+            )
+            if batch.job_id != job.id:
+                raise HTTPException(409, "This batch already has a newer job.")
         replacement = queue.enqueue(
             session,
             kind=job.kind,
@@ -529,6 +538,8 @@ def _install_routes(
             payload=dict(job.payload),
             max_attempts=job.max_attempts,
         )
+        if batch is not None:
+            batch.job_id = replacement.id
         new_id = replacement.id
         session.commit()
         _logger.info("job_retried", original_job_id=str(job_id), job_id=str(new_id), kind=job.kind)

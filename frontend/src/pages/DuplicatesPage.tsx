@@ -1,5 +1,5 @@
 import { FileControls } from '../components/FileControls';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { waveform, type Envelope } from '../playback/envelope';
 import {
   Alert, Badge, Button, Card, Code, Group, Loader, Modal, Pagination, SegmentedControl,
@@ -87,7 +87,7 @@ export function DuplicatesPage() {
   const [pairDecision, setPairDecision] = useState('undecided');
   const [pairPage, setPairPage] = useState(1);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
-  const [bulk, setBulk] = useState<{ keys: string[]; preview: BulkPreview } | null>(null);
+  const [bulk, setBulk] = useState<(BulkPreview & {batch_id:string}) | null>(null);
 
   const summary = useQuery({
     queryKey: ['duplicate-summary'],
@@ -162,29 +162,22 @@ export function DuplicatesPage() {
         ? 2000 : false,
   });
 
-  // Freeze the current filter into explicit keys, then preview. "Accept all
-  // 412 suggestions" must mean *those* 412, not a filter re-run later.
-  const preview = useMutation({
-    mutationFn: async () => {
-      const selection = await api.duplicateSelection({
-        relation: relation || undefined,
-        decision_status: 'undecided',
-        recommendation: 'recommended',
-      });
-      const result = await api.bulkAcceptKeepers(selection.group_keys, true);
-      return { keys: selection.group_keys, preview: result };
-    },
-    onSuccess: setBulk,
-  });
+  const [batchId,setBatchId] = useState(() => localStorage.getItem('keeperBatch'));
+  const [skipPage,setSkipPage]=useState(1);
+  const [showBatch,setShowBatch]=useState(false);
+  const batchStatus = useQuery({queryKey:['keeper-batch',batchId,skipPage],enabled:!!batchId,
+    queryFn:()=>api.keeperStatus(batchId ?? '',skipPage),refetchInterval:q=>q.state.data && isTerminal(q.state.data.state) ? false:2000});
+  useEffect(()=>{
+    if(batchStatus.data && isTerminal(batchStatus.data.state)) {
+      for(const key of ['duplicate-groups','duplicate-summary','job-activity']) void client.invalidateQueries({queryKey:[key]});
+    }
+  },[batchStatus.data,client]);
+  const preview = useMutation({mutationFn:()=>api.keeperPreview(relation),onSuccess:setBulk});
+  const apply = useMutation({mutationFn:api.confirmKeepers,onSuccess:(_job,id)=>{
+    localStorage.setItem('keeperBatch',id);setBatchId(id);setSkipPage(1);setShowBatch(true);setBulk(null);refresh();
+  }});
 
-  const apply = useMutation({
-    mutationFn: (keys: string[]) => api.bulkAcceptKeepers(keys, false, keys.length),
-    onSuccess: () => {
-      setBulk(null);
-      refresh();
-    },
-  });
-
+  const resumeBatch=useMutation({mutationFn:api.retryJob,onSuccess:()=>batchStatus.refetch()});
   const job = running.data;
 
   return (
@@ -385,6 +378,19 @@ export function DuplicatesPage() {
         </Stack>
       )}
 
+      {preview.error && <Alert color="red">{preview.error.message}</Alert>}
+      {batchId && <Button variant="subtle" onClick={()=>setShowBatch(true)}>Keeper batch · {batchStatus.data?.state ?? 'Loading'} · {batchStatus.data?.saved ?? 0} saved</Button>}
+      <Modal opened={showBatch} onClose={()=>setShowBatch(false)} title="Keeper batch progress">
+        {batchStatus.error && <Alert color="red">{batchStatus.error.message}</Alert>}
+        {batchStatus.data && <Stack>
+          <Text>{batchStatus.data.state} · {batchStatus.data.processed} of {batchStatus.data.total} processed · {batchStatus.data.saved} saved · {batchStatus.data.processed-batchStatus.data.saved} skipped</Text>
+          {batchStatus.data.error && <Alert color="red">{batchStatus.data.error}</Alert>}
+          {batchStatus.data.skips.map(s=><Text key={s.group_key} size="xs">{s.group_key}: {s.reason}</Text>)}
+          {batchStatus.data.processed-batchStatus.data.saved>50 && <Pagination value={skipPage} onChange={setSkipPage} total={Math.ceil((batchStatus.data.processed-batchStatus.data.saved)/50)}/>}
+          {['failed','cancelled'].includes(batchStatus.data.state) && <Button loading={resumeBatch.isPending} onClick={()=>{if(batchStatus.data.job_id) resumeBatch.mutate(batchStatus.data.job_id);}}>Resume unfinished groups</Button>}
+          {resumeBatch.error && <Alert color="red">{resumeBatch.error.message}</Alert>}
+        </Stack>}
+      </Modal>
       <GroupDetailDrawer groupKey={openGroup} onClose={() => setOpenGroup(null)} />
 
       <Modal
@@ -393,7 +399,7 @@ export function DuplicatesPage() {
         title="Accept the suggested keeper in these groups"
         size="lg"
       >
-        {bulk && <BulkPreviewBody bulk={bulk} applying={apply.isPending} onApply={apply.mutate} />}
+        {apply.error && <Alert color="red">{apply.error.message}</Alert>}{bulk && <BulkPreviewBody preview={bulk} applying={apply.isPending} onApply={()=>apply.mutate(bulk.batch_id)} />}
       </Modal>
     </Stack>
   );
@@ -871,30 +877,31 @@ function CandidateWaveform({ side, envelope, seconds, longest, loading, error }:
  * settled, and reporting those afterwards is too late.
  */
 function BulkPreviewBody({
-  bulk,
+  preview,
   applying,
   onApply,
 }: {
-  bulk: { keys: string[]; preview: BulkPreview };
+  preview: BulkPreview;
   applying: boolean;
-  onApply: (keys: string[]) => void;
+  onApply: () => void;
 }) {
-  const { preview } = bulk;
+  const count = preview.groups_to_apply ?? 0;
   const applicable = preview.preview ?? [];
-  const keys = applicable.map((entry) => entry.group_key);
+
 
   return (
     <Stack gap="md">
       <Text size="sm">
-        {applicable.length === 0
+        {count === 0
           ? 'Nothing in this selection can be accepted in bulk.'
-          : `This will mark one copy as the keeper and ${preview.copies_to_mark_unwanted?.toLocaleString() ?? 0} as unwanted, across ${applicable.length.toLocaleString()} group(s) covering ${preview.files_affected?.toLocaleString() ?? 0} files.`}
+          : `This will mark one copy as the keeper and ${preview.copies_to_mark_unwanted?.toLocaleString() ?? 0} as unwanted, across ${count.toLocaleString()} group(s) covering ${preview.files_affected?.toLocaleString() ?? 0} files.`}
       </Text>
       <Text size="xs" c="dimmed">
         Recorded as what you want. Nothing is moved, changed or deleted by this.
       </Text>
 
-      {applicable.length > 0 && (
+      <Text size="xs">{preview.groups_requested.toLocaleString()} proven groups in scope · {(preview.groups_requested-count).toLocaleString()} already decided, stale or without an eligible keeper.</Text>
+      {count > 0 && (
         <Table fz="xs" striped withTableBorder>
           <Table.Thead>
             <Table.Tr>
@@ -916,9 +923,9 @@ function BulkPreviewBody({
           </Table.Tbody>
         </Table>
       )}
-      {applicable.length > 50 && (
+      {count > 50 && (
         <Text size="xs" c="dimmed">
-          Showing the first 50 of {applicable.length.toLocaleString()}.
+          Showing the first 50 of {count.toLocaleString()}.
         </Text>
       )}
 
@@ -942,10 +949,10 @@ function BulkPreviewBody({
       <Group justify="flex-end">
         <Button
           loading={applying}
-          disabled={applicable.length === 0}
-          onClick={() => onApply(keys)}
+          disabled={count === 0}
+          onClick={onApply}
         >
-          Accept {applicable.length.toLocaleString()} suggestion(s)
+          Accept {count.toLocaleString()} suggestion(s)
         </Button>
       </Group>
     </Stack>

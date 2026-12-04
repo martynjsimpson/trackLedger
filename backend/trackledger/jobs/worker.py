@@ -145,8 +145,10 @@ class Worker:
         # Registering them here keeps that dependency with the worker that owns
         # both.
         self._handlers = dict(HANDLERS)
+        from trackledger.jobs.keeper_batch import make_keeper_handler
         from trackledger.media.peaks import make_peak_handler
 
+        self._handlers["accept_keepers"] = make_keeper_handler(self._factory)
         self._handlers[JobKind.PEAK_ENVELOPE.value] = make_peak_handler(settings, self._factory)
         self._handlers[JobKind.LIBRARY_SCAN.value] = make_scan_handler(settings, self._factory)
         self._handlers[JobKind.DUPLICATE_ANALYSIS.value] = make_analysis_handler(

@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select, union
+from sqlalchemy import func, or_, select, text, union
 
 from trackledger.analysis.review import (
     DecisionRefusedError,
@@ -44,11 +44,13 @@ from trackledger.analysis.review import (
     current_candidate_pair,
     decide_pair,
     group_state,
+    lock_review,
     pair_group_key,
     recommendation_for,
 )
 from trackledger.analysis.review import revoke_decision as revoke
 from trackledger.api.deps import OwnerDep, SessionDep, SettingsDep
+from trackledger.jobs.queue import enqueue
 from trackledger.logging import get_logger
 from trackledger.media.resolution import playable
 from trackledger.persistence.analysis import (
@@ -61,6 +63,8 @@ from trackledger.persistence.analysis import (
     GroupRelation,
     InheritanceIntent,
     InheritanceSuggestion,
+    KeeperBatch,
+    KeeperBatchItem,
     KeeperOutcome,
     KeeperRecommendation,
     PairDecision,
@@ -78,6 +82,7 @@ from trackledger.persistence.catalogue import (
     Library,
 )
 from trackledger.persistence.library import resolve_library
+from trackledger.persistence.models import Job
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -1141,6 +1146,8 @@ def bulk_accept_keepers(
             ),
         )
 
+    if not body.dry_run:
+        lock_review(session, library.id)
     eligible, exceptions = bulk_acceptable(session, library.id, body.group_keys)
 
     preview: list[dict[str, Any]] = []
@@ -1188,17 +1195,17 @@ def bulk_accept_keepers(
             },
         }
         try:
-            apply_decisions(
-                session,
-                library.id,
-                entry["group_key"],
-                wanted,
-                source="bulk_accept",
-                rationale="Accepted the recommended keeper in a bulk action.",
-            )
+            with session.begin_nested():
+                apply_decisions(
+                    session,
+                    library.id,
+                    entry["group_key"],
+                    wanted,
+                    source="bulk_accept",
+                    rationale="Accepted the recommended keeper in a bulk action.",
+                )
         except DecisionRefusedError as exc:
             # One refusal must not abandon the rest, and must not be silent.
-            session.rollback()
             failures.append({"group_key": entry["group_key"], "reason": str(exc)})
             continue
         applied.append(entry["group_key"])
@@ -1252,4 +1259,137 @@ def decide_inheritance(
             "Recorded as intent. Nothing has been written to any file — release 0.3 "
             "has no write path at all."
         ),
+    }
+
+
+@duplicate_router.post("/duplicates/keeper-batches")
+def preview_keepers(
+    body: SelectionRequest, session: SessionDep, _owner: OwnerDep
+) -> dict[str, Any]:
+    library = _library(session)
+    batch = KeeperBatch(library_id=library.id, total=0)
+    session.add(batch)
+    session.flush()
+    rows = session.execute(
+        text("""
+      WITH eligible AS (
+        SELECT g.group_key,k.recommended_file_id,
+               jsonb_object_agg(m.file_id::text,m.revision_id::text) AS members
+        FROM duplicate_group g
+        JOIN keeper_recommendation k USING (library_id,group_key)
+        JOIN duplicate_group_member m ON m.group_id=g.id
+        JOIN file f ON f.id=m.file_id
+        WHERE g.library_id=:library AND (:relation='' OR g.relation=:relation)
+          AND g.relation IN ('bytes','payload','decoded')
+          AND k.outcome='recommended' AND k.recommended_file_id IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM review_decision d WHERE d.library_id=g.library_id
+                          AND d.group_key=g.group_key AND d.revoked_at IS NULL)
+        GROUP BY g.group_key,k.recommended_file_id
+        HAVING bool_and(f.current_revision_id IS NOT DISTINCT FROM m.revision_id)
+          AND bool_or(m.file_id=k.recommended_file_id)
+      )
+      INSERT INTO keeper_batch_item (batch_id,position,group_key,keeper_id,members)
+      SELECT :batch,row_number() OVER (ORDER BY group_key)-1,group_key,recommended_file_id,members FROM eligible
+      RETURNING position
+    """),
+        {"batch": batch.id, "library": library.id, "relation": body.relation or ""},
+    )
+    batch.total = len(rows.all())
+    sample = list(
+        session.execute(
+            select(KeeperBatchItem, KeeperRecommendation.explanation)
+            .join(
+                KeeperRecommendation,
+                (KeeperRecommendation.library_id == library.id)
+                & (KeeperRecommendation.group_key == KeeperBatchItem.group_key),
+            )
+            .where(KeeperBatchItem.batch_id == batch.id)
+            .order_by(KeeperBatchItem.position)
+            .limit(50)
+        )
+    )
+    files = session.scalar(
+        text(
+            "SELECT count(*) FROM keeper_batch_item i, lateral jsonb_object_keys(i.members) WHERE i.batch_id=:batch"
+        ),
+        {"batch": batch.id},
+    )
+    matching = session.scalar(
+        select(func.count()).select_from(
+            _group_query(
+                library.id,
+                relation=body.relation,
+                decision_status=None,
+                recommendation=None,
+                min_members=None,
+            ).subquery()
+        )
+    )
+    result = {
+        "batch_id": str(batch.id),
+        "dry_run": True,
+        "groups_requested": matching,
+        "groups_to_apply": batch.total,
+        "files_affected": files,
+        "copies_to_mark_unwanted": int(files or 0) - batch.total,
+        "exceptions": [],
+        "preview": [
+            {
+                "group_key": i.group_key,
+                "keeper_file_id": str(i.keeper_id),
+                "members": len(i.members),
+                "reason": explanation.get("summary"),
+            }
+            for i, explanation in sample
+        ],
+    }
+    session.commit()
+    return result
+
+
+@duplicate_router.post("/duplicates/keeper-batches/{batch_id}")
+def confirm_keepers(batch_id: uuid.UUID, session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
+    batch = session.get(KeeperBatch, batch_id, with_for_update=True)
+    if not batch or not batch.total:
+        raise HTTPException(404, "No eligible suggestions in this preview")
+    if not batch.job_id:
+        job = enqueue(
+            session,
+            kind="accept_keepers",
+            pool="analysis",
+            payload={"batch_id": str(batch.id)},
+            idempotency_key=f"keepers:{batch.id}",
+        )
+        batch.job_id = job.id
+    job_id = batch.job_id
+    session.commit()
+    return {"job_id": str(job_id)}
+
+
+@duplicate_router.get("/duplicates/keeper-batches/{batch_id}")
+def keeper_status(
+    batch_id: uuid.UUID,
+    session: SessionDep,
+    _owner: OwnerDep,
+    page: Annotated[int, Query(ge=1)] = 1,
+) -> dict[str, Any]:
+    batch = session.get(KeeperBatch, batch_id)
+    if not batch:
+        raise HTTPException(404, "Keeper batch not found")
+    job = session.get(Job, batch.job_id) if batch.job_id else None
+    skips = session.scalars(
+        select(KeeperBatchItem)
+        .where(KeeperBatchItem.batch_id == batch.id, KeeperBatchItem.skip_reason.is_not(None))
+        .order_by(KeeperBatchItem.position)
+        .offset((page - 1) * 50)
+        .limit(50)
+    )
+    return {
+        "job_id": str(job.id) if job else None,
+        "state": job.state if job else "preview",
+        "error": job.error if job else None,
+        "total": batch.total,
+        "saved": batch.saved,
+        "processed": batch.processed,
+        "skips": [{"group_key": item.group_key, "reason": item.skip_reason} for item in skips],
     }
