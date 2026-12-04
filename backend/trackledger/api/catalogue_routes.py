@@ -714,6 +714,7 @@ def _duplicate_metrics(session: Session) -> list[MetricState]:
     file can be in both at once — adding them would count it twice and imply
     two removable copies where there is one.
     """
+    from trackledger.analysis.review import current_candidate_pair
     from trackledger.persistence.analysis import (
         AnalysisRun,
         AnalysisStatus,
@@ -758,12 +759,13 @@ def _duplicate_metrics(session: Session) -> list[MetricState]:
             select(func.count())
             .select_from(DuplicateEdge)
             .where(
+                current_candidate_pair(last_run.library_id),
                 DuplicateEdge.classification.in_(
                     [
                         EdgeClassification.PROBABLE_RECORDING.value,
                         EdgeClassification.RELATED_CANDIDATE.value,
                     ]
-                )
+                ),
             )
         ).scalar_one()
     )

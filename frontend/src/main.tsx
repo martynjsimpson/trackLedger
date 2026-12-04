@@ -1,6 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MantineProvider, createTheme } from '@mantine/core';
+import { Drawer, MantineProvider, Modal, createTheme } from '@mantine/core';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import '@mantine/core/styles.css';
 import { App } from './App';
@@ -9,6 +9,17 @@ import { App } from './App';
 // is a deliberate decision rather than drift.
 const theme = createTheme({
   primaryColor: 'indigo',
+  components: {
+    Drawer: Drawer.extend({
+      styles: { inner: { bottom: 'var(--app-shell-footer-offset, 0px)' } },
+    }),
+    Modal: Modal.extend({
+      styles: {
+        inner: { bottom: 'var(--app-shell-footer-offset, 0px)' },
+        content: { maxHeight: 'calc(100dvh - var(--app-shell-footer-offset, 0px) - 2 * var(--modal-y-offset))' },
+      },
+    }),
+  },
   fontFamily:
     '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
   fontFamilyMonospace: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',

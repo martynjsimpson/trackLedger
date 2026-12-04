@@ -15,6 +15,22 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+## 0.3.7 — Duplicate review
+
+### Added
+
+- Candidate pairs show cached waveforms on a shared time and volume scale. Playing a copy generates its waveform on demand.
+
+### Changed
+
+- The proven equality table separates the reason for the recommendation from the keeper’s filename and folder. Long paths wrap within the keeper column. Review opens the full comparison.
+
+### Fixed
+
+- The docked player stays above review drawers and dialogs. Their content scrolls within the space above the player.
+
+- Duplicate analysis compares current revisions of distinct, present files. The Candidates page and counts exclude historical matches, including two versions of the same file at one path.
+
 ## 0.3.6 — Duplicate analysis fixes (Released)
 
 ### Fixed

@@ -361,11 +361,16 @@ signing out or losing the session clears playback and queue state.
 
 Click or drag to seek. With the slider focused, use the arrow keys for five-second
 steps and Home or End for the endpoints. The seek bar works while a waveform is
-pending or unavailable. Only the current file requests a waveform. The media worker
+pending or unavailable. Starting playback requests waveform generation for that copy. The media worker
 uses FFmpeg to measure the extrema across all channels at the native sample rate,
 including silence, without normalisation. PostgreSQL caches the result by revision and
 algorithm settings. An over-limit track keeps the seek bar. After fixing a decode
 problem, retry the failed job in Jobs and reopen the track.
+
+The Candidates tab shows cached waveforms for the two current copies on a shared time
+and amplitude scale. Opening a page of candidates only reads the cache. Press Play
+on a copy to generate a missing waveform. The docked player stays accessible above
+the review drawer while you compare copies.
 
 ### Finding duplicates
 
@@ -724,6 +729,7 @@ Releases are independently deployable.
 | 0.3 | **Duplicate discovery and review:** five kinds of evidence in one review, explainable keepers, durable decisions, metadata inheritance suggestions. No writes | ✅ Released — awaiting NAS acceptance |
 | 0.3.5 | Audition physical copies, queue upcoming tracks and seek through cached waveforms | ✅ Released |
 | 0.3.6 | Duplicate analysis lease renewal, FFmpeg probe recovery and accurate coverage counts | ✅ Released |
+| 0.3.7 | Current-file candidates, side-by-side waveforms and clearer keeper review | Release candidate |
 | 0.4 | Planning: policy simulation, action queue, projection, approvals | Next |
 | 0.5 | Metadata: provider adapters, candidates, per-field decisions | Not started |
 | 0.6 | Enrichment: artwork, BPM and key analysis, quality hints | Not started |

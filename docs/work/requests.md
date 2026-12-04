@@ -52,6 +52,16 @@ a decision — do it, reject it, or park it against a named trigger.
 
 ## Inbox / needs refinement
 
+### REQ-026
+Request ID: REQ-026
+Title: Review completed duplicate groups while analysis continues
+Type: improvement
+Status: inbox
+Priority: medium
+Summary: Let the owner review a duplicate group and its suggested keeper as soon as the evidence needed for that group is ready. Show which results are ready while analysis continues elsewhere in the library.
+Notes: Preserve review decisions if later evidence changes a group. Review records the owner's intent and leaves the source files in place.
+Source: human request (direct)
+
 ### REQ-020
 Request ID: REQ-020
 Title: Choose which catalogue columns you see, and act on a selection in bulk

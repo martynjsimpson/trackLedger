@@ -10,6 +10,7 @@ from unittest.mock import Mock
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy import func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import QueuePool
 
@@ -18,7 +19,7 @@ from tests.test_media_streaming import env as env
 from trackledger.catalogue.formats import AudioCodec, Container
 from trackledger.media import peaks
 from trackledger.persistence.catalogue import File, FileRevision, FileTags
-from trackledger.persistence.models import Job
+from trackledger.persistence.models import FilePeaks, Job
 
 pytestmark = pytest.mark.integration
 
@@ -84,6 +85,29 @@ def run(env: Env, pending: dict[str, Any], **settings: object) -> dict[str, obje
 
     context.checkpoint.side_effect = check
     return peaks.make_peak_handler(env.settings.model_copy(update=settings), factory)(context)
+
+
+def test_candidate_previews_only_read_the_cache(env: Env) -> None:
+    first = add(env, "first.flac")
+    other = add(env, "other.flac")
+    endpoint = "/api/v1/catalogue/cached-peaks"
+    params = {"revisions": [str(first.revision_id), str(other.revision_id)]}
+    jobs = select(func.count()).select_from(Job)
+    before = env.session.execute(jobs).scalar_one()
+    assert env.client.get(endpoint, params=params).json() == {}
+    assert env.session.scalar(jobs) == before
+    assert (
+        env.session.scalar(select(FilePeaks).where(FilePeaks.revision_id == first.revision_id))
+        is None
+    )
+    env.session.commit()
+    pending = env.client.get(url(env, first)).json()
+    key = str(first.revision_id)
+    assert env.client.get(endpoint, params=params).json()[key]["status"] == "pending"
+    assert run(env, pending)["status"] == "ok"
+    ready = env.client.get(url(env, first)).json()
+    assert env.client.get(endpoint, params=params).json() == {key: ready}
+    assert env.session.scalar(jobs) == before + 1
 
 
 def test_generation(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:

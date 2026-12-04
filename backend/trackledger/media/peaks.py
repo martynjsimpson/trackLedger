@@ -41,6 +41,38 @@ def unavailable(reason: str) -> dict[str, Any]:
     }
 
 
+def ready_envelope(row: FilePeaks) -> dict[str, Any]:
+    if not (row.peaks and row.bucket_count and row.sample_count and row.analysed_seconds):
+        return dict(
+            file_id=str(row.file_id),
+            revision_id=str(row.revision_id),
+            **unavailable("decode_failed"),
+        )
+    return {
+        "file_id": str(row.file_id),
+        "revision_id": str(row.revision_id),
+        "status": "ready",
+        "algorithm": row.algorithm,
+        "algorithm_version": row.algorithm_version,
+        "peaks": base64.b64encode(row.peaks).decode(),
+        "encoding": "int16le-minmax-interleaved",
+        "bucket_count": row.bucket_count,
+        "full_scale": 32767,
+        "duration_ms": row.duration_ms,
+        "sample_rate_hz": row.sample_rate_hz,
+        "source_channels": row.source_channels,
+        "sample_count": row.sample_count,
+        "samples_per_bucket": row.sample_count / row.bucket_count,
+        "bucket_duration_ms": 1000 * row.analysed_seconds / row.bucket_count,
+        "channel_reduction": "peak-across-channels",
+        "amplitude_scaling": "none",
+        "sample_format": "s16le",
+        "analysed_seconds": row.analysed_seconds,
+        "truncated": False,
+        "computed_at": row.computed_at,
+    }
+
+
 def request_peaks(
     session: Session,
     settings: Settings,
@@ -79,30 +111,7 @@ def request_peaks(
     if row.truncated and settings.peaks_max_decoded_seconds > (row.analysed_seconds or 0):
         fresh = False
     if fresh and row.status == "ok":
-        if not (row.peaks and row.bucket_count and row.sample_count and row.analysed_seconds):
-            return dict(**identity, **unavailable("decode_failed"))
-        return dict(
-            **identity,
-            status="ready",
-            algorithm=row.algorithm,
-            algorithm_version=row.algorithm_version,
-            peaks=base64.b64encode(row.peaks).decode(),
-            encoding="int16le-minmax-interleaved",
-            bucket_count=row.bucket_count,
-            full_scale=32767,
-            duration_ms=row.duration_ms,
-            sample_rate_hz=row.sample_rate_hz,
-            source_channels=row.source_channels,
-            sample_count=row.sample_count,
-            samples_per_bucket=row.sample_count / row.bucket_count,
-            bucket_duration_ms=1000 * row.analysed_seconds / row.bucket_count,
-            channel_reduction="peak-across-channels",
-            amplitude_scaling="none",
-            sample_format="s16le",
-            analysed_seconds=row.analysed_seconds,
-            truncated=False,
-            computed_at=row.computed_at,
-        )
+        return ready_envelope(row)
     if fresh and row.status == "failed" and (poll or not row.detail.get("retryable")):
         return dict(**identity, **unavailable(row.detail["reason"]))
     job = session.get(Job, row.job_id) if row.job_id and fresh and row.status == "pending" else None

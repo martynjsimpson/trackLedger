@@ -278,6 +278,7 @@ export type Disposition = 'keeper' | 'retain' | 'unwanted';
 export type KeeperOutcomeValue = 'recommended' | 'unresolved' | 'no_valid_file';
 
 export interface KeeperSummary {
+  path?: string | null;
   outcome: KeeperOutcomeValue;
   recommended_file_id: string | null;
   reason_code: string;
@@ -741,6 +742,10 @@ export const api = {
 
   /** The range-aware audio stream for one catalogue file (ADR-0024). Handed
    * to an audio element, never fetched by `request`: the response is bytes. */
+  cachedPeaks: (revisions: string[]) =>
+    request<Record<string, import('./playback/envelope').Envelope>>(
+      `/catalogue/cached-peaks?${new URLSearchParams(revisions.map((id) => ['revisions', id]))}`,
+    ),
   peaks: (id: string, revision?: string, poll = false) =>
     request<import('./playback/envelope').Envelope>(
       `/catalogue/files/${encodeURIComponent(id)}/peaks${query({revision, poll: poll ? 'true' : undefined})}`,

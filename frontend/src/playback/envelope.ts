@@ -4,6 +4,7 @@ export type Envelope =
   | {
       status: 'ready';
       file_id: string;
+      duration_ms?: number;
       encoding: string;
       channel_reduction: string;
       amplitude_scaling: string;

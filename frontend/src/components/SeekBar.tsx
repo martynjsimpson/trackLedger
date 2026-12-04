@@ -20,8 +20,14 @@ export function SeekBar({
   const { data } = useQuery({
     queryKey: ['peaks', fileId, revision],
     // A status poll must never restart a job the owner just cancelled.
-    queryFn: ({ client, queryKey }) =>
-      api.peaks(fileId, revision, client.getQueryData<Envelope>(queryKey)?.status === 'pending'),
+    queryFn: async ({ client, queryKey }) => {
+      const polling = client.getQueryData<Envelope>(queryKey)?.status === 'pending';
+      const envelope = await api.peaks(fileId, revision, polling);
+      if (!polling || envelope.status !== 'pending') {
+        void client.invalidateQueries({ queryKey: ['candidate-waveforms'] });
+      }
+      return envelope;
+    },
     gcTime: 0,
     retry: false,
     refetchOnWindowFocus: false,
