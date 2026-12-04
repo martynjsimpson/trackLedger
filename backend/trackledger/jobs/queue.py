@@ -359,7 +359,9 @@ def checkpoint(
     return _fenced_update(session, job.job_id, job.lease_token, values)
 
 
-def complete(session: Session, job: ClaimedJob, *, worker_id: UUID) -> bool:
+def complete(
+    session: Session, job: ClaimedJob, *, worker_id: UUID, result: dict[str, Any] | None = None
+) -> bool:
     """Mark a job succeeded. Returns whether the lease still held.
 
     A ``False`` return means another worker already took this job over; the
@@ -378,7 +380,9 @@ def complete(session: Session, job: ClaimedJob, *, worker_id: UUID) -> bool:
         },
     )
     if succeeded:
-        _record_event(session, job.job_id, JobEventKind.SUCCEEDED, worker_id=worker_id)
+        _record_event(
+            session, job.job_id, JobEventKind.SUCCEEDED, worker_id=worker_id, detail=result
+        )
         _logger.info("job_succeeded", job_id=str(job.job_id), kind=job.kind)
     else:
         _logger.warning(

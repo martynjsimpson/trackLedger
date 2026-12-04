@@ -123,7 +123,11 @@ def make_scan_handler(settings: Settings, factory: sessionmaker[Session]) -> Any
             on_progress=report,
         )
         try:
-            result = scanner.scan(resolved_library, mode=mode)
+            result = scanner.scan(
+                resolved_library,
+                mode=mode,
+                job_id=UUID(str(payload["job_id"])) if payload.get("job_id") else None,
+            )
         finally:
             with factory() as session, session.begin():
                 reservations.release(session, reservation)

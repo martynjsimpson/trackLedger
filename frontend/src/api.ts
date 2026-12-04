@@ -156,6 +156,17 @@ export interface FilePage {
   files: CatalogueFile[];
 }
 
+export interface JobActivity extends Pick<Job,'job_id'|'kind'|'state'|'started_at'|'finished_at'|'subject'|'error'> {
+  mode: string | null;
+  coverage: boolean | null;
+  result: string | null;
+  progress_stage: string | null;
+  progress_current: number | null;
+  progress_total: number | null;
+  controllable: boolean;
+  errors: number | null;
+  inaccessible_paths: {path: string; error: string}[] | null;
+}
 export interface Job {
   subject?: { file_id: string; revision_id: string; path: string | null; current_path: boolean } | null;
   job_id: string;
@@ -675,6 +686,7 @@ export const api = {
       body: JSON.stringify({ mode }),
     }),
 
+  jobActivity: (query: string) => request<{total: number; jobs: JobActivity[]}>(`/job-activity?${query}`),
   jobs: () => request<{ jobs: Job[] }>('/jobs'),
   job: (id: string) => request<Job & { events: { event: string; at: string }[] }>(`/jobs/${id}`),
   cancelJob: (id: string) =>

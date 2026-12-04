@@ -90,7 +90,7 @@ class _Context:
 
     @property
     def payload(self) -> dict[str, object]:
-        return self._job.payload
+        return {**self._job.payload, "job_id": str(self._job.job_id)}
 
     def checkpoint(
         self, *, current: int | None = None, total: int | None = None, stage: str | None = None
@@ -320,7 +320,7 @@ class Worker:
                     retryable=False,
                 )
                 return
-            committed = queue.complete(session, job, worker_id=self.worker_id)
+            committed = queue.complete(session, job, worker_id=self.worker_id, result=result)
         if committed:
             _logger.info("job_finished", duration_seconds=round(elapsed, 3), result=result)
 
