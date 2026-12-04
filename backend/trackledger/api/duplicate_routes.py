@@ -34,8 +34,9 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select, text, union
+from sqlalchemy import case, func, select, text, union
 
+from trackledger.analysis.recording_match import RecordingRules
 from trackledger.analysis.review import (
     DecisionRefusedError,
     apply_decisions,
@@ -46,11 +47,13 @@ from trackledger.analysis.review import (
     group_state,
     lock_review,
     pair_group_key,
+    recommend_for_pair,
     recommendation_for,
 )
 from trackledger.analysis.review import revoke_decision as revoke
 from trackledger.api.deps import OwnerDep, SessionDep, SettingsDep
 from trackledger.jobs.queue import enqueue
+from trackledger.jobs.recording_review import pair_rows, rule_for, rule_preview
 from trackledger.logging import get_logger
 from trackledger.media.resolution import playable
 from trackledger.persistence.analysis import (
@@ -69,6 +72,7 @@ from trackledger.persistence.analysis import (
     KeeperRecommendation,
     PairDecision,
     PairVerdict,
+    RecordingPolicy,
     ReviewDecision,
     ReviewDisposition,
 )
@@ -392,6 +396,28 @@ def _group_row(
 # ---------------------------------------------------------------------------
 
 
+def _representative_edges(query: Any) -> Any:
+    """One card per revision pair, preferring the stronger acoustic evidence."""
+    edge = DuplicateEdge
+    ranked = query.with_only_columns(
+        edge.id,
+        func.row_number()
+        .over(
+            partition_by=(edge.revision_a_id, edge.revision_b_id),
+            order_by=(
+                case(
+                    (edge.classification == "probable_recording", 0),
+                    (edge.method == "fingerprint", 1),
+                    else_=2,
+                ),
+                edge.id,
+            ),
+        )
+        .label("position"),
+    ).subquery()
+    return select(ranked.c.id).where(ranked.c.position == 1)
+
+
 @duplicate_router.get("/duplicates/summary")
 def summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
     """Headline counts, with each kind of thing counted separately.
@@ -414,7 +440,11 @@ def summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
     pairs_by_classification = dict(
         session.execute(
             select(DuplicateEdge.classification, func.count())
-            .where(current_pairs)
+            .where(
+                DuplicateEdge.id.in_(
+                    _representative_edges(select(DuplicateEdge).where(current_pairs))
+                )
+            )
             .group_by(DuplicateEdge.classification)
         ).all()
     )
@@ -878,44 +908,22 @@ def list_pairs(
         query = query.where(DuplicateEdge.method == method)
 
     if decision:
-        decided = select(PairDecision.revision_a_id, PairDecision.revision_b_id).where(
+        decided = select(PairDecision.id).where(
+            PairDecision.revision_a_id == DuplicateEdge.revision_a_id,
+            PairDecision.revision_b_id == DuplicateEdge.revision_b_id,
             PairDecision.library_id == library.id,
             PairDecision.revoked_at.is_(None),
         )
-        if decision in {member.value for member in PairVerdict}:
-            decided = decided.where(PairDecision.verdict == decision)
-            pairs = {(a, b) for a, b in session.execute(decided).all()}
-            if pairs:
-                query = query.where(
-                    or_(
-                        *[
-                            (DuplicateEdge.revision_a_id == a) & (DuplicateEdge.revision_b_id == b)
-                            for a, b in pairs
-                        ]
-                    )
-                )
-            else:
-                # No pair carries this verdict, so the answer is an empty page
-                # rather than every pair. A false predicate on a real column,
-                # because `where(False)` is a Python bool and not SQL.
-                query = query.where(DuplicateEdge.id.is_(None))
-        elif decision == "undecided":
-            pairs = {(a, b) for a, b in session.execute(decided).all()}
-            if pairs:
-                query = query.where(
-                    ~or_(
-                        *[
-                            (DuplicateEdge.revision_a_id == a) & (DuplicateEdge.revision_b_id == b)
-                            for a, b in pairs
-                        ]
-                    )
-                )
+        if decision == "undecided":
+            query = query.where(~decided.exists())
+        elif decision == "automatic":
+            query = query.where(decided.where(PairDecision.automatic.is_(True)).exists())
+        elif decision in {member.value for member in PairVerdict}:
+            query = query.where(decided.where(PairDecision.verdict == decision).exists())
         else:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Unknown decision. Expected 'distinct', 'equivalent' or 'undecided'.",
-            )
+            raise HTTPException(422, "Unknown decision filter.")
 
+    query = select(DuplicateEdge).where(DuplicateEdge.id.in_(_representative_edges(query)))
     total = int(session.execute(select(func.count()).select_from(query.subquery())).scalar_one())
     edges = (
         session.execute(
@@ -974,9 +982,17 @@ def _pair_row(session: Session, edge: DuplicateEdge, library: Library) -> dict[s
         )
     ).scalar_one_or_none()
 
+    policy = session.get(RecordingPolicy, library.id)
+    verification = None
+    if policy is not None:
+        row = pair_rows(session, library.id, (edge.revision_a_id, edge.revision_b_id)).first()
+        if row is not None:
+            _, reason = rule_for(row, RecordingRules(**policy.rules))
+            verification = {**(row.evidence or {}), "explanation": reason}
     return {
         "id": str(edge.id),
         "method": edge.method,
+        "verification": verification,
         "method_version": edge.method_version,
         "classification": edge.classification,
         "meaning": CLASSIFICATION_MEANING.get(edge.classification, {}),
@@ -988,6 +1004,7 @@ def _pair_row(session: Session, edge: DuplicateEdge, library: Library) -> dict[s
             None
             if verdict is None
             else {
+                "automatic": verdict.automatic,
                 "verdict": verdict.verdict,
                 "rationale": verdict.rationale,
                 "decided_at": verdict.decided_at.isoformat(),
@@ -1038,25 +1055,8 @@ def record_pair_decision(
     group_key = pair_group_key(edge.revision_a_id, edge.revision_b_id)
     recommended: dict[str, Any] | None = None
     if decision.verdict == PairVerdict.EQUIVALENT.value:
-        # Confirming equivalence makes a keeper question available, so answer it
-        # now rather than making the owner wait for the next analysis run to
-        # find out which copy it suggests.
-        from trackledger.analysis.keeper import recommend_keeper
-        from trackledger.analysis.review import store_recommendation
-
-        candidates = candidates_for_group(session, library.id, group_key)
-        if len(candidates) == 2:
-            keeper = recommend_keeper(
-                candidates,
-                lossy_floor_bps=settings.keeper_lossy_floor_bps,
-                path_preferences=settings.keeper_path_preference_list,
-                # A confirmed pair is deliberately *not* treated as identical
-                # audio: the owner judged two different encodings to be the
-                # same recording, so which is better quality is the open
-                # question this ranking exists to answer.
-                audio_is_identical=False,
-            )
-            store_recommendation(session, library.id, group_key, keeper)
+        keeper = recommend_for_pair(session, library.id, group_key, settings)
+        if keeper is not None:
             recommended = {
                 "outcome": keeper.outcome.value,
                 "recommended_file_id": (
@@ -1393,3 +1393,56 @@ def keeper_status(
         "processed": batch.processed,
         "skips": [{"group_key": item.group_key, "reason": item.skip_reason} for item in skips],
     }
+
+
+@duplicate_router.get("/duplicates/recording-rules")
+def recording_rules(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
+    library = _library(session)
+    policy = session.get(RecordingPolicy, library.id)
+    return policy.rules if policy else RecordingRules().model_dump()
+
+
+@duplicate_router.post("/duplicates/recording-rules/preview")
+def preview_rules(body: RecordingRules, session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
+    return rule_preview(session, _library(session).id, body)
+
+
+@duplicate_router.post("/duplicates/recording-rules/verify")
+def verify_candidates(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
+    library = _library(session)
+    lock_review(session, library.id)
+    job = session.scalar(
+        select(Job)
+        .where(
+            Job.kind == "recording_review",
+            Job.payload["library_id"].as_string() == str(library.id),
+            Job.state.in_(["running", "queued"]),
+        )
+        .limit(1)
+    )
+    if not job:
+        job = enqueue(
+            session,
+            kind="recording_review",
+            pool="analysis",
+            payload={"library_id": str(library.id), "verify": True},
+        )
+    job_id = job.id
+    session.commit()
+    return {"job_id": str(job_id)}
+
+
+@duplicate_router.put("/duplicates/recording-rules")
+def save_rules(body: RecordingRules, session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
+    library = _library(session)
+    lock_review(session, library.id)
+    session.merge(RecordingPolicy(library_id=library.id, rules=body.model_dump()))
+    job = enqueue(
+        session,
+        kind="recording_review",
+        pool="analysis",
+        payload={"library_id": str(library.id), "apply": True},
+    )
+    job_id = job.id
+    session.commit()
+    return {"job_id": str(job_id)}

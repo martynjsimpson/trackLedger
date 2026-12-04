@@ -114,6 +114,19 @@ def make_analysis_handler(settings: Settings, factory: sessionmaker[Session]) ->
                 f"Analysis failed: {'; '.join(result.errors) or 'no detail recorded'}"
             )
 
+        from trackledger.jobs.queue import enqueue
+        from trackledger.persistence.analysis import RecordingPolicy
+
+        with factory.begin() as session:
+            policy = session.get(RecordingPolicy, UUID(str(library_id)))
+            if policy and (policy.rules.get("tags") or policy.rules.get("audio")):
+                enqueue(
+                    session,
+                    kind="recording_review",
+                    pool="analysis",
+                    payload={"library_id": str(library_id)},
+                    idempotency_key=f"recording-review:{result.analysis_run_id}",
+                )
         return {
             "analysis_run_id": str(result.analysis_run_id),
             "status": result.status.value,

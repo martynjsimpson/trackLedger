@@ -879,3 +879,82 @@ def test_durable_keeper_batch(client: TestClient, seeded: dict[str, Any]) -> Non
     assert run(context)["saved"] == 1
     assert client.get(url).json()["saved"] == 1
     assert client.get("/api/v1/duplicates/summary").json()["groups"]["reviewed"] == 1
+
+
+def test_recording_preview_and_manual_precedence(client: TestClient) -> None:
+    endpoint = "/api/v1/duplicates/recording-rules"
+    rules = client.get(endpoint).json()
+    assert rules["audio"] is False
+    rules["audio"] = True
+    preview = client.post(endpoint + "/preview", json=rules).json()
+    assert preview["pending"] == 1
+    pair = client.get("/api/v1/duplicates/pairs").json()["pairs"][0]
+    assert (
+        client.post(
+            f"/api/v1/duplicates/pairs/{pair['id']}/decision", json={"verdict": "distinct"}
+        ).status_code
+        == 200
+    )
+    assert client.put(endpoint, json=rules).status_code == 200
+    assert client.post(endpoint + "/preview", json=rules).json()["manual"] == 1
+    assert client.get("/api/v1/duplicates/pairs?decision=undecided").json()["total"] == 0
+    assert (
+        client.get("/api/v1/job-activity?pane=queued").json()["jobs"][0]["kind"]
+        == "recording_review"
+    )
+
+
+def test_automatic_verdict_reconciles_and_yields_to_owner(
+    client: TestClient, seeded: dict[str, Any]
+) -> None:
+    from types import SimpleNamespace
+
+    from sqlalchemy.orm import sessionmaker
+
+    from trackledger.jobs.recording_review import make_review_handler
+    from trackledger.persistence.analysis import RecordingMeasurement
+
+    factory = sessionmaker(seeded["engine"])
+    with factory.begin() as session:
+        edge = session.scalars(select(DuplicateEdge)).one()
+        session.add(
+            RecordingMeasurement(
+                revision_a_id=edge.revision_a_id,
+                revision_b_id=edge.revision_b_id,
+                evidence={
+                    "score": 1.0,
+                    "coverage": 1.0,
+                    "boundary_ok": True,
+                    "weakest": 1.0,
+                    "weakest_at": 0,
+                    "duration": 0.01,
+                    "leading": 1,
+                    "trailing": 1.6,
+                },
+            )
+        )
+    endpoint = "/api/v1/duplicates/recording-rules"
+    rules = {**client.get(endpoint).json(), "audio": True, "coverage": 0.90, "similarity": 0.90}
+    ctx = SimpleNamespace(
+        payload={"library_id": str(seeded["library_id"]), "apply": True},
+        should_stop=lambda: False,
+        checkpoint=lambda **_kwargs: None,
+    )
+    worker = make_review_handler(seeded["settings"], factory)
+    assert client.post(endpoint + "/preview", json=rules).json()["audio"] == 1
+    client.put(endpoint, json=rules).raise_for_status()
+    worker(ctx)
+    pair = client.get("/api/v1/duplicates/pairs?decision=automatic").json()["pairs"][0]
+    assert pair["decision"]["automatic"] and pair["decision"]["verdict"] == "equivalent"
+    rules["trailing"] = 0.5
+    assert client.post(endpoint + "/preview", json=rules).json()["withdraw"] == 1
+    client.put(endpoint, json=rules).raise_for_status()
+    worker(ctx)
+    assert client.get("/api/v1/duplicates/pairs?decision=undecided").json()["total"] == 1
+    client.post(
+        f"/api/v1/duplicates/pairs/{pair['id']}/decision", json={"verdict": "distinct"}
+    ).raise_for_status()
+    rules["trailing"] = 2
+    client.put(endpoint, json=rules).raise_for_status()
+    worker(ctx)
+    assert client.get("/api/v1/duplicates/pairs?decision=distinct").json()["total"] == 1

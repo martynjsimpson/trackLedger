@@ -73,6 +73,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from trackledger.analysis.keeper import KeeperDecision
+    from trackledger.config import Settings
 
 __all__ = [
     "PAIR_KEY_PREFIX",
@@ -529,6 +530,24 @@ def apply_decisions(
     return recorded
 
 
+def recommend_for_pair(
+    session: Session, library_id: UUID, group_key: str, settings: Settings
+) -> KeeperDecision | None:
+    from trackledger.analysis.keeper import recommend_keeper
+
+    candidates = candidates_for_group(session, library_id, group_key)
+    if len(candidates) != 2:
+        return None
+    keeper = recommend_keeper(
+        candidates,
+        lossy_floor_bps=settings.keeper_lossy_floor_bps,
+        path_preferences=settings.keeper_path_preference_list,
+        audio_is_identical=False,
+    )
+    store_recommendation(session, library_id, group_key, keeper)
+    return keeper
+
+
 def decide_pair(
     session: Session,
     library_id: UUID,
@@ -546,6 +565,7 @@ def decide_pair(
     files actually changes — "persist until evidence changes", as DUP-04 words
     it.
     """
+    lock_review(session, library_id)
     first, second = sorted((revision_a, revision_b), key=str)
     rows = dict(
         session.execute(

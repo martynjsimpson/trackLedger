@@ -15,6 +15,13 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+## 0.3.8 — Job visibility and duplicate review
+
+- Release builds reuse verification of the tagged main commit. Main reuses CI for a matching tested PR tree.
+- Running Jobs and Job History support sorting, filters and pagination. Waveform jobs identify the file and revision.
+- Library-specific recording rules can accept verified pairs automatically. Full-track checks account for silence and differing album transitions.
+- Bulk keeper acceptance previews the library selection and saves progress per group. Interrupted batches resume from their committed decisions.
+
 ## 0.3.7 — Duplicate review
 
 ### Added

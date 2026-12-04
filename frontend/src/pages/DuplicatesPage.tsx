@@ -1,5 +1,6 @@
 import { FileControls } from '../components/FileControls';
 import { useEffect, useMemo, useState } from 'react';
+import { RecordingRulePanel } from '../components/RecordingRulePanel';
 import { waveform, type Envelope } from '../playback/envelope';
 import {
   Alert, Badge, Button, Card, Code, Group, Loader, Modal, Pagination, SegmentedControl,
@@ -162,22 +163,41 @@ export function DuplicatesPage() {
         ? 2000 : false,
   });
 
-  const [batchId,setBatchId] = useState(() => localStorage.getItem('keeperBatch'));
-  const [skipPage,setSkipPage]=useState(1);
-  const [showBatch,setShowBatch]=useState(false);
-  const batchStatus = useQuery({queryKey:['keeper-batch',batchId,skipPage],enabled:!!batchId,
-    queryFn:()=>api.keeperStatus(batchId ?? '',skipPage),refetchInterval:q=>q.state.data && isTerminal(q.state.data.state) ? false:2000});
-  useEffect(()=>{
-    if(batchStatus.data && isTerminal(batchStatus.data.state)) {
-      for(const key of ['duplicate-groups','duplicate-summary','job-activity']) void client.invalidateQueries({queryKey:[key]});
+  const [batchId, setBatchId] = useState(() => localStorage.getItem('keeperBatch'));
+  const [skipPage, setSkipPage] = useState(1);
+  const [showBatch, setShowBatch] = useState(false);
+  const batchStatus = useQuery({
+    queryKey: ['keeper-batch', batchId, skipPage],
+    enabled: !!batchId,
+    queryFn: () => api.keeperStatus(batchId ?? '', skipPage),
+    refetchInterval: (q) => (q.state.data && isTerminal(q.state.data.state) ? false : 2000),
+  });
+  useEffect(() => {
+    if (batchStatus.data && isTerminal(batchStatus.data.state)) {
+      for (const key of ['duplicate-groups', 'duplicate-summary', 'job-activity'])
+        void client.invalidateQueries({ queryKey: [key] });
     }
-  },[batchStatus.data,client]);
-  const preview = useMutation({mutationFn:()=>api.keeperPreview(relation),onSuccess:setBulk});
-  const apply = useMutation({mutationFn:api.confirmKeepers,onSuccess:(_job,id)=>{
-    localStorage.setItem('keeperBatch',id);setBatchId(id);setSkipPage(1);setShowBatch(true);setBulk(null);refresh();
-  }});
+  }, [batchStatus.data, client]);
+  const preview = useMutation({
+    mutationFn: () => api.keeperPreview(relation),
+    onSuccess: setBulk,
+  });
+  const apply = useMutation({
+    mutationFn: api.confirmKeepers,
+    onSuccess: (_job, id) => {
+      localStorage.setItem('keeperBatch', id);
+      setBatchId(id);
+      setSkipPage(1);
+      setShowBatch(true);
+      setBulk(null);
+      refresh();
+    },
+  });
 
-  const resumeBatch=useMutation({mutationFn:api.retryJob,onSuccess:()=>batchStatus.refetch()});
+  const resumeBatch = useMutation({
+    mutationFn: api.retryJob,
+    onSuccess: () => batchStatus.refetch(),
+  });
   const job = running.data;
 
   return (
@@ -283,7 +303,7 @@ export function DuplicatesPage() {
               multiline
               w={280}
               withArrow
-              label="Only proven equality groups can be accepted in bulk. Acoustic and tag candidates always need looking at individually."
+              label="Accept the recommended keeper across eligible proven equality groups."
             >
               <Button
                 size="xs"
@@ -328,6 +348,7 @@ export function DuplicatesPage() {
 
       {tab === 'candidates' && (
         <Stack gap="sm">
+          <RecordingRulePanel/>
           <Group gap="sm" align="flex-end">
             <Select
               size="xs"
@@ -344,7 +365,8 @@ export function DuplicatesPage() {
               size="xs"
               label="Your verdict"
               data={[
-                { value: 'undecided', label: 'Not yet judged' },
+                { value: 'undecided', label: 'Needs review' },
+                { value: 'automatic', label: 'Automatically matched' },
                 { value: 'equivalent', label: 'Confirmed the same' },
                 { value: 'distinct', label: 'Judged different' },
                 { value: '', label: 'Any' },
@@ -723,7 +745,7 @@ function PairCard({
             )}
             {pair.decision && (
               <Badge size="xs" color={pair.decision.verdict === 'distinct' ? 'gray' : 'green'}>
-                you judged: {pair.decision.verdict}
+                {pair.decision.automatic ? 'Automatically matched' : `you judged: ${pair.decision.verdict}`}
               </Badge>
             )}
           </Group>
@@ -774,6 +796,9 @@ function PairCard({
                     {side.path}
                   </Text>
                   <FileControls file={side} />
+                  {side.playable && pair.verification?.weakest_at !== undefined && !pair.decision && <details>
+                    <summary>Audition difference</summary><audio controls preload="none" src={api.audioUrl(side.file_id,side.revision_id)+ '#t='+Math.max(0,(index===1 ? pair.verification.weakest_b_at ?? pair.verification.weakest_at : pair.verification.weakest_at)-2)}/>
+                  </details>}
                   <Text fz="xs" c="dimmed">
                     {side.artist ?? '—'} — {side.title ?? '—'}
                   </Text>
@@ -819,8 +844,8 @@ function PairCard({
           )}
           {evidence.duration_delta_seconds !== undefined &&
             evidence.duration_delta_seconds !== null && (
-              <Text fz="xs" c={evidence.duration_corroborates ? 'dimmed' : 'yellow.4'}>
-                lengths differ by {evidence.duration_delta_seconds.toFixed(1)}s
+              <Text fz="xs" c={evidence.duration_corroborates === false ? 'yellow.4' : 'dimmed'}>
+                {evidence.duration_delta_seconds === 0 ? 'Durations match to recorded precision' : `Duration difference ${evidence.duration_delta_seconds.toFixed(2)} s`}
               </Text>
             )}
           {(evidence.contradictions ?? []).length > 0 && (
@@ -830,6 +855,9 @@ function PairCard({
           )}
         </Group>
 
+        {pair.decision?.automatic && <Text size="xs">{pair.decision.rationale}</Text>}
+        {pair.verification && <Text size="xs">{pair.verification.explanation}
+          {pair.verification.leading !== undefined && ` · Leading silence difference ${pair.verification.leading.toFixed(2)} s · Trailing silence difference ${pair.verification.trailing?.toFixed(2)} s · Musical duration difference ${pair.verification.duration?.toFixed(2)} s`}</Text>}
         {evidence.verdict && (
           <Text fz={10} c="dimmed">
             {evidence.verdict}

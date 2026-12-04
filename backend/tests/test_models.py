@@ -59,6 +59,8 @@ EXPECTED_TABLES = {
     "keeper_batch_item",
     "review_decision",
     "pair_decision",
+    "recording_policy",
+    "recording_measurement",
     "inheritance_suggestion",
 }
 
