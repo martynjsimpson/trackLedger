@@ -84,7 +84,9 @@ def request_peaks(
     """Insert once, then serialize invalidation and enqueue under that row's lock."""
     rev = source.revision_id
     key = configuration(settings)
-    library = session.scalar(select(File.library_id).where(File.id == source.file_id))
+    library, relative_path = session.execute(
+        select(File.library_id, File.relative_path).where(File.id == source.file_id)
+    ).one()
     session.execute(
         insert(FilePeaks)
         .values(
@@ -130,7 +132,7 @@ def request_peaks(
             kind=JobKind.PEAK_ENVELOPE.value,
             pool="media",
             idempotency_key=f"peaks:{rev}:{row.generation}",
-            payload=dict(**identity, generation=row.generation),
+            payload=dict(**identity, generation=row.generation, relative_path=relative_path),
         )
         row.job_id = job.id
     return dict(**identity, status="pending", job_id=str(job.id), retry_after_ms=2000)

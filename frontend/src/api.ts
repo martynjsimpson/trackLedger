@@ -157,6 +157,7 @@ export interface FilePage {
 }
 
 export interface Job {
+  subject?: { file_id: string; revision_id: string; path: string | null; current_path: boolean } | null;
   job_id: string;
   kind: string;
   pool: string;

@@ -86,7 +86,14 @@ export function JobsPage() {
             {(jobs.data?.jobs ?? []).map((job) => (
               <Fragment key={job.job_id}>
                 <Table.Tr>
-                  <Table.Td>{job.kind}</Table.Td>
+                  <Table.Td>
+                    {job.kind}
+                    {job.subject && <details>
+                      <summary>{job.subject.path?.split('/').pop() || job.subject.file_id}</summary>
+                      {job.subject.path && <Text size="xs">{job.subject.current_path ? 'Current path' : 'Path at enqueue'}: {job.subject.path}</Text>}
+                      <Text size="xs">File {job.subject.file_id} · Revision {job.subject.revision_id}</Text>
+                    </details>}
+                  </Table.Td>
                   <Table.Td>
                     <Badge
                       size="sm"

@@ -543,11 +543,39 @@ def _install_routes(
             .scalars()
             .all()
         )
+        from trackledger.persistence.catalogue import File
+
+        legacy_ids = [
+            uuid.UUID(job.payload["file_id"])
+            for job in jobs
+            if job.kind == JobKind.PEAK_ENVELOPE
+            and job.payload.get("file_id")
+            and not job.payload.get("relative_path")
+        ]
+        paths = (
+            {
+                str(file_id): path
+                for file_id, path in session.execute(
+                    select(File.id, File.relative_path).where(File.id.in_(legacy_ids))
+                )
+            }
+            if legacy_ids
+            else {}
+        )
         return {
             "jobs": [
                 {
                     "job_id": str(job.id),
                     "kind": job.kind,
+                    "subject": {
+                        "file_id": job.payload.get("file_id"),
+                        "revision_id": job.payload.get("revision_id"),
+                        "path": job.payload.get("relative_path")
+                        or paths.get(job.payload.get("file_id", "")),
+                        "current_path": not bool(job.payload.get("relative_path")),
+                    }
+                    if job.kind == JobKind.PEAK_ENVELOPE
+                    else None,
                     "pool": job.pool,
                     "state": job.state,
                     "attempts": job.attempts,
