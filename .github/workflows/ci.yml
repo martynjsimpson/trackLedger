@@ -1,6 +1,6 @@
 # Continuous integration.
 #
-# Runs on pull requests and pushes to main. Publishes nothing: the release
+# Runs on pull requests and as a fallback for unverified main trees. Publishes nothing: the release
 # workflow does that, and an untrusted pull request never sees publishing
 # credentials.
 #
@@ -10,8 +10,6 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
   workflow_call:
@@ -21,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 env:
@@ -389,3 +387,16 @@ jobs:
             echo "::error::Version mismatch between VERSION, backend/__about__.py and frontend/package.json"
             exit 1
           fi
+
+  tested-tree:
+    name: Record tested source tree
+    needs: [backend, migrations, frontend, compose, stack, security]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - id: tree
+        run: echo "tree=$(git rev-parse HEAD^{tree})" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tested-tree-${{ steps.tree.outputs.tree }}
+          path: VERSION

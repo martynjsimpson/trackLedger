@@ -29,7 +29,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 env:
@@ -47,8 +47,12 @@ jobs:
   validate:
     name: Validate the tag
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
     outputs:
+      commit: ${{ steps.parse.outputs.commit }}
       version: ${{ steps.parse.outputs.version }}
       major: ${{ steps.parse.outputs.major }}
       minor: ${{ steps.parse.outputs.minor }}
@@ -57,14 +61,16 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: refs/tags/${{ github.event.inputs.tag || github.ref_name }}
           fetch-depth: 0
 
       - name: Parse and check the version
         id: parse
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
-          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          tag="$RELEASE_TAG"
           echo "Tag: ${tag}"
 
           # Stable versions only. Prereleases need an explicit policy first
@@ -90,6 +96,7 @@ jobs:
           fi
 
           {
+            echo "commit=$(git rev-parse HEAD)"
             echo "version=${version}"
             echo "major=${BASH_REMATCH[1]}"
             echo "minor=${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
@@ -110,18 +117,27 @@ jobs:
           fi
           echo "v${version} has not been released before."
 
-  # ---------------------------------------------------------------------------
-  verify:
-    name: Required verification gates
-    needs: validate
-    uses: ./.github/workflows/ci.yml
-    permissions:
-      contents: read
+      - name: Require verified main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          sha=$(git rev-parse HEAD)
+          for attempt in $(seq 1 110); do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/main.yml/runs?event=push&branch=main&head_sha=$sha" --jq '.workflow_runs[0] | .conclusion // .status // "waiting"')
+            case "$state" in
+              success) exit 0 ;;
+              waiting|queued|in_progress|pending|requested) sleep 20 ;;
+              *) echo "::error::Main verification ended with $state"; exit 1 ;;
+            esac
+          done
+          echo "::error::Timed out waiting for verification of $sha"
+          exit 1
 
   # ---------------------------------------------------------------------------
   release:
     name: Build, smoke test, publish
-    needs: [validate, verify]
+    needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -135,7 +151,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: ${{ needs.validate.outputs.commit }}
           fetch-depth: 0
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
@@ -155,7 +171,7 @@ jobs:
           tags: ${{ env.BACKEND_IMAGE }}:${{ env.VERSION }}
           build-args: |
             TRACKLEDGER_VERSION=${{ env.VERSION }}
-            TRACKLEDGER_BUILD_SHA=${{ github.sha }}
+            TRACKLEDGER_BUILD_SHA=${{ needs.validate.outputs.commit }}
           cache-from: type=gha,scope=backend
           cache-to: type=gha,scope=backend,mode=max
           provenance: false
@@ -171,7 +187,7 @@ jobs:
           tags: ${{ env.WEB_IMAGE }}:${{ env.VERSION }}
           build-args: |
             TRACKLEDGER_VERSION=${{ env.VERSION }}
-            TRACKLEDGER_BUILD_SHA=${{ github.sha }}
+            TRACKLEDGER_BUILD_SHA=${{ needs.validate.outputs.commit }}
           cache-from: type=gha,scope=web
           cache-to: type=gha,scope=web,mode=max
           provenance: false
