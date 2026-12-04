@@ -1,5 +1,6 @@
 import { FileControls } from '../components/FileControls';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { waveform, type Envelope } from '../playback/envelope';
 import {
   Alert, Badge, Button, Card, Code, Group, Loader, Modal, Pagination, SegmentedControl,
   Select, SimpleGrid, Stack, Table, Text, Title, Tooltip,
@@ -7,7 +8,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   api, isTerminal, type BulkPreview, type CandidatePair, type DuplicateGroupRow,
-  type MechanismCoverage,
+  type MechanismCoverage, type PairSide,
 } from '../api';
 import { GroupDetailDrawer } from '../components/GroupDetailDrawer';
 
@@ -147,6 +148,18 @@ export function DuplicatesPage() {
         page_size: 25,
       }),
     enabled: tab === 'candidates',
+  });
+
+  const revisions = [...new Set((pairs.data?.pairs ?? []).flatMap(({ a, b }) =>
+    [a, b].flatMap((side) => side?.playable ? [side.revision_id] : []),
+  ))].sort();
+  const previews = useQuery({
+    queryKey: ['candidate-waveforms', revisions],
+    queryFn: () => api.cachedPeaks(revisions),
+    enabled: tab === 'candidates' && revisions.length > 0,
+    refetchInterval: (query) =>
+      tab === 'candidates' && Object.values(query.state.data ?? {}).some((e) => e.status === 'pending')
+        ? 2000 : false,
   });
 
   // Freeze the current filter into explicit keys, then preview. "Accept all
@@ -359,7 +372,7 @@ export function DuplicatesPage() {
             </Alert>
           )}
           {pairs.data?.pairs.map((pair) => (
-            <PairCard key={pair.id} pair={pair} onReviewed={refresh} onOpenGroup={setOpenGroup} />
+            <PairCard key={pair.id} pair={pair} previews={previews.data} previewError={previews.isError} onReviewed={refresh} onOpenGroup={setOpenGroup} />
           ))}
           {pairs.data && pairs.data.pages > 1 && (
             <Pagination
@@ -535,6 +548,16 @@ function Counts({ summary }: { summary: NonNullable<Awaited<ReturnType<typeof ap
   );
 }
 
+const keeperReasons: Record<string, string> = {
+  preferred_location: 'Equal on audio, metadata and artwork, so location decides:',
+  best_audio_quality: 'Best audio quality',
+  metadata_completeness: 'Equal audio quality, so the more completely tagged copy wins.',
+  artwork_quality: 'Equal audio and metadata, so the better embedded artwork wins.',
+  deterministic_tie_break: 'The copies tie on every criterion. Either is a good keeper.',
+  only_valid_audio: 'Only valid audio',
+  only_candidate: 'Only candidate',
+};
+
 function GroupTable({
   rows,
   onOpen,
@@ -543,69 +566,84 @@ function GroupTable({
   onOpen: (key: string) => void;
 }) {
   return (
-    <Table striped highlightOnHover withTableBorder fz="sm">
-      <Table.Thead>
-        <Table.Tr>
-          <Table.Th>Evidence</Table.Th>
-          <Table.Th>Copies</Table.Th>
-          <Table.Th>Suggested keeper</Table.Th>
-          <Table.Th>State</Table.Th>
-          <Table.Th />
-        </Table.Tr>
-      </Table.Thead>
-      <Table.Tbody>
-        {rows.map((row) => (
-          <Table.Tr key={row.group_key}>
-            <Table.Td>
-              <Tooltip multiline w={280} withArrow label={row.meaning.caution ?? ''}>
-                <Badge variant="light" style={{ cursor: 'help' }}>
-                  {row.meaning.label ?? row.relation}
-                </Badge>
-              </Tooltip>
-            </Table.Td>
-            <Table.Td>{row.member_count}</Table.Td>
-            <Table.Td>
-              {row.recommendation ? (
-                <Text fz="xs" c={row.recommendation.outcome === 'recommended' ? undefined : 'yellow.4'}>
-                  {row.recommendation.outcome === 'recommended'
-                    ? (row.recommendation.summary ?? 'suggested')
-                    : row.recommendation.outcome === 'unresolved'
-                      ? 'held for you to decide'
-                      : 'no valid copy'}
-                </Text>
-              ) : (
-                <Text fz="xs" c="dimmed">
-                  not computed
-                </Text>
-              )}
-            </Table.Td>
-            <Table.Td>
-              <Group gap={4}>
-                {row.needs_review ? (
-                  <Badge size="xs" color="gray">
-                    not reviewed
-                  </Badge>
-                ) : (
-                  <Badge size="xs" color="green">
-                    {row.decided_members} decided
-                  </Badge>
-                )}
-                {row.stale_decisions > 0 && (
-                  <Badge size="xs" color="yellow">
-                    {row.stale_decisions} changed
-                  </Badge>
-                )}
-              </Group>
-            </Table.Td>
-            <Table.Td>
-              <Button size="compact-xs" variant="subtle" onClick={() => onOpen(row.group_key)}>
-                Review
-              </Button>
-            </Table.Td>
+    <Table.ScrollContainer minWidth={900}>
+      <Table layout="fixed" striped highlightOnHover withTableBorder fz="sm">
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th w={152}>Evidence</Table.Th>
+            <Table.Th w={64}>Copies</Table.Th>
+            <Table.Th w="25%">Why this copy?</Table.Th>
+            <Table.Th>Recommended keeper</Table.Th>
+            <Table.Th w={128}>State</Table.Th>
+            <Table.Th w={80} aria-label="Actions" />
           </Table.Tr>
-        ))}
-      </Table.Tbody>
-    </Table>
+        </Table.Thead>
+        <Table.Tbody>
+          {rows.map((row) => (
+            <Table.Tr key={row.group_key}>
+              <Table.Td>
+                <Tooltip multiline w={280} withArrow label={row.meaning.caution ?? ''}>
+                  <Text size="sm" fw={500} style={{ cursor: 'help' }}>
+                    {row.meaning.label ?? row.relation}
+                  </Text>
+                </Tooltip>
+              </Table.Td>
+              <Table.Td>{row.member_count}</Table.Td>
+              <Table.Td>
+                <Text size="sm">
+                  {row.recommendation
+                    ? keeperReasons[row.recommendation.reason_code] ?? row.recommendation.summary
+                    : '—'}
+                </Text>
+              </Table.Td>
+              <Table.Td>
+                {row.recommendation?.outcome === 'recommended' ? (
+                  <Stack gap={2}>
+                    <Text size="sm" fw={600} style={{ overflowWrap: 'anywhere' }}>
+                      {row.recommendation.path?.split('/').pop() || 'Suggested copy'}
+                    </Text>
+                    {row.recommendation.path?.includes('/') && (
+                      <Text size="xs" style={{ overflowWrap: 'anywhere' }}>
+                        {row.recommendation.path.slice(0, row.recommendation.path.lastIndexOf('/'))}/
+                      </Text>
+                    )}
+                  </Stack>
+                ) : (
+                  <Text size="sm" c={row.recommendation ? 'yellow.4' : 'dimmed'}>
+                    {row.recommendation?.outcome === 'unresolved'
+                      ? 'Held for you to decide'
+                      : row.recommendation ? 'No valid copy' : 'Not computed'}
+                  </Text>
+                )}
+              </Table.Td>
+              <Table.Td>
+                <Group gap={4}>
+                  {row.needs_review ? (
+                    <Badge size="xs" color="gray">
+                      not reviewed
+                    </Badge>
+                  ) : (
+                    <Badge size="xs" color="green">
+                      {row.decided_members} decided
+                    </Badge>
+                  )}
+                  {row.stale_decisions > 0 && (
+                    <Badge size="xs" color="yellow">
+                      {row.stale_decisions} changed
+                    </Badge>
+                  )}
+                </Group>
+              </Table.Td>
+              <Table.Td>
+                <Button size="compact-xs" variant="subtle" onClick={() => onOpen(row.group_key)}>
+                  Review
+                </Button>
+              </Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </Table.ScrollContainer>
   );
 }
 
@@ -619,10 +657,14 @@ function GroupTable({
  */
 function PairCard({
   pair,
+  previews,
+  previewError,
   onReviewed,
   onOpenGroup,
 }: {
   pair: CandidatePair;
+  previews: Record<string, Envelope> | undefined;
+  previewError: boolean;
   onReviewed: () => void;
   onOpenGroup: (key: string) => void;
 }) {
@@ -631,6 +673,12 @@ function PairCard({
     onSuccess: onReviewed,
   });
 
+  function duration(side: PairSide | null) {
+    const envelope = side && previews?.[side.revision_id];
+    return envelope?.status === 'ready' && envelope.duration_ms
+      ? envelope.duration_ms / 1000 : side?.duration_seconds ?? 0;
+  }
+  const longest = Math.max(duration(pair.a), duration(pair.b));
   const evidence = pair.evidence as {
     coverage?: number;
     offset_seconds?: number;
@@ -708,6 +756,14 @@ function PairCard({
             side ? (
               <Card key={side.revision_id} withBorder radius="sm" padding="xs" bg="dark.7">
                 <Stack gap={2}>
+                  <CandidateWaveform
+                    side={side}
+                    envelope={previews?.[side.revision_id]}
+                    seconds={duration(side)}
+                    longest={longest}
+                    loading={!previews && !previewError}
+                    error={previewError}
+                  />
                   <Text fz="xs" style={{ wordBreak: 'break-all' }}>
                     {side.path}
                   </Text>
@@ -775,6 +831,35 @@ function PairCard({
         )}
       </Stack>
     </Card>
+  );
+}
+
+function CandidateWaveform({ side, envelope, seconds, longest, loading, error }: {
+  side: PairSide;
+  envelope?: Envelope;
+  seconds: number;
+  longest: number;
+  loading: boolean;
+  error: boolean;
+}) {
+  const shape = useMemo(() => waveform(envelope, side.file_id), [envelope, side.file_id]);
+  return (
+    <div style={{ height: 48, background: 'var(--mantine-color-default-hover)', display: 'flex', alignItems: 'center' }}>
+      {shape && seconds > 0 && longest > 0 ? (
+        <svg role="img" aria-label={`Waveform for ${side.path}`}
+          width={`${100 * seconds / longest}%`} height="40"
+          viewBox={`0 0 ${shape.count} 2`} preserveAspectRatio="none">
+          <path d={shape.path} fill="var(--mantine-color-indigo-4)" />
+        </svg>
+      ) : (
+        <Text size="xs" px="xs" c="dimmed">
+          {!side.playable || error ? 'Waveform unavailable'
+            : loading ? 'Loading waveform…'
+            : envelope?.status === 'pending' ? 'Generating waveform…'
+            : envelope ? 'Waveform unavailable' : 'Play to generate waveform'}
+        </Text>
+      )}
+    </div>
   );
 }
 

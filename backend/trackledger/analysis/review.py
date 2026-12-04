@@ -36,12 +36,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from trackledger.analysis.keeper import KeeperCandidate
 from trackledger.logging import get_logger
 from trackledger.persistence.analysis import (
+    DuplicateEdge,
     DuplicateGroup,
     DuplicateGroupMember,
     GroupRelation,
@@ -53,12 +54,22 @@ from trackledger.persistence.analysis import (
     ReviewDisposition,
 )
 from trackledger.persistence.base import utc_now
-from trackledger.persistence.catalogue import Asset, File, FileArtwork, FileRevision, FileTags
+from trackledger.persistence.catalogue import (
+    Asset,
+    File,
+    FileArtwork,
+    FileKind,
+    FileRevision,
+    FileState,
+    FileTags,
+    ParseStatus,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from uuid import UUID
 
+    from sqlalchemy import ColumnElement
     from sqlalchemy.orm import Session
 
     from trackledger.analysis.keeper import KeeperDecision
@@ -71,6 +82,7 @@ __all__ = [
     "audio_is_identical_for",
     "bulk_acceptable",
     "candidates_for_group",
+    "current_candidate_pair",
     "decide_pair",
     "group_members",
     "group_state",
@@ -105,6 +117,26 @@ _TAG_FIELDS = (
     "bpm",
     "musical_key",
 )
+
+
+def current_candidate_pair(library_id: UUID) -> ColumnElement[bool]:
+    """Both endpoints must still identify distinct, eligible catalogue files."""
+    current = (
+        select(File.id, File.current_revision_id)
+        .join(FileRevision, FileRevision.id == File.current_revision_id)
+        .where(
+            File.library_id == library_id,
+            File.state == FileState.PRESENT.value,
+            File.kind == FileKind.AUDIO_SUPPORTED.value,
+            FileRevision.parse_status != ParseStatus.UNREADABLE.value,
+        )
+    )
+    return and_(
+        DuplicateEdge.library_id == library_id,
+        DuplicateEdge.file_a_id != DuplicateEdge.file_b_id,
+        tuple_(DuplicateEdge.file_a_id, DuplicateEdge.revision_a_id).in_(current),
+        tuple_(DuplicateEdge.file_b_id, DuplicateEdge.revision_b_id).in_(current),
+    )
 
 
 class DecisionRefusedError(Exception):

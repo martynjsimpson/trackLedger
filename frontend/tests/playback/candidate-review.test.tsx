@@ -1,0 +1,81 @@
+// @vitest-environment jsdom
+import { fireEvent, screen } from '@testing-library/react';
+import { expect, it, vi } from 'vitest';
+import { App } from '../../src/App';
+import {
+  API, appRoutes, groupRow, installDomPolyfills, json, mockFetch, renderWithProviders,
+} from '../support/app';
+import { withMediaFake } from '../support/media';
+
+vi.mock('../../src/pages/OverviewPage', () => import('../support/harnessOverview'));
+installDomPolyfills();
+withMediaFake();
+
+const side = (id: string, seconds: number) => ({
+  file_id: id, revision_id: `r-${id}`, path: `${id}.mp3`, title: id,
+  playable: true, duration_seconds: seconds, container: 'mp3', audio_codec: 'mp3',
+});
+const pair = {
+  id: 'pair', classification: 'related_candidate', method: 'fingerprint',
+  meaning: { label: 'Similar audio' }, score: 0.9, evidence: {},
+  a: side('short', 210), b: side('long', 300),
+};
+const ready = (id: string, seconds: number) => ({
+  status: 'ready', file_id: id, duration_ms: seconds * 1000, truncated: false,
+  encoding: 'int16le-minmax-interleaved', sample_format: 's16le',
+  channel_reduction: 'peak-across-channels', amplitude_scaling: 'none',
+  full_scale: 32767, bucket_count: 1, peaks: 'AID/fw==',
+});
+
+async function openDuplicates() {
+  renderWithProviders(<App />);
+  await screen.findByRole('button', { name: 'Start flac-a' });
+  fireEvent.click(screen.getByText('Duplicates', { selector: '[class*="NavLink-label"]' }));
+}
+
+it('shows the decision reason separately from the full keeper location', async () => {
+  const folder = 'Collection/Repeated long album title';
+  const row = { ...groupRow('bytes:one'), recommendation: {
+    outcome: 'recommended', reason_code: 'preferred_location',
+    path: `${folder}/song.mp3`, summary: 'Full comparison with the runner up',
+  } };
+  mockFetch(appRoutes({ [`${API}/duplicates/groups`]: () => json({ total: 1, pages: 1, groups: [row] }) }));
+  await openDuplicates();
+  const reason = await screen.findByText('Equal on audio, metadata and artwork, so location decides:');
+  const filename = screen.getByText('song.mp3');
+  expect(reason.closest('td')).not.toBe(filename.closest('td'));
+  expect(filename.closest('td')?.textContent).toContain(`${folder}/`);
+});
+
+it('reads one batch on browse and renders both previews to scale after Play', async () => {
+  let generated = false;
+  const net = mockFetch(appRoutes({
+    [`${API}/duplicates/pairs`]: () => json({ total: 1, pages: 1, pairs: [pair] }),
+    [`${API}/catalogue/cached-peaks`]: () => json({
+      'r-short': ready('short', 210), ...(generated ? { 'r-long': ready('long', 300) } : {}),
+    }),
+    [`${API}/catalogue/files/long/peaks`]: () => {
+      generated = true;
+      return json(ready('long', 300));
+    },
+  }));
+  await openDuplicates();
+  fireEvent.click(await screen.findByLabelText('Candidates'));
+  expect(await screen.findByText('Play to generate waveform')).toBeTruthy();
+  expect(screen.getByLabelText('Waveform for short.mp3').getAttribute('width')).toBe('70%');
+  expect(net.requests.filter(r => r.url.includes('/cached-peaks'))).toHaveLength(1);
+  expect(net.requests.some(r => r.url.includes('/peaks'))).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: 'Play long' }));
+  expect((await screen.findByLabelText('Waveform for long.mp3')).getAttribute('width')).toBe('100%');
+});
+
+it('reports a failed cache lookup without trying to generate either preview', async () => {
+  const net = mockFetch(appRoutes({
+    [`${API}/duplicates/pairs`]: () => json({ total: 1, pages: 1, pairs: [pair] }),
+    [`${API}/catalogue/cached-peaks`]: () => json({ message: 'Unavailable' }, 503),
+  }));
+  await openDuplicates();
+  fireEvent.click(await screen.findByLabelText('Candidates'));
+  expect(await screen.findAllByText('Waveform unavailable')).toHaveLength(2);
+  expect(net.requests.some(r => r.url.includes('/peaks'))).toBe(false);
+});

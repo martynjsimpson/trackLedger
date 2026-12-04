@@ -41,6 +41,7 @@ from trackledger.analysis.review import (
     apply_decisions,
     bulk_acceptable,
     candidates_for_group,
+    current_candidate_pair,
     decide_pair,
     group_state,
     pair_group_key,
@@ -347,6 +348,7 @@ def _group_row(
     library_id: uuid.UUID,
     group: DuplicateGroup,
     recommendation: KeeperRecommendation | None,
+    keeper_path: str | None,
 ) -> dict[str, Any]:
     state = group_state(session, library_id, group.group_key)
     return {
@@ -371,6 +373,7 @@ def _group_row(
                 ),
                 "reason_code": recommendation.reason_code,
                 "summary": recommendation.explanation.get("summary"),
+                "path": keeper_path,
             }
         ),
         "decided_members": len(state.dispositions),
@@ -402,10 +405,11 @@ def summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
             .group_by(DuplicateGroup.relation)
         ).all()
     )
+    current_pairs = current_candidate_pair(library.id)
     pairs_by_classification = dict(
         session.execute(
             select(DuplicateEdge.classification, func.count())
-            .where(DuplicateEdge.library_id == library.id)
+            .where(current_pairs)
             .group_by(DuplicateEdge.classification)
         ).all()
     )
@@ -418,12 +422,8 @@ def summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
         .join(DuplicateGroup, DuplicateGroup.id == DuplicateGroupMember.group_id)
         .where(DuplicateGroup.library_id == library.id)
     )
-    edge_a = select(DuplicateEdge.file_a_id.label("file_id")).where(
-        DuplicateEdge.library_id == library.id
-    )
-    edge_b = select(DuplicateEdge.file_b_id.label("file_id")).where(
-        DuplicateEdge.library_id == library.id
-    )
+    edge_a = select(DuplicateEdge.file_a_id.label("file_id")).where(current_pairs)
+    edge_b = select(DuplicateEdge.file_b_id.label("file_id")).where(current_pairs)
     files_in_groups = int(
         session.execute(
             select(func.count()).select_from(in_groups.distinct().subquery())
@@ -629,16 +629,18 @@ def list_groups(
     )
 
     keys = [group.group_key for group in groups]
-    recommendations: dict[str, KeeperRecommendation] = {}
+    recommendations: dict[str, tuple[KeeperRecommendation, str | None]] = {}
     if keys:
         recommendations = {
-            row.group_key: row
-            for row in session.execute(
-                select(KeeperRecommendation).where(
+            row.group_key: (row, path)
+            for row, path in session.execute(
+                select(KeeperRecommendation, File.relative_path)
+                .outerjoin(File, File.id == KeeperRecommendation.recommended_file_id)
+                .where(
                     KeeperRecommendation.library_id == library.id,
                     KeeperRecommendation.group_key.in_(keys),
                 )
-            ).scalars()
+            )
         }
 
     return {
@@ -647,7 +649,9 @@ def list_groups(
         "page_size": page_size,
         "pages": (total + page_size - 1) // page_size if total else 0,
         "groups": [
-            _group_row(session, library.id, group, recommendations.get(group.group_key))
+            _group_row(
+                session, library.id, group, *recommendations.get(group.group_key, (None, None))
+            )
             for group in groups
         ],
     }
@@ -848,7 +852,7 @@ def list_pairs(
 ) -> dict[str, Any]:
     """A page of candidate pairs, newest and strongest first."""
     library = _library(session)
-    query = select(DuplicateEdge).where(DuplicateEdge.library_id == library.id)
+    query = select(DuplicateEdge).where(current_candidate_pair(library.id))
 
     if classification:
         if classification not in {member.value for member in EdgeClassification}:
@@ -1004,8 +1008,10 @@ def record_pair_decision(
     keeper decisions become available.
     """
     library = _library(session)
-    edge = session.get(DuplicateEdge, edge_id)
-    if edge is None or edge.library_id != library.id:
+    edge = session.scalar(
+        select(DuplicateEdge).where(DuplicateEdge.id == edge_id, current_candidate_pair(library.id))
+    )
+    if edge is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such pair.")
 
     try:

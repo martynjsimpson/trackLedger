@@ -8,6 +8,7 @@ import {
   Box,
   Flex,
   Group,
+  getDefaultZIndex,
   Image,
   Loader,
   Slider,
@@ -210,7 +211,7 @@ export function DockedPlayer() {
   const canSeek = duration !== null && status !== 'error';
 
   return (
-    <AppShell.Footer p="xs" role="region" aria-label="Player">
+    <AppShell.Footer p="xs" role="region" aria-label="Player" zIndex={getDefaultZIndex('modal') + 1}>
       <Flex
         h="calc(100% - 36px)"
         gap={4}

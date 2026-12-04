@@ -1226,7 +1226,14 @@ class AnalysisEngine:
                     EvidenceBlock.block_key,
                     func.array_agg(EvidenceBlock.revision_id),
                 )
+                .join(File, File.id == EvidenceBlock.file_id)
+                .join(FileRevision, FileRevision.id == File.current_revision_id)
                 .where(
+                    File.library_id == library_id,
+                    File.state == FileState.PRESENT.value,
+                    File.kind == FileKind.AUDIO_SUPPORTED.value,
+                    FileRevision.parse_status != ParseStatus.UNREADABLE.value,
+                    EvidenceBlock.revision_id == File.current_revision_id,
                     EvidenceBlock.library_id == library_id,
                     EvidenceBlock.block_kind == kind.value,
                 )

@@ -1,5 +1,29 @@
 # Active Release
 
+Version: 0.3.7
+Branch: 0.3.7
+Status: ready-for-release
+
+## Verification — 0.3.7
+
+Checked on 4 December 2026 against the 0.3.7 working tree.
+
+| Acceptance check | Result |
+| --- | --- |
+| Repository gate | `make verify` passed with 982 backend tests and 90 frontend tests, zero skips. Backend and frontend lint and types, backend formatting, the production web build and both Compose validations passed. |
+| Migrations | The PostgreSQL integration suite upgraded to head (0006), downgraded to base, upgraded again and checked for model drift. All passed. |
+| Candidate identity | Integration tests cover historical and current revisions at the same path, a distinct current copy, list and summary counts, and refusal of a verdict on a stale pair. |
+| Keeper table and docked player | Mounted UI tests verified distinct reason and keeper cells. Headless Chrome at 1440×900 and 720×900 verified long paths fit the keeper cell, the state badge fits, and the player queue opens above the review drawer. |
+| Waveforms | Mounted tests verified a single batch read, generation on Play, shared time scaling and cache failure handling. Browser checks at both sizes verified the shorter preview occupied 70% of the width of the longer one for 210 s and 300 s tracks. |
+| Packaged stack | All 73 smoke assertions passed on an isolated local development Compose stack with fresh storage and fixture audio. An additional check verified anonymous refusal, authenticated batch lookup and delivery of a real media-worker waveform through the web proxy. The fixture integrity check passed. |
+
+The changelog and user guide describe the review changes. The version mirrors agree on 0.3.7.
+The patch introduces no migration or environment setting. Review of the changed files found
+no added credentials or audio files. REQ-026 remains an inbox request for future work.
+Production NAS acceptance and publication are outside this local verification.
+
+## Previous release — Duplicate analysis fixes
+
 Version: 0.3.6
 Branch: 0.3.6
 Status: released

@@ -33,7 +33,7 @@ read-only to every service, so only an external writer can cause either.
 from __future__ import annotations
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from starlette.responses import FileResponse
@@ -130,6 +130,61 @@ def stream_file(
         stat_result=resolved.stat_result,
         headers={**_HEADERS, "ETag": f'"{resolved.sha256}"'},
     )
+
+
+@media_router.get("/catalogue/cached-peaks")
+def cached_peaks(
+    session: SessionDep,
+    settings: SettingsDep,
+    _owner: OwnerDep,
+    revisions: Annotated[list[uuid.UUID], Query(min_length=1, max_length=50)],
+) -> dict[str, Any]:
+    """Read waveform previews for one visible candidate page without starting jobs."""
+    from sqlalchemy import select
+
+    from trackledger.media.peaks import (
+        ALGORITHM,
+        VERSION,
+        configuration,
+        ready_envelope,
+        unavailable,
+    )
+    from trackledger.media.resolution import playable
+    from trackledger.persistence.catalogue import File, FileRevision
+    from trackledger.persistence.library import resolve_library
+    from trackledger.persistence.models import FilePeaks, Job, JobState
+
+    library = resolve_library(session)
+    if library is None:
+        return {}
+    rows = session.execute(
+        select(FilePeaks, File, FileRevision, Job.state)
+        .join(File, File.id == FilePeaks.file_id)
+        .join(FileRevision, FileRevision.id == File.current_revision_id)
+        .outerjoin(Job, Job.id == FilePeaks.job_id)
+        .where(
+            File.library_id == library.id,
+            FilePeaks.revision_id == FileRevision.id,
+            FilePeaks.revision_id.in_(revisions),
+            FilePeaks.algorithm == ALGORITHM,
+            FilePeaks.algorithm_version == VERSION,
+            FilePeaks.config_hash == configuration(settings),
+        )
+    )
+    result = {}
+    for row, file, revision, job_state in rows:
+        if not playable(file, revision, library):
+            continue
+        key = str(revision.id)
+        if row.status == "ok" and not row.truncated:
+            result[key] = ready_envelope(row)
+        elif row.status == "pending" and job_state and job_state not in JobState.terminal():
+            result[key] = {"status": "pending", "retry_after_ms": 2000}
+        elif row.status == "failed" and not row.detail.get("retryable"):
+            if row.truncated and settings.peaks_max_decoded_seconds > (row.analysed_seconds or 0):
+                continue
+            result[key] = unavailable(row.detail.get("reason", "decode_failed"))
+    return result
 
 
 @media_router.get("/catalogue/files/{file_id}/peaks")

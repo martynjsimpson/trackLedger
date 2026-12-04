@@ -27,10 +27,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from trackledger.persistence.analysis import (
+    BlockKind,
     DuplicateEdge,
     DuplicateGroup,
     DuplicateGroupMember,
     EdgeClassification,
+    EvidenceBlock,
     EvidenceMechanism,
     GroupRelation,
     InheritanceSuggestion,
@@ -443,7 +445,7 @@ class TestDecisions:
 
 
 class TestPairs:
-    def test_old_pair_revision_has_no_playback_controls(
+    def test_superseded_pair_is_hidden_and_cannot_receive_a_verdict(
         self, client: TestClient, seeded: dict[str, Any]
     ) -> None:
         from sqlalchemy.orm import Session
@@ -454,9 +456,71 @@ class TestPairs:
             file = session.get(File, uuid.UUID(pair["a"]["file_id"]))
             assert file is not None
             file.current_revision_id = None
-        sides = client.get(endpoint).json()["pairs"][0]
-        assert sides["a"]["playable"] is False
-        assert sides["b"]["playable"] is True
+        assert client.get(endpoint).json()["total"] == 0
+        assert client.get("/api/v1/duplicates/summary").json()["candidate_pairs"]["total"] == 0
+        response = client.post(f"{endpoint}/{pair['id']}/decision", json={"verdict": "equivalent"})
+        assert response.status_code == 404
+
+    def test_two_revisions_at_one_path_are_never_candidates(
+        self, client: TestClient, seeded: dict[str, Any]
+    ) -> None:
+        from sqlalchemy.orm import sessionmaker
+
+        from trackledger.analysis.engine import AnalysisEngine
+
+        library_id = seeded["library_id"]
+        file_id, current_id = seeded["files"]["keeper"]
+        other_id, other_revision = seeded["files"]["other"]
+        factory = sessionmaker(seeded["engine"])
+        with factory.begin() as session:
+            old = FileRevision(
+                file_id=file_id,
+                size_bytes=100,
+                mtime_ns=1,
+                sha256="a" * 64,
+                parse_status="ok",
+                observer_version="0.3.6",
+            )
+            session.add(old)
+            session.flush()
+            a, b = sorted([old.id, current_id])
+            session.add(
+                DuplicateEdge(
+                    library_id=library_id,
+                    file_a_id=file_id,
+                    file_b_id=file_id,
+                    revision_a_id=a,
+                    revision_b_id=b,
+                    method="text",
+                    method_version="v1",
+                    config_hash="test",
+                    classification="related_candidate",
+                )
+            )
+            for kind in (BlockKind.TEXT, BlockKind.FINGERPRINT):
+                for fid, revision in (
+                    (file_id, old.id),
+                    (file_id, current_id),
+                    (other_id, other_revision),
+                ):
+                    session.add(
+                        EvidenceBlock(
+                            library_id=library_id,
+                            file_id=fid,
+                            revision_id=revision,
+                            block_kind=kind.value,
+                            block_key="shared",
+                        )
+                    )
+
+        engine = AnalysisEngine(factory, seeded["settings"])
+        for kind in (BlockKind.TEXT, BlockKind.FINGERPRINT):
+            blocks = dict(engine._blocks(library_id, kind))
+            assert set(blocks["shared"]) == {current_id, other_revision}
+        pairs = client.get("/api/v1/duplicates/pairs").json()
+        assert pairs["total"] == 1
+        assert pairs["pairs"][0]["a"]["file_id"] != pairs["pairs"][0]["b"]["file_id"]
+        assert client.get("/api/v1/duplicates/summary").json()["candidate_pairs"]["total"] == 1
 
     def test_a_page_of_pairs_carries_both_sides_and_the_evidence(self, client: TestClient) -> None:
         body = client.get("/api/v1/duplicates/pairs").json()
