@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { App } from '../../src/App';
 import {
@@ -94,4 +94,27 @@ it('confirms the entire frozen keeper batch when the modal displays only 50 exam
   expect(await screen.findByText(/101 of 5553 processed/)).toBeTruthy();
   expect(net.requests.filter(r=>r.method==='POST' && r.url===endpoint+'/batch-1')).toHaveLength(1);
   localStorage.removeItem('keeperBatch');
+});
+
+
+it('generates only missing playable revisions from both sides of the displayed page', async () => {
+  const net = mockFetch(appRoutes({
+    [API + '/duplicates/pairs']: () => json({ total: 26, pages: 2, pairs: [
+      pair,
+      { ...pair, id: 'again', a: pair.b, b: side('cached', 200) },
+      { ...pair, id: 'pending', a: side('queued', 210), b: { ...side('missing', 200), playable: false } },
+    ] }),
+    [API + '/catalogue/cached-peaks']: () => json({
+      'r-cached': ready('cached', 200), 'r-queued': { status: 'pending' },
+    }),
+    [API + '/catalogue/files/short/peaks']: () => json({ status: 'pending' }),
+    [API + '/catalogue/files/long/peaks']: () => json({ status: 'pending' }),
+  }));
+  await openDuplicates();
+  fireEvent.click(await screen.findByLabelText('Candidates'));
+  await screen.findByLabelText('Waveform for cached.mp3');
+  fireEvent.click(screen.getByRole('button', { name: 'Generate waveforms' }));
+  await waitFor(() => expect(net.requests.filter(r => r.url.includes('/peaks?')).map(r => r.url))
+    .toEqual([API + '/catalogue/files/short/peaks?revision=r-short', API + '/catalogue/files/long/peaks?revision=r-long']));
+  expect(net.requests.some(r => r.url.includes('page=2'))).toBe(false);
 });

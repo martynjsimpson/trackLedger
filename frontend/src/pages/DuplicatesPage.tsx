@@ -151,9 +151,13 @@ export function DuplicatesPage() {
     enabled: tab === 'candidates',
   });
 
-  const revisions = [...new Set((pairs.data?.pairs ?? []).flatMap(({ a, b }) =>
-    [a, b].flatMap((side) => side?.playable ? [side.revision_id] : []),
-  ))].sort();
+  const visibleTracks = new Map<string, PairSide>();
+  for (const pair of pairs.data?.pairs ?? []) {
+    for (const side of [pair.a, pair.b]) {
+      if (side?.playable) visibleTracks.set(side.revision_id, side);
+    }
+  }
+  const revisions = [...visibleTracks.keys()].sort();
   const previews = useQuery({
     queryKey: ['candidate-waveforms', revisions],
     queryFn: () => api.cachedPeaks(revisions),
@@ -161,6 +165,25 @@ export function DuplicatesPage() {
     refetchInterval: (query) =>
       tab === 'candidates' && Object.values(query.state.data ?? {}).some((e) => e.status === 'pending')
         ? 2000 : false,
+  });
+
+  const missingTracks = [...visibleTracks.values()].filter(
+    (side) => previews.data && !previews.data[side.revision_id],
+  );
+  const generateWaveforms = useMutation({
+    mutationFn: async (tracks: PairSide[]) => {
+      let failed = 0;
+      for (const track of tracks) {
+        try {
+          const result = await api.peaks(track.file_id, track.revision_id);
+          if (result.status === 'unavailable') failed++;
+        } catch {
+          failed++;
+        }
+      }
+      if (failed) throw new Error(`Could not generate waveforms for ${failed} of ${tracks.length} tracks.`);
+    },
+    onSettled: () => client.invalidateQueries({ queryKey: ['candidate-waveforms'] }),
   });
 
   const [batchId, setBatchId] = useState(() => localStorage.getItem('keeperBatch'));
@@ -378,8 +401,17 @@ export function DuplicatesPage() {
               }}
               w={200}
             />
+            <Button
+              variant="light"
+              loading={generateWaveforms.isPending}
+              disabled={previews.isError || missingTracks.length === 0}
+              onClick={() => generateWaveforms.mutate(missingTracks)}
+            >
+              Generate waveforms
+            </Button>
           </Group>
 
+          {generateWaveforms.error && <Alert color="red">{generateWaveforms.error.message}</Alert>}
           {pairs.isPending && <Loader size="sm" />}
           {pairs.data && pairs.data.total === 0 && (
             <Alert color="gray" title="No candidates here">
