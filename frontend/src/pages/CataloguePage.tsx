@@ -372,6 +372,7 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
             <Table highlightOnHover stickyHeader>
               <Table.Thead>
                 <Table.Tr>
+                  <Table.Th w={90}>Playback</Table.Th>
                   <Table.Th>Artist</Table.Th>
                   <Table.Th>Title</Table.Th>
                   <Table.Th>Album</Table.Th>
@@ -414,12 +415,14 @@ function Row({ file, onOpen }: { file: CatalogueFile; onOpen: () => void }) {
   return (
     <Table.Tr style={{ cursor: 'pointer' }} onClick={onOpen}>
       <Table.Td>
+        <FileControls file={file} />
+      </Table.Td>
+      <Table.Td>
         <Text size="sm" lineClamp={1}>
           {file.artist ?? <Text span c="dimmed">—</Text>}
         </Text>
       </Table.Td>
       <Table.Td>
-        <FileControls file={file} />
         <Text size="sm" lineClamp={1}>
           {file.title ?? <Text span c="dimmed" ff="monospace" fz="xs">{file.path}</Text>}
         </Text>
@@ -434,7 +437,7 @@ function Row({ file, onOpen }: { file: CatalogueFile; onOpen: () => void }) {
           <Text size="xs" ff="monospace" c={file.container ? undefined : 'dimmed'}>
             {formatLabel(file)}
           </Text>
-          {file.lossless === true && (
+          {file.lossless === true && file.container !== 'flac' && (
             <Badge color="violet" variant="light" size="xs">
               lossless
             </Badge>

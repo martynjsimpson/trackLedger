@@ -15,14 +15,22 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
-## 0.3.8 — Job visibility and duplicate review
+## 0.3.9 — Jobs, Catalogue and duplicate review
+
+- Generate waveforms for both tracks in each pair on the current Candidates page. Tracks with existing or pending waveforms are skipped.
+- Catalogue keeps Play and Add to queue side by side in a Playback column so track titles fit on the same row. Add to queue now uses a plus icon.
+- Catalogue now shows FLAC on its own in the Format column, without the redundant lossless badge.
+- Job History includes cancelled jobs and can filter by cancelled status.
+- Running Jobs and Job History use Catalogue-style tables and filters. Durations show minutes and seconds below one hour, then hours and minutes.
+
+## 0.3.8 — Job visibility and duplicate review (Released)
 
 - Release builds reuse verification of the tagged main commit. Main reuses CI for a matching tested PR tree.
 - Running Jobs and Job History support sorting, filters and pagination. Waveform jobs identify the file and revision.
 - Library-specific recording rules can accept verified pairs automatically. Full-track checks account for silence and differing album transitions.
 - Bulk keeper acceptance previews the library selection and saves progress per group. Interrupted batches resume from their committed decisions.
 
-## 0.3.7 — Duplicate review
+## 0.3.7 — Duplicate review (Released)
 
 ### Added
 
