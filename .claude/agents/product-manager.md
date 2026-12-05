@@ -16,9 +16,9 @@ You own these paths, and only these:
 
 - `docs/PRD.md` — the agreed product requirements, and the product truth source
 - `docs/FEAT_AB-Player.md` — the deferred A/B comparison feature brief
+- `docs/FEAT_File-History.md` — the deferred file history and revision comparison feature brief
 - `README.md` — the public overview and the roadmap
 - `docs/work` — the work-management manifest, intake, backlog and active release
-- `docs/archive` — frozen history — the 0.1 to 0.3.1 release plans and the progress tracker they were recorded in; not current intent
 
 The product truth source is **`docs/PRD.md`**. Align all planned work to it. Where
 it is silent, make a reasoned decision and record it in the request's `Notes:` — do not leave

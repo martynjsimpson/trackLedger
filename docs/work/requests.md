@@ -69,11 +69,83 @@ Type: feature
 Status: needs-refinement
 Priority: medium
 Summary: CAT-09 asks for reusable combined filters, sorting, grouping and configurable columns, together with selecting all matching records across all pages and acting on them. Most of it shipped in 0.2 — filters, sorting, cross-page selection with exact scope and counts, and artist and album browsing with drill-down all work. Two parts never did. Configurable columns do not exist: the catalogue table has a fixed set of Artist, Title, Album, Format, Time, Rate, Size and State, and the user cannot add, remove or reorder them, which matters on a 50,000-file library where the useful column depends entirely on what is being reviewed. Bulk operations, as distinct from bulk review, also do not exist: a selection can be made across pages but nothing can be done to it. The columns half is now specified as WORK-023 and needs nothing further. The bulk-operations half cannot be: in a read-only product the only things that can be applied to a catalogue selection are duplicate review decisions, which already exist as bulk review, and from 0.4 the generation of proposals from a filtered set, which WORK-008 already covers. So — which operation should a cross-page catalogue selection actually perform that it cannot today?
-Notes: Recorded as unbuilt in two places: docs/archive/PROGRESS.md states "configurable columns and bulk operations (as opposed to bulk review) are still unbuilt", and docs/archive/RELEASE_0.2_PLAN.md lists CAT-09's configurable columns under "Not done, and not claimed". Honest provenance: this requirement was missed by the /work-ingest verification pass, which classified PRD §5.1 as built from the presence of a working catalogue without reading the project's own record of what 0.2 did not finish. Priority lowered from high to medium at refinement, against the PRD's P0 label: the request's own note flags that the label and the actual urgency disagree, and the evidence supports the note — three releases have shipped without this blocking anything, and the missing half is a usability improvement on a library that is already reviewable. Raise it back if column choice is in practice what makes a 50,000-file review session workable. Kept at needs-refinement rather than refined because the bulk-operations half is a real product question, asked at the end of the Summary; WORK-023 can proceed regardless of the answer.
+Notes: Recorded as unbuilt in two places: docs/archive/PROGRESS.md states "configurable columns and bulk operations (as opposed to bulk review) are still unbuilt", and docs/archive/RELEASE_0.2_PLAN.md lists CAT-09's configurable columns under "Not done, and not claimed". Honest provenance: this requirement was missed by the /work-ingest verification pass, which classified PRD §5.1 as built from the presence of a working catalogue without reading the project's own record of what 0.2 did not finish. Priority lowered from high to medium at refinement, against the PRD's P0 label: the request's own note flags that the label and the actual urgency disagree, and the evidence supports the note — three releases have shipped without this blocking anything, and the missing half is a usability improvement on a library that is already reviewable. Raise it back if column choice is in practice what makes a 50,000-file review session workable. Kept at needs-refinement rather than refined because the bulk-operations half is a real product question, asked at the end of the Summary; WORK-023 can proceed regardless of the answer. Restated as a direct human request on 2026-12-05, which added two specifics the item does not currently pin down: the offerable set should cover any metadata, format, "Audio, measured from the file" or Identity field — the field groups the UI already shows per file — and the chosen set and its order should be stored client side rather than only for the session. Click-to-sort column headers were asked for in the same breath and are captured separately as REQ-028, since sorting itself already works.
 Work items: WORK-023
 Source: docs/PRD.md §5.1 CAT-09
 Parked since: 0.3.1
 Reviewed: 0 — last 0.3.1, half refined as WORK-023; the bulk-operations half waits on an answer to the question in the Summary.
+
+### REQ-027
+Request ID: REQ-027
+Title: See how hard each container is working, to spot bottlenecks and stuck jobs
+Type: feature
+Status: inbox
+Priority: low
+Summary: Show per-container CPU and memory usage in the UI, as part of the System status pane under Settings, covering each service in the stack separately — the job/worker container, the database, the API, and the others. Two things motivate it. First, finding bottlenecks: when the app feels slow it is not currently possible to tell from the UI which part of the stack is the constraint. Second, reassurance that a long-running job is progressing rather than hung — if the relevant container's CPU is high, the job is working, and the owner does not have to decide between waiting and restarting it.
+Notes: Explicitly a nice-to-have, not urgent and not critical. The System status pane is named as the intended home rather than a new page.
+Source: human request (direct)
+
+### REQ-028
+Request ID: REQ-028
+Title: Sort the catalogue by clicking a column header
+Type: improvement
+Status: inbox
+Priority: medium
+Summary: Clicking a column header in the catalogue table should sort by that column, and clicking it again should reverse the direction. Sorting already works, but the only way to reach it is the separate "Sort by" dropdown and direction toggle above the table, which means choosing a field in one place while looking at it in another.
+Notes: The headers are currently plain, non-interactive cells in frontend/src/pages/CataloguePage.tsx. Sorting is server-side, so this is about how the existing sort is driven rather than new sorting behaviour. Asked for alongside configurable columns; that half is REQ-020, already specified as WORK-023. Priority set to medium to match REQ-020 — no urgency was stated either way. The pattern already exists in this codebase and the catalogue is the odd one out: the jobs table has click-to-sort headers, via a local header(key, label) helper in frontend/src/pages/JobsPage.tsx that wraps each Table.Th label in an UnstyledButton, toggles direction when the same column is clicked again, starts a newly chosen column descending, resets to page 1, appends a down or up arrow to the active column, and sets aria-sort on the cell so the accessible version is already solved there. Worth following rather than reinventing, and worth deciding whether the helper becomes shared. Noted after REQ-032's survey of the table filter rows turned it up, not from the original request.
+Source: human request (direct)
+
+### REQ-029
+Request ID: REQ-029
+Title: Catalogue search finds nothing when the words come from different fields
+Type: bug
+Status: inbox
+Priority: medium
+Summary: Searching the catalogue for "Prince purple" returns no results, even though the library holds several copies of Purple Rain by Prince. Typing the artist and something from the title together is a natural way to find a specific track, and it currently finds nothing at all rather than fewer or worse matches. Searching for just "prince" or just "purple" does find them, so the data is there and reachable — it is the multi-word query that fails.
+Notes: The search filter in backend/trackledger/api/catalogue_routes.py takes the entire query string as one substring and matches it against artist, title, album and path separately, so "prince purple" only matches if those two words appear next to each other inside a single one of those fields. Priority set to medium: no urgency was stated, and single-word search still works, but this is the main way into a 50,000-file library and a search that returns nothing looks like an empty library rather than a missed match.
+Source: human request (direct)
+
+### REQ-030
+Request ID: REQ-030
+Title: See what TrackLedger observed changing on a file, and when
+Type: feature
+Status: inbox
+Priority: low
+Summary: Give each file a history view, reachable from the existing file detail panel in the catalogue and in duplicate review, showing a newest-first timeline of what TrackLedger has observed happening to that file: first discovery, content changes picked up by a scan, a return to content already seen, a reinterpretation by a newer reader, going missing, being rediscovered, and exclusion or reclassification. For each observed change, show the before and after values rather than a full property dump — tags, native metadata entries, embedded artwork, size, hash, technical audio properties and parse status — and allow any two retained revisions of the same file to be inspected and compared. The motivating case is editing an ID3 tag outside TrackLedger, running an incremental scan, opening the file and seeing the old value, the new value and when the difference was detected, without opening PostgreSQL. The whole feature is informational: no restore, no rollback, no tag writing, and the library stays read-only. The brief is specified as HIST-01 to HIST-05 with a technical baseline and thirteen acceptance criteria in the source document.
+Notes: The brief defers itself. Its header reads "Deferred, approved for future planning; not an instruction to start implementation now", with the release "to be assigned by the owner", and its §7 asks a future agent to inspect the current repository before acting because the December 2026 code snapshot it describes will have moved. Captured as inbox by rule, exactly as REQ-006 was from docs/FEAT_AB-Player.md; the same brief-defers-itself handling applies at refinement. The brief arrived from outside the repository and was moved to docs/FEAT_File-History.md at capture, alongside docs/FEAT_AB-Player.md, so the Source line resolves; product-manager's ownership in docs/work/project.yml was extended to cover it in the same change. The crux the brief keeps returning to: the existing revision store deduplicates on (file_id, sha256, size_bytes) and refreshes interpretations in place, so it can hold revisions A and B but cannot prove the sequence A to B to A or its detection times, and a parser upgrade can change a displayed value without any source byte changing. Those two must not be conflated. Distinct from REQ-006, which compares two different physical files; this compares one file against its own past.
+Source: human request (direct), from the brief at docs/FEAT_File-History.md v1.0 §1–§7
+
+### REQ-031
+Request ID: REQ-031
+Title: Play and queue buttons crowd every row instead of sitting at the end
+Type: improvement
+Status: inbox
+Priority: medium
+Summary: The play and add-to-queue buttons currently take the leading position in the catalogue table, in a Playback column before Artist, which reads badly and costs vertical space in every row. They should move to the last column instead, so a row reads as its content first and its actions last. The same applies wherever else the pair appears: in the duplicate group drawer and the file detail drawer they sit on a line of their own, stacked above or below the text they belong to, which is the same wasted-height problem in a different shape - there they want to be inline with that text rather than on their own line. Vertical space matters here because the catalogue is how a 50,000-file library gets browsed, and taller rows mean fewer files on screen at once.
+Notes: One shared component, frontend/src/components/FileControls.tsx, renders the pair in all four places, so the placement decision is per call site: CataloguePage.tsx (first Table.Td of Row, header "Playback" at w=90), GroupDetailDrawer.tsx (inside a Stack, under the path), FileDetailDrawer.tsx (inside a Stack, above the title) and DuplicatesPage.tsx (pair side). One observation worth recording so it is not assumed away: the buttons are default-size Mantine ActionIcons at roughly 28px, which is what sets the catalogue row height, so moving the column from first to last changes the reading order but not the height on its own - the height part may need the controls to be smaller or the row to be sized deliberately. Which of those to do is a refinement question, not settled here. Priority set to medium to match REQ-028, the other catalogue table interaction request; no urgency was stated.
+Source: human request (direct)
+
+
+### REQ-032
+Request ID: REQ-032
+Title: Clear all the filters on a table in one click
+Type: improvement
+Status: inbox
+Priority: medium
+Summary: Every table that has filters above it should offer a button that puts them all back to their unfiltered state, placed as the last item on the right of the filter row so it is in the same spot on every page. Today each filter has to be returned to its "any" or "all" option one at a time, and the catalogue has six controls to walk back, which is slow and makes it easy to leave one set and then misread the result as the whole library. There are four such filter rows, not one: the catalogue, the duplicate groups table, the duplicate pairs table, and the jobs table, whose filter set also changes depending on whether you are looking at queued, running or historical jobs.
+Notes: Where they live: CataloguePage.tsx (search, Issue, Format, Codec, Sort by, direction), DuplicatesPage.tsx twice - the groups filters (Evidence, Review state, Suggestion) and the pairs filters (what the evidence suggests, your verdict) - and JobsPage.tsx (Task, Mode, Status, Coverage, and Finished since on history only). Two things to settle at refinement rather than assume. First, "last item on the right" is unambiguous on the duplicates and jobs rows but not on the catalogue, where the two rightmost controls today are the sort-direction button and "Select all matching", which are actions rather than filters - so it needs deciding whether reset goes last among the filters or last in the row overall. Second, the jobs NativeSelects are uncontrolled, with an onChange but no value prop, so clearing the underlying filter state would leave them still displaying the old option; they would need to become controlled for a reset to look like it worked. Priority set to medium, in line with the other table UI requests REQ-028 and REQ-031; no urgency was stated.
+Source: human request (direct)
+
+
+### REQ-033
+Request ID: REQ-033
+Title: Badges cut their text off instead of showing the whole label
+Type: improvement
+Status: inbox
+Priority: medium
+Summary: A badge should always show its label in full, at every window width, rather than clipping it with an ellipsis when the space around it gets tight. Badges are used throughout the app to say what state something is in, and a clipped one either loses the word entirely or leaves a fragment that has to be guessed at. The longest ones are the most exposed: "Automatically matched" and "you judged: <verdict>" on the duplicate pairs, "changed since reviewed" in the group drawer, and "Degraded" on the system status indicators. The ask is an app-wide guarantee, not a fix to one screen.
+Notes: 28 badges across nine files - DuplicatesPage, GroupDetailDrawer, CataloguePage, OverviewPage, DockedPlayer, JobsPage, SettingsPage, FileDetailDrawer and StateBadge. The frontend has no stylesheets of its own at all, so Mantine's own Badge styling governs: its label sets nowrap with hidden overflow and an ellipsis, and its root is capped at max-width 100%, which is what produces the clipping inside a narrow flex parent. There is a single central theme in frontend/src/main.tsx that already overrides Drawer and Modal through its components map, so an app-wide answer has one obvious home rather than 28 call sites; what that answer should be - wrap, size down, keep full width, or something per context - is a refinement question and is not settled here. One consequence worth weighing at refinement: StateBadge carries the PRD §7 requirement that status is never conveyed by colour alone, and its own docstring says the text label exists so the state survives into a screenshot pasted into a bug report. A truncated label removes the text half of that guarantee. The glyph is rendered before the label so it survives the clipping, which means the states stay distinguishable and this is not a correctness failure, but where it touches StateBadge this may be better classified as a bug against PRD §7 than as an improvement - that call belongs to refinement. Type recorded as improvement because the request is an invariant to establish app-wide rather than a single observed defect, and no specific screen was reported. Priority set to medium, in line with the other UI requests captured alongside it; no urgency was stated.
+Source: human request (direct)
 
 ---
 

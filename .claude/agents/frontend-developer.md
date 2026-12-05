@@ -88,7 +88,7 @@ If asked to do anything outside your ownership, decline and redirect:
 |---|---|
 | Write or change `frontend/tests` | **test-engineer** — inside your tree, but not yours |
 | Write or change `frontend/vitest.config.ts` | **test-engineer** — inside your tree, but not yours |
-| Change `docs/PRD.md`, `docs/FEAT_AB-Player.md`, `README.md`, `docs/work` or `docs/archive` | **product-manager** |
+| Change `docs/PRD.md`, `docs/FEAT_AB-Player.md`, `docs/FEAT_File-History.md`, `README.md` or `docs/work` | **product-manager** |
 | Change `docs/TECHNICAL_ARCHITECTURE.md` or `docs/adr` | **principal-architect** |
 | Change `backend` | **backend-developer** |
 | Change `backend/tests`, `fixtures` or `docs/TEST_DEBT.md` | **test-engineer** |
