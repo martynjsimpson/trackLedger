@@ -146,19 +146,24 @@ with an explanatory message rather than failing silently when it is unavailable.
 `main` is the default branch and is always expected to be deployable. Work happens on a branch, never directly
 on `main`.
 
-How that branch reaches `main` depends on who is doing the work:
+**Every change reaches `main` through a pull request, releases included.** The release coordinator cuts the
+release branch, commits to it, pushes, opens a pull request, and tags only once that pull request has merged.
+The release branch is kept rather than deleted.
 
-- **Release sessions.** The release coordinator cuts the release branch, commits to it, merges it back into
-  `main` with `--no-ff`, pushes, and tags. No pull request is involved, and the release branch is kept rather
-  than deleted. The gate is the release workflow rather than a reviewer: the `vX.Y.Z` tag push runs the full CI
-  suite as a required job, builds both images, and smoke-tests **those exact images** against a real
-  production topology before anything is published. A failing gate stops publication.
-- **Everything else.** Outside contributions, and any change not made through a release session, merge via pull
-  request so CI gates the change before `main` moves.
+A release therefore passes two gates rather than one. The pull request gates the change before `main` moves,
+and the `vX.Y.Z` tag push then runs the full CI suite as a required job, builds both images, and smoke-tests
+**those exact images** against a real production topology before anything is published. A failing gate stops
+publication.
+
+Releases used to be exempt, on the reasoning that the tag-push gate is the substantive one and a reviewer adds
+little to it. That gate has not changed and the reasoning still holds — what changed is that the exemption was
+never used: releases 0.3.5 through 0.3.9 all went in as pull requests, so the configuration described a route
+nobody took. Tagging after the merge is not a preference either; it is required, because a tag created at
+pull-request time points at a commit that may never reach `main`, or that a squash or rebase rewrites.
 
 This is configured rather than conventional — it is the `vcs.stages` block in
-[`docs/work/project.yml`](docs/work/project.yml). To put releases behind a pull request too, set
-`merge: none` and `pull_request: agent` there and re-run `/work-init --repair`.
+[`docs/work/project.yml`](docs/work/project.yml), where `pull_request: agent` and `merge: none`. To let release
+sessions merge directly instead, reverse those two and re-run `/work-init --repair`.
 
 | Prefix | Use |
 |---|---|
@@ -183,12 +188,11 @@ Write commits that explain **why**. "fix bug" tells a future maintainer nothing;
 most often you, a year later, during an incident.
 
 Never force-push a shared branch or rewrite published history. Never commit directly on `main`: the only thing
-that advances it is a merge, and the only merge that skips review is a release session's own, gated by the
-release workflow as described above.
+that advances it is a merged pull request, with no exemption for release sessions.
 
 ## Pull requests
 
-Required for every change except a release session's own merge, as described above.
+Required for every change, releases included.
 
 A pull request should state:
 

@@ -1,8 +1,34 @@
 # Active Release
 
-Version: 0.3.8
+Version: v0.3.9
+Branch: 0.3.9
+Status: released
+
+## Verification — 0.3.9
+
+**No verification was recorded here for 0.3.9, and none is reconstructed below.** This section
+states only what can be established from the repository, because an invented verification bar
+reads exactly like a real one.
+
+What is established: 0.3.9 merged into `main` as pull request #22, is tagged `v0.3.9`, and that
+tag is an ancestor of `origin/main`. The working tree is clean. `VERSION`,
+`backend/trackledger/__about__.py` and `frontend/package.json` agree on 0.3.9.
+
+What it shipped is recorded in the [changelog](../../CHANGELOG.md): waveform generation for
+both tracks of each visible candidate pair, a dedicated Playback column in the catalogue, the
+redundant lossless badge removed for FLAC, cancelled jobs in history, and Catalogue-style
+tables and filters for Running Jobs and Job History.
+
+**What is not established, and should not be assumed:** whether `make verify` was run and what
+it returned, whether the migration round-trip was exercised, and whether the NAS acceptance and
+publication steps were performed. `/work-plan` should either obtain those results from whoever
+ran the release or record plainly that they were not captured.
+
+## Previous release — Job visibility and duplicate review
+
+Version: v0.3.8
 Branch: 0.3.8
-Status: ready-for-release
+Status: released
 
 ## Verification — 0.3.8
 
@@ -16,7 +42,7 @@ Status: ready-for-release
 
 ## Previous release — Duplicate review
 
-Version: 0.3.7
+Version: v0.3.7
 Branch: 0.3.7
 Status: released
 
@@ -40,7 +66,7 @@ Production NAS acceptance and publication are outside this local verification.
 
 ## Previous release — Duplicate analysis fixes
 
-Version: 0.3.6
+Version: v0.3.6
 Branch: 0.3.6
 Status: released
 
@@ -48,7 +74,7 @@ Duplicate analysis lease renewal, FFmpeg probe recovery and dashboard coverage a
 
 ## Previous release — Audition
 
-Version: 0.3.5
+Version: v0.3.5
 Branch: release/trackledger-0.3.5
 Status: released
 
@@ -101,6 +127,45 @@ Section skeleton for a proposed release:
   ## Blockers
 
   ## Deferred items for PM
+
+### Releases 0.3.6 to 0.3.9 shipped without work items, so `backlog.yml` no longer reflects what is built
+Recorded by the release coordinator on 5 December 2026 while reconciling the work files after
+0.3.5's release session was handed over mid-flight.
+
+Four releases shipped and merged after 0.3.5 — 0.3.6 duplicate analysis fixes, 0.3.7 duplicate
+review, 0.3.8 job visibility, 0.3.9 jobs and catalogue work — and none of them is represented in
+`backlog.yml`. Every `done_in` value in that file is `v0.3.5`, no entry has `source_release` set,
+and the highest identifier is still WORK-027. The work itself is real and is described in the
+changelog; what is missing is its representation in the model.
+
+Two consequences worth separating. The first is that the backlog understates what has been
+delivered: any existing item those releases happened to satisfy is still sitting at `ready`, and
+nobody can tell which from the files alone. The second is that four releases' worth of decisions
+and verification were recorded in prose in this file rather than against items, so there is no
+per-item acceptance record for them.
+
+**This is deliberately not backfilled.** Reconstructing work items for shipped releases from
+changelog entries would produce plausible-looking history that nobody verified, which is the
+failure this note exists to prevent rather than cause. The only person who can say what those
+releases were meant to satisfy is whoever ran them.
+
+I checked the first consequence rather than leaving it as a task, and the answer narrows this
+usefully: **none of the 18 `ready` items was satisfied by 0.3.6 to 0.3.9.** Those four releases
+shipped duplicate-review refinement, keeper decisions, recording verdicts and job visibility —
+none of which appears in `backlog.yml` under any identifier. The nearest miss is WORK-023,
+"Configurable catalogue columns": 0.3.9 added a Playback column and removed a redundant badge,
+but nothing user-configurable, so it stays `ready`. This judgement is from changelog entries and
+item titles rather than a line-by-line audit, so treat it as a strong prior rather than a
+finding, but it means no `ready` item is secretly done and the next planning session will not
+propose work that already shipped.
+
+So the real gap is narrower than it first looks, and also less recoverable: it is not that
+existing items went unmarked, it is that four releases of *new* scope were never represented at
+all. That history is better recorded as a gap than rewritten.
+
+Worth deciding alongside it: release branches are now named `0.3.6`, `0.3.7` and so on, while
+`project.yml` and `/work-release` produce `release/<project-slug>-<version>`. The manifest and
+the repository disagree about branch naming, and one of them should change.
   Added during a release when something out of scope surfaces. /work-plan triages each
   entry — a decision becomes a request, specified work goes straight to backlog.yml with
   source_release set, and a note-only finding goes to the durable record — then removes

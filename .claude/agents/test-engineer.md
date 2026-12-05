@@ -88,7 +88,7 @@ If asked to do anything outside your ownership, decline and redirect:
 
 | Requested task | Redirect to |
 |---|---|
-| Change `docs/PRD.md`, `docs/FEAT_AB-Player.md`, `README.md`, `docs/work` or `docs/archive` | **product-manager** |
+| Change `docs/PRD.md`, `docs/FEAT_AB-Player.md`, `docs/FEAT_File-History.md`, `README.md` or `docs/work` | **product-manager** |
 | Change `docs/TECHNICAL_ARCHITECTURE.md` or `docs/adr` | **principal-architect** |
 | Change `backend` | **backend-developer** |
 | Change `frontend` | **frontend-developer** |

@@ -15,7 +15,7 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
-## 0.3.9 — Jobs, Catalogue and duplicate review
+## 0.3.9 — Jobs, Catalogue and duplicate review (Released)
 
 - Generate waveforms for both tracks in each pair on the current Candidates page. Tracks with existing or pending waveforms are skipped.
 - Catalogue keeps Play and Add to queue side by side in a Playback column so track titles fit on the same row. Add to queue now uses a plus icon.

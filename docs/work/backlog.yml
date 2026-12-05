@@ -79,7 +79,7 @@ items:
     dependencies: []
     suggested_agents: [backend-developer, test-engineer]
     evidence: docs/PRD.md §5.1 CAT-07; docs/work/requests.md REQ-005
-    done_in: ["0.3.5"]
+    done_in: ["v0.3.5"]
 
   - id: WORK-002
     source_request: REQ-002
@@ -116,7 +116,7 @@ items:
     dependencies: [WORK-001]
     suggested_agents: [frontend-developer, test-engineer]
     evidence: docs/PRD.md §5.1 CAT-07, §6; docs/work/requests.md REQ-002
-    done_in: ["0.3.5"]
+    done_in: ["v0.3.5"]
 
   - id: WORK-003
     source_request: REQ-001
@@ -151,7 +151,7 @@ items:
     dependencies: [WORK-001, WORK-002, WORK-004]
     suggested_agents: [frontend-developer, test-engineer]
     evidence: docs/PRD.md §5.1 CAT-05, CAT-07; docs/work/requests.md REQ-001
-    done_in: ["0.3.5"]
+    done_in: ["v0.3.5"]
 
   - id: WORK-004
     source_request: REQ-004
@@ -187,7 +187,7 @@ items:
     dependencies: [WORK-001, WORK-002]
     suggested_agents: [frontend-developer, test-engineer]
     evidence: docs/work/requests.md REQ-004
-    done_in: ["0.3.5"]
+    done_in: ["v0.3.5"]
 
   - id: WORK-005
     source_request: REQ-003
@@ -227,7 +227,7 @@ items:
     dependencies: [WORK-001]
     suggested_agents: [principal-architect, backend-developer, test-engineer]
     evidence: docs/work/requests.md REQ-003; docs/adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md
-    done_in: ["0.3.5"]
+    done_in: ["v0.3.5"]
 
   - id: WORK-006
     source_request: REQ-003
@@ -262,7 +262,7 @@ items:
     dependencies: [WORK-002, WORK-005]
     suggested_agents: [frontend-developer, test-engineer]
     evidence: docs/work/requests.md REQ-003
-    done_in: ["0.3.5"]
+    done_in: ["v0.3.5"]
 
   # -------------------------------------------------------------------------
   # Planning (REQ-007, REQ-008). PRD milestone 0.4. Read-only throughout: the
@@ -887,7 +887,7 @@ items:
     dependencies: []
     suggested_agents: [devops-engineer, test-engineer]
     evidence: docs/archive/PROGRESS.md §8 K7; docs/TEST_DEBT.md; Makefile:24; backend/tests/conftest.py:115
-    done_in: ["0.3.5"]
+    done_in: ["v0.3.5"]
 
   - id: WORK-025
     source_request: REQ-023
@@ -1020,4 +1020,4 @@ items:
     dependencies: []
     suggested_agents: [principal-architect, backend-developer, test-engineer]
     evidence: docs/work/requests.md REQ-025; backend/trackledger/persistence/analysis.py:439; backend/trackledger/analysis/grouping.py:232-238; backend/trackledger/analysis/engine.py:452; backend/trackledger/analysis/fingerprint.py:291; ADR-0021
-    done_in: ["0.3.5"]
+    done_in: ["v0.3.5"]
