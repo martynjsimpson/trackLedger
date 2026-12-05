@@ -15,6 +15,7 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+- Catalogue keeps Play and Add to queue side by side in a Playback column so track titles fit on the same row. Add to queue now uses a plus icon.
 - Catalogue now shows FLAC on its own in the Format column, without the redundant lossless badge.
 - Job History includes cancelled jobs and can filter by cancelled status.
 

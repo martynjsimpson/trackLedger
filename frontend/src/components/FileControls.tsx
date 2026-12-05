@@ -54,7 +54,9 @@ function Controls({ item }: { item: PlaybackItem }) {
         title="Add to queue"
         onClick={() => command({ type: 'append', item })}
       >
-        ＋
+        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+        </svg>
       </ActionIcon>
     </Group>
   );
