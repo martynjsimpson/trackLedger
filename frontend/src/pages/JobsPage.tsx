@@ -4,11 +4,15 @@ import {
   Button,
   Card,
   Group,
+  NativeSelect,
+  Pagination,
   Progress,
   Stack,
   Table,
   Text,
+  TextInput,
   Title,
+  UnstyledButton,
 } from '@mantine/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
@@ -21,7 +25,9 @@ function duration(job: JobActivity, now: number) {
   if (!job.started_at) return '—';
   const end = job.finished_at ? Date.parse(job.finished_at) : now;
   const seconds = Math.max(0, Math.floor((end - Date.parse(job.started_at)) / 1000));
-  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
 function Activity({ pane }: { pane: Pane }) {
@@ -65,7 +71,10 @@ function Activity({ pane }: { pane: Pane }) {
   if (query.data && page > pages) setPage(pages);
   const header = (key: string, label: string) => (
     <Table.Th aria-sort={sort === key ? (descending ? 'descending' : 'ascending') : undefined}>
-      <button
+      <UnstyledButton
+        fw={600}
+        fz="sm"
+        style={{ whiteSpace: 'nowrap' }}
         onClick={() => {
           setDescending(sort === key ? !descending : true);
           setSort(key);
@@ -74,72 +83,66 @@ function Activity({ pane }: { pane: Pane }) {
       >
         {label}
         {sort === key ? (descending ? ' ↓' : ' ↑') : ''}
-      </button>
+      </UnstyledButton>
     </Table.Th>
   );
   return (
-    <Card withBorder>
-      <Stack>
-        <Title order={3}>
-          {history ? 'Job History' : pane === 'queued' ? 'Queued Jobs' : 'Running Jobs'}
-        </Title>
-        <Group>
-          <label>
-            Task{' '}
-            <input
-              placeholder="Task name"
-              value={filters.task ?? ''}
-              onChange={(e) => filter('task', e.target.value)}
+    <Stack gap="sm">
+      <Title order={3}>
+        {history ? 'Job History' : pane === 'queued' ? 'Queued Jobs' : 'Running Jobs'}
+      </Title>
+      <Card withBorder radius="md">
+        <Group align="end" gap="sm">
+          <TextInput
+            label="Task"
+            placeholder="Task name"
+            value={filters.task ?? ''}
+            onChange={(e) => filter('task', e.currentTarget.value)}
+          />
+          <NativeSelect
+            label="Mode"
+            onChange={(e) => filter('mode', e.currentTarget.value)}
+            data={[{ value: '', label: 'All' }, 'full', 'incremental']}
+          />
+          {pane !== 'queued' && (
+            <NativeSelect
+              label="Status"
+              onChange={(e) => filter('state', e.currentTarget.value)}
+              data={[
+                { value: '', label: 'All' },
+                ...(history
+                  ? ['succeeded', 'failed']
+                  : [
+                      { value: 'running', label: 'Running' },
+                      { value: 'cancel_requested', label: 'Cancelling' },
+                    ]),
+              ]}
             />
-          </label>
-          <label>
-            Mode{' '}
-            <select onChange={(e) => filter('mode', e.target.value)}>
-              <option value="">All</option>
-              <option>full</option>
-              <option>incremental</option>
-            </select>
-          </label>
-          {pane === 'running' && (
-            <label>
-              Status{' '}
-              <select onChange={(e) => filter('state', e.target.value)}>
-                <option value="">All</option>
-                <option value="running">Running</option>
-                <option value="cancel_requested">Cancelling</option>
-              </select>
-            </label>
           )}
           {history && (
-            <>
-              <label>
-                Status{' '}
-                <select onChange={(e) => filter('state', e.target.value)}>
-                  <option value="">All</option>
-                  <option>succeeded</option>
-                  <option>failed</option>
-                </select>
-              </label>
-              <label>
-                Finished since{' '}
-                <input type="date" onChange={(e) => filter('since', e.target.value)} />
-              </label>
-            </>
+            <TextInput
+              label="Finished since"
+              type="date"
+              onChange={(e) => filter('since', e.currentTarget.value)}
+            />
           )}
-          <label>
-            Coverage{' '}
-            <select onChange={(e) => filter('coverage', e.target.value)}>
-              <option value="">All</option>
-              <option value="true">Complete</option>
-              <option value="false">Partial</option>
-            </select>
-          </label>
+          <NativeSelect
+            label="Coverage"
+            onChange={(e) => filter('coverage', e.currentTarget.value)}
+            data={[
+              { value: '', label: 'All' },
+              { value: 'true', label: 'Complete' },
+              { value: 'false', label: 'Partial' },
+            ]}
+          />
         </Group>
-        {(query.error || control.error) && (
-          <Alert color="red">{(query.error ?? control.error)?.message}</Alert>
-        )}
+      </Card>
+      {(query.error || control.error) && (
+        <Alert color="red">{(query.error ?? control.error)?.message}</Alert>
+      )}
+      <Card withBorder radius="md" padding={0}>
         <Table.ScrollContainer minWidth={760}>
-          <Table>
+          <Table highlightOnHover stickyHeader>
             <Table.Thead>
               <Table.Tr>
                 {header('kind', 'Task')}
@@ -178,6 +181,8 @@ function Activity({ pane }: { pane: Pane }) {
                   <Table.Td>{job.mode ?? '—'}</Table.Td>
                   <Table.Td>
                     <Badge
+                      variant="light"
+                      size="sm"
                       color={
                         {
                           succeeded: 'teal',
@@ -222,12 +227,15 @@ function Activity({ pane }: { pane: Pane }) {
                       </details>
                     )}
                   </Table.Td>
-                  <Table.Td>{duration(job, now)}</Table.Td>
+                  <Table.Td style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                    {duration(job, now)}
+                  </Table.Td>
                   <Table.Td>{date(job.started_at)}</Table.Td>
                   {history && <Table.Td>{date(job.finished_at)}</Table.Td>}
                   <Table.Td>
                     {job.controllable && ['failed', 'running', 'queued'].includes(job.state) && (
                       <Button
+                        variant="light"
                         size="compact-xs"
                         disabled={control.isPending}
                         onClick={() => control.mutate(job)}
@@ -241,20 +249,24 @@ function Activity({ pane }: { pane: Pane }) {
             </Table.Tbody>
           </Table>
         </Table.ScrollContainer>
-        {query.data?.jobs.length === 0 && <Text>No matching jobs.</Text>}
-        <Group>
-          <Button disabled={page <= 1} onClick={() => setPage(page - 1)}>
-            Previous
-          </Button>
-          <Text>
-            Page {page} of {pages}
+        {query.data?.jobs.length === 0 && (
+          <Text p="lg" c="dimmed" ta="center" size="sm">
+            No matching jobs.
           </Text>
-          <Button disabled={page >= pages} onClick={() => setPage(page + 1)}>
-            Next
-          </Button>
+        )}
+      </Card>
+      {pages > 1 && (
+        <Group justify="center">
+          <Pagination
+            value={page}
+            onChange={setPage}
+            total={pages}
+            siblings={1}
+            getControlProps={(control) => ({ 'aria-label': control })}
+          />
         </Group>
-      </Stack>
-    </Card>
+      )}
+    </Stack>
   );
 }
 
