@@ -342,7 +342,7 @@ Summary: Reviewing a catalogue or a duplicate group raises simple questions — 
 Notes: Depends on REQ-005 for media delivery. Browser codec limitations are to be reported honestly rather than inferred from the file extension. Refined against PRD §5.1 CAT-07 P1 ("browser preview of supported audio, served via authorised range requests"), which is the PRD's only authority for playback — see REQ-005's note on how CAT-07's "no streaming-service feature creep" was read.
 Work items: WORK-003
 Source: .work-ingest-backup-20261202-1044/docs/RELEASE_0.3.5_KICKOFF.md §3 PLAY-01
-Done in: 0.3.5
+Done in: v0.3.5
 
 ### REQ-002
 Request ID: REQ-002
@@ -354,7 +354,7 @@ Summary: Audio should continue while the user navigates, filters, pages and open
 Notes: The owner's visual reference is the Beatport web player — adopt its interaction and spatial arrangement, not its branding, commerce controls or visual identity; use TrackLedger's existing dark styling and accent colours. Continuity is required across SPA routes only; persistence across refresh, browser restart, devices or accounts is explicitly not required.
 Work items: WORK-002
 Source: .work-ingest-backup-20261202-1044/docs/RELEASE_0.3.5_KICKOFF.md §3 PLAY-02
-Done in: 0.3.5
+Done in: v0.3.5
 
 ### REQ-003
 Request ID: REQ-003
@@ -366,7 +366,7 @@ Summary: The source calls this a core 0.3.5 requirement rather than a decorative
 Notes: No full-library precompute and no automatic full-library waveform job — playback must be usable while waveform data is pending, falling back to a conventional seek bar until it arrives or if generation fails. An available waveform is nonetheless the normal experience for supported tracks, not an optional extra. Store bounded waveform data in application-managed storage or PostgreSQL; never create sidecars or cache files inside the music tree. Fingerprints from 0.3 are not waveforms and must not be assumed interchangeable. Consider reuse by REQ-006 without implementing it here. Refinement split this into WORK-005 (backend generation, caching and API) and WORK-006 (display and seeking), because the two have different owners and different acceptance criteria. Decoding should reuse the separate-process pattern ADR-0016 established for FFmpeg rather than introduce a new decoding dependency, subject to the architect's confirmation; the storage shape and the worker pool it runs in are open questions routed to principal-architect.
 Work items: WORK-005, WORK-006
 Source: .work-ingest-backup-20261202-1044/docs/RELEASE_0.3.5_KICKOFF.md §3 PLAY-03
-Done in: 0.3.5
+Done in: v0.3.5
 
 ### REQ-004
 Request ID: REQ-004
@@ -378,7 +378,7 @@ Summary: Provide a client-side, session-scoped upcoming queue reachable from the
 Notes: Explicitly out of scope: saved playlists, a database-backed queue, shuffle, repeat, crossfade and gapless playback. Adding a whole duplicate group to the queue is optional and only if inexpensive and unambiguous, and must not allow unbounded queue expansion. Refinement kept this in the same release as REQ-001 and REQ-002 rather than treating it as separable: REQ-001's `+` control and REQ-002's queue toggle both point at it, so cutting it would leave two controls with nowhere to go.
 Work items: WORK-004
 Source: .work-ingest-backup-20261202-1044/docs/RELEASE_0.3.5_KICKOFF.md §3 PLAY-04
-Done in: 0.3.5
+Done in: v0.3.5
 
 ### REQ-005
 Request ID: REQ-005
@@ -390,7 +390,7 @@ Summary: Playback and waveform generation both need a way to get audio out of a 
 Notes: Satisfies PRD §5.1 CAT-07 P1 ("browser preview of supported audio, served via authorised range requests; no streaming-service feature creep"), which the kickoff §1.3 directs be incorporated into the specifications. Prefer native HTML5 audio with authenticated same-origin streaming over a new player service; direct original-file playback is the only media delivery path in this release, and server-side transcoding is explicitly not an acceptable workaround for browser codec gaps. Do not rehash a full file on every range request merely to serve a small byte range. API and analysis keep read-only library access; no new executor, write mount or music-tree writes. Refinement decision on the one place the PRD and the kickoff brief disagree: CAT-07 is a single P1 line about "browser preview", while the kickoff scopes a waveform, a queue and a persistent player. Read CAT-07's "no streaming-service feature creep" as excluding playlists, shuffle, repeat, crossfade, gapless and library-wide streaming — all of which REQ-004 already excludes — rather than as excluding seeking or a waveform. The owner's kickoff brief is the more recent and more specific statement of intent and governs the scope; the PRD roadmap's missing 0.3.5 row is raised as a decision needed in the release proposal.
 Work items: WORK-001
 Source: .work-ingest-backup-20261202-1044/docs/RELEASE_0.3.5_KICKOFF.md §4
-Done in: 0.3.5
+Done in: v0.3.5
 
 ### REQ-022
 Request ID: REQ-022
@@ -402,7 +402,7 @@ Summary: The backend integration tests are written to skip with an explanatory m
 Notes: Tracked as K7 and as a P1 entry in docs/TEST_DEBT.md. The cost is not cosmetic: a verification command that fails by default trains people to ignore its output, and it is the first thing a new contributor runs. Diagnosis confirmed at refinement against the code: Makefile:24 exports the variable unconditionally, and backend/tests/conftest.py:115 skips only when it is unset. Priority raised from medium to high, and selected into the current release ahead of the playback work: every acceptance criterion of every item in that release is verified by `make verify`, so a command that fails by default is not a gate. The one risk the fix must not introduce is a deliberately wrong database URL skipping silently instead of failing, which WORK-024 covers with its own criterion.
 Work items: WORK-024
 Source: docs/archive/PROGRESS.md §8 K7
-Done in: 0.3.5
+Done in: v0.3.5
 
 ### REQ-025
 Request ID: REQ-025
@@ -414,7 +414,7 @@ Summary: The first analysis run on the owner's real library fails outright with 
 Notes: Observed error: `psycopg.errors.ProgramLimitExceeded` — "index row size 7384 exceeds btree version 4 maximum 2704 for index ix_file_evidence_value" — raised on a 50-row batch INSERT into `file_evidence`. The failing rows are mechanism `fingerprint`, comparison domain `chromaprint:v1:algorithm2`, with `value` holding a ~10,000-character comma-separated Chromaprint vector; the `detail` JSONB already records `truncated: True`, so the stored value is a truncation of something longer still. PostgreSQL's hint suggests indexing a hash of the value or using full-text indexing. Affected run `e9e262cb-d48f-4740-9831-e5abc33782a5`, library `a691ff6d-a41b-48e6-8c0c-a28a76e4a820`. Note that this is an index limit rather than a column limit, so it will reproduce on any library containing tracks long enough to produce a large fingerprint, not just this one. Refined and adopted into the 0.3.5 release by the owner's decision rather than given its own release. Diagnosis confirmed against the code, not taken from the report: ix_file_evidence_value (persistence/analysis.py:439) is a btree over (mechanism, comparison_domain, value) with a status = 'ok' predicate, value is unbounded Text, and a Chromaprint vector is far past the 2704-byte limit, so it is not library-specific. Nothing groups fingerprints by equality - rebuild_groups (analysis/grouping.py:232-238) covers PAYLOAD and DECODED only, and fingerprints go through _pair_stage (analysis/engine.py:452) by similarity per ADR-0021 - so the index serves no query for those rows. Priority raised from high to critical: a shipped headline capability is unusable on real data. Acceptance criteria are written as behaviour; the fix shape is principal-architect's decision. Open, and answered by the architect: whether `truncated: True` in the detail means stored values are damaged. PM reading is that it records the analysis-length window being reached, not damage to the value. No repair of existing rows is planned, since the failed INSERT rolled back and stored nothing oversized.
 Work items: WORK-027 
 Source: human request (direct), from a failed analysis run on the real NAS library
-Done in: 0.3.5
+Done in: v0.3.5
 
 ---
 

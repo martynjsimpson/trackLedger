@@ -1,6 +1,6 @@
 # Active Release
 
-Version: 0.3.9
+Version: v0.3.9
 Branch: 0.3.9
 Status: released
 
@@ -26,7 +26,7 @@ ran the release or record plainly that they were not captured.
 
 ## Previous release — Job visibility and duplicate review
 
-Version: 0.3.8
+Version: v0.3.8
 Branch: 0.3.8
 Status: released
 
@@ -42,7 +42,7 @@ Status: released
 
 ## Previous release — Duplicate review
 
-Version: 0.3.7
+Version: v0.3.7
 Branch: 0.3.7
 Status: released
 
@@ -66,7 +66,7 @@ Production NAS acceptance and publication are outside this local verification.
 
 ## Previous release — Duplicate analysis fixes
 
-Version: 0.3.6
+Version: v0.3.6
 Branch: 0.3.6
 Status: released
 
@@ -74,7 +74,7 @@ Duplicate analysis lease renewal, FFmpeg probe recovery and dashboard coverage a
 
 ## Previous release — Audition
 
-Version: 0.3.5
+Version: v0.3.5
 Branch: release/trackledger-0.3.5
 Status: released
 
@@ -134,7 +134,7 @@ Recorded by the release coordinator on 5 December 2026 while reconciling the wor
 
 Four releases shipped and merged after 0.3.5 — 0.3.6 duplicate analysis fixes, 0.3.7 duplicate
 review, 0.3.8 job visibility, 0.3.9 jobs and catalogue work — and none of them is represented in
-`backlog.yml`. Every `done_in` value in that file is `0.3.5`, no entry has `source_release` set,
+`backlog.yml`. Every `done_in` value in that file is `v0.3.5`, no entry has `source_release` set,
 and the highest identifier is still WORK-027. The work itself is real and is described in the
 changelog; what is missing is its representation in the model.
 
