@@ -369,7 +369,7 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
           </Group>
 
           <Card withBorder radius="md" padding={0}>
-            <Table highlightOnHover stickyHeader miw={760}>
+            <Table highlightOnHover stickyHeader>
               <Table.Thead>
                 <Table.Tr>
                   <Table.Th w={90}>Playback</Table.Th>

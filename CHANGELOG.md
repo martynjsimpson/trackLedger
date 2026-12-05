@@ -18,7 +18,6 @@ invented history reads exactly like a real one.
 ## 0.3.9 — Jobs, Catalogue and duplicate review
 
 - Generate waveforms for both tracks in each pair on the current Candidates page. Tracks with existing or pending waveforms are skipped.
-- Wide tables scroll horizontally within their panels. The main content scrolls vertically while the header and left navigation stay in place.
 - Catalogue keeps Play and Add to queue side by side in a Playback column so track titles fit on the same row. Add to queue now uses a plus icon.
 - Catalogue now shows FLAC on its own in the Format column, without the redundant lossless badge.
 - Job History includes cancelled jobs and can filter by cancelled status.

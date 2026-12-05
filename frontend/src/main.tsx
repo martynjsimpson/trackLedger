@@ -3,7 +3,6 @@ import { createRoot } from 'react-dom/client';
 import { Drawer, MantineProvider, Modal, createTheme } from '@mantine/core';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import '@mantine/core/styles.css';
-import './layout.css';
 import { App } from './App';
 
 // Dark only, per PRD §8.2. The 0.1 shell had a light/dark toggle; removing it
