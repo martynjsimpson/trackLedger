@@ -1,0 +1,21 @@
+/* Wide data tables scroll inside their panels. */
+html {
+  overflow-x: clip;
+}
+
+.page-content {
+  position: fixed;
+  inset-block: var(--app-shell-header-offset, 0px) var(--app-shell-footer-offset, 0px);
+  inset-inline: var(--app-shell-navbar-offset, 0px) var(--app-shell-aside-offset, 0px);
+  min-height: 0;
+  min-width: 0;
+  padding: var(--app-shell-padding);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
+}
+
+.mantine-AppShell-main .mantine-Card-root:has(> .mantine-Table-table) {
+  min-inline-size: 0;
+  overflow-x: auto;
+}

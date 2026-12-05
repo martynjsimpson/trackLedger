@@ -1,6 +1,6 @@
 import { QueueToggle } from './components/QueueToggle';
 import { useCallback, useEffect, useState } from 'react';
-import { AppShell, Burger, Group, NavLink, ScrollArea, Stack, Text, UnstyledButton } from '@mantine/core';
+import { AppShell, Burger, Group, NavLink, Stack, Text, UnstyledButton } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api } from './api';
@@ -137,26 +137,24 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
         </Group>
       </AppShell.Header>
 
-      <AppShell.Navbar p="sm">
-        <ScrollArea>
-          <Stack gap={2}>
-            {PAGES.map((item) => (
-              <NavLink
-                key={item.key}
-                active={page === item.key}
-                label={item.label}
-                description={item.description}
-                onClick={() => {
-                  if (item.key !== 'catalogue') setCatalogueIssue('');
-                  setPage(item.key);
-                }}
-              />
-            ))}
-          </Stack>
-        </ScrollArea>
+      <AppShell.Navbar p="sm" style={{ overflowY: 'auto', overscrollBehaviorY: 'contain' }}>
+        <Stack gap={2}>
+          {PAGES.map((item) => (
+            <NavLink
+              key={item.key}
+              active={page === item.key}
+              label={item.label}
+              description={item.description}
+              onClick={() => {
+                if (item.key !== 'catalogue') setCatalogueIssue('');
+                setPage(item.key);
+              }}
+            />
+          ))}
+        </Stack>
       </AppShell.Navbar>
 
-      <AppShell.Main>
+      <AppShell.Main key={page} className="page-content">
         {page === 'overview' && <OverviewPage onOpenFilter={openIssue} />}
         {page === 'catalogue' && <CataloguePage key={catalogueIssue} initialIssue={catalogueIssue} />}
         {page === 'duplicates' && <DuplicatesPage />}
