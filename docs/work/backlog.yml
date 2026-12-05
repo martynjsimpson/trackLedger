@@ -837,7 +837,9 @@ items:
       status and error state among them - so this is a presentation capability over data that
       exists, not new extraction.
     acceptance:
-      - The user can add, remove and reorder catalogue columns from the available observed and technical fields, and the chosen set persists for the session at minimum.
+      - The user can add, remove and reorder catalogue columns from the available observed and technical fields.
+      - The chosen set and its order are stored client side, so they survive a page refresh and a browser restart rather than only the session. The owner asked for this specifically on 2026-12-05.
+      - The offerable set covers the field groups the file detail panel already shows per file - metadata, format, "Audio, measured from the file" and Identity - so what can become a column matches what the product already presents as a file's properties. The owner named these groups on 2026-12-05.
       - The available set is driven by what the catalogue actually holds, so a field the scanner records becomes offerable without a UI change listing it by hand.
       - Removing every column is prevented, and a minimum identifying column is always retained.
       - Sorting and filtering continue to work on a column whether or not it is currently displayed, so hiding a column never silently narrows a query. A test asserts this.
@@ -847,7 +849,7 @@ items:
       - Existing columns and their current default order are preserved as the default configuration, so a user who changes nothing sees exactly what they see today.
       - make verify passes, and frontend tests cover the hidden-column sort/filter case and the selection-survives-reconfiguration case.
     remaining: Whole item; nothing built.
-    dependencies: []
+    dependencies: [WORK-032]
     suggested_agents: [frontend-developer, test-engineer]
     evidence: docs/PRD.md §5.1 CAT-09; docs/archive/RELEASE_0.2_PLAN.md ("Not done, and not claimed")
     done_in: []
@@ -1021,3 +1023,362 @@ items:
     suggested_agents: [principal-architect, backend-developer, test-engineer]
     evidence: docs/work/requests.md REQ-025; backend/trackledger/persistence/analysis.py:439; backend/trackledger/analysis/grouping.py:232-238; backend/trackledger/analysis/engine.py:452; backend/trackledger/analysis/fingerprint.py:291; ADR-0021
     done_in: ["v0.3.5"]
+
+  # -------------------------------------------------------------------------
+  # Arrived from the 0.3.5 release's deferred-items block rather than from an
+  # ask, so both carry source_release and no source_request.
+  # -------------------------------------------------------------------------
+
+  - id: WORK-028
+    source_request: null
+    source_release: v0.3.5
+    title: Extract a bounded streaming subprocess runner, closing the latent stderr deadlock in the decoded-comparison digest
+    type: refactor
+    capability: Duplicate analysis
+    status: ready
+    priority: medium
+    confidence: high
+    summary: >-
+      `_stream_digest` in backend/trackledger/analysis/decoded.py reads the FFmpeg subprocess's
+      stderr only after stdout has reached EOF, so a decoder that fills the 64 KB stderr pipe
+      before the caller finishes draining stdout deadlocks. It has never bitten, because `-v error`
+      keeps stderr tiny, and it was deliberately not patched during 0.3.5 - but it is a real fault
+      in shipped 0.3 code, reachable the moment a decoder becomes chattier or a future caller drops
+      `-v error`. The fix the architect asked for is not a patch to one function: now that 0.3.5 has
+      shipped a second subprocess-streaming caller in the waveform peak generator, there are two
+      callers to extract a shared bounded runner from instead of one plus a plan. `_probe_stream`
+      goes the same way - the peak generator needs native sample rate and channel count exactly as
+      decoded comparison does. ADR-0023 already specifies the peak generator to write stderr to a
+      temporary file so it does not inherit the pattern, which is why this is a correctness fix to
+      the old path rather than a risk to the new one.
+    acceptance:
+      - Stderr is drained concurrently with stdout, or redirected so it cannot fill, so a subprocess writing more than 64 KiB to stderr while stdout is still open cannot block the caller. A test drives exactly that case.
+      - That test is recorded in the release verification as having hung or failed against the pre-change code, so the regression is proved rather than asserted.
+      - One shared bounded streaming subprocess runner serves both the decoded-comparison digest and the waveform peak generator. Neither keeps its own copy of the pattern.
+      - "`_probe_stream` is extracted to the same shared module and used by both callers for native sample rate and channel count."
+      - Decoded-comparison scores are unchanged - a pinned golden score for an existing fixture pair matches before and after, asserted in a test, not inspected by hand.
+      - Subprocess timeout, output bound and process lifetime behaviour are preserved for each caller, with a timeout-path test per caller.
+      - No stored evidence, peaks-cache row or migration changes. There is no schema change in this item.
+      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run, and the tests cover the stderr-saturation path, both timeout paths and the unchanged-score assertion.
+    remaining: Whole item; nothing built. The shape of the shared runner is principal-architect's call and should be settled before the extraction starts.
+    dependencies: []
+    suggested_agents: [principal-architect, backend-developer, test-engineer]
+    evidence: docs/work/active-release.md 0.3.5 deferred item "_stream_digest reads subprocess stderr only after stdout EOF - a latent deadlock"; backend/trackledger/analysis/decoded.py; ADR-0023
+    done_in: []
+
+  - id: WORK-029
+    source_request: null
+    source_release: v0.3.5
+    title: Record that a bare pytest run resets whichever database is listening on the development port
+    type: chore
+    capability: Test harness
+    status: blocked
+    priority: low
+    confidence: high
+    summary: >-
+      WORK-024 gave backend/tests/database_probe.py a fallback to the development database the
+      Makefile composes, so that `make test` and a direct `pytest` agree on what to probe. That
+      fallback is a project-level behaviour change and not only an implementation detail: with the
+      environment variable unset, a direct `pytest` run now resets the public schema of whatever is
+      listening on the development port instead of skipping. The port is non-standard precisely to
+      avoid collisions and the credentials must also match, so the behaviour is defensible - but it
+      is currently recorded only in a module docstring, where nobody looking for the project's
+      testing rules will find it. A standalone ADR would be too much for it; a short paragraph in
+      the document CONTRIBUTING.md designates as the testing policy is the right weight, and
+      test-engineer and the 0.3.5 release coordinator agreed on that. One thing is deliberately NOT
+      in scope - a test asserting the probe constant equals the URL the Makefile composes. It was
+      proposed by test-engineer and declined with reasons during 0.3.5: if the constant drifts,
+      integration tests skip and the skip count prints in every run, so the hazard is already loud,
+      unlike the CI-wording pin that was accepted because it guards against a silent pass. Do not
+      add it without reversing that decision explicitly.
+    acceptance:
+      - The project's testing notes state plainly that with the test-database URL unset, a direct pytest run falls back to the development database rather than skipping, and resets its public schema.
+      - The note names the port and credentials that fallback targets and says why the port is non-standard, so a reader can tell whether their own database is at risk.
+      - The note lives in the document CONTRIBUTING.md designates as the testing policy, not only in the module docstring where it already is.
+      - The existing comments in backend/tests/database_probe.py and the Makefile still explain the duplication and now point at the note rather than repeating it.
+      - Per CONTRIBUTING.md's definition of done, documentation matches the code. No test is required for this item and none is expected.
+    remaining: Whole item; nothing built. Waiting on an owner for the target document.
+    dependencies: []
+    suggested_agents: []
+    evidence: docs/work/active-release.md 0.3.5 deferred item "The probe's default database URL is pinned to the Makefile only by two comments"; backend/tests/database_probe.py; Makefile
+    done_in: []
+    blocked_on: REQ-035 - no agent in docs/work/project.yml owns CONTRIBUTING.md, which is the document this note belongs in, so the item has no writer until the owner assigns ownership or names another home.
+    parked_since: 0.3.9
+    reviewed: 0
+
+  # -------------------------------------------------------------------------
+  # Investigation needed before either ask can be specified. Both are spikes:
+  # they produce a document under docs/spikes and ship nothing.
+  # -------------------------------------------------------------------------
+
+  - id: WORK-030
+    source_request: REQ-026
+    source_release: null
+    title: Spike - can a duplicate group be reviewed before the run that found it has finished
+    type: spike
+    capability: Duplicate review
+    status: ready
+    priority: medium
+    confidence: medium
+    summary: >-
+      The owner wants to review a group and its suggested keeper as soon as that group's evidence is
+      ready, and to see which results are ready while analysis continues elsewhere. Nothing in the
+      API blocks reading groups mid-run, so the ask looks small - but the run's shape is the
+      obstacle, not a guard. backend/trackledger/analysis/engine.py computes evidence in stage 3 and
+      groups the transitive equality relations in stage 4, so no group exists until the evidence
+      stage has finished for the whole library. Worse, transitivity means a group cannot honestly be
+      called complete while evidence is still arriving: a file analysed later can join it and change
+      which copy should be kept. The owner's own note - "preserve review decisions if later evidence
+      changes a group" - anticipates exactly this, and the codebase already has the vocabulary for
+      it in the stale-decision and "changed since reviewed" handling. So the question is not whether
+      the UI can show partial results but what "ready" can truthfully mean for a relation that is
+      still being computed, and that is a decision about the run's structure rather than a feature to
+      specify. Investigation only: no code ships from this item.
+    acceptance:
+      - "## Findings records at what point in a run each kind of result becomes known - equality groups, candidate pairs, keeper recommendations and inheritance suggestions - and which of them could be committed incrementally without changing what they mean."
+      - Findings state whether a transitively grouped relation can be declared complete before the evidence stage ends, and if so under what restriction - for example a group whose every member is already fully analysed.
+      - Findings state what happens today to a decision recorded against a group that later grows or changes, citing the existing stale-decision and changed-since-reviewed behaviour by name, and whether that machinery is sufficient for mid-run review or needs extending.
+      - Findings state what the interface can honestly show while a run is in flight, given PRD DUP-07 and the module's own rule that nothing stale, incomplete or unanalysed is presented as a clean result.
+      - Findings record the cost of each option against a 50,000-file library, including whether incremental grouping would make the run meaningfully slower or less resumable.
+      - "## Recommendations are numbered R1, R2, ... with each number one thing to do, phrased so a backlog item can be written straight from it, including an explicit recommendation to do nothing if that is the honest answer."
+      - The document is at docs/spikes/WORK-030.md with both sections populated. No code, no migration, no version bump and no test coverage is expected.
+    remaining: Whole item.
+    dependencies: []
+    suggested_agents: [principal-architect]
+    evidence: docs/work/requests.md REQ-026; backend/trackledger/analysis/engine.py stages 3-6; backend/trackledger/api/duplicate_routes.py; docs/PRD.md §5.2 DUP-04, DUP-07
+    done_in: []
+
+  - id: WORK-031
+    source_request: REQ-027
+    source_release: null
+    title: Spike - can per-container CPU and memory be reported without giving the API privileged Docker access
+    type: spike
+    capability: System status
+    status: ready
+    priority: low
+    confidence: medium
+    summary: >-
+      The owner wants per-container CPU and memory in the System status pane under Settings, for two
+      stated reasons - finding which part of the stack is the constraint when the app feels slow,
+      and telling a long-running job that is working from one that is hung. Both are reasonable and
+      the feature is explicitly a nice-to-have. The reason it cannot go straight to a work item is
+      how the numbers would be obtained. The obvious route is the Docker API, which means mounting
+      the Docker socket into a service - effectively root on the host, against PRD §7's
+      least-privilege containers, and a change to container capabilities that
+      docs/work/project.yml makes a principal-architect consult trigger. There is at least one
+      route that needs no privilege at all, and the spike should price it: under cgroup v2 a
+      container can read its own CPU and memory accounting from its own filesystem, and
+      TrackLedger's workers already report heartbeats, so each of our own services could report its
+      own usage through a path that already exists. That does not cover PostgreSQL, which is not our
+      image. The spike exists to establish what is reachable without privilege, what is not, and
+      what the owner would actually be accepting if the privileged route were chosen. Investigation
+      only: no code ships from this item.
+    acceptance:
+      - "## Findings state whether each TrackLedger service can report its own CPU and memory from inside its own container under the deployed runtime, with the specific files or interface named and confirmed present in the images this project builds."
+      - Findings state which services in the stack cannot be covered that way and why, PostgreSQL among them, and what a partial answer would look like in the System status pane.
+      - Findings state precisely what mounting the Docker socket into a service would grant, what PRD §7 and the project's safety rules say about it, and whether a read-only socket proxy changes that answer.
+      - Findings state whether the figures would actually distinguish a working job from a hung one, which is the owner's second motivation and the one a crude average could fail to serve.
+      - Findings record the runtime cost of sampling, and confirm nothing proposed would publish a new host port or require a NAS-side change, per PRD §7's distribution rules.
+      - "## Recommendations are numbered R1, R2, ... with each number one thing to do. Where a recommendation needs the owner to accept a risk, it says so in those terms and states the alternative, so the decision reaches them rather than an implementer."
+      - The document is at docs/spikes/WORK-031.md with both sections populated. No code, no migration, no version bump and no test coverage is expected.
+    remaining: Whole item.
+    dependencies: []
+    suggested_agents: [principal-architect]
+    evidence: docs/work/requests.md REQ-027; docs/PRD.md §7 Security and Distribution; docs/work/project.yml principal-architect consult_before "any change to library access mode, mount permissions or container capabilities"
+    done_in: []
+
+  # -------------------------------------------------------------------------
+  # Catalogue and table usability (REQ-028, REQ-029, REQ-031, REQ-032,
+  # REQ-033). All five arrived together from the owner on 2026-12-05.
+  # -------------------------------------------------------------------------
+
+  - id: WORK-032
+    source_request: REQ-028
+    source_release: null
+    title: Sort the catalogue by clicking a column header
+    type: improvement
+    capability: Catalogue
+    status: ready
+    priority: medium
+    confidence: high
+    summary: >-
+      Sorting the catalogue already works, but the only way to reach it is the separate "Sort by"
+      dropdown and direction toggle above the table, so the user chooses a field in one place while
+      looking at it in another. The headers in frontend/src/pages/CataloguePage.tsx are plain
+      non-interactive cells. The pattern this needs already exists in this codebase and the
+      catalogue is the odd one out: frontend/src/pages/JobsPage.tsx has a local header(key, label)
+      helper that wraps each label in an UnstyledButton, toggles direction on a repeat click, starts
+      a newly chosen column descending, resets to page 1, appends a direction arrow to the active
+      column and sets aria-sort on the cell. Follow it rather than reinventing it. Refinement
+      decision, so the implementer does not have to make it: the helper is extracted into a shared
+      component and both tables use it, because two copies of an interaction this specific will
+      drift, and because WORK-023 is adding configurable columns to the same table in this release
+      and a second copy would have to be taught about them too. Sorting stays server-side; this
+      changes how the existing sort is driven, not what it does.
+    acceptance:
+      - Clicking a catalogue column header sorts by that column; clicking the same header again reverses the direction. A newly chosen column starts descending, matching the jobs table.
+      - Changing the sort resets to page 1, and the sort travels in the existing server-side query rather than reordering the current page in the browser.
+      - The active column shows its direction, and the header cell carries aria-sort, so the state is readable without relying on the arrow alone.
+      - A single shared sortable-header component serves both the catalogue and the jobs table. The local helper in JobsPage.tsx is removed rather than left beside it, and the jobs table's behaviour is unchanged by the move - a test asserts that.
+      - A column the catalogue cannot sort on server-side is not presented as clickable, so no header offers a sort that does nothing.
+      - The existing "Sort by" dropdown and direction toggle continue to work and stay in agreement with the headers - changing one updates the other. Whether the dropdown is eventually removed is not decided here.
+      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run, and frontend tests cover the first click, the repeat click that reverses, the page reset, the aria-sort value, the two-way agreement with the dropdown, and the unchanged jobs table.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: docs/work/requests.md REQ-028; frontend/src/pages/CataloguePage.tsx; frontend/src/pages/JobsPage.tsx header() helper; docs/PRD.md §5.1 CAT-05
+    done_in: []
+
+  - id: WORK-033
+    source_request: REQ-029
+    source_release: null
+    title: Catalogue search matches all of the words, wherever each one appears
+    type: bug
+    capability: Catalogue
+    status: ready
+    priority: high
+    confidence: high
+    summary: >-
+      Searching the catalogue for "Prince purple" returns nothing even though the library holds
+      several copies of Purple Rain by Prince. Each word on its own finds them, so the data is
+      reachable and it is the multi-word query that fails. The cause is in
+      backend/trackledger/api/catalogue_routes.py: the whole query string becomes one LIKE pattern
+      matched against artist, title, album and path separately, so two words only match if they sit
+      next to each other inside a single one of those fields. Typing an artist and part of a title
+      together is the natural way to find a specific track in a 50,000-file library, and the current
+      failure mode is the worst shape available - an empty result reads as an empty library rather
+      than as a missed match. Refinement decision, recorded so it is not re-litigated: the query is
+      split on whitespace and every term must match, each term matched against any of the four
+      fields, so a term from the artist and a term from the title together still find the file.
+      Priority raised from the medium it was captured at to high: this is a defect against a P0
+      requirement, the fix is small and contained, and the failure actively misleads. It also lands
+      alongside the other catalogue work in this release, where it is cheapest to verify.
+    acceptance:
+      - A search whose terms come from different fields finds the file - an artist term plus a title term, an artist term plus an album term, and a term that only appears in the path plus one that only appears in a tag.
+      - Every term must match somewhere; a query with one matching term and one that matches nothing returns nothing, so the change does not loosen search into an any-word match.
+      - Term order does not matter, and repeated or extra whitespace between terms changes nothing.
+      - Existing single-term behaviour is unchanged, including the case-insensitive and Unicode-form normalisation the normalised columns already provide. A test asserts a single-term search returns exactly what it returns today.
+      - The number of terms is bounded, and the existing 256-character query limit still applies, so a pathological query cannot build an unbounded condition. The bound is stated in the code and in a test.
+      - "Characters with meaning to LIKE, `%` and `_` among them, are escaped so a query containing them searches for those characters rather than acting as a wildcard. A test covers it - this is a pre-existing hazard in the same expression and is fixed here rather than carried forward."
+      - The browse drill-down and the issue filters that share this query builder behave as they do today. A test covers an artist or album drill-down combined with a multi-term search.
+      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run, and backend tests cover the cross-field match, the all-terms-required case, the escaping, the term bound and the unchanged single-term behaviour.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [backend-developer, test-engineer]
+    evidence: docs/work/requests.md REQ-029; backend/trackledger/api/catalogue_routes.py:293-304; docs/PRD.md §5.1 CAT-05
+    done_in: []
+
+  - id: WORK-034
+    source_request: REQ-031
+    source_release: null
+    title: Playback controls read last in a catalogue row and sit inline in the drawers
+    type: improvement
+    capability: Catalogue
+    status: ready
+    priority: medium
+    confidence: high
+    summary: >-
+      The play and add-to-queue pair currently takes the leading position in the catalogue table, in
+      a Playback column before Artist, so a row reads as its actions before its content. In the
+      duplicate group drawer and the file detail drawer the same pair sits on a line of its own,
+      stacked above or below the text it belongs to, which wastes height in a different shape. The
+      owner wants content first and actions last, and wants the vertical space back, because the
+      catalogue is how a 50,000-file library gets browsed and taller rows mean fewer files on
+      screen. One shared component renders the pair in all four places -
+      frontend/src/components/FileControls.tsx - so the placement decision is per call site rather
+      than inside it. One fact not to assume away, recorded at capture: the buttons are default-size
+      Mantine ActionIcons at roughly 28px and that is what sets the catalogue row height, so moving
+      the column from first to last changes the reading order but not the height on its own. The
+      height is therefore stated below as a measured criterion rather than as a mechanism, and
+      whether it is met by smaller controls or by sizing the row deliberately is the implementer's
+      call.
+    acceptance:
+      - The Playback column is the last column of the catalogue table, after State, and every existing column is retained in its current relative order.
+      - Catalogue row height is no greater than it is today at 1440, 1024, 768 and 390 pixel widths, measured, and the measurements are recorded in the release verification rather than described.
+      - In the duplicate group drawer and the file detail drawer the controls sit inline with the text they belong to rather than on a line of their own.
+      - The controls keep every behaviour WORK-003 established - activating one neither navigates, selects, toggles a checkbox nor opens a drawer; the current-file indicator still resolves on catalogue file ID so two rows for the same recording never both light up; and non-playable entries still offer no control at all. Tests assert each, and the existing WORK-003 tests pass unmodified or their change is justified.
+      - The controls remain keyboard operable with their accessible labels intact after the move, including from the last column of a row.
+      - The duplicate pairs side keeps its current placement unless the same reading-order argument applies there; if it changes, it changes for the stated reason and not incidentally.
+      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run, and frontend tests cover the column position, the no-side-effect activation, the physical-copy identity case and the drawer placement.
+    remaining: Whole item; nothing built.
+    dependencies: [WORK-032]
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: docs/work/requests.md REQ-031; frontend/src/components/FileControls.tsx; frontend/src/pages/CataloguePage.tsx; frontend/src/components/GroupDetailDrawer.tsx; frontend/src/components/FileDetailDrawer.tsx
+    done_in: []
+
+  - id: WORK-035
+    source_request: REQ-032
+    source_release: null
+    title: One control returns a table's filters to unfiltered
+    type: improvement
+    capability: Catalogue
+    status: ready
+    priority: medium
+    confidence: high
+    summary: >-
+      Every filter row in the app has to be walked back one control at a time, and the catalogue has
+      six of them, which is slow and makes it easy to leave one filter set and then misread the
+      result as the whole library. There are four such rows, not one - the catalogue, the duplicate
+      groups table, the duplicate pairs table, and the jobs table, whose filter set also changes
+      with whether queued, running or historical jobs are shown. Two things were left open at
+      capture and are settled here. First, placement: the reset goes last among the filter controls
+      on every row. On the catalogue the two rightmost controls today are the sort-direction button
+      and "Select all matching", which are actions rather than filters, so they stay to its right -
+      the consistency being promised is "last of the filters", which holds on all four rows, rather
+      than "rightmost thing in the row", which would put reset in a different relative position on
+      each. Second, the jobs NativeSelects are uncontrolled, with an onChange but no value, so
+      clearing the underlying state would leave them displaying the old option; they become
+      controlled as part of this item, which is why the jobs row is the one with real work in it
+      rather than a fifth copy of a button.
+    acceptance:
+      - Each of the four filter rows has a reset control, placed last among that row's filter controls.
+      - Activating it returns every filter on that row to its unfiltered state in one action, including the catalogue's free-text search, and resets to page 1.
+      - Each control visibly displays its unfiltered option afterwards. The jobs selects are controlled, so a reset is reflected in what they show - a test asserts this, since it is the case that would silently look broken.
+      - The jobs row resets correctly in each of its modes, including the history-only Finished since filter, and switching mode does not leave a filter from the previous mode applied.
+      - The reset is inert and visibly so when nothing is filtered, rather than offering an action that does nothing.
+      - Sorting, the current column configuration and any cross-page selection are not filters and are not cleared. A test asserts a selection and the sort survive a filter reset, because clearing them would be the damaging failure.
+      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run, and frontend tests cover a reset on each of the four rows, the controlled jobs selects, the mode switch and the selection-survives-reset case.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: docs/work/requests.md REQ-032; frontend/src/pages/CataloguePage.tsx; frontend/src/pages/DuplicatesPage.tsx; frontend/src/pages/JobsPage.tsx
+    done_in: []
+
+  - id: WORK-036
+    source_request: REQ-033
+    source_release: null
+    title: A badge shows its whole label at every window width
+    type: improvement
+    capability: UI foundations
+    status: ready
+    priority: medium
+    confidence: medium
+    summary: >-
+      Badges say what state something is in throughout the app, and a clipped one either loses the
+      word or leaves a fragment to be guessed at. The longest are the most exposed - "Automatically
+      matched" and "you judged: <verdict>" on the duplicate pairs, "changed since reviewed" in the
+      group drawer, "Degraded" on the system status indicators. The ask is an app-wide guarantee,
+      not a fix to one screen. There are 28 badges across nine files, the frontend has no
+      stylesheets of its own, and Mantine's own Badge styling is what produces the clipping - its
+      label sets nowrap with hidden overflow and an ellipsis, and its root caps at max-width 100%
+      inside a narrow flex parent. frontend/src/main.tsx already overrides Drawer and Modal through
+      a single central theme, so an app-wide answer has one home rather than 28 call sites. Two
+      corrections from refinement. The capture attributes "status is never conveyed by colour alone"
+      to PRD §7; it is not there - §7's accessibility section sets no compliance target at all - and
+      the requirement actually lives in ADR-0026 and in the StateBadge, DockedPlayer and mediaState
+      docstrings. So this stays an improvement rather than becoming a bug against the PRD, and the
+      invariant it protects is ADR-0026's. Second, the obvious fix of letting labels wrap fights
+      WORK-034 in this same release, which is buying vertical space back in the catalogue. Both
+      constraints are therefore stated as criteria and the mechanism is left to the implementer.
+    acceptance:
+      - At 1440, 1024, 768 and 390 pixel widths, every badge in the app renders its full label - no ellipsis and no clipped overflow. The longest labels named in REQ-033 are checked explicitly by name.
+      - Catalogue, duplicate groups, duplicate pairs and jobs row heights do not increase as a result, measured at those widths, and the measurements are recorded in the release verification.
+      - The answer is applied once in the central theme rather than at the call sites. Where a context genuinely needs different treatment, that is a named exception with a stated reason, not a per-file workaround.
+      - StateBadge keeps both halves of ADR-0026's guarantee - a distinct glyph and the full text label - so a state survives into a pasted screenshot. A test asserts the rendered text equals the full label for every state StateBadge can show.
+      - No badge's label is shortened, abbreviated or replaced with a tooltip to make it fit. A tooltip may be added as well, never instead.
+      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run, and frontend tests cover the full-label assertion for StateBadge and for the longest duplicate-pair and group-drawer labels.
+    remaining: Whole item; nothing built. Whether the mechanism is wrapping, sizing or a layout change is open and is the implementer's call against the criteria above.
+    dependencies: []
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: docs/work/requests.md REQ-033; frontend/src/components/StateBadge.tsx; frontend/src/main.tsx theme components map; docs/adr/0026-a-dom-test-environment-and-an-explicit-media-fake.md
+    done_in: []
