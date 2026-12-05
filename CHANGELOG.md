@@ -15,6 +15,7 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+- Catalogue now shows FLAC on its own in the Format column, without the redundant lossless badge.
 - Job History includes cancelled jobs and can filter by cancelled status.
 
 - Running Jobs and Job History use Catalogue-style tables and filters. Durations show minutes and seconds below one hour, then hours and minutes.

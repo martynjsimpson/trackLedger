@@ -434,7 +434,7 @@ function Row({ file, onOpen }: { file: CatalogueFile; onOpen: () => void }) {
           <Text size="xs" ff="monospace" c={file.container ? undefined : 'dimmed'}>
             {formatLabel(file)}
           </Text>
-          {file.lossless === true && (
+          {file.lossless === true && file.container !== 'flac' && (
             <Badge color="violet" variant="light" size="xs">
               lossless
             </Badge>
