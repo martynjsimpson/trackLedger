@@ -79,61 +79,6 @@ Reviewed: 0 — last 0.3.1, half refined as WORK-023; the bulk-operations half w
 
 ## Refined requests
 
-### REQ-001
-Request ID: REQ-001
-Title: Play a file directly from the row you are looking at
-Type: feature
-Status: in-active-release
-Priority: high
-Summary: Reviewing a catalogue or a duplicate group raises simple questions — what is this song, how does it start, is this the version I remember — and answering them should not mean leaving the page. Add a play/pause icon and a separate `+` add-to-queue icon to playable physical-file rows, immediately after State where practical, without redesigning the table or dropping any of the existing Artist, Title, Album, Format, Time, Rate, Size and State columns. Provide the same actions in duplicate review, file details and other views that expose individual playable files; artist and album aggregate views need not gain bulk playback. Play on a different file starts it immediately from the beginning without clearing the upcoming queue; play on the same paused file resumes it; pause on the current row pauses it. Explicit play and add-to-queue stay distinct actions. Identify the current file and its real playback state wherever it appears using stable file identity, never title, artist or recording-group identity, so one playing file does not light up every copy of the same recording. Controls must not trigger row navigation or selection as a side effect, and unsupported, unavailable, excluded or non-audio entries must not offer playable controls at all.
-Notes: Depends on REQ-005 for media delivery. Browser codec limitations are to be reported honestly rather than inferred from the file extension. Refined against PRD §5.1 CAT-07 P1 ("browser preview of supported audio, served via authorised range requests"), which is the PRD's only authority for playback — see REQ-005's note on how CAT-07's "no streaming-service feature creep" was read.
-Work items: WORK-003
-Source: .work-ingest-backup-20261202-1044/docs/RELEASE_0.3.5_KICKOFF.md §3 PLAY-01
-
-### REQ-002
-Request ID: REQ-002
-Title: Playback that keeps going as you move around the app
-Type: feature
-Status: in-active-release
-Priority: high
-Summary: Audio should continue while the user navigates, filters, pages and opens detail views. Mount the player and its state at the authenticated application-shell level so it survives client-side navigation, catalogue page and filter changes, duplicate group selection and detail views without restarting the underlying audio element. Dock it across the bottom of the viewport, ideally spanning the full app width including the navigation column, and reserve layout space so it never obscures rows, paging controls or dialogs; keep it to roughly one horizontal bar at normal desktop sizes and adapt sensibly for narrower screens. Show embedded artwork thumbnail where available and a fallback otherwise, title and artist falling back to filename, elapsed time and duration, and format/codec plus a bitrate or lossless indicator so it is clear which physical copy is being auditioned. Include play/pause, previous/next, volume/mute, current position, waveform seeking and a queue toggle, with accurate loading, buffering, paused, ended and error states. Keep the bar hidden until first playback is requested. A dismiss action stops audio and clears the current item while preserving the upcoming queue for the session; pausing alone must neither hide the bar nor lose position. Signing out or losing authentication stops playback and clears all playback state including the queue.
-Notes: The owner's visual reference is the Beatport web player — adopt its interaction and spatial arrangement, not its branding, commerce controls or visual identity; use TrackLedger's existing dark styling and accent colours. Continuity is required across SPA routes only; persistence across refresh, browser restart, devices or accounts is explicitly not required.
-Work items: WORK-002
-Source: .work-ingest-backup-20261202-1044/docs/RELEASE_0.3.5_KICKOFF.md §3 PLAY-02
-
-### REQ-003
-Request ID: REQ-003
-Title: A real waveform of the whole track, that you click to seek
-Type: feature
-Status: in-active-release
-Priority: high
-Summary: The source calls this a core 0.3.5 requirement rather than a decorative enhancement, and it must represent the actual audio of the whole selected file — not an animation of the currently playing sound, a placeholder pattern or an invented waveform. Display a compact full-track amplitude envelope across most of the player width, visually distinguishing played from unplayed portions, showing the current position, with elapsed and total duration nearby. Clicking anywhere seeks to that time in that physical file, repeatedly, and preferably by dragging too, without resetting the queue; seek across the actual duration rather than a fixed preview segment. Synchronise the display with real media events and currentTime, never a timer standing in for playback state. Generate the data from real decoded audio — a versioned min/max peak envelope over time buckets, optionally with RMS, is reasonable — using bounded sample decoding and compact summaries rather than full PCM in the API or the browser, preserving meaningful timing including leading and trailing silence, and documenting any channel reduction or scaling. Prefer lazy generation for requested tracks through a bounded worker; cache results by file content or revision plus algorithm version, never by artist, title or path alone; invalidate when audio inputs change and prevent duplicate work for concurrent requests for the same revision.
-Notes: No full-library precompute and no automatic full-library waveform job — playback must be usable while waveform data is pending, falling back to a conventional seek bar until it arrives or if generation fails. An available waveform is nonetheless the normal experience for supported tracks, not an optional extra. Store bounded waveform data in application-managed storage or PostgreSQL; never create sidecars or cache files inside the music tree. Fingerprints from 0.3 are not waveforms and must not be assumed interchangeable. Consider reuse by REQ-006 without implementing it here. Refinement split this into WORK-005 (backend generation, caching and API) and WORK-006 (display and seeking), because the two have different owners and different acceptance criteria. Decoding should reuse the separate-process pattern ADR-0016 established for FFmpeg rather than introduce a new decoding dependency, subject to the architect's confirmation; the storage shape and the worker pool it runs in are open questions routed to principal-architect.
-Work items: WORK-005, WORK-006
-Source: .work-ingest-backup-20261202-1044/docs/RELEASE_0.3.5_KICKOFF.md §3 PLAY-03
-
-### REQ-004
-Request ID: REQ-004
-Title: A short upcoming queue for the current session
-Type: feature
-Status: in-active-release
-Priority: high
-Summary: Provide a client-side, session-scoped upcoming queue reachable from the player via an icon with a count, presented as a compact popover, drawer or panel consistent with the current UI rather than a permanent extra column or a dedicated queue page. The `+` action appends a physical file without interrupting what is playing, and an idle queue may stay idle until an explicit play request. Show the current track separately from upcoming ones, and allow selecting an item to play, removing items, reordering and clearing the upcoming list. Natural end of track advances to the next queued file if there is one and otherwise stops; previous and next navigate playback history and the upcoming queue consistently, with bounded history and documented semantics for restarting the current track. Deliberate repeat entries are allowed, but accidental double-click behaviour should not surprise the user. Handle unavailable, stale and unsupported items visibly — skip only with a clear indication, never loop indefinitely and never silently substitute a different physical copy.
-Notes: Explicitly out of scope: saved playlists, a database-backed queue, shuffle, repeat, crossfade and gapless playback. Adding a whole duplicate group to the queue is optional and only if inexpensive and unambiguous, and must not allow unbounded queue expansion. Refinement kept this in the same release as REQ-001 and REQ-002 rather than treating it as separable: REQ-001's `+` control and REQ-002's queue toggle both point at it, so cutting it would leave two controls with nowhere to go.
-Work items: WORK-004
-Source: .work-ingest-backup-20261202-1044/docs/RELEASE_0.3.5_KICKOFF.md §3 PLAY-04
-
-### REQ-005
-Request ID: REQ-005
-Title: Serve audio safely to the browser, by file ID and byte range
-Type: feature
-Status: in-active-release
-Priority: high
-Summary: Playback and waveform generation both need a way to get audio out of a read-only library without exposing the filesystem, and no such path exists today — there is no range handling, no streaming response and no media endpoint anywhere in the backend. Serve files by authorised catalogue file ID, and expected current revision where appropriate, never by a browser-supplied filesystem path; resolve and validate against the configured library root and active catalogue state, reject symlink escapes and excluded or quarantine paths, and handle missing or externally replaced files safely so that a stale record never silently streams unrelated replacement bytes. Support ordinary HTTP byte range requests with correct 206 and 416 responses, Content-Range and Content-Length, media MIME types and seeking; stream bounded chunks rather than buffering whole tracks in application memory; test HEAD behaviour, cancellation and range parsing; reject or bound pathological range requests; and never expose local path or credential information in errors. Apply authentication to the audio and waveform endpoints as well as normal API calls, preserving existing session and CSRF rules with authenticated same-origin cookies. There must be no publicly accessible music mount, no permanent public media URLs, no arbitrary URL fetches and no token leakage in URLs or logs, and sensitive audio must not be served from an unauthorised shared cache. Session expiry or logout must not start new streams and must stop client playback.
-Notes: Satisfies PRD §5.1 CAT-07 P1 ("browser preview of supported audio, served via authorised range requests; no streaming-service feature creep"), which the kickoff §1.3 directs be incorporated into the specifications. Prefer native HTML5 audio with authenticated same-origin streaming over a new player service; direct original-file playback is the only media delivery path in this release, and server-side transcoding is explicitly not an acceptable workaround for browser codec gaps. Do not rehash a full file on every range request merely to serve a small byte range. API and analysis keep read-only library access; no new executor, write mount or music-tree writes. Refinement decision on the one place the PRD and the kickoff brief disagree: CAT-07 is a single P1 line about "browser preview", while the kickoff scopes a waveform, a queue and a persistent player. Read CAT-07's "no streaming-service feature creep" as excluding playlists, shuffle, repeat, crossfade, gapless and library-wide streaming — all of which REQ-004 already excludes — rather than as excluding seeking or a waveform. The owner's kickoff brief is the more recent and more specific statement of intent and governs the scope; the PRD roadmap's missing 0.3.5 row is raised as a decision needed in the release proposal.
-Work items: WORK-001
-Source: .work-ingest-backup-20261202-1044/docs/RELEASE_0.3.5_KICKOFF.md §4
-
 ### REQ-007
 Request ID: REQ-007
 Title: Simulate a cleanup plan and approve it before anything runs
@@ -289,17 +234,6 @@ Blocked on: The owner inspecting the GHCR package settings at github.com/users/m
 Parked since: 0.3.1
 Reviewed: 0 — last 0.3.1, blocked at first refinement on an owner check that cannot be performed from inside the repository.
 
-### REQ-022
-Request ID: REQ-022
-Title: make verify fails instead of skipping when the test database is not running
-Type: bug
-Status: in-active-release
-Priority: high
-Summary: The backend integration tests are written to skip with an explanatory message when no PostgreSQL is available, and they do exactly that when pytest is invoked directly. Under make they do not: the Makefile exports TRACKLEDGER_TEST_DATABASE_URL unconditionally, so the skip guard sees a URL, concludes a database is available, and the tests then error on connection instead. The effect is that make verify fails outright on any machine where make dev-db is not currently running, reporting hundreds of errors that look like real failures. Observed directly: a make verify run produced 546 passed and 280 errors with no database up, and the same suite under plain pytest produced 544 passed and 282 skipped. The guard should test reachability rather than the presence of the variable, or the Makefile should only export the URL for targets that have started the database.
-Notes: Tracked as K7 and as a P1 entry in docs/TEST_DEBT.md. The cost is not cosmetic: a verification command that fails by default trains people to ignore its output, and it is the first thing a new contributor runs. Diagnosis confirmed at refinement against the code: Makefile:24 exports the variable unconditionally, and backend/tests/conftest.py:115 skips only when it is unset. Priority raised from medium to high, and selected into the current release ahead of the playback work: every acceptance criterion of every item in that release is verified by `make verify`, so a command that fails by default is not a gate. The one risk the fix must not introduce is a deliberately wrong database URL skipping silently instead of failing, which WORK-024 covers with its own criterion.
-Work items: WORK-024
-Source: docs/archive/PROGRESS.md §8 K7
-
 ### REQ-023
 Request ID: REQ-023
 Title: How long does analysis take on the real 50,000-file library?
@@ -322,22 +256,93 @@ Notes: Tracked as K10, recorded as open and accepted. Low priority deliberately 
 Work items: WORK-026
 Source: docs/archive/PROGRESS.md §8 K10
 
+---
+
+## Done
+
+### REQ-001
+Request ID: REQ-001
+Title: Play a file directly from the row you are looking at
+Type: feature
+Status: done
+Priority: high
+Summary: Reviewing a catalogue or a duplicate group raises simple questions — what is this song, how does it start, is this the version I remember — and answering them should not mean leaving the page. Add a play/pause icon and a separate `+` add-to-queue icon to playable physical-file rows, immediately after State where practical, without redesigning the table or dropping any of the existing Artist, Title, Album, Format, Time, Rate, Size and State columns. Provide the same actions in duplicate review, file details and other views that expose individual playable files; artist and album aggregate views need not gain bulk playback. Play on a different file starts it immediately from the beginning without clearing the upcoming queue; play on the same paused file resumes it; pause on the current row pauses it. Explicit play and add-to-queue stay distinct actions. Identify the current file and its real playback state wherever it appears using stable file identity, never title, artist or recording-group identity, so one playing file does not light up every copy of the same recording. Controls must not trigger row navigation or selection as a side effect, and unsupported, unavailable, excluded or non-audio entries must not offer playable controls at all.
+Notes: Depends on REQ-005 for media delivery. Browser codec limitations are to be reported honestly rather than inferred from the file extension. Refined against PRD §5.1 CAT-07 P1 ("browser preview of supported audio, served via authorised range requests"), which is the PRD's only authority for playback — see REQ-005's note on how CAT-07's "no streaming-service feature creep" was read.
+Work items: WORK-003
+Source: .work-ingest-backup-20261202-1044/docs/RELEASE_0.3.5_KICKOFF.md §3 PLAY-01
+Done in: 0.3.5
+
+### REQ-002
+Request ID: REQ-002
+Title: Playback that keeps going as you move around the app
+Type: feature
+Status: done
+Priority: high
+Summary: Audio should continue while the user navigates, filters, pages and opens detail views. Mount the player and its state at the authenticated application-shell level so it survives client-side navigation, catalogue page and filter changes, duplicate group selection and detail views without restarting the underlying audio element. Dock it across the bottom of the viewport, ideally spanning the full app width including the navigation column, and reserve layout space so it never obscures rows, paging controls or dialogs; keep it to roughly one horizontal bar at normal desktop sizes and adapt sensibly for narrower screens. Show embedded artwork thumbnail where available and a fallback otherwise, title and artist falling back to filename, elapsed time and duration, and format/codec plus a bitrate or lossless indicator so it is clear which physical copy is being auditioned. Include play/pause, previous/next, volume/mute, current position, waveform seeking and a queue toggle, with accurate loading, buffering, paused, ended and error states. Keep the bar hidden until first playback is requested. A dismiss action stops audio and clears the current item while preserving the upcoming queue for the session; pausing alone must neither hide the bar nor lose position. Signing out or losing authentication stops playback and clears all playback state including the queue.
+Notes: The owner's visual reference is the Beatport web player — adopt its interaction and spatial arrangement, not its branding, commerce controls or visual identity; use TrackLedger's existing dark styling and accent colours. Continuity is required across SPA routes only; persistence across refresh, browser restart, devices or accounts is explicitly not required.
+Work items: WORK-002
+Source: .work-ingest-backup-20261202-1044/docs/RELEASE_0.3.5_KICKOFF.md §3 PLAY-02
+Done in: 0.3.5
+
+### REQ-003
+Request ID: REQ-003
+Title: A real waveform of the whole track, that you click to seek
+Type: feature
+Status: done
+Priority: high
+Summary: The source calls this a core 0.3.5 requirement rather than a decorative enhancement, and it must represent the actual audio of the whole selected file — not an animation of the currently playing sound, a placeholder pattern or an invented waveform. Display a compact full-track amplitude envelope across most of the player width, visually distinguishing played from unplayed portions, showing the current position, with elapsed and total duration nearby. Clicking anywhere seeks to that time in that physical file, repeatedly, and preferably by dragging too, without resetting the queue; seek across the actual duration rather than a fixed preview segment. Synchronise the display with real media events and currentTime, never a timer standing in for playback state. Generate the data from real decoded audio — a versioned min/max peak envelope over time buckets, optionally with RMS, is reasonable — using bounded sample decoding and compact summaries rather than full PCM in the API or the browser, preserving meaningful timing including leading and trailing silence, and documenting any channel reduction or scaling. Prefer lazy generation for requested tracks through a bounded worker; cache results by file content or revision plus algorithm version, never by artist, title or path alone; invalidate when audio inputs change and prevent duplicate work for concurrent requests for the same revision.
+Notes: No full-library precompute and no automatic full-library waveform job — playback must be usable while waveform data is pending, falling back to a conventional seek bar until it arrives or if generation fails. An available waveform is nonetheless the normal experience for supported tracks, not an optional extra. Store bounded waveform data in application-managed storage or PostgreSQL; never create sidecars or cache files inside the music tree. Fingerprints from 0.3 are not waveforms and must not be assumed interchangeable. Consider reuse by REQ-006 without implementing it here. Refinement split this into WORK-005 (backend generation, caching and API) and WORK-006 (display and seeking), because the two have different owners and different acceptance criteria. Decoding should reuse the separate-process pattern ADR-0016 established for FFmpeg rather than introduce a new decoding dependency, subject to the architect's confirmation; the storage shape and the worker pool it runs in are open questions routed to principal-architect.
+Work items: WORK-005, WORK-006
+Source: .work-ingest-backup-20261202-1044/docs/RELEASE_0.3.5_KICKOFF.md §3 PLAY-03
+Done in: 0.3.5
+
+### REQ-004
+Request ID: REQ-004
+Title: A short upcoming queue for the current session
+Type: feature
+Status: done
+Priority: high
+Summary: Provide a client-side, session-scoped upcoming queue reachable from the player via an icon with a count, presented as a compact popover, drawer or panel consistent with the current UI rather than a permanent extra column or a dedicated queue page. The `+` action appends a physical file without interrupting what is playing, and an idle queue may stay idle until an explicit play request. Show the current track separately from upcoming ones, and allow selecting an item to play, removing items, reordering and clearing the upcoming list. Natural end of track advances to the next queued file if there is one and otherwise stops; previous and next navigate playback history and the upcoming queue consistently, with bounded history and documented semantics for restarting the current track. Deliberate repeat entries are allowed, but accidental double-click behaviour should not surprise the user. Handle unavailable, stale and unsupported items visibly — skip only with a clear indication, never loop indefinitely and never silently substitute a different physical copy.
+Notes: Explicitly out of scope: saved playlists, a database-backed queue, shuffle, repeat, crossfade and gapless playback. Adding a whole duplicate group to the queue is optional and only if inexpensive and unambiguous, and must not allow unbounded queue expansion. Refinement kept this in the same release as REQ-001 and REQ-002 rather than treating it as separable: REQ-001's `+` control and REQ-002's queue toggle both point at it, so cutting it would leave two controls with nowhere to go.
+Work items: WORK-004
+Source: .work-ingest-backup-20261202-1044/docs/RELEASE_0.3.5_KICKOFF.md §3 PLAY-04
+Done in: 0.3.5
+
+### REQ-005
+Request ID: REQ-005
+Title: Serve audio safely to the browser, by file ID and byte range
+Type: feature
+Status: done
+Priority: high
+Summary: Playback and waveform generation both need a way to get audio out of a read-only library without exposing the filesystem, and no such path exists today — there is no range handling, no streaming response and no media endpoint anywhere in the backend. Serve files by authorised catalogue file ID, and expected current revision where appropriate, never by a browser-supplied filesystem path; resolve and validate against the configured library root and active catalogue state, reject symlink escapes and excluded or quarantine paths, and handle missing or externally replaced files safely so that a stale record never silently streams unrelated replacement bytes. Support ordinary HTTP byte range requests with correct 206 and 416 responses, Content-Range and Content-Length, media MIME types and seeking; stream bounded chunks rather than buffering whole tracks in application memory; test HEAD behaviour, cancellation and range parsing; reject or bound pathological range requests; and never expose local path or credential information in errors. Apply authentication to the audio and waveform endpoints as well as normal API calls, preserving existing session and CSRF rules with authenticated same-origin cookies. There must be no publicly accessible music mount, no permanent public media URLs, no arbitrary URL fetches and no token leakage in URLs or logs, and sensitive audio must not be served from an unauthorised shared cache. Session expiry or logout must not start new streams and must stop client playback.
+Notes: Satisfies PRD §5.1 CAT-07 P1 ("browser preview of supported audio, served via authorised range requests; no streaming-service feature creep"), which the kickoff §1.3 directs be incorporated into the specifications. Prefer native HTML5 audio with authenticated same-origin streaming over a new player service; direct original-file playback is the only media delivery path in this release, and server-side transcoding is explicitly not an acceptable workaround for browser codec gaps. Do not rehash a full file on every range request merely to serve a small byte range. API and analysis keep read-only library access; no new executor, write mount or music-tree writes. Refinement decision on the one place the PRD and the kickoff brief disagree: CAT-07 is a single P1 line about "browser preview", while the kickoff scopes a waveform, a queue and a persistent player. Read CAT-07's "no streaming-service feature creep" as excluding playlists, shuffle, repeat, crossfade, gapless and library-wide streaming — all of which REQ-004 already excludes — rather than as excluding seeking or a waveform. The owner's kickoff brief is the more recent and more specific statement of intent and governs the scope; the PRD roadmap's missing 0.3.5 row is raised as a decision needed in the release proposal.
+Work items: WORK-001
+Source: .work-ingest-backup-20261202-1044/docs/RELEASE_0.3.5_KICKOFF.md §4
+Done in: 0.3.5
+
+### REQ-022
+Request ID: REQ-022
+Title: make verify fails instead of skipping when the test database is not running
+Type: bug
+Status: done
+Priority: high
+Summary: The backend integration tests are written to skip with an explanatory message when no PostgreSQL is available, and they do exactly that when pytest is invoked directly. Under make they do not: the Makefile exports TRACKLEDGER_TEST_DATABASE_URL unconditionally, so the skip guard sees a URL, concludes a database is available, and the tests then error on connection instead. The effect is that make verify fails outright on any machine where make dev-db is not currently running, reporting hundreds of errors that look like real failures. Observed directly: a make verify run produced 546 passed and 280 errors with no database up, and the same suite under plain pytest produced 544 passed and 282 skipped. The guard should test reachability rather than the presence of the variable, or the Makefile should only export the URL for targets that have started the database.
+Notes: Tracked as K7 and as a P1 entry in docs/TEST_DEBT.md. The cost is not cosmetic: a verification command that fails by default trains people to ignore its output, and it is the first thing a new contributor runs. Diagnosis confirmed at refinement against the code: Makefile:24 exports the variable unconditionally, and backend/tests/conftest.py:115 skips only when it is unset. Priority raised from medium to high, and selected into the current release ahead of the playback work: every acceptance criterion of every item in that release is verified by `make verify`, so a command that fails by default is not a gate. The one risk the fix must not introduce is a deliberately wrong database URL skipping silently instead of failing, which WORK-024 covers with its own criterion.
+Work items: WORK-024
+Source: docs/archive/PROGRESS.md §8 K7
+Done in: 0.3.5
+
 ### REQ-025
 Request ID: REQ-025
 Title: Analysis aborts part-way through on the real library, so duplicate review cannot be used
 Type: bug
-Status: in-active-release
+Status: done
 Priority: critical
 Summary: The first analysis run on the owner's real library fails outright with "RuntimeError: Analysis failed", leaving no results to review. The database rejects the acoustic fingerprint evidence the run is trying to record, because the fingerprint value is far too long to be indexed and the column it is written to carries an index. The library scan itself succeeded, so the failure is in analysis alone. This blocks all hands-on testing of the duplicate detection shipped in 0.3.0 and 0.3.1 — the feature cannot be exercised against a real collection at all until a run completes.
 Notes: Observed error: `psycopg.errors.ProgramLimitExceeded` — "index row size 7384 exceeds btree version 4 maximum 2704 for index ix_file_evidence_value" — raised on a 50-row batch INSERT into `file_evidence`. The failing rows are mechanism `fingerprint`, comparison domain `chromaprint:v1:algorithm2`, with `value` holding a ~10,000-character comma-separated Chromaprint vector; the `detail` JSONB already records `truncated: True`, so the stored value is a truncation of something longer still. PostgreSQL's hint suggests indexing a hash of the value or using full-text indexing. Affected run `e9e262cb-d48f-4740-9831-e5abc33782a5`, library `a691ff6d-a41b-48e6-8c0c-a28a76e4a820`. Note that this is an index limit rather than a column limit, so it will reproduce on any library containing tracks long enough to produce a large fingerprint, not just this one. Refined and adopted into the 0.3.5 release by the owner's decision rather than given its own release. Diagnosis confirmed against the code, not taken from the report: ix_file_evidence_value (persistence/analysis.py:439) is a btree over (mechanism, comparison_domain, value) with a status = 'ok' predicate, value is unbounded Text, and a Chromaprint vector is far past the 2704-byte limit, so it is not library-specific. Nothing groups fingerprints by equality - rebuild_groups (analysis/grouping.py:232-238) covers PAYLOAD and DECODED only, and fingerprints go through _pair_stage (analysis/engine.py:452) by similarity per ADR-0021 - so the index serves no query for those rows. Priority raised from high to critical: a shipped headline capability is unusable on real data. Acceptance criteria are written as behaviour; the fix shape is principal-architect's decision. Open, and answered by the architect: whether `truncated: True` in the detail means stored values are damaged. PM reading is that it records the analysis-length window being reached, not damage to the value. No repair of existing rows is planned, since the failed INSERT rolled back and stored nothing oversized.
 Work items: WORK-027 
 Source: human request (direct), from a failed analysis run on the real NAS library
-
----
-
-## Done
-
-*(empty)*
+Done in: 0.3.5
 
 ---
 
