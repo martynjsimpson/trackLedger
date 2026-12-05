@@ -143,16 +143,22 @@ vcs:
     push: agent
     # Merge the release branch into the branch it was cut from (--no-ff).
     #
-    # Deliberate, and a deviation from the pull-request route CONTRIBUTING.md
-    # requires of everything else: a release session merges into main itself
-    # and pushes it. The gate is the release workflow rather than a reviewer
-    # — the vX.Y.Z tag push runs the full CI suite as a required job, then
-    # builds, starts and smoke-tests those exact images before publishing
-    # anything. CONTRIBUTING.md's "Branches and commits" section records the
-    # split. Set this to none and pull_request to agent to reverse it.
-    merge: agent
+    # Disabled in favour of pull_request below. This previously read `agent`,
+    # on the reasoning that the release workflow gates a release better than a
+    # reviewer does — the vX.Y.Z tag push runs the full CI suite as a required
+    # job, then builds, starts and smoke-tests those exact images before
+    # publishing anything. That gate is still there and still the substantive
+    # one. What changed is that the practice never matched: releases 0.3.5
+    # through 0.3.9 all went in as pull requests (#18 to #22), so the manifest
+    # was describing an integration route nobody used. A stage value that
+    # disagrees with what actually happens is worse than either choice, because
+    # /work-release acts on it — it would merge into main and push without
+    # opening anything. Set this to agent and pull_request to none to reverse.
+    merge: none
     # Open a pull request instead of merging. Mutually exclusive with merge.
-    pull_request: none
+    # Matches both CONTRIBUTING.md's default route for every other change and
+    # how releases have in fact been integrated since 0.3.5.
+    pull_request: agent
     # Create the version tag. Comes AFTER integration.
     tag: agent
 
