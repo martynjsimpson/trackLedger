@@ -958,3 +958,13 @@ def test_automatic_verdict_reconciles_and_yields_to_owner(
     client.put(endpoint, json=rules).raise_for_status()
     worker(ctx)
     assert client.get("/api/v1/duplicates/pairs?decision=distinct").json()["total"] == 1
+
+
+def test_cancelled_job_appears_in_history(client: TestClient) -> None:
+    job_id = client.post("/api/v1/system/jobs/synthetic", json={}).json()["job_id"]
+    assert client.post(f"/api/v1/jobs/{job_id}/cancel").json()["state"] == "cancelled"
+    for filters in ({}, {"state": "cancelled"}):
+        history = client.get("/api/v1/job-activity", params={"pane": "history", **filters}).json()
+        assert any(
+            job["job_id"] == job_id and job["state"] == "cancelled" for job in history["jobs"]
+        )

@@ -111,7 +111,7 @@ function Activity({ pane }: { pane: Pane }) {
               data={[
                 { value: '', label: 'All' },
                 ...(history
-                  ? ['succeeded', 'failed']
+                  ? ['succeeded', 'failed', 'cancelled']
                   : [
                       { value: 'running', label: 'Running' },
                       { value: 'cancel_requested', label: 'Cancelling' },

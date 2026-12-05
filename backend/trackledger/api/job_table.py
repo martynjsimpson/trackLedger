@@ -65,7 +65,7 @@ def activity(
     conditions = [
         {
             "running": "state in ('running','cancel_requested') and started_at is not null",
-            "history": "state in ('succeeded','failed') and finished_at is not null",
+            "history": "state in ('succeeded','failed','cancelled') and finished_at is not null",
             "queued": "state='queued'",
         }[pane]
     ]

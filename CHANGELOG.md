@@ -15,6 +15,8 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+- Job History includes cancelled jobs and can filter by cancelled status.
+
 - Running Jobs and Job History use Catalogue-style tables and filters. Durations show minutes and seconds below one hour, then hours and minutes.
 
 ## 0.3.8 — Job visibility and duplicate review (Released)
