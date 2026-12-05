@@ -293,3 +293,62 @@ new upgrade operations at the end of the release. Per item, additionally:
 None. No item depends on an unrun spike, an owner check, or anything outside the repository.
 The three requests raised at this release's planning — REQ-034, REQ-035 and REQ-036 — are
 open questions for the owner and block nothing selected here.
+
+## Deferred items for PM
+
+Raised during the 0.3.10 architect consultation. Each is out of this release's scope and
+was deliberately not absorbed. Detail is recorded here so it can be triaged without this
+session.
+
+- **The Identity column group is only partly deliverable, and WORK-023's criterion
+  overstates it.** WORK-023 requires the offerable column set to cover the four field
+  groups the file detail panel shows. Metadata, Format and "Audio, measured from the file"
+  are all available from the `/files` list payload. Identity is not: `FileDetailDrawer.tsx`
+  shows SHA-256, metadata format (`tag_versions`), first seen, revision count and reader
+  version, but `frontend/src/api.ts` has `FileDetail extends CatalogueFile` adding
+  `first_seen_at`, `tag_versions`, `raw_frames` and `artwork` — only `sha256` is on
+  `CatalogueFile`. Offering the rest as columns needs the list response widened, which is
+  backend work on a 50,000-row payload and is excluded by this release's own Required
+  agents section ("no other item has backend work"). **WORK-023 therefore ships Identity as
+  SHA-256, path and state.** A separate item should decide whether `/files` carries the
+  rest; it has a payload-size cost worth weighing on its own, and it is the one finding
+  here that changes what "done" means for a selected item.
+- **WORK-023's "a field the scanner records becomes offerable without a UI change listing
+  it by hand" is not literally satisfiable.** A column needs a label, width, formatter,
+  CAT-04 unavailable-value treatment and ADR-0015 codec context, none of which is derivable
+  from the payload. It has been implemented as a compile-time exhaustiveness check instead:
+  the registry is keyed on the payload's own field names, so adding a field to
+  `CatalogueFile` fails `tsc` — and therefore `make verify` — until the registry declares
+  how to show it. Suggested rewording, for the PM rather than the coordinator: "a field
+  added to the API payload fails type-checking until the column registry declares how to
+  show it", which is testable where the present wording is not.
+- **Two ad-hoc `localStorage` call sites were deliberately left alone.**
+  `frontend/src/components/RecordingRulePanel.tsx:18` (`recordingReviewJob`) and
+  `frontend/src/pages/DuplicatesPage.tsx:189` (`keeperBatch`) use bare unnamespaced keys with
+  no version and no validation on read. They are not preferences — they are in-flight job
+  handles with a different failure mode and a different correct recovery, so ADR-0027 does
+  not govern them. Renaming the keys now would lose the handle: anyone upgrading to 0.3.10
+  with a keeper batch or recording review in flight would find its progress panel gone, for
+  no benefit in this release. Doing it properly means a dual read — read the old key, write
+  the new, delete the old — plus a test per site, and it would drag WORK-023's diff into the
+  duplicates workflow, which this release does not otherwise touch. Suggested shape: bring
+  both under `trackledger:job:<name>` with a one-release dual read, add validation on read,
+  and remove the dual read in the following release.
+- **Pre-existing test gap: nothing exercises the `Drawer` and `Modal` theme overrides.** The
+  footer-offset behaviour in `frontend/src/main.tsx` has never been under test, because
+  `frontend/tests/support/app.tsx` mounted `MantineProvider` with no `theme` prop while
+  claiming in its own docstring to match `main.tsx`. WORK-036 makes these testable by
+  exporting the theme and having the harness import it, and the harness docstring becomes
+  true for the first time — but WORK-036 does not add those tests, which would be scope
+  creep. Belongs in `docs/TEST_DEBT.md`, which is test-engineer's to write; recorded here so
+  it reads as a known remaining gap rather than something 0.3.10 closed.
+- **In scope and proceeding, but not acknowledged in the recorded decisions: WORK-032
+  changes the catalogue "Sort by" dropdown's behaviour.** Today
+  `onChange={(value) => setSort(value ?? 'path')}` neither resets the page nor touches
+  direction, so a user on page 40 of a path sort who picks "Artist" lands on page 40 of an
+  artist sort. Making the dropdown and the headers agree — which the release requires —
+  means the dropdown adopts the header's transition rule: a newly chosen column starts
+  descending and the page resets to 1. The alternative is two different semantics and
+  "agree" shrinking to "display the same active column". The former was taken, as one rule
+  rather than two. This is a visible behaviour change rather than a pure extraction, so it
+  needs a `CHANGELOG.md` line of its own and is noted here for the PM.
