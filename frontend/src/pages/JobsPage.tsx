@@ -16,6 +16,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { api, type JobActivity } from '../api';
+import { ResetFiltersButton } from '../components/ResetFiltersButton';
 import { SortableHeader, useTableSort } from '../components/SortableHeader';
 
 type Pane = 'running' | 'history' | 'queued';
@@ -41,6 +42,16 @@ function Activity({ pane }: { pane: Pane }) {
     onSortChange: () => setPage(1),
   });
   const { sort, descending } = sorting;
+  // Only the filters this pane shows can apply; a value for another pane's
+  // control (Finished since is history-only, Status is absent when queued)
+  // never reaches the query or counts as "filtered".
+  const shown = ['task', 'mode', ...(pane === 'queued' ? [] : ['state']), ...(history ? ['since'] : []), 'coverage'];
+  const value = (key: string) => (shown.includes(key) ? (filters[key] ?? '') : '');
+  const filtered = shown.some((key) => !!filters[key]);
+  const resetFilters = () => {
+    setFilters({});
+    setPage(1);
+  };
   const filter = (key: string, value: string) => {
     setPage(1);
     setFilters((old) => ({ ...old, [key]: value }));
@@ -51,8 +62,8 @@ function Activity({ pane }: { pane: Pane }) {
     sort,
     descending: String(descending),
   });
-  Object.entries(filters).forEach(([key, value]) => {
-    if (value) params.set(key, value);
+  shown.forEach((key) => {
+    if (value(key)) params.set(key, value(key));
   });
   const query = useQuery({
     queryKey: ['job-activity', params.toString()],
@@ -83,17 +94,19 @@ function Activity({ pane }: { pane: Pane }) {
           <TextInput
             label="Task"
             placeholder="Task name"
-            value={filters.task ?? ''}
+            value={value('task')}
             onChange={(e) => filter('task', e.currentTarget.value)}
           />
           <NativeSelect
             label="Mode"
+            value={value('mode')}
             onChange={(e) => filter('mode', e.currentTarget.value)}
             data={[{ value: '', label: 'All' }, 'full', 'incremental']}
           />
           {pane !== 'queued' && (
             <NativeSelect
               label="Status"
+              value={value('state')}
               onChange={(e) => filter('state', e.currentTarget.value)}
               data={[
                 { value: '', label: 'All' },
@@ -110,11 +123,13 @@ function Activity({ pane }: { pane: Pane }) {
             <TextInput
               label="Finished since"
               type="date"
+              value={value('since')}
               onChange={(e) => filter('since', e.currentTarget.value)}
             />
           )}
           <NativeSelect
             label="Coverage"
+            value={value('coverage')}
             onChange={(e) => filter('coverage', e.currentTarget.value)}
             data={[
               { value: '', label: 'All' },
@@ -122,6 +137,7 @@ function Activity({ pane }: { pane: Pane }) {
               { value: 'false', label: 'Partial' },
             ]}
           />
+          <ResetFiltersButton filtered={filtered} onReset={resetFilters} />
         </Group>
       </Card>
       {(query.error || control.error) && (

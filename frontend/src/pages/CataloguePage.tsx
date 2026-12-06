@@ -7,6 +7,7 @@ import {
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, type BrowseGroup, type CatalogueFile } from '../api';
 import { FileDetailDrawer } from '../components/FileDetailDrawer';
+import { ResetFiltersButton } from '../components/ResetFiltersButton';
 import { SortableHeader, useTableSort } from '../components/SortableHeader';
 
 /**
@@ -173,6 +174,18 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
 
   const failure = error ?? browse.error;
 
+  const filtered = !!(search || issue || format || codec || group);
+  // Filters only. Sorting, the view and the frozen selection are deliberately left alone.
+  const resetFilters = () => {
+    setSearch('');
+    setIssue('');
+    setFormat('');
+    setCodec('');
+    setArtist(null);
+    setAlbum(null);
+    setPage(1);
+  };
+
   const clearGroup = () => {
     setArtist(null);
     setAlbum(null);
@@ -262,6 +275,7 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
             w={170}
             allowDeselect={false}
           />
+          <ResetFiltersButton filtered={filtered} onReset={resetFilters} />
           <Select
             label="Sort by"
             disabled={view !== 'files'}
