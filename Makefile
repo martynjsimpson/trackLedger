@@ -28,6 +28,9 @@ DEV_DB_IMAGE     := postgres:16
 # exists. Neither side can be computed from the other, so changing DEV_DB_USER,
 # DEV_DB_PASSWORD, DEV_DB_PORT or DEV_DB_NAME means changing that constant too.
 # If they drift, the symptom is integration tests skipping rather than erroring.
+# The consequence for a developer running pytest directly, which falls back to
+# that URL and resets whatever database is listening there, is written up in
+# CONTRIBUTING.md, "The test database".
 export TRACKLEDGER_TEST_DATABASE_URL := postgresql+psycopg://$(DEV_DB_USER):$(DEV_DB_PASSWORD)@127.0.0.1:$(DEV_DB_PORT)/$(DEV_DB_NAME)
 
 .PHONY: help
