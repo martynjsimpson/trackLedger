@@ -1,0 +1,21 @@
+# Completed work items, moved here by /work-plan's closeout.
+#
+# This file is the archive half of backlog.yml. Nothing reads it during planning or
+# delivery: the live file holds only work that is still in flight, so a session pays for
+# live work rather than for everything the project has ever shipped.
+#
+# Read it only when you need history — /work-prune's cutoff and changelog verification,
+# a conformance check resolving a dependency or a request's `Work items:` line, or a
+# human asking what happened to an item. Never read it to plan or implement.
+#
+# Items here keep the exact shape they had in backlog.yml, including done_in. They are
+# appended in the order they were closed out, so the last entry is the most recent.
+#
+# Removal is /work-prune's job, not closeout's. An item sits here until its delivery is
+# confirmed present in the durable record and its version is older than the cutoff.
+#
+# Full schema and field-by-field semantics: work-model skill.
+
+model_version: 1
+
+items: []

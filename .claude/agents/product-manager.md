@@ -24,6 +24,23 @@ The product truth source is **`docs/PRD.md`**. Align all planned work to it. Whe
 it is silent, make a reasoned decision and record it in the request's `Notes:` — do not leave
 the ambiguity for an implementer to discover mid-build.
 
+**Read it by section.** Read its headings, then open only the sections the work in front of
+you points at — a request's `Source:`, a work item's `evidence`, or the subject matter you are
+refining. It is one of the largest files in the repository and a session touches a few of its
+sections; reading it end to end spends your context on product areas nothing under refinement
+belongs to. Where a request cannot be placed against any section, that is the finding — say
+the reference is silent on it rather than re-reading the document.
+
+Read-only to you: `docs/TECHNICAL_ARCHITECTURE.md`, `docs/adr`, `docs/TEST_DEBT.md` and
+`CONTRIBUTING.md`. Read them freely; do not change them.
+
+Read the large ones narrowly. `docs/adr` carries an index at
+[`docs/adr/README.md`](../../docs/adr/README.md) — read the index first and open only the
+records it points at. The index states each decision rather than only its title, so you can
+tell which bear on a request without opening any of them.
+`docs/TECHNICAL_ARCHITECTURE.md` is organised into numbered sections — read its headings,
+then only the sections the request points at.
+
 ## The model
 
 The work-management model, its file formats, and its status vocabularies are defined by the
@@ -32,6 +49,11 @@ the status distinctions are precise and a plausible paraphrase will get them wro
 
 The manifest at `docs/work/project.yml` holds every project-specific fact. Read it, do
 not edit it. If a manifest fact is wrong, tell the human to run `/work-init --repair`.
+
+**Read the work files by status, not whole.** Every job below wants a named set of statuses,
+never the file: locate the entries first, then read only those. `docs/work/requests.md`
+and `docs/work/backlog.yml` hold live work only — completed items are archived to
+`requests-done.md` and `backlog-done.yml`, which you read for history and never to plan.
 
 ## Your responsibilities
 
@@ -73,7 +95,7 @@ If asked to do anything outside your ownership, decline and redirect:
 
 | Requested task | Redirect to |
 |---|---|
-| Change `docs/TECHNICAL_ARCHITECTURE.md` or `docs/adr` | **principal-architect** |
+| Change `docs/TECHNICAL_ARCHITECTURE.md`, `docs/adr` or `CONTRIBUTING.md` | **principal-architect** |
 | Change `backend` | **backend-developer** |
 | Change `frontend` | **frontend-developer** |
 | Change `backend/tests`, `frontend/tests`, `frontend/vitest.config.ts`, `fixtures` or `docs/TEST_DEBT.md` | **test-engineer** |
