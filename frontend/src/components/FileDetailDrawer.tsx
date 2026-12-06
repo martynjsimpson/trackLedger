@@ -38,8 +38,12 @@ export function FileDetailDrawer({
       {data && (
         <Stack gap="lg">
           <Stack gap={4}>
-            <FileControls file={data} />
-            <Title order={4}>{data.title ?? data.path.split('/').pop()}</Title>
+            <Group gap="xs" wrap="nowrap" align="center" justify="space-between">
+              <Title order={4} style={{ flex: 1, minWidth: 0, wordBreak: 'break-word' }}>
+                {data.title ?? data.path.split('/').pop()}
+              </Title>
+              <FileControls file={data} />
+            </Group>
             <Text size="xs" c="dimmed" ff="monospace">
               {data.path}
             </Text>

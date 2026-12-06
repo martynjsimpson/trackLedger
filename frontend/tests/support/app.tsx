@@ -3,7 +3,8 @@
  *
  * It supplies what jsdom lacks and Mantine needs, a routed `fetch` fake that
  * also answers the player's `Range: bytes=0-0` probe, and a provider stack
- * matching main.tsx. Pages are real; only what a test names is replaced.
+ * matching main.tsx (the same `theme` module, ADR-0028, so a theme override
+ * is exercised here exactly as it ships). Pages are real; only what a test names is replaced.
  */
 import { MantineProvider } from '@mantine/core';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -12,6 +13,7 @@ import type { ReactElement } from 'react';
 import { afterEach, beforeAll, vi } from 'vitest';
 
 import type { PlaybackItem } from '../../src/playback/playbackState';
+import { theme } from '../../src/theme';
 
 /** Browser APIs Mantine reads and jsdom does not implement. */
 export function installDomPolyfills(): void {
@@ -40,6 +42,8 @@ export interface RecordedRequest {
   url: string;
   method: string;
   range: string | null;
+  /** The request body as sent, for tests that assert what a POST carried. */
+  body: string | null;
 }
 
 export type RouteHandler = (request: RecordedRequest) => Response | Promise<Response>;
@@ -65,6 +69,7 @@ export function mockFetch(routes: Record<string, RouteHandler>) {
     const headers = new Headers(init?.headers);
     const request: RecordedRequest = {
       url, method: (init?.method ?? 'GET').toUpperCase(), range: headers.get('range'),
+      body: typeof init?.body === 'string' ? init.body : null,
     };
     requests.push(request);
     const path = url.split('?')[0] ?? url;
@@ -80,7 +85,7 @@ export function queryClient(): QueryClient {
 
 export function renderWithProviders(ui: ReactElement, client: QueryClient = queryClient()) {
   const result = render(
-    <MantineProvider forceColorScheme="dark">
+    <MantineProvider theme={theme} forceColorScheme="dark">
       <QueryClientProvider client={client}>{ui}</QueryClientProvider>
     </MantineProvider>,
   );

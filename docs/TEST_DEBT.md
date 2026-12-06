@@ -494,3 +494,24 @@ itself worth recording.
 - [ ] The `loading` status is reachable only through the pure reducer (`mediaState.test.ts`): through the UI
       a browser's `play()` with no data emits `waiting` straight after `play`, so a mounted test sees `buffering`.
 - [x] Volume and mute changes passed in Chrome and in the mounted player test. WORK-006 covers dragging in jsdom and Chrome.
+
+## Release 0.3.10 — sorting, columns, resets, badges (WORK-023, 032, 034, 035, 036)
+
+### P1
+
+- [ ] **Nothing automated shows a badge or a drawer row is not clipped or taller.** jsdom performs no layout, so
+      the WORK-036 and WORK-034 criteria about clipping, wrapping and row height rest on browser measurements
+      at 1440, 1024, 768 and 390 pixels. The suite proves the full label is in the DOM and that the shared theme
+      is applied (`badge-labels.test.tsx`, with a control that fails without the theme). A real-browser
+      journey (Playwright, TECHNICAL_ARCHITECTURE §11) is where a layout regression would be caught.
+
+### P2
+
+- [ ] The theme's `Drawer` and `Modal` overrides (the footer offset, `src/theme.ts`) have no test. They were
+      untested before the harness used the shared theme and still are; the harness now renders with them, so
+      the existing 97 tests exercise them incidentally, but nothing asserts them. Pre-existing gap, recorded
+      for the Product Manager.
+- [ ] A badge whose `meaning.label` is the empty string renders an empty pill: the pair card and the group
+      drawer use `??`, which falls back for a missing or null label but not an empty one. Not covered, because
+      the API never sends one today. If it ever should fall back, that is an implementation change first.
+- [ ] `useTableSort` is tested only through the catalogue and jobs pages, not as a hook on its own.

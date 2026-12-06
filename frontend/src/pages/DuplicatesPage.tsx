@@ -1,5 +1,6 @@
 import { FileControls } from '../components/FileControls';
 import { useEffect, useMemo, useState } from 'react';
+import { ResetFiltersButton } from '../components/ResetFiltersButton';
 import { RecordingRulePanel } from '../components/RecordingRulePanel';
 import { waveform, type Envelope } from '../playback/envelope';
 import {
@@ -87,6 +88,20 @@ export function DuplicatesPage() {
   const [classification, setClassification] = useState('');
   const [pairDecision, setPairDecision] = useState('undecided');
   const [pairPage, setPairPage] = useState(1);
+  const groupsFiltered = !!(relation || decisionStatus || recommendation);
+  // 'Any' ('') is the unfiltered verdict; the page opens on 'Needs review', which is a filter.
+  const pairsFiltered = !!(classification || pairDecision);
+  const resetGroupFilters = () => {
+    setRelation('');
+    setDecisionStatus('');
+    setRecommendation('');
+    setPage(1);
+  };
+  const resetPairFilters = () => {
+    setClassification('');
+    setPairDecision('');
+    setPairPage(1);
+  };
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   const [bulk, setBulk] = useState<(BulkPreview & {batch_id:string}) | null>(null);
 
@@ -322,6 +337,7 @@ export function DuplicatesPage() {
               }}
               w={200}
             />
+            <ResetFiltersButton size="xs" filtered={groupsFiltered} onReset={resetGroupFilters} />
             <Tooltip
               multiline
               w={280}
@@ -401,6 +417,7 @@ export function DuplicatesPage() {
               }}
               w={200}
             />
+            <ResetFiltersButton filtered={pairsFiltered} onReset={resetPairFilters} />
             <Button
               variant="light"
               loading={generateWaveforms.isPending}

@@ -37,6 +37,8 @@ the code later.
 | [0024](0024-one-resolution-path-for-library-media.md) | One resolution path for library media, and the framework's range implementation | Accepted | No — implements a requirement |
 | [0025](0025-equality-indexes-cover-only-grouped-mechanisms.md) | Equality indexes cover only the mechanisms that group, and the value they index is bounded | Accepted | No — corrects an index against the model |
 | [0026](0026-a-dom-test-environment-and-an-explicit-media-fake.md) | A DOM test environment, opted into per file, and an explicit media fake | Accepted | No — resolves a position recorded in code |
+| [0027](0027-client-side-user-preferences.md) | Client-side user preferences: one namespaced versioned store, discarded rather than migrated | Accepted | No — resolves an open item |
+| [0028](0028-the-theme-is-a-shared-module-and-overrides-are-bounded.md) | The theme is a shared module, and an app-wide component override is bounded to the defect it answers | Accepted | No — resolves an open item |
 
 ## Status values
 

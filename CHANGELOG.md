@@ -15,6 +15,16 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+## 0.3.10 — Catalogue search, sorting and columns
+
+- Catalogue search now matches every word wherever each one appears, so a search combining an artist word and an album word finds the track even though the words come from different fields. A search accepts up to eight words, and `%` and `_` are searched for as characters rather than as wildcards.
+- Sort the catalogue by clicking a column heading. Clicking the active column reverses the direction, and a heading the server cannot sort on is not clickable.
+- The catalogue's Sort by dropdown now follows the same rule as the headings: a newly chosen column starts descending and the listing returns to page 1. Previously the dropdown changed the column while leaving you on the page and direction you were already on.
+- Choose which catalogue columns to show, and their order. Twenty-seven columns are offerable, your choice is kept between visits, and Title cannot be removed so a row is always identifiable.
+- Playback controls read last in a catalogue row instead of first, so titles line up down the table, and they sit inline in the file detail and duplicate review drawers.
+- One Reset filters control returns a filter row to unfiltered, on the catalogue, the duplicate groups and candidate pairs tables, and Jobs in both its modes. It leaves your sort and your selection alone, and does nothing when nothing is filtered.
+- Badges show their whole label at every window width. Labels including `unsupported`, `lossless`, `malformed` and `succeeded` were being cut off, and on a narrow window the squeezed badge pushed the text beside it onto an extra line.
+
 ## 0.3.9 — Jobs, Catalogue and duplicate review (Released)
 
 - Generate waveforms for both tracks in each pair on the current Candidates page. Tracks with existing or pending waveforms are skipped.

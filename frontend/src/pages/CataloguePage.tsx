@@ -1,12 +1,16 @@
-import { FileControls } from '../components/FileControls';
 import { useState } from 'react';
 import {
   Alert, Badge, Button, Card, Group, Loader, Pagination, SegmentedControl, Select, Stack,
-  Table, Text, TextInput, Title, Tooltip, UnstyledButton,
+  Table, Text, TextInput, Title, UnstyledButton,
 } from '@mantine/core';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, type BrowseGroup, type CatalogueFile } from '../api';
 import { FileDetailDrawer } from '../components/FileDetailDrawer';
+import { ResetFiltersButton } from '../components/ResetFiltersButton';
+import { SortableHeader, useTableSort } from '../components/SortableHeader';
+import { ColumnPicker } from '../components/ColumnPicker';
+import { COLUMNS, SORT_OPTIONS, type CatalogueColumnId } from '../catalogueColumns';
+import { useCatalogueColumns } from '../preferences';
 
 /**
  * The catalogue workspace.
@@ -58,51 +62,6 @@ const CODEC_OPTIONS = [
   { value: 'alac', label: 'ALAC (lossless)' },
 ];
 
-/** Short label for the format column: container, narrowed by codec where the
- * container alone does not say enough. "M4A" tells you nothing about quality. */
-function formatLabel(file: CatalogueFile): string {
-  if (file.container === null) return '—';
-  if (file.container === 'mp4') return file.audio_codec === 'alac' ? 'M4A·ALAC' : 'M4A·AAC';
-  return file.container.toUpperCase();
-}
-
-const SORT_OPTIONS = [
-  { value: 'path', label: 'Path' },
-  { value: 'artist', label: 'Artist' },
-  { value: 'title', label: 'Title' },
-  { value: 'album', label: 'Album' },
-  { value: 'size', label: 'Size' },
-  { value: 'duration', label: 'Duration' },
-  { value: 'bitrate', label: 'Bitrate' },
-  { value: 'added', label: 'First seen' },
-];
-
-function duration(seconds: number | null): string {
-  if (seconds === null) return '—';
-  const total = Math.round(seconds);
-  return `${String(Math.floor(total / 60))}:${String(total % 60).padStart(2, '0')}`;
-}
-
-function bitrate(bps: number | null): string {
-  return bps === null ? '—' : `${String(Math.round(bps / 1000))}k`;
-}
-
-/** Why a bitrate may not mean what it looks like. Shown on hover rather than
- * inline, so the number stays readable and the caveat stays available. */
-function bitrateNote(file: CatalogueFile): string | null {
-  if (file.bitrate_bps === null) return null;
-  if (file.bitrate_source === 'container_header' && file.lossless) {
-    return 'Declared by the container. For ALAC this is the decoded PCM rate, not what the file stores.';
-  }
-  if (file.lossless) return 'Lossless. Not comparable with a lossy bitrate.';
-  return null;
-}
-
-function size(bytes: number | null): string {
-  if (bytes === null) return '—';
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
 /**
  * Artist and album browsing lives here rather than in the sidebar (CAT-09).
  *
@@ -127,10 +86,14 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
   const [album, setAlbum] = useState<BrowseGroup | null>(null);
   const [format, setFormat] = useState('');
   const [codec, setCodec] = useState('');
-  const [sort, setSort] = useState('path');
-  const [direction, setDirection] = useState<'asc' | 'desc'>('asc');
   const [page, setPage] = useState(1);
+  const sorting = useTableSort({ initial: 'path', onSortChange: () => setPage(1) });
+  const { sort, descending } = sorting;
   const [selected, setSelected] = useState<string | null>(null);
+  // Presentation only. It must not reach `filter`, a query key, the selection
+  // request or `useTableSort`, and nothing here may be keyed on it.
+  const catalogueColumns = useCatalogueColumns();
+  const { columns } = catalogueColumns;
 
   const group = artist ?? album;
   const groupFilter = artist
@@ -138,6 +101,8 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
     : album
       ? { album: album.value ?? '' }
       : {};
+  // The files endpoint takes 'asc'/'desc'; mapped here, at the query boundary.
+  const direction: 'asc' | 'desc' = descending ? 'desc' : 'asc';
   const filter = { search, issue, format, codec, sort, direction, page, page_size: 50, ...groupFilter };
 
   const { data, isPending, isFetching, error } = useQuery({
@@ -169,6 +134,18 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
   };
 
   const failure = error ?? browse.error;
+
+  const filtered = !!(search || issue || format || codec || group);
+  // Filters only. Sorting, the view and the frozen selection are deliberately left alone.
+  const resetFilters = () => {
+    setSearch('');
+    setIssue('');
+    setFormat('');
+    setCodec('');
+    setArtist(null);
+    setAlbum(null);
+    setPage(1);
+  };
 
   const clearGroup = () => {
     setArtist(null);
@@ -259,22 +236,31 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
             w={170}
             allowDeselect={false}
           />
+          <ResetFiltersButton filtered={filtered} onReset={resetFilters} />
           <Select
             label="Sort by"
             disabled={view !== 'files'}
             data={SORT_OPTIONS}
             value={sort}
-            onChange={(value) => setSort(value ?? 'path')}
+            onChange={(value) => sorting.sortBy(value ?? 'path')}
             w={150}
             allowDeselect={false}
+          />
+          <ColumnPicker
+            columns={columns}
+            isDefault={catalogueColumns.isDefault}
+            onAdd={catalogueColumns.add}
+            onRemove={catalogueColumns.remove}
+            onMove={catalogueColumns.move}
+            onReset={catalogueColumns.reset}
           />
           <Button
             variant="default"
             disabled={view !== 'files'}
-            onClick={() => setDirection(direction === 'asc' ? 'desc' : 'asc')}
-            aria-label={`Sort ${direction === 'asc' ? 'descending' : 'ascending'}`}
+            onClick={sorting.toggleDirection}
+            aria-label={`Sort ${descending ? 'ascending' : 'descending'}`}
           >
-            {direction === 'asc' ? 'Ascending' : 'Descending'}
+            {descending ? 'Descending' : 'Ascending'}
           </Button>
           <Button
             variant="light"
@@ -372,20 +358,23 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
             <Table highlightOnHover stickyHeader>
               <Table.Thead>
                 <Table.Tr>
-                  <Table.Th w={90}>Playback</Table.Th>
-                  <Table.Th>Artist</Table.Th>
-                  <Table.Th>Title</Table.Th>
-                  <Table.Th>Album</Table.Th>
-                  <Table.Th w={95}>Format</Table.Th>
-                  <Table.Th w={70}>Time</Table.Th>
-                  <Table.Th w={70}>Rate</Table.Th>
-                  <Table.Th w={90}>Size</Table.Th>
-                  <Table.Th w={110}>State</Table.Th>
+                  {columns.map((id) => {
+                    const spec = COLUMNS[id];
+                    return (
+                      <SortableHeader
+                        key={id}
+                        label={spec.label}
+                        column={spec.sortKey}
+                        w={spec.width}
+                        sorting={sorting}
+                      />
+                    );
+                  })}
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
                 {data.files.map((file) => (
-                  <Row key={file.id} file={file} onOpen={() => setSelected(file.id)} />
+                  <Row key={file.id} file={file} columns={columns} onOpen={() => setSelected(file.id)} />
                 ))}
               </Table.Tbody>
             </Table>
@@ -409,73 +398,20 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
   );
 }
 
-function Row({ file, onOpen }: { file: CatalogueFile; onOpen: () => void }) {
-  const broken = file.parse_status !== null && file.parse_status !== 'ok';
-  const note = bitrateNote(file);
+function Row({
+  file,
+  columns,
+  onOpen,
+}: {
+  file: CatalogueFile;
+  columns: readonly CatalogueColumnId[];
+  onOpen: () => void;
+}) {
   return (
     <Table.Tr style={{ cursor: 'pointer' }} onClick={onOpen}>
-      <Table.Td>
-        <FileControls file={file} />
-      </Table.Td>
-      <Table.Td>
-        <Text size="sm" lineClamp={1}>
-          {file.artist ?? <Text span c="dimmed">—</Text>}
-        </Text>
-      </Table.Td>
-      <Table.Td>
-        <Text size="sm" lineClamp={1}>
-          {file.title ?? <Text span c="dimmed" ff="monospace" fz="xs">{file.path}</Text>}
-        </Text>
-      </Table.Td>
-      <Table.Td>
-        <Text size="sm" lineClamp={1} c={file.album ? undefined : 'dimmed'}>
-          {file.album ?? '—'}
-        </Text>
-      </Table.Td>
-      <Table.Td>
-        <Group gap={4} wrap="nowrap">
-          <Text size="xs" ff="monospace" c={file.container ? undefined : 'dimmed'}>
-            {formatLabel(file)}
-          </Text>
-          {file.lossless === true && file.container !== 'flac' && (
-            <Badge color="violet" variant="light" size="xs">
-              lossless
-            </Badge>
-          )}
-        </Group>
-      </Table.Td>
-      <Table.Td>
-        <Text size="sm" c="dimmed">{duration(file.duration_seconds)}</Text>
-      </Table.Td>
-      <Table.Td>
-        {note ? (
-          <Tooltip label={note} multiline w={260} withArrow>
-            <Text size="sm" c="dimmed" style={{ textDecoration: 'underline dotted' }}>
-              {bitrate(file.bitrate_bps)}
-            </Text>
-          </Tooltip>
-        ) : (
-          <Text size="sm" c="dimmed">{bitrate(file.bitrate_bps)}</Text>
-        )}
-      </Table.Td>
-      <Table.Td>
-        <Text size="sm" c="dimmed">{size(file.size_bytes)}</Text>
-      </Table.Td>
-      <Table.Td>
-        {broken ? (
-          <Badge color="red" variant="light" size="sm">
-            {file.parse_status}
-          </Badge>
-        ) : file.state !== 'present' ? (
-          <Badge color="gray" variant="light" size="sm">
-            {file.state}
-          </Badge>
-        ) : (
-          <Badge color="teal" variant="light" size="sm">
-            ok
-          </Badge>
-        )}
-      </Table.Td>
+      {columns.map((id) => (
+        <Table.Td key={id}>{COLUMNS[id].render(file)}</Table.Td>
+      ))}
     </Table.Tr>
   );
 }
