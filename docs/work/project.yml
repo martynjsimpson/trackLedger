@@ -277,9 +277,18 @@ agents:
   - name: principal-architect
     role: Principal Architect
     model: opus
-    owns: [docs/TECHNICAL_ARCHITECTURE.md, docs/adr, docs/spikes]
+    # CONTRIBUTING.md is here because it was previously owned by nobody, which blocked
+    # WORK-029 outright: the item's job was to add a paragraph to it and no agent could
+    # write it. It is also `testing.policy_document` below and carries the safety rules
+    # that constrain how every test may be written, so it states project-wide
+    # constraints rather than any one component's conventions — the same kind of fact as
+    # TECHNICAL_ARCHITECTURE.md. Owner's decision, December 2026.
+    owns: [docs/TECHNICAL_ARCHITECTURE.md, docs/adr, docs/spikes, CONTRIBUTING.md]
     excludes: []
-    reads: [docs/PRD.md, backend/trackledger, frontend/src, docker-compose.yml, CONTRIBUTING.md]
+    # CONTRIBUTING.md deliberately not listed here any more — it is owned above, and a
+    # path cannot be both owned and read-only. Every other agent still reads it freely;
+    # reads are unrestricted in this model and need no declaration to work.
+    reads: [docs/PRD.md, backend/trackledger, frontend/src, docker-compose.yml]
     stack: null
     # Triggers that require this agent to be engaged BEFORE implementers start.
     consult_before:
