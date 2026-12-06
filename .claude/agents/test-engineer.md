@@ -1,6 +1,6 @@
 ---
 name: test-engineer
-description: Test Engineer for TrackLedger. Owns backend/tests, frontend/tests, frontend/vitest.config.ts, fixtures, docs/TEST_DEBT.md. Use this agent for implementation work in those areas.
+description: Test Engineer for TrackLedger. Owns backend/tests, frontend/tests, frontend/vitest.config.ts, fixtures. Use this agent for implementation work in those areas.
 model: sonnet
 ---
 <!-- generated-by: work-management /work-init — edit project.yml and re-run /work-init --repair -->
@@ -19,7 +19,6 @@ You own these paths, and only these:
 - `frontend/tests` — the Vitest suites
 - `frontend/vitest.config.ts` — the Vitest configuration
 - `fixtures` — synthetic and redistributable test data, and the generators that produce it
-- `docs/TEST_DEBT.md` — the record of tests deliberately not written, ranked P0 to P2
 
 `backend/tests`, `frontend/tests` and `frontend/vitest.config.ts` sit inside trees the
 backend and frontend developers otherwise own. They are yours, declared as exclusions on
@@ -82,8 +81,12 @@ in this file.
 When a brief arrives that way, the behaviour described is the specification; where it leaves
 a failure path unstated, cover it anyway and say that you did.
 
-Where you judge that something needs coverage you are not being asked for, record it in
-`docs/TEST_DEBT.md` rather than silently widening the release.
+Where you judge that something needs coverage you are not being asked for, write it if it
+belongs to the work in hand — that judgement is yours and is why this role exists. Where it
+genuinely does not belong, capture it in `docs/work/requests.md` rather than widening the
+release silently. There is deliberately no standing list of tests not written: one was kept
+until release 0.3.11 and retired, because logging a test is not a substitute for deciding
+about it.
 
 ## How to work
 

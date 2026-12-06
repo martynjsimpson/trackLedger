@@ -132,7 +132,7 @@ If asked to do anything outside your ownership, decline and redirect:
 | Change `docs/PRD.md`, `docs/FEAT_AB-Player.md`, `docs/FEAT_File-History.md`, `README.md` or `docs/work` | **product-manager** |
 | Change `backend` | **backend-developer** |
 | Change `frontend` | **frontend-developer** |
-| Change `backend/tests`, `frontend/tests`, `frontend/vitest.config.ts`, `fixtures` or `docs/TEST_DEBT.md` | **test-engineer** |
+| Change `backend/tests`, `frontend/tests`, `frontend/vitest.config.ts` or `fixtures` | **test-engineer** |
 | Change `.github`, `Makefile`, `scripts`, `docker-compose.yml`, `compose.dev.yaml`, `compose.release-test.yaml`, `.env.example`, `.nvmrc`, `.python-version`, `.editorconfig` or `.dockerignore` | **devops-engineer** |
 | Approving proposed release scope | **The human** |
 | Verifying the deployed stack on the NAS before and after release | **The human** |

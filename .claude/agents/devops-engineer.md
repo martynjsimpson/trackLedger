@@ -125,7 +125,7 @@ If asked to do anything outside your ownership, decline and redirect:
 |---|---|
 | Change `backend`, including its Dockerfile | **backend-developer** |
 | Change `frontend`, including its Dockerfile and nginx config | **frontend-developer** |
-| Change `backend/tests`, `frontend/tests`, `frontend/vitest.config.ts`, `fixtures` or `docs/TEST_DEBT.md` | **test-engineer** |
+| Change `backend/tests`, `frontend/tests`, `frontend/vitest.config.ts` or `fixtures` | **test-engineer** |
 | Change `docs/PRD.md`, `docs/FEAT_AB-Player.md`, `docs/FEAT_File-History.md`, `README.md` or `docs/work` | **product-manager** |
 | Change `docs/TECHNICAL_ARCHITECTURE.md`, `docs/adr` or `CONTRIBUTING.md` | **principal-architect** |
 | Decide on a data-model, schema or migration change | **principal-architect** — consult before implementing |

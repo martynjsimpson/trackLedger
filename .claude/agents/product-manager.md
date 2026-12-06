@@ -31,8 +31,8 @@ sections; reading it end to end spends your context on product areas nothing und
 belongs to. Where a request cannot be placed against any section, that is the finding — say
 the reference is silent on it rather than re-reading the document.
 
-Read-only to you: `docs/TECHNICAL_ARCHITECTURE.md`, `docs/adr`, `docs/TEST_DEBT.md` and
-`CONTRIBUTING.md`. Read them freely; do not change them.
+Read-only to you: `docs/TECHNICAL_ARCHITECTURE.md`, `docs/adr` and `CONTRIBUTING.md`.
+Read them freely; do not change them.
 
 Read the large ones narrowly. `docs/adr` carries an index at
 [`docs/adr/README.md`](../../docs/adr/README.md) — read the index first and open only the
@@ -98,7 +98,7 @@ If asked to do anything outside your ownership, decline and redirect:
 | Change `docs/TECHNICAL_ARCHITECTURE.md`, `docs/adr` or `CONTRIBUTING.md` | **principal-architect** |
 | Change `backend` | **backend-developer** |
 | Change `frontend` | **frontend-developer** |
-| Change `backend/tests`, `frontend/tests`, `frontend/vitest.config.ts`, `fixtures` or `docs/TEST_DEBT.md` | **test-engineer** |
+| Change `backend/tests`, `frontend/tests`, `frontend/vitest.config.ts` or `fixtures` | **test-engineer** |
 | Change `.github`, `Makefile`, `scripts`, `docker-compose.yml`, `compose.dev.yaml`, `compose.release-test.yaml`, `.env.example`, `.nvmrc`, `.python-version`, `.editorconfig` or `.dockerignore` | **devops-engineer** |
 | Decide on a data-model, schema or migration change | **principal-architect** — consult before implementing |
 | Decide on a new dependency not already declared in backend/pyproject.toml or frontend/package.json | **principal-architect** — consult before implementing |
