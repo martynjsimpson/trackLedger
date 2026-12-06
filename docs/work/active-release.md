@@ -2,7 +2,7 @@
 
 Version: 0.3.10
 Branch: release/trackledger-0.3.10
-Status: in-progress
+Status: ready-for-release
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -79,7 +79,7 @@ against the final table.
 
 ### WORK-033 — Catalogue search matches all of the words, wherever each one appears
 Source: REQ-029
-Type: bug | Priority: high | Status: ready
+Type: bug | Priority: high | Status: done
 Searching for "Prince purple" returns nothing although the library holds several copies of
 Purple Rain by Prince. The whole query string becomes one LIKE pattern matched separately
 against artist, title, album and path, so two words only match where they sit adjacent
@@ -91,7 +91,7 @@ criteria in `backlog.yml`.
 
 ### WORK-032 — Sort the catalogue by clicking a column header
 Source: REQ-028
-Type: improvement | Priority: medium | Status: ready
+Type: improvement | Priority: medium | Status: done
 Sorting already works but is only reachable from a dropdown above the table, so the field is
 chosen in one place while being looked at in another. The jobs table already has the exact
 interaction — click to sort, click again to reverse, new column starts descending, page
@@ -102,7 +102,7 @@ server-side. Goes first of the frontend items. Full acceptance criteria in `back
 
 ### WORK-023 — Configurable catalogue columns
 Source: REQ-020
-Type: feature | Priority: medium | Status: ready
+Type: feature | Priority: medium | Status: done
 The half of CAT-09 that can be specified without a product decision, carried since 0.3.1
 and restated by the owner on 5 December. The table's eight columns are fixed; on a
 fifty-thousand-file library the useful column depends entirely on what is being reviewed.
@@ -116,7 +116,7 @@ counts. Full acceptance criteria in `backlog.yml`.
 
 ### WORK-034 — Playback controls read last in a catalogue row and sit inline in the drawers
 Source: REQ-031
-Type: improvement | Priority: medium | Status: ready
+Type: improvement | Priority: medium | Status: done
 The play and add-to-queue pair leads every catalogue row in a Playback column before Artist,
 so a row reads as its actions before its content, and in the two drawers the same pair sits
 on a line of its own. Move the column to last, after State, keeping every other column in
@@ -129,7 +129,7 @@ resolved on catalogue file ID. Full acceptance criteria in `backlog.yml`.
 
 ### WORK-035 — One control returns a table's filters to unfiltered
 Source: REQ-032
-Type: improvement | Priority: medium | Status: ready
+Type: improvement | Priority: medium | Status: done
 Four filter rows, not one: the catalogue, the duplicate groups table, the duplicate pairs
 table, and the jobs table, whose filter set changes with the mode shown. Each gets a reset
 placed last among that row's filter controls. The real work is in the jobs row, whose
@@ -139,7 +139,7 @@ filters and must survive a reset. Full acceptance criteria in `backlog.yml`.
 
 ### WORK-036 — A badge shows its whole label at every window width
 Source: REQ-033
-Type: improvement | Priority: medium | Status: ready
+Type: improvement | Priority: medium | Status: done
 Twenty-eight badges across nine files clip their labels inside narrow flex parents, because
 Mantine's own Badge sets nowrap with hidden overflow and an ellipsis and the frontend has no
 stylesheets of its own. Answer it once in the central theme in `main.tsx`, which already
@@ -372,6 +372,43 @@ Limitations, stated rather than papered over:
   rendered text equals the full label for every state `StateBadge` can show. Confirming them
   visually needs fixtures that reach those states, which is a fixture gap rather than a
   defect in this work.
+
+## Verification results — executed tests
+
+`make verify` was run in full and exited 0. It covers backend, frontend lint, typecheck,
+tests and the production build, and Compose. Not covered by it, and not run: the container
+stack smoke test (`make stack` then `make smoke`), which the target itself names as outside
+its scope.
+
+- **Backend: 1086 passed, 0 skipped**, up 98 from the 988 at the release base. WORK-033's
+  cross-field cases were proven against a real PostgreSQL instance rather than a double, so
+  the `LIKE ... ESCAPE` behaviour that the change turns on is exercised by the database that
+  will run it.
+- **Frontend: 228 passed across 19 files**, up 131 from 97 across 12. Re-run independently of
+  the agent that wrote them, at the committed tree, with the same result.
+- **`alembic check` reports "No new upgrade operations detected."** No item in this release
+  changes the schema, and that absence is now confirmed rather than assumed, which is what
+  the bar above asks for.
+
+The single most consequential change in the test work is not one of the 131. The harness at
+`frontend/tests/support/app.tsx` mounted `MantineProvider` with no `theme` prop while its own
+docstring claimed to supply "a provider stack matching main.tsx", so every theme override in
+the application had been shipping untested, and a WORK-036 test written against that harness
+would have passed over an unthemed badge and proved nothing. The harness now imports the same
+`theme` module the app does. This was verified to be load-bearing rather than cosmetic:
+removing the prop again fails five badge tests while the pre-existing 97 continue to pass.
+Those 97 also passed unmodified immediately after the change, so the `Drawer` and `Modal`
+overrides came under test without any of them needing adjustment.
+
+Two WORK-034 criteria could not be tested as written, and were not quietly marked passing.
+"Activating a control neither navigates, selects, toggles a checkbox nor opens a drawer"
+names a checkbox the catalogue does not have — there is no row-selection control in that
+table — so the equivalent was covered in the group review drawer, where play, Enter and Add
+change no radio choice and issue no POST. Navigation, selection and drawer-opening were all
+tested directly. WORK-023's "hiding never silently narrows a query" was tested through the
+request parameters and the query key, and by the absence of any request when columns change,
+rather than through a column the server cannot sort on, because the registry cannot offer
+one — that case is unreachable by construction rather than untested.
 
 ## Blockers
 
