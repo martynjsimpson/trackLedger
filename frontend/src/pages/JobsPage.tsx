@@ -12,11 +12,11 @@ import {
   Text,
   TextInput,
   Title,
-  UnstyledButton,
 } from '@mantine/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { api, type JobActivity } from '../api';
+import { SortableHeader, useTableSort } from '../components/SortableHeader';
 
 type Pane = 'running' | 'history' | 'queued';
 const date = (value: string | null) => (value ? new Date(value).toLocaleString() : '—');
@@ -35,8 +35,12 @@ function Activity({ pane }: { pane: Pane }) {
   const client = useQueryClient();
   const [page, setPage] = useState(1);
   const [filters, setFilters] = useState<Record<string, string>>({});
-  const [sort, setSort] = useState(history ? 'finished_at' : 'started_at');
-  const [descending, setDescending] = useState(true);
+  const sorting = useTableSort({
+    initial: history ? 'finished_at' : 'started_at',
+    initialDescending: true,
+    onSortChange: () => setPage(1),
+  });
+  const { sort, descending } = sorting;
   const filter = (key: string, value: string) => {
     setPage(1);
     setFilters((old) => ({ ...old, [key]: value }));
@@ -69,23 +73,6 @@ function Activity({ pane }: { pane: Pane }) {
     return () => window.clearInterval(timer);
   }, [ticking]);
   if (query.data && page > pages) setPage(pages);
-  const header = (key: string, label: string) => (
-    <Table.Th aria-sort={sort === key ? (descending ? 'descending' : 'ascending') : undefined}>
-      <UnstyledButton
-        fw={600}
-        fz="sm"
-        style={{ whiteSpace: 'nowrap' }}
-        onClick={() => {
-          setDescending(sort === key ? !descending : true);
-          setSort(key);
-          setPage(1);
-        }}
-      >
-        {label}
-        {sort === key ? (descending ? ' ↓' : ' ↑') : ''}
-      </UnstyledButton>
-    </Table.Th>
-  );
   return (
     <Stack gap="sm">
       <Title order={3}>
@@ -145,14 +132,14 @@ function Activity({ pane }: { pane: Pane }) {
           <Table highlightOnHover stickyHeader>
             <Table.Thead>
               <Table.Tr>
-                {header('kind', 'Task')}
-                {header('mode', 'Mode')}
-                {header('state', 'Status')}
-                {header('coverage', 'Coverage')}
+                <SortableHeader column="kind" label="Task" sorting={sorting} />
+                <SortableHeader column="mode" label="Mode" sorting={sorting} />
+                <SortableHeader column="state" label="Status" sorting={sorting} />
+                <SortableHeader column="coverage" label="Coverage" sorting={sorting} />
                 <Table.Th>{history ? 'Result' : 'Progress'}</Table.Th>
-                {header('duration', history ? 'Duration' : 'Elapsed')}
-                {header('started_at', 'Started')}
-                {history && header('finished_at', 'Finished')}
+                <SortableHeader column="duration" label={history ? 'Duration' : 'Elapsed'} sorting={sorting} />
+                <SortableHeader column="started_at" label="Started" sorting={sorting} />
+                {history && <SortableHeader column="finished_at" label="Finished" sorting={sorting} />}
                 <Table.Th />
               </Table.Tr>
             </Table.Thead>

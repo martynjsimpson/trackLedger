@@ -7,6 +7,7 @@ import {
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, type BrowseGroup, type CatalogueFile } from '../api';
 import { FileDetailDrawer } from '../components/FileDetailDrawer';
+import { SortableHeader, useTableSort } from '../components/SortableHeader';
 
 /**
  * The catalogue workspace.
@@ -127,9 +128,9 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
   const [album, setAlbum] = useState<BrowseGroup | null>(null);
   const [format, setFormat] = useState('');
   const [codec, setCodec] = useState('');
-  const [sort, setSort] = useState('path');
-  const [direction, setDirection] = useState<'asc' | 'desc'>('asc');
   const [page, setPage] = useState(1);
+  const sorting = useTableSort({ initial: 'path', onSortChange: () => setPage(1) });
+  const { sort, descending } = sorting;
   const [selected, setSelected] = useState<string | null>(null);
 
   const group = artist ?? album;
@@ -138,6 +139,8 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
     : album
       ? { album: album.value ?? '' }
       : {};
+  // The files endpoint takes 'asc'/'desc'; mapped here, at the query boundary.
+  const direction: 'asc' | 'desc' = descending ? 'desc' : 'asc';
   const filter = { search, issue, format, codec, sort, direction, page, page_size: 50, ...groupFilter };
 
   const { data, isPending, isFetching, error } = useQuery({
@@ -264,17 +267,17 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
             disabled={view !== 'files'}
             data={SORT_OPTIONS}
             value={sort}
-            onChange={(value) => setSort(value ?? 'path')}
+            onChange={(value) => sorting.sortBy(value ?? 'path')}
             w={150}
             allowDeselect={false}
           />
           <Button
             variant="default"
             disabled={view !== 'files'}
-            onClick={() => setDirection(direction === 'asc' ? 'desc' : 'asc')}
-            aria-label={`Sort ${direction === 'asc' ? 'descending' : 'ascending'}`}
+            onClick={sorting.toggleDirection}
+            aria-label={`Sort ${descending ? 'ascending' : 'descending'}`}
           >
-            {direction === 'asc' ? 'Ascending' : 'Descending'}
+            {descending ? 'Descending' : 'Ascending'}
           </Button>
           <Button
             variant="light"
@@ -372,15 +375,15 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
             <Table highlightOnHover stickyHeader>
               <Table.Thead>
                 <Table.Tr>
-                  <Table.Th w={90}>Playback</Table.Th>
-                  <Table.Th>Artist</Table.Th>
-                  <Table.Th>Title</Table.Th>
-                  <Table.Th>Album</Table.Th>
-                  <Table.Th w={95}>Format</Table.Th>
-                  <Table.Th w={70}>Time</Table.Th>
-                  <Table.Th w={70}>Rate</Table.Th>
-                  <Table.Th w={90}>Size</Table.Th>
-                  <Table.Th w={110}>State</Table.Th>
+                  <SortableHeader label="Playback" w={90} sorting={sorting} />
+                  <SortableHeader label="Artist" column="artist" sorting={sorting} />
+                  <SortableHeader label="Title" column="title" sorting={sorting} />
+                  <SortableHeader label="Album" column="album" sorting={sorting} />
+                  <SortableHeader label="Format" w={95} sorting={sorting} />
+                  <SortableHeader label="Time" column="duration" w={70} sorting={sorting} />
+                  <SortableHeader label="Rate" column="bitrate" w={70} sorting={sorting} />
+                  <SortableHeader label="Size" column="size" w={90} sorting={sorting} />
+                  <SortableHeader label="State" w={110} sorting={sorting} />
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
