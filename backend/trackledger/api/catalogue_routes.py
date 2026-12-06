@@ -190,7 +190,8 @@ class MetricState(BaseModel):
 class SelectionRequest(BaseModel):
     """Freeze the current filter into an explicit set of ids."""
 
-    search: str | None = None
+    # Same 256-character limit as the ``search`` query parameter.
+    search: str | None = Field(default=None, max_length=256)
     state: str | None = None
     issue: str | None = None
     artist: str | None = None
@@ -210,6 +211,56 @@ def _base_query() -> Select[File, FileRevision, FileTags]:
         .join(FileRevision, File.current_revision_id == FileRevision.id, isouter=True)
         .join(FileTags, FileTags.revision_id == FileRevision.id, isouter=True)
     )
+
+
+# Search terms. The query is split on whitespace and every term must match
+# (CAT-05). The 256-character query limit is enforced at the API edge; this
+# bound is additional. Each term adds one OR of four LIKEs, so at most
+# MAX_SEARCH_TERMS * 4 LIKE predicates are ever built, whatever the query. Eight
+# covers a realistic "artist title album path-fragment" search with room to
+# spare. Beyond it the query is rejected, not truncated: silently dropping
+# terms would loosen the search and return files the user excluded.
+MAX_SEARCH_TERMS = 8
+
+# LIKE escape character. "/" rather than backslash, matching SQLAlchemy's
+# own autoescape=True convention already used in persistence/library.py. It is
+# passed as an explicit ESCAPE clause, so correctness does not depend on
+# PostgreSQL's default escape or on standard_conforming_strings, and the
+# literal needs no backslash handling anywhere between Python and the server.
+LIKE_ESCAPE = "/"
+
+
+def split_search_terms(search: str) -> list[str]:
+    """Split a search string into normalised terms, in order.
+
+    Splits on any run of whitespace (``str.split()``), so repeated or extra
+    whitespace changes nothing, and casefolds each term to match the
+    normalised columns. Terms are kept in order; the match is order-independent
+    but the order is stable for callers. A blank query yields no terms.
+
+    Raises ``ValueError`` if there are more than ``MAX_SEARCH_TERMS``.
+    """
+    terms = search.casefold().split()
+    if len(terms) > MAX_SEARCH_TERMS:
+        raise ValueError(f"Search accepts at most {MAX_SEARCH_TERMS} words; got {len(terms)}.")
+    return terms
+
+
+def escape_like(term: str) -> str:
+    """Escape LIKE metacharacters so ``term`` matches literally.
+
+    The escape character is escaped first, then ``%`` and ``_``.
+    """
+    return (
+        term.replace(LIKE_ESCAPE, LIKE_ESCAPE + LIKE_ESCAPE)
+        .replace("%", LIKE_ESCAPE + "%")
+        .replace("_", LIKE_ESCAPE + "_")
+    )
+
+
+def like_contains_pattern(term: str) -> str:
+    """The ``%term%`` substring pattern for an already-casefolded term."""
+    return f"%{escape_like(term)}%"
 
 
 def _apply_filters(
@@ -291,17 +342,25 @@ def _apply_filters(
         query = query.where(FileTags.album_normalised == album.strip().casefold())
 
     if search:
-        # Normalised columns, so a search matches regardless of case or
-        # Unicode form. The original spelling is what gets displayed.
-        pattern = f"%{search.strip().casefold()}%"
-        query = query.where(
-            or_(
-                FileTags.artist_normalised.like(pattern),
-                FileTags.title_normalised.like(pattern),
-                FileTags.album_normalised.like(pattern),
-                File.normalised_path.like(pattern),
+        try:
+            terms = split_search_terms(search)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+            ) from exc
+        # Every term must match, and each term may match any of the four
+        # fields (CAT-05). Normalised columns, so a search matches regardless
+        # of case or Unicode form. The original spelling is what gets displayed.
+        for term in terms:
+            pattern = like_contains_pattern(term)
+            query = query.where(
+                or_(
+                    FileTags.artist_normalised.like(pattern, escape=LIKE_ESCAPE),
+                    FileTags.title_normalised.like(pattern, escape=LIKE_ESCAPE),
+                    FileTags.album_normalised.like(pattern, escape=LIKE_ESCAPE),
+                    File.normalised_path.like(pattern, escape=LIKE_ESCAPE),
+                )
             )
-        )
     return query
 
 
