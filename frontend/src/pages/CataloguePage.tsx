@@ -375,7 +375,6 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
             <Table highlightOnHover stickyHeader>
               <Table.Thead>
                 <Table.Tr>
-                  <SortableHeader label="Playback" w={90} sorting={sorting} />
                   <SortableHeader label="Artist" column="artist" sorting={sorting} />
                   <SortableHeader label="Title" column="title" sorting={sorting} />
                   <SortableHeader label="Album" column="album" sorting={sorting} />
@@ -384,6 +383,7 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
                   <SortableHeader label="Rate" column="bitrate" w={70} sorting={sorting} />
                   <SortableHeader label="Size" column="size" w={90} sorting={sorting} />
                   <SortableHeader label="State" w={110} sorting={sorting} />
+                  <SortableHeader label="Playback" w={90} sorting={sorting} />
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
@@ -417,9 +417,6 @@ function Row({ file, onOpen }: { file: CatalogueFile; onOpen: () => void }) {
   const note = bitrateNote(file);
   return (
     <Table.Tr style={{ cursor: 'pointer' }} onClick={onOpen}>
-      <Table.Td>
-        <FileControls file={file} />
-      </Table.Td>
       <Table.Td>
         <Text size="sm" lineClamp={1}>
           {file.artist ?? <Text span c="dimmed">—</Text>}
@@ -478,6 +475,9 @@ function Row({ file, onOpen }: { file: CatalogueFile; onOpen: () => void }) {
             ok
           </Badge>
         )}
+      </Table.Td>
+      <Table.Td>
+        <FileControls file={file} />
       </Table.Td>
     </Table.Tr>
   );

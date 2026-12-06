@@ -371,10 +371,12 @@ function MemberTable({
           <Table.Tr key={member.file_id}>
             <Table.Td>
               <Stack gap={2}>
-                <Text fz="xs" style={{ wordBreak: 'break-all' }}>
-                  {member.path}
-                </Text>
-                <FileControls file={member} />
+                <Group gap="xs" wrap="nowrap" align="flex-start" justify="space-between">
+                  <Text fz="xs" style={{ wordBreak: 'break-all', flex: 1, minWidth: 0 }}>
+                    {member.path}
+                  </Text>
+                  <FileControls file={member} />
+                </Group>
                 <Group gap={4}>
                   {member.file_id === recommended && (
                     <Badge size="xs" color="indigo">
