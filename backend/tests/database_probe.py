@@ -48,6 +48,8 @@ REQUIRE_DATABASE_VAR = "TRACKLEDGER_REQUIRE_TEST_DATABASE"
 #: What ``make dev-db`` starts. Used when the variable is unset so that direct
 #: pytest and ``make`` (which exports exactly this) agree on what to probe. A
 #: throwaway container on a non-standard port, holding no real data.
+#: See CONTRIBUTING.md, "The test database", for what this resets when the
+#: variable is unset.
 DEFAULT_TEST_DATABASE_URL = (
     "postgresql+psycopg://trackledger:devpass@127.0.0.1:55432/trackledger_test"
 )
