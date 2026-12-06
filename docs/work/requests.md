@@ -91,6 +91,17 @@ Source: docs/work/active-release.md, release coordinator's reconciliation note o
 Parked since: 0.3.9
 Reviewed: 0 — last 0.3.9, raised at closeout and waiting on the naming decision asked at the end of the Summary.
 
+### REQ-037
+Request ID: REQ-037
+Title: Settle the outstanding test debt and retire the list that records it
+Type: maintenance
+Status: inbox
+Priority: medium
+Summary: The project keeps a standing list of tests it knows it has not written, and that list has become a place things are added to rather than taken off. The ask is to go through it once and decide, entry by entry, which of those tests would actually catch something worth catching and which only exist because they were easy to name — then write the ones that earn their place and drop the rest with the decision recorded. Once that is done the list itself goes: the owner has approved deleting the file outright, so there is no need to keep an emptied copy in the archive. The point is to end the habit of deferring a test by writing it down, not to clear a backlog for its own sake.
+Notes: The list is docs/TEST_DEBT.md, 517 lines and 39 entries ranked P0/P1/P2 — a scheme that is its own and deliberately not mirrored in the work model's priorities. Retiring it is not just a file deletion: it is named as an owned path in docs/work/project.yml, referenced by all six generated agent files under .claude/agents, cited by name in docs/adr/0012, in docs/work/active-release.md and in three backend test modules (test_long_fingerprint.py, test_jobs_integration.py, test_compose_safety.py), so clearing those references is part of this request. The owner expects to handle the agent briefs by removing the path from docs/work/project.yml and re-running /work-init, which regenerates .claude/agents from the manifest; the ADR, the active-release note and the three backend comments are not generated and need editing by hand, and docs/adr/0012 is a decision record, so the reference there may be better left as history than rewritten. Note also that the working tree already carries uncommitted frontend tests and an edit to docs/TEST_DEBT.md from the 0.3.10 branch, so some entries may already be addressed. On why the list exists at all, from the owner: it was a device for reaching a proof of concept quickly — agents were told to log a test there instead of stopping to write it, so that no single test could hold up the build-out. With a standing agent team that reason has gone, because the test engineer is expected to write whatever tests it judges normal and necessary as part of the work it does. That makes the list superfluous rather than merely overdue, which is why deleting it is acceptable and no retired copy needs keeping.
+Work items: none yet
+Source: human request (direct, via /work-capture), with the disposal decision and the file's original purpose given by the owner in the same conversation
+
 ---
 
 ## Refined requests
