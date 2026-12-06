@@ -245,3 +245,18 @@ nothing outside the repository. No item depends on an unrun spike.
   updates both occurrences), or to record deliberately that the lockfile's version field is not
   maintained, which is a defensible position many projects take. Either way the current state —
   undeclared and silently stale — is the one option that states nothing.
+
+- **This release's `## Required agents` block contradicted a selected item's own acceptance
+  criteria, and the criteria were right.** The block states "devops-engineer - not required. No
+  workflow, Compose file, Makefile or environment change." WORK-029's fourth criterion names the
+  `Makefile` explicitly, and `docs/work/project.yml` gives the `Makefile` to devops-engineer. So
+  the item needed three owners, not one: `CONTRIBUTING.md` (principal-architect, the item's
+  assigned agent), `backend/tests/database_probe.py` (test-engineer) and the `Makefile`
+  (devops-engineer). The release coordinator surfaced it rather than resolving it, and the owner
+  chose to bring devops-engineer in for the one comment block; the alternative on the table was
+  dropping that half of the criterion. Recorded as a scoping check rather than as a fault: an
+  item whose summary reads as small - "a paragraph in `CONTRIBUTING.md`" - can still span
+  ownership boundaries through a single criterion about keeping cross-references in step, and
+  that is the kind of item where the required-agents list is easiest to get wrong. Worth a look
+  at whether refinement should derive the required agents from the paths the criteria name, which
+  would have caught this before approval.
