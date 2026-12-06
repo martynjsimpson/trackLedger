@@ -22,11 +22,29 @@
  *   tomorrow would need the same local style again, that is a workaround, not
  *   an exception.
  */
-import { Drawer, Modal, createTheme } from '@mantine/core';
+import { Badge, Drawer, Modal, createTheme } from '@mantine/core';
 
 export const theme = createTheme({
   primaryColor: 'indigo',
   components: {
+    // A badge shows its whole label (WORK-036). Mantine's label is nowrap, but
+    // its root and label both clip (`overflow: hidden`, ellipsis), and a grid
+    // item that clips has an automatic minimum size of zero, so a narrow flex
+    // parent squeezes the badge and the label is cut. The fix is to stop the
+    // squeeze, not to wrap: wrapping makes the badge taller, and a taller badge
+    // in a table row is a taller row. Height, padding, colour, variant, radius
+    // and typography are deliberately untouched.
+    Badge: Badge.extend({
+      styles: {
+        root: {
+          flexShrink: 0,
+          maxWidth: 'none',
+          minWidth: 'max-content',
+          overflow: 'visible',
+        },
+        label: { whiteSpace: 'nowrap', overflow: 'visible', textOverflow: 'clip' },
+      },
+    }),
     Drawer: Drawer.extend({
       styles: { inner: { bottom: 'var(--app-shell-footer-offset, 0px)' } },
     }),
