@@ -226,3 +226,22 @@ None at proposal. One thing can stall WORK-041 mid-release and is named rather t
 the owner's removal of `docs/TEST_DEBT.md` from `docs/work/project.yml` and the `/work-init`
 re-run, which must happen before the file is deleted. WORK-039, WORK-040 and WORK-029 depend on
 nothing outside the repository. No item depends on an unrun spike.
+
+## Deferred items for PM
+
+- **`frontend/package-lock.json` records version `0.3.9` and is not a declared version mirror.**
+  Found by the release coordinator while writing the 0.3.11 bump. `docs/work/project.yml` lists
+  `version.mirrors` as `backend/trackledger/__about__.py` and `frontend/package.json`, so the
+  lockfile's own `version` field — present twice, at the document root and under `packages[""]` —
+  is written by nobody and has drifted: 0.3.10 shipped with it reading `0.3.9`. It was left
+  untouched this release because an undeclared mirror is a manifest decision rather than a
+  release-time judgement call. Two things to weigh. The drift is currently harmless: `npm ci`
+  compares the dependency tree, not the root version, so nothing fails and no image is wrong —
+  which is also why it went unnoticed for a release. But the release workflow's `validate` job
+  asserts three files agree with the tag precisely so that there is one version and one check,
+  and a fourth file carrying a stale copy of the same fact is the drift that convention exists to
+  prevent. The decision is whether to add it to `version.mirrors` (it is a generated file, so a
+  release would need to regenerate rather than hand-edit it — `npm version --no-git-tag-version`
+  updates both occurrences), or to record deliberately that the lockfile's version field is not
+  maintained, which is a defensible position many projects take. Either way the current state —
+  undeclared and silently stale — is the one option that states nothing.
