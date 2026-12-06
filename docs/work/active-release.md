@@ -260,3 +260,54 @@ nothing outside the repository. No item depends on an unrun spike.
   that is the kind of item where the required-agents list is easiest to get wrong. Worth a look
   at whether refinement should derive the required agents from the paths the criteria name, which
   would have caught this before approval.
+
+- **The catalogue files table has no horizontal scroll container, so at 390 pixels its state
+  badge column cannot be reached at all — and `docs/adr/0028` says otherwise.** Found by
+  WORK-039's manual check and confirmed against the source by the release coordinator. The table
+  at `frontend/src/pages/CataloguePage.tsx:357` sits in a `Card` with `<Table>` directly inside
+  and no `Table.ScrollContainer`; the jobs table at `frontend/src/pages/JobsPage.tsx:147` has one
+  (`minWidth={760}`), which is what makes the absence here look like an oversight rather than a
+  choice. Measured at 390: the table is 584 pixels wide inside a Card of client width 348, which
+  clips with `overflow: hidden` and no way to scroll, so every column past "Time" — the state
+  badge column included — is unreachable. ADR-0028 line 94 states the catalogue table "already
+  scrolls horizontally there" and reasons from it that growing a badge inside an
+  already-scrolling table is not a new failure. That premise is false. To the ADR's credit, the
+  same paragraph tells the implementer to measure rather than take the arithmetic as
+  verification, which is how this surfaced.
+  Two consequences worth separating. The defect is for frontend-developer: the badges themselves
+  are intact and do not overflow their own boxes, so this is a container problem, not a badge
+  problem. The second is about verification rather than code, and is the more interesting one:
+  0.3.10 recorded "0/52 clipped" for the catalogue at 390 and that figure was correct by its own
+  test, which compared each badge's `scrollWidth` against its `clientWidth` and therefore could
+  not see a badge clipped by a non-scrolling ancestor. WORK-039 added exactly that check. So
+  WORK-036's criterion "every badge renders its full label at 390 pixels" passed against a test
+  blind to the case that actually fails. The ADR's factual error is principal-architect's to
+  correct, and whether to correct an ADR in place or supersede it is that role's call, not this
+  release's.
+
+- **The candidate pair card clips the "Choose a keeper" button at 390 pixels**, rendering as
+  "Choose a keepe". Found by the same manual check. A button rather than a badge, so outside
+  WORK-039's criteria, and not fixed. For frontend-developer.
+
+- **`CheckState.DEGRADED` is unreachable: it is defined, ranked, rendered, and never produced.**
+  `backend/trackledger/api/status.py:64` defines it and line 115 ranks it in `_worst()`'s
+  precedence between FAILED and UNKNOWN, and `frontend/src/components/StateBadge.tsx:15` renders
+  it as the label "Degraded" with a yellow "!" glyph. But every one of the twenty-one `state=`
+  assignments in `status.py` is `OK`, `FAILED` or `UNKNOWN`, and the aggregate at line 442 can
+  only return a state its inputs carry — so the DEGRADED branch of `_worst()` is dead and no
+  deployment can ever show that badge. Verified by the release coordinator, not merely reported.
+  This is a product decision rather than a defect: either some check should report degraded
+  (a partially working subsystem is a real condition, and the status page's own docstring at
+  lines 11-12 promises to say *which part* is degraded), or the state should be removed from all
+  three places. Leaving it is the option that keeps a badge in the design that no user can see.
+  Note for refinement: WORK-039's criterion called this "a degraded quality verdict", which
+  conflates two unrelated vocabularies — `QualityVerdict` in `backend/trackledger/analysis/
+  keeper.py:88` is `BETTER | WORSE | EQUAL | INCOMPARABLE` and has no degraded member at all.
+  The criterion was unsatisfiable as written on both counts, which is why it was met by rendering
+  a supplied payload rather than by reaching the state.
+
+- **`backend/tests/test_badge_state_reach.py` shares fixtures by importing them from another test
+  module**, carrying a file-level `# ruff: noqa: F811` to silence what ruff reads as
+  redefinition. It works and the exception is commented, but the cleaner shape is to move
+  `api_settings`, `client` and `seeded` into `backend/tests/conftest.py` so both modules take
+  them from there and the suppression goes away. Small, self-contained, and test-engineer's.
