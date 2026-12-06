@@ -288,6 +288,91 @@ new upgrade operations at the end of the release. Per item, additionally:
   the full label for every state `StateBadge` can show. Any named per-context exception is
   stated here with its reason.
 
+## Verification results — measured geometry
+
+How these numbers were obtained. "Before" is a `git worktree` at the release base
+`46bb2d6` (its `package.json` reads 0.3.9), served by Vite on `localhost:5173` with `/api`
+proxied to the running dev stack. "After" is that same dev stack's web container, built
+from this branch, on `127.0.0.1:8080`. Both therefore ran against one PostgreSQL instance,
+the same 50 `fixtures/music` files and the same account, so only the frontend differs. Every
+pair below was taken in a single pass with one script reading
+`getBoundingClientRect()` / `offsetHeight`, at emulated widths confirmed by reading
+`window.innerWidth` and `documentElement.clientWidth` on each measurement rather than
+trusting the emulator. The 390 px case needs the mobile preset applied before 390x844, or
+the emulator silently reports a wider viewport. The before worktree's `vite.config.ts` had
+`server.proxy['/api'].changeOrigin` flipped to `false` so the backend's `Origin == Host`
+CSRF check would accept a proxied login; that touches the dev proxy only and nothing that
+renders.
+
+Maximum row height in pixels, before → after:
+
+| Width | Catalogue | Duplicate groups | Jobs |
+| ----- | --------- | ---------------- | ---- |
+| 1440  | 43 → 43   | 56 → 56          | 58 → 58 |
+| 1024  | 56 → 56   | 76 → 76          | 145 → 145 |
+| 768   | 56 → 56   | 76 → 76          | 145 → 145 |
+| 390   | 56 → 56   | 76 → 76          | 145 → 145 |
+
+No row in any of the three tables grew at any width; every figure is identical to its
+baseline. Duplicate pairs are cards rather than table rows, so the comparable figure is the
+page's `scrollHeight` with the Candidates view selected, before → after: 1440 7640 → 7640,
+1024 7913 → 7961, 768 12761 → 12761, 390 14210 → 14117. The 25 candidate cards' individual
+heights are identical before and after at 1440, 1024 and 768.
+
+Badges whose label or root overflows its box — the programmatic test for "no ellipsis and no
+clipped overflow", `label.scrollWidth > label.clientWidth + 1 || root.scrollWidth >
+root.clientWidth + 1` — before → after:
+
+| Width | Catalogue | Duplicate groups | Jobs | Candidate pair cards |
+| ----- | --------- | ---------------- | ---- | -------------------- |
+| 1440  | 7/52 → 0  | 0/9 → 0          | 4/4 → 0 | 0/25 → 0 |
+| 1024  | 10/52 → 0 | 0/9 → 0          | 4/4 → 0 | 0/25 → 0 |
+| 768   | 10/52 → 0 | 0/9 → 0          | 4/4 → 0 | 0/25 → 0 |
+| 390   | 10/52 → 0 | 0/9 → 0          | 4/4 → 0 | 20/25 → 0 |
+
+The clipped labels in the baseline were `unsupported`, `lossless` and `malformed` in the
+catalogue and `succeeded` in jobs. Not one badge clips anywhere after the change, which is
+WORK-036's acceptance criterion met as a measurement rather than as a description.
+
+At 390 the candidates page is 93 px **shorter** after the change, not taller. Five cards
+drop 19 px each (one 485 → 466, four 522 → 503) because a badge that was being squeezed and
+clipped now takes its natural single-line width, and the text beside it stops wrapping an
+extra line. Removing the clipping therefore reduced height rather than adding any.
+
+One measured increase, and it is not WORK-036's. At 1024 the candidates page grew 48 px.
+Located precisely: the candidates filter bar, a `Group` of height 55 → 103, because
+WORK-035's new "Reset filters" button no longer fits on one line at that width and wraps the
+bar to a second row. The 25 card heights at 1024 are byte-identical before and after, and
+everything above the filter bar — header, stat tiles, segmented control — is unchanged to
+the pixel. At 768 and 390 the bar already wraps in both builds (103 → 103 and 170 → 170), so
+the button costs nothing there; at 1440 it fits on the single row (55 → 55). This is the
+expected cost of a new control, not a regression in badge layout.
+
+WORK-034's column order was confirmed in the browser rather than inferred. Before, the
+catalogue headers read Playback, Artist, Title, Album, Format, Time, Rate, Size, State.
+After, they read Artist, Title, Album, Format, Time, Rate, Size, State, Playback — Playback
+last, as the item requires.
+
+Limitations, stated rather than papered over:
+
+- These numbers cannot come from the test suite and were never going to.
+  `frontend/vitest.config.ts` sets `environment: 'node'` with jsdom as a per-file opt-in, and
+  jsdom performs no layout — `frontend/tests/playback/player.test.tsx` has to stub
+  `getBoundingClientRect` with a literal `DOMRect` for exactly this reason. Geometry is
+  therefore verified in a real browser and recorded here; the frontend tests assert label
+  text, not pixels. Adding a browser-driven test runner would have meant a new dependency
+  and CI work by a role this release does not require, so it was not done.
+- The fixture library produces the badge states `unsupported`, `lossless`, `malformed`,
+  `succeeded`, `not reviewed`, `N decided`, `Identical audio`, `Identical files`,
+  `Identical when decoded`, `suggested`, `competing values`, `Probably the same recording`,
+  `Related` and `Similar tags`. It does **not** produce `Automatically matched`,
+  `you judged: <verdict>`, `changed since reviewed` or `Degraded` — the four longest labels
+  REQ-033 names, which need pair and file states these 50 files do not reach. Those four
+  were therefore **not** verified in the browser, only by the frontend test that asserts
+  rendered text equals the full label for every state `StateBadge` can show. Confirming them
+  visually needs fixtures that reach those states, which is a fixture gap rather than a
+  defect in this work.
+
 ## Blockers
 
 None. No item depends on an unrun spike, an owner check, or anything outside the repository.
@@ -352,3 +437,16 @@ session.
   "agree" shrinking to "display the same active column". The former was taken, as one rule
   rather than two. This is a visible behaviour change rather than a pure extraction, so it
   needs a `CHANGELOG.md` line of its own and is noted here for the PM.
+- **Fixture gap: four of the badge states REQ-033 names cannot be reached by the fixture
+  library.** WORK-036's verification bar names "Automatically matched", "you judged:
+  <verdict>", "changed since reviewed" and "Degraded" as the longest labels to check by
+  name. The 50 files in `fixtures/music` produce fourteen other badge states but none of
+  these four: they need duplicate pairs that have been auto-matched or hand-judged, a file
+  whose review has gone stale, and a degraded-quality verdict. They were verified by a
+  frontend test asserting rendered text equals the full label for every state `StateBadge`
+  can show, which is the stronger check for text, but no one has seen them laid out at 390
+  pixels — and the one genuine clipping this release fixed only showed up as a measurement
+  at 390. A fixture set, or a seeded review state, that reaches those four states would let
+  the visual check actually cover the labels the requirement singles out. Fixtures are
+  test-engineer's to own; recorded here because it is a gap in what the release could
+  verify, not in what it built.
