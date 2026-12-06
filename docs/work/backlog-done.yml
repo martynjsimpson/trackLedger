@@ -18,4 +18,586 @@
 
 model_version: 1
 
-items: []
+items:
+  - id: WORK-023
+    source_request: REQ-020
+    source_release: null
+    title: Configurable catalogue columns
+    type: feature
+    capability: Catalogue
+    status: done
+    priority: medium
+    confidence: high
+    summary: >-
+      The catalogue table has a fixed set of columns - Artist, Title, Album, Format, Time, Rate,
+      Size and State - and the user cannot add, remove or reorder them. On a 50,000-file library
+      the useful column depends entirely on what is being reviewed, which is why CAT-09 asks for
+      configurable columns. This is the half of CAT-09 that can be specified without a product
+      decision; the bulk-operations half is still an open question on REQ-020 and is deliberately
+      not part of this item. The catalogue already stores far more per file than it shows -
+      container, codec, sample rate, channels, bit depth, bitrate mode, artwork presence, scan
+      status and error state among them - so this is a presentation capability over data that
+      exists, not new extraction.
+    acceptance:
+      - The user can add, remove and reorder catalogue columns from the available observed and technical fields.
+      - The chosen set and its order are stored client side, so they survive a page refresh and a browser restart rather than only the session. The owner asked for this specifically on 2026-12-05.
+      - The offerable set covers the field groups the file detail panel already shows per file - metadata, format, "Audio, measured from the file" and Identity - so what can become a column matches what the product already presents as a file's properties. The owner named these groups on 2026-12-05.
+      - The available set is driven by what the catalogue actually holds, so a field the scanner records becomes offerable without a UI change listing it by hand.
+      - Removing every column is prevented, and a minimum identifying column is always retained.
+      - Sorting and filtering continue to work on a column whether or not it is currently displayed, so hiding a column never silently narrows a query. A test asserts this.
+      - A column showing a value that is unavailable, not applicable, not analysed or malformed renders that state distinctly rather than as an empty cell or a zero, per PRD CAT-04.
+      - Bitrate and other per-codec columns carry their codec context so no cross-codec comparison is implied, per ADR-0015.
+      - Column configuration does not change server-side pagination, cross-page selection scope or exact counts; a test asserts a selection survives a column change.
+      - Existing columns and their current default order are preserved as the default configuration, so a user who changes nothing sees exactly what they see today.
+      - make verify passes, and frontend tests cover the hidden-column sort/filter case and the selection-survives-reconfiguration case.
+    remaining: >-
+      None for local implementation, with one criterion delivered narrower than written: the
+      Identity column group ships as SHA-256, path and state only, because the rest of what
+      the file detail panel shows under Identity is not on the /files list payload. Widening
+      that payload is WORK-037. The "offerable without a UI change" criterion was met as a
+      compile-time exhaustiveness check rather than literally; see the release record and
+      WORK-037.
+    dependencies: [WORK-032]
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.1 CAT-09; docs/archive/RELEASE_0.2_PLAN.md ("Not done, and not claimed")
+    done_in: ["v0.3.10"]
+
+  - id: WORK-032
+    source_request: REQ-028
+    source_release: null
+    title: Sort the catalogue by clicking a column header
+    type: improvement
+    capability: Catalogue
+    status: done
+    priority: medium
+    confidence: high
+    summary: >-
+      Sorting the catalogue already works, but the only way to reach it is the separate "Sort by"
+      dropdown and direction toggle above the table, so the user chooses a field in one place while
+      looking at it in another. The headers in frontend/src/pages/CataloguePage.tsx are plain
+      non-interactive cells. The pattern this needs already exists in this codebase and the
+      catalogue is the odd one out: frontend/src/pages/JobsPage.tsx has a local header(key, label)
+      helper that wraps each label in an UnstyledButton, toggles direction on a repeat click, starts
+      a newly chosen column descending, resets to page 1, appends a direction arrow to the active
+      column and sets aria-sort on the cell. Follow it rather than reinventing it. Refinement
+      decision, so the implementer does not have to make it: the helper is extracted into a shared
+      component and both tables use it, because two copies of an interaction this specific will
+      drift, and because WORK-023 is adding configurable columns to the same table in this release
+      and a second copy would have to be taught about them too. Sorting stays server-side; this
+      changes how the existing sort is driven, not what it does.
+    acceptance:
+      - Clicking a catalogue column header sorts by that column; clicking the same header again reverses the direction. A newly chosen column starts descending, matching the jobs table.
+      - Changing the sort resets to page 1, and the sort travels in the existing server-side query rather than reordering the current page in the browser.
+      - The active column shows its direction, and the header cell carries aria-sort, so the state is readable without relying on the arrow alone.
+      - A single shared sortable-header component serves both the catalogue and the jobs table. The local helper in JobsPage.tsx is removed rather than left beside it, and the jobs table's behaviour is unchanged by the move - a test asserts that.
+      - A column the catalogue cannot sort on server-side is not presented as clickable, so no header offers a sort that does nothing.
+      - The existing "Sort by" dropdown and direction toggle continue to work and stay in agreement with the headers - changing one updates the other. Whether the dropdown is eventually removed is not decided here.
+      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run, and frontend tests cover the first click, the repeat click that reverses, the page reset, the aria-sort value, the two-way agreement with the dropdown, and the unchanged jobs table.
+    remaining: >-
+      None for local implementation. See the release record for owner acceptance. Note that
+      making the Sort by dropdown agree with the headers changed the dropdown's own
+      behaviour: a newly chosen column now starts descending and the page resets to 1.
+    dependencies: []
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: docs/work/requests.md REQ-028; frontend/src/pages/CataloguePage.tsx; frontend/src/pages/JobsPage.tsx header() helper; docs/PRD.md §5.1 CAT-05
+    done_in: ["v0.3.10"]
+
+  - id: WORK-033
+    source_request: REQ-029
+    source_release: null
+    title: Catalogue search matches all of the words, wherever each one appears
+    type: bug
+    capability: Catalogue
+    status: done
+    priority: high
+    confidence: high
+    summary: >-
+      Searching the catalogue for "Prince purple" returns nothing even though the library holds
+      several copies of Purple Rain by Prince. Each word on its own finds them, so the data is
+      reachable and it is the multi-word query that fails. The cause is in
+      backend/trackledger/api/catalogue_routes.py: the whole query string becomes one LIKE pattern
+      matched against artist, title, album and path separately, so two words only match if they sit
+      next to each other inside a single one of those fields. Typing an artist and part of a title
+      together is the natural way to find a specific track in a 50,000-file library, and the current
+      failure mode is the worst shape available - an empty result reads as an empty library rather
+      than as a missed match. Refinement decision, recorded so it is not re-litigated: the query is
+      split on whitespace and every term must match, each term matched against any of the four
+      fields, so a term from the artist and a term from the title together still find the file.
+      Priority raised from the medium it was captured at to high: this is a defect against a P0
+      requirement, the fix is small and contained, and the failure actively misleads. It also lands
+      alongside the other catalogue work in this release, where it is cheapest to verify.
+    acceptance:
+      - A search whose terms come from different fields finds the file - an artist term plus a title term, an artist term plus an album term, and a term that only appears in the path plus one that only appears in a tag.
+      - Every term must match somewhere; a query with one matching term and one that matches nothing returns nothing, so the change does not loosen search into an any-word match.
+      - Term order does not matter, and repeated or extra whitespace between terms changes nothing.
+      - Existing single-term behaviour is unchanged, including the case-insensitive and Unicode-form normalisation the normalised columns already provide. A test asserts a single-term search returns exactly what it returns today.
+      - The number of terms is bounded, and the existing 256-character query limit still applies, so a pathological query cannot build an unbounded condition. The bound is stated in the code and in a test.
+      - "Characters with meaning to LIKE, `%` and `_` among them, are escaped so a query containing them searches for those characters rather than acting as a wildcard. A test covers it - this is a pre-existing hazard in the same expression and is fixed here rather than carried forward."
+      - The browse drill-down and the issue filters that share this query builder behave as they do today. A test covers an artist or album drill-down combined with a multi-term search.
+      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run, and backend tests cover the cross-field match, the all-terms-required case, the escaping, the term bound and the unchanged single-term behaviour.
+    remaining: >-
+      None for local implementation. See the release record for owner acceptance.
+    dependencies: []
+    suggested_agents: [backend-developer, test-engineer]
+    evidence: docs/work/requests.md REQ-029; backend/trackledger/api/catalogue_routes.py:293-304; docs/PRD.md §5.1 CAT-05
+    done_in: ["v0.3.10"]
+
+  - id: WORK-034
+    source_request: REQ-031
+    source_release: null
+    title: Playback controls read last in a catalogue row and sit inline in the drawers
+    type: improvement
+    capability: Catalogue
+    status: done
+    priority: medium
+    confidence: high
+    summary: >-
+      The play and add-to-queue pair currently takes the leading position in the catalogue table, in
+      a Playback column before Artist, so a row reads as its actions before its content. In the
+      duplicate group drawer and the file detail drawer the same pair sits on a line of its own,
+      stacked above or below the text it belongs to, which wastes height in a different shape. The
+      owner wants content first and actions last, and wants the vertical space back, because the
+      catalogue is how a 50,000-file library gets browsed and taller rows mean fewer files on
+      screen. One shared component renders the pair in all four places -
+      frontend/src/components/FileControls.tsx - so the placement decision is per call site rather
+      than inside it. One fact not to assume away, recorded at capture: the buttons are default-size
+      Mantine ActionIcons at roughly 28px and that is what sets the catalogue row height, so moving
+      the column from first to last changes the reading order but not the height on its own. The
+      height is therefore stated below as a measured criterion rather than as a mechanism, and
+      whether it is met by smaller controls or by sizing the row deliberately is the implementer's
+      call.
+    acceptance:
+      - The Playback column is the last column of the catalogue table, after State, and every existing column is retained in its current relative order.
+      - Catalogue row height is no greater than it is today at 1440, 1024, 768 and 390 pixel widths, measured, and the measurements are recorded in the release verification rather than described.
+      - In the duplicate group drawer and the file detail drawer the controls sit inline with the text they belong to rather than on a line of their own.
+      - The controls keep every behaviour WORK-003 established - activating one neither navigates, selects, toggles a checkbox nor opens a drawer; the current-file indicator still resolves on catalogue file ID so two rows for the same recording never both light up; and non-playable entries still offer no control at all. Tests assert each, and the existing WORK-003 tests pass unmodified or their change is justified.
+      - The controls remain keyboard operable with their accessible labels intact after the move, including from the last column of a row.
+      - The duplicate pairs side keeps its current placement unless the same reading-order argument applies there; if it changes, it changes for the stated reason and not incidentally.
+      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run, and frontend tests cover the column position, the no-side-effect activation, the physical-copy identity case and the drawer placement.
+    remaining: >-
+      None for local implementation. See the release record for owner acceptance; row height
+      was measured at four widths and did not increase.
+    dependencies: [WORK-032]
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: docs/work/requests.md REQ-031; frontend/src/components/FileControls.tsx; frontend/src/pages/CataloguePage.tsx; frontend/src/components/GroupDetailDrawer.tsx; frontend/src/components/FileDetailDrawer.tsx
+    done_in: ["v0.3.10"]
+
+  - id: WORK-035
+    source_request: REQ-032
+    source_release: null
+    title: One control returns a table's filters to unfiltered
+    type: improvement
+    capability: Catalogue
+    status: done
+    priority: medium
+    confidence: high
+    summary: >-
+      Every filter row in the app has to be walked back one control at a time, and the catalogue has
+      six of them, which is slow and makes it easy to leave one filter set and then misread the
+      result as the whole library. There are four such rows, not one - the catalogue, the duplicate
+      groups table, the duplicate pairs table, and the jobs table, whose filter set also changes
+      with whether queued, running or historical jobs are shown. Two things were left open at
+      capture and are settled here. First, placement: the reset goes last among the filter controls
+      on every row. On the catalogue the two rightmost controls today are the sort-direction button
+      and "Select all matching", which are actions rather than filters, so they stay to its right -
+      the consistency being promised is "last of the filters", which holds on all four rows, rather
+      than "rightmost thing in the row", which would put reset in a different relative position on
+      each. Second, the jobs NativeSelects are uncontrolled, with an onChange but no value, so
+      clearing the underlying state would leave them displaying the old option; they become
+      controlled as part of this item, which is why the jobs row is the one with real work in it
+      rather than a fifth copy of a button.
+    acceptance:
+      - Each of the four filter rows has a reset control, placed last among that row's filter controls.
+      - Activating it returns every filter on that row to its unfiltered state in one action, including the catalogue's free-text search, and resets to page 1.
+      - Each control visibly displays its unfiltered option afterwards. The jobs selects are controlled, so a reset is reflected in what they show - a test asserts this, since it is the case that would silently look broken.
+      - The jobs row resets correctly in each of its modes, including the history-only Finished since filter, and switching mode does not leave a filter from the previous mode applied.
+      - The reset is inert and visibly so when nothing is filtered, rather than offering an action that does nothing.
+      - Sorting, the current column configuration and any cross-page selection are not filters and are not cleared. A test asserts a selection and the sort survive a filter reset, because clearing them would be the damaging failure.
+      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run, and frontend tests cover a reset on each of the four rows, the controlled jobs selects, the mode switch and the selection-survives-reset case.
+    remaining: >-
+      None for local implementation. See the release record for owner acceptance.
+    dependencies: []
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: docs/work/requests.md REQ-032; frontend/src/pages/CataloguePage.tsx; frontend/src/pages/DuplicatesPage.tsx; frontend/src/pages/JobsPage.tsx
+    done_in: ["v0.3.10"]
+
+  - id: WORK-036
+    source_request: REQ-033
+    source_release: null
+    title: A badge shows its whole label at every window width
+    type: improvement
+    capability: UI foundations
+    status: done
+    priority: medium
+    confidence: medium
+    summary: >-
+      Badges say what state something is in throughout the app, and a clipped one either loses the
+      word or leaves a fragment to be guessed at. The longest are the most exposed - "Automatically
+      matched" and "you judged: <verdict>" on the duplicate pairs, "changed since reviewed" in the
+      group drawer, "Degraded" on the system status indicators. The ask is an app-wide guarantee,
+      not a fix to one screen. There are 28 badges across nine files, the frontend has no
+      stylesheets of its own, and Mantine's own Badge styling is what produces the clipping - its
+      label sets nowrap with hidden overflow and an ellipsis, and its root caps at max-width 100%
+      inside a narrow flex parent. frontend/src/main.tsx already overrides Drawer and Modal through
+      a single central theme, so an app-wide answer has one home rather than 28 call sites. Two
+      corrections from refinement. The capture attributes "status is never conveyed by colour alone"
+      to PRD §7; it is not there - §7's accessibility section sets no compliance target at all - and
+      the requirement actually lives in ADR-0026 and in the StateBadge, DockedPlayer and mediaState
+      docstrings. So this stays an improvement rather than becoming a bug against the PRD, and the
+      invariant it protects is ADR-0026's. Second, the obvious fix of letting labels wrap fights
+      WORK-034 in this same release, which is buying vertical space back in the catalogue. Both
+      constraints are therefore stated as criteria and the mechanism is left to the implementer.
+    acceptance:
+      - At 1440, 1024, 768 and 390 pixel widths, every badge in the app renders its full label - no ellipsis and no clipped overflow. The longest labels named in REQ-033 are checked explicitly by name.
+      - Catalogue, duplicate groups, duplicate pairs and jobs row heights do not increase as a result, measured at those widths, and the measurements are recorded in the release verification.
+      - The answer is applied once in the central theme rather than at the call sites. Where a context genuinely needs different treatment, that is a named exception with a stated reason, not a per-file workaround.
+      - StateBadge keeps both halves of ADR-0026's guarantee - a distinct glyph and the full text label - so a state survives into a pasted screenshot. A test asserts the rendered text equals the full label for every state StateBadge can show.
+      - No badge's label is shortened, abbreviated or replaced with a tooltip to make it fit. A tooltip may be added as well, never instead.
+      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run, and frontend tests cover the full-label assertion for StateBadge and for the longest duplicate-pair and group-drawer labels.
+    remaining: >-
+      None for local implementation. Four of the longest labels REQ-033 names cannot be
+      reached by the current fixture library and were verified by test rather than visually;
+      that fixture gap is WORK-039.
+    dependencies: []
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: docs/work/requests.md REQ-033; frontend/src/components/StateBadge.tsx; frontend/src/main.tsx theme components map; docs/adr/0026-a-dom-test-environment-and-an-explicit-media-fake.md
+    done_in: ["v0.3.10"]
+
+  # -------------------------------------------------------------------------
+  # Arrived from the 0.3.10 architect consultation as deferred findings, not
+  # from an ask (source_release: v0.3.10). Each was deliberately left out of
+  # that release and is specified enough to build without a further decision.
+  # -------------------------------------------------------------------------
+
+  - id: WORK-001
+    source_request: REQ-005
+    source_release: null
+    title: Authorised audio streaming endpoint with HTTP byte-range support
+    type: feature
+    capability: Media delivery
+    status: done
+    priority: high
+    confidence: high
+    summary: >-
+      No path exists today to get audio out of the read-only library to a browser; there is
+      no range handling, no streaming response and no media endpoint anywhere in the backend.
+      Add an authenticated endpoint that serves a catalogue file's bytes by its internal file
+      ID, resolved and validated against the configured library root and the current catalogue
+      revision, and never by a browser-supplied filesystem path. It must support ordinary HTTP
+      byte-range requests so the browser can seek, stream in bounded chunks rather than
+      buffering whole tracks in application memory, and fail closed on anything it cannot
+      prove safe. This is the dependency for every other item in the audition work, and it is
+      also what the waveform generator reads through.
+    acceptance:
+      - A GET by internal catalogue file ID returns the file's bytes with a media MIME type derived from the detected container and codec, not from the filename extension.
+      - A request carrying an expected revision that no longer matches the catalogue's current revision for that file is rejected rather than served; a stale record never streams replacement bytes.
+      - Range requests return 206 with correct Content-Range and Content-Length; an unsatisfiable range returns 416; a request with no Range header returns 200 with the full length. HEAD returns the same headers with no body.
+      - Multi-range, zero-length, reversed, overlapping and absurdly large ranges are rejected or bounded, with a test for each; no range input can cause an unbounded read.
+      - Path resolution rejects traversal, absolute paths, symlink escapes beyond the library root, excluded directories and the configured quarantine subtree. Each rejection has a test.
+      - A file missing or replaced on disk since the last scan returns a clear error and does not stream; the response names no filesystem path and no credential.
+      - The endpoint requires an authenticated session and honours existing CSRF and same-origin cookie rules. An unauthenticated or expired-session request starts no stream.
+      - Responses carry cache headers that prevent sensitive audio being retained by a shared or unauthorised cache; no media URL is valid without the session cookie and no token appears in a URL or a log line.
+      - Memory use stays bounded while serving a large file concurrently to several range requests, demonstrated by a test asserting chunked transfer rather than whole-file buffering.
+      - Serving a byte range does not re-read or re-hash the whole file.
+      - The library mount stays read-only; no executor, write mount or music-tree write is introduced. The existing Compose assertion that no service mounts the library writable still passes.
+      - make verify passes, and tests cover the failure paths above as well as the success path, per CONTRIBUTING.md Definition of done.
+      - Fixtures are synthetic and live under fixtures/; no real music is committed.
+    remaining: None for local implementation. See the release record for owner acceptance.
+    dependencies: []
+    suggested_agents: [backend-developer, test-engineer]
+    evidence: docs/PRD.md §5.1 CAT-07; docs/work/requests.md REQ-005
+    done_in: ["v0.3.5"]
+
+  - id: WORK-002
+    source_request: REQ-002
+    source_release: null
+    title: Persistent docked player mounted in the authenticated app shell
+    type: feature
+    capability: Playback
+    status: done
+    priority: high
+    confidence: high
+    summary: >-
+      Audio must keep playing while the user navigates, filters, pages and opens detail views.
+      Mount the audio element and its state at the authenticated application-shell level, above
+      the router, so client-side navigation, catalogue page and filter changes, duplicate group
+      selection and detail views never restart it. Dock the player across the bottom of the
+      viewport, spanning the full app width including the navigation column, and reserve layout
+      space so it never covers rows, paging controls or dialogs. The bar stays hidden until the
+      first playback request. Styling follows TrackLedger's existing dark theme; the Beatport
+      web player is the owner's reference for interaction and spatial arrangement only, never
+      for branding, commerce controls or visual identity.
+    acceptance:
+      - The audio element is instantiated once in the authenticated shell; navigating between Catalogue, Duplicates, Jobs and a file detail view does not interrupt or restart playback, verified by a test asserting the element is not remounted.
+      - Changing a catalogue filter, changing page, or selecting a different duplicate group leaves playback and position untouched.
+      - The bar is absent from the DOM until playback is first requested, and the shell reserves space for it once shown so no row, paging control or dialog is obscured at desktop and narrow widths.
+      - The bar shows embedded artwork thumbnail with a fallback when absent, title and artist falling back to filename, elapsed time and duration, and container/codec plus a bitrate or lossless indicator so the user can tell which physical copy is playing.
+      - Controls present - play/pause, previous, next, volume with mute, current position, and a queue toggle. The waveform occupies its designated area and falls back to a conventional seek bar per WORK-006.
+      - Loading, buffering, playing, paused, ended and error states each render distinctly and are driven by real media events, never by a timer.
+      - A dismiss action stops audio and clears the current item while preserving the upcoming queue for the session. Pausing alone neither hides the bar nor loses position.
+      - Signing out, or losing authentication, stops playback and clears all playback state including the queue, with a test for each route out of an authenticated session.
+      - A file the browser cannot decode surfaces an explicit, honest error naming the codec; the client does not infer playability from the filename extension and no server-side transcode is attempted.
+      - Styling uses the existing dark theme tokens and accent colours; no light theme and no theme selector is added.
+      - make verify passes, and frontend tests under frontend/tests cover navigation continuity and the error and sign-out paths.
+    remaining: None for local implementation. See the release record for owner acceptance.
+    dependencies: [WORK-001]
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.1 CAT-07, §6; docs/work/requests.md REQ-002
+    done_in: ["v0.3.5"]
+
+  - id: WORK-003
+    source_request: REQ-001
+    source_release: null
+    title: Play and add-to-queue controls on playable file rows
+    type: feature
+    capability: Playback
+    status: done
+    priority: high
+    confidence: high
+    summary: >-
+      Answering "what is this track" while reviewing a catalogue page or a duplicate group
+      should not mean leaving the page. Add a play/pause control and a separate add-to-queue
+      control to rows that represent a playable physical file, placed immediately after State
+      where the layout allows, without redesigning the table and without dropping any existing
+      column. The same two actions appear anywhere an individual playable file is exposed -
+      catalogue rows, duplicate review, file detail - while artist and album aggregate views
+      gain no bulk playback. Current-file highlighting is keyed on stable physical file
+      identity, so one playing file never lights up every other copy of the same recording.
+    acceptance:
+      - Playable physical-file rows show a play/pause control and a separate add-to-queue control; the existing Artist, Title, Album, Format, Time, Rate, Size and State columns all remain present.
+      - The same controls appear in duplicate review and file detail. Artist and album aggregate views gain no playback control.
+      - Play on a different file starts it immediately from the beginning and does not clear the upcoming queue. Play on the currently paused file resumes it. Pause on the current row pauses it.
+      - Play and add-to-queue remain distinct - add-to-queue never starts playback, and play never appends.
+      - The playing/paused indicator is resolved by catalogue file ID. A test with two catalogue rows for the same recording asserts only the row for the playing physical file is marked.
+      - Activating either control does not navigate, does not change row selection, and does not toggle a checkbox; verified by test.
+      - Rows for unsupported audio, ancillary or other classifications, and for files recorded as missing, excluded or quarantined, offer no playback control at all.
+      - A file whose codec the browser cannot decode reports that honestly on activation rather than failing silently; playability is never inferred from the extension.
+      - Controls are reachable and operable by keyboard, and carry accessible labels that name the track.
+      - make verify passes, and frontend tests cover the distinct-identity, no-navigation and non-playable cases.
+    remaining: None for local implementation. See the release record for owner acceptance.
+    dependencies: [WORK-001, WORK-002, WORK-004]
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.1 CAT-05, CAT-07; docs/work/requests.md REQ-001
+    done_in: ["v0.3.5"]
+
+  - id: WORK-004
+    source_request: REQ-004
+    source_release: null
+    title: Session-scoped upcoming queue reachable from the player
+    type: feature
+    capability: Playback
+    status: done
+    priority: high
+    confidence: high
+    summary: >-
+      A client-side, session-scoped upcoming queue, reachable from the player through an icon
+      carrying a count and presented as a compact popover, drawer or panel consistent with the
+      current UI - not a permanent extra column and not a dedicated page. The add-to-queue
+      action appends a physical file without interrupting what is playing, and an idle queue
+      stays idle until an explicit play request. Unavailable, stale and unsupported entries are
+      handled visibly: skipped with a clear indication, never looped over indefinitely and
+      never silently substituted with a different physical copy.
+    acceptance:
+      - The player exposes a queue toggle showing the number of upcoming items; opening it shows a compact overlay consistent with existing UI patterns, not a new route or a table column.
+      - The current track is shown separately from upcoming items.
+      - Appending while something plays does not interrupt it. Appending while nothing plays leaves playback idle until an explicit play request.
+      - Items can be played directly, removed, reordered and cleared as a list, each verified by test.
+      - Natural end of track advances to the next queued item, and stops when the queue is empty.
+      - Previous and next traverse playback history and the upcoming queue consistently against documented semantics, including what previous does partway through a track. History is bounded.
+      - The same file may be queued more than once deliberately; a rapid double activation of add-to-queue does not produce a surprising result, with the chosen behaviour tested.
+      - An item whose file is missing, excluded, quarantined or undecodable by the browser is shown as such and skipped with a visible indication. A queue of only unplayable items terminates rather than looping.
+      - Queue state is client-side and session-scoped - it survives SPA navigation, and is not persisted across page refresh, browser restart, devices or accounts.
+      - Sign-out or loss of authentication clears the queue along with the rest of playback state.
+      - No saved playlists, database-backed queue, shuffle, repeat, crossfade or gapless playback is introduced.
+      - make verify passes, and frontend tests cover advance-on-end, the unplayable-item skip and the bounded-history semantics.
+    remaining: None for local implementation. See the release record for owner acceptance.
+    dependencies: [WORK-001, WORK-002]
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: docs/work/requests.md REQ-004
+    done_in: ["v0.3.5"]
+
+  - id: WORK-005
+    source_request: REQ-003
+    source_release: null
+    title: Waveform peak envelope generation, caching and API
+    type: feature
+    capability: Playback
+    status: done
+    priority: high
+    confidence: medium
+    summary: >-
+      The player needs a real amplitude envelope of the whole selected file, generated from
+      decoded audio rather than invented or sampled from the currently audible sound. Produce a
+      versioned min/max peak envelope over time buckets, optionally with RMS, using bounded
+      sample decoding and returning a compact summary - never full PCM over the API. Cache the
+      result keyed on file content or revision plus algorithm version, invalidate when the audio
+      input changes, and collapse concurrent requests for the same revision so duplicate work is
+      not performed. Generation is lazy and per requested track through a bounded worker; there
+      is no full-library precompute and no automatic library-wide waveform job. Storage is
+      PostgreSQL or application-managed storage only.
+    acceptance:
+      - An authenticated endpoint returns a peak envelope for a catalogue file ID - bucketed min/max values, the sample-to-bucket mapping, the true total duration and the algorithm version - as a compact payload, with a test asserting no full PCM is returned.
+      - The envelope is computed from decoded audio of the whole file, covers its real duration including leading and trailing silence, and preserves relative timing. A fixture with known silence at both ends asserts this.
+      - Any channel reduction and any amplitude scaling applied is documented and reported in the response, so the client never has to guess how to render it.
+      - Decoding is bounded in time, memory and subprocess lifetime, with configurable conservative defaults; a timeout or a malformed stream records a generation failure rather than hanging or crashing the worker.
+      - Results are cached keyed on file content or revision plus algorithm version. A test asserts a repeat request performs no second decode.
+      - Cache keys never use artist, title or path. A test asserts two distinct files sharing artist, title and duration receive different envelopes.
+      - Changing the audio input invalidates the cached envelope; bumping the algorithm version invalidates every envelope. Both are tested.
+      - Concurrent requests for the same file revision result in one generation, with the others awaiting it; verified by test.
+      - Generation runs in a bounded worker with a configurable concurrency cap, is cancellable at a safe boundary and is restart-safe, consistent with the existing job contract. No database transaction is held open during decoding.
+      - Nothing is written inside the music tree - no sidecar, no cache file. A test asserts the library mount stays read-only and source bytes are unchanged.
+      - Requesting an envelope for a file that is missing, excluded, quarantined or of an unsupported format returns an explicit unavailable state, not a fabricated waveform.
+      - Peak data is never conflated with the 0.3 acoustic fingerprints; they remain separate stores with separate versions.
+      - Schema changes ship with an Alembic migration that round-trips - upgrade head, downgrade base, upgrade head - with no model drift, per CONTRIBUTING.md Definition of done.
+      - make verify passes, and backend tests cover the timeout, malformed-stream, invalidation, concurrency and unsupported-format paths.
+    remaining: None for local implementation. See the release record for owner acceptance.
+    dependencies: [WORK-001]
+    suggested_agents: [principal-architect, backend-developer, test-engineer]
+    evidence: docs/work/requests.md REQ-003; docs/adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md
+    done_in: ["v0.3.5"]
+
+  - id: WORK-006
+    source_request: REQ-003
+    source_release: null
+    title: Waveform display and click-to-seek in the player
+    type: feature
+    capability: Playback
+    status: done
+    priority: high
+    confidence: high
+    summary: >-
+      Render the envelope from WORK-005 as a compact full-track waveform across most of the
+      player width, distinguishing played from unplayed portions and marking the current
+      position, with elapsed and total duration alongside. Clicking anywhere seeks to that time
+      in that physical file, repeatedly, and dragging does the same. Seeking covers the real
+      duration rather than a fixed preview window and never resets the queue. The display is
+      synchronised to real media events and currentTime, never to a timer standing in for
+      playback state. Playback must be fully usable before the envelope arrives, falling back
+      to a conventional seek bar while it is pending or if generation failed.
+    acceptance:
+      - The waveform spans most of the player width, visually separates played from unplayed audio, and shows the current position, with elapsed and total duration displayed nearby.
+      - A click at a horizontal position seeks to the corresponding time in the currently playing physical file, and repeated clicks continue to work. Dragging seeks continuously.
+      - Seeking addresses the file's whole real duration, not a preview segment, and does not alter or clear the upcoming queue.
+      - Position, played extent and duration are driven by media events and currentTime. A test asserts no interval timer drives the display.
+      - While the envelope is pending, or after a generation failure, a conventional seek bar renders in its place and remains fully usable for seeking; a test covers both states.
+      - No library-wide waveform job is triggered from the UI, and opening the player does not request envelopes for files other than the one playing.
+      - The rendered waveform is always derived from returned envelope data; there is no placeholder pattern or synthesised shape that could be mistaken for real audio.
+      - Rendering respects the reported channel reduction and scaling from WORK-005 rather than assuming them.
+      - Seeking is operable by keyboard with an accessible label reporting the current position.
+      - make verify passes, and frontend tests cover click-to-seek, the pending fallback and the generation-failure fallback.
+    remaining: None for local implementation. See the release record for owner acceptance.
+    dependencies: [WORK-002, WORK-005]
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: docs/work/requests.md REQ-003
+    done_in: ["v0.3.5"]
+
+  # -------------------------------------------------------------------------
+  # Planning (REQ-007, REQ-008). PRD milestone 0.4. Read-only throughout: the
+  # whole plan must be completable with no write access to the library.
+  # -------------------------------------------------------------------------
+
+  - id: WORK-024
+    source_request: REQ-022
+    source_release: null
+    title: Make the integration-test skip guard test database reachability, not variable presence
+    type: bug
+    capability: Developer tooling
+    status: done
+    priority: high
+    confidence: high
+    summary: >-
+      `make verify` fails outright on any machine where `make dev-db` is not running, reporting
+      hundreds of errors that look like real failures. The backend integration tests are written
+      to skip with an explanatory message when no PostgreSQL is available and do exactly that
+      under plain pytest, but the Makefile exports TRACKLEDGER_TEST_DATABASE_URL unconditionally
+      at Makefile:24, so the guard at backend/tests/conftest.py:115 sees a URL, concludes a
+      database is available, and the tests then error on connection. Observed - `make verify`
+      gives 546 passed and 280 errors with no database up, where the same suite under pytest gives
+      544 passed and 282 skipped. Either the guard tests reachability rather than the presence of
+      the variable, or the Makefile exports the URL only for targets that have started the
+      database. This is listed first in the current release because every acceptance criterion in
+      flight is verified by `make verify`, and a command that fails by default is not a gate.
+    acceptance:
+      - With no test database running, `make verify` completes with integration tests skipped and an explanatory message, and a non-zero exit only for genuine failures.
+      - With a test database running, the same integration tests execute rather than skip, and a real connection failure still fails loudly rather than skipping.
+      - The skip decision is made on reachability or on a target that genuinely started the database - not on the mere presence of TRACKLEDGER_TEST_DATABASE_URL.
+      - A deliberately wrong but present database URL produces a clear failure, not a silent skip. This is the regression the fix must not introduce, and it has its own test.
+      - "`make verify-backend` and a direct pytest invocation agree on which tests skip, verified by comparing their collected skip sets."
+      - CI, where the database is always present, continues to run every integration test; a test or CI assertion proves the suite is not silently skipping there.
+      - The reachability probe is bounded by a short explicit timeout so a hung or firewalled host does not stall the suite.
+      - backend/README.md and docs/TEST_DEBT.md are updated to match the resulting behaviour, and the P1 entry for this is cleared or rewritten.
+      - make verify passes, and was run in both states - with and without the database up.
+    remaining: None for local implementation. See the release record for owner acceptance.
+    dependencies: []
+    suggested_agents: [devops-engineer, test-engineer]
+    evidence: docs/archive/PROGRESS.md §8 K7; docs/TEST_DEBT.md; Makefile:24; backend/tests/conftest.py:115
+    done_in: ["v0.3.5"]
+
+  - id: WORK-027
+    source_request: REQ-025
+    source_release: null
+    title: Analysis run fails on real tracks because fingerprint evidence exceeds the index row limit
+    type: bug
+    capability: Duplicate discovery
+    status: done
+    priority: critical
+    confidence: high
+    summary: >-
+      An analysis run on the owner's real library aborts with "RuntimeError: Analysis failed" and
+      leaves nothing to review, so the duplicate detection shipped in 0.3.0 and 0.3.1 cannot be
+      used on a real collection at all. Cause, verified against the code rather than taken from
+      the report - ix_file_evidence_value (backend/trackledger/persistence/analysis.py:439) is a
+      btree over (mechanism, comparison_domain, value) with a status = 'ok' predicate, and value is
+      an unbounded Text column. A Chromaprint fingerprint is a comma-separated vector of roughly
+      10,000 characters, against PostgreSQL's 2704-byte btree tuple limit, so the batch INSERT into
+      file_evidence is rejected with ProgramLimitExceeded (observed index row size 7384). The limit
+      is roughly 35 seconds of audio, so this is not specific to one library or one odd file - it
+      will reproduce on essentially any real collection. It was missed because the fixtures are
+      short synthetic tracks. The index is also serving no query that needs it - rebuild_groups
+      (analysis/grouping.py:232-238) groups PAYLOAD and DECODED evidence by equality, but
+      fingerprints go through _pair_stage (analysis/engine.py:452), which is similarity-and-
+      coverage based per ADR-0021 and never looks a fingerprint up by equality. This item delivers
+      the observable outcome - analysis completes on real-length tracks - and does not prescribe how.
+      A second cause sits on the same path and is folded in here rather than split off - once the
+      index no longer rejects the insert, _existing_evidence (analysis/engine.py:668) loads whole
+      file_evidence rows, fingerprint value included, for the whole library at once, though the
+      only consumer (_is_current) reads algorithm, version, config hash and status. At 45,000
+      files that is roughly 450 MB held on a NAS for a column nothing reads, so the run would fail
+      again on memory. A run that dies of memory does not satisfy the first criterion, so this is
+      the same defect failing a second way, and shipping the index fix alone would fail at the
+      next NAS attempt. The data model already says fingerprints never group by equality -
+      GroupRelation has three members against EvidenceMechanism's four.
+      The shape of the fix (a restricted index predicate, an index over a hash of the value, or a
+      separate hash column) is principal-architect's decision, in docs/adr/, and the implementer
+      builds to that decision. Priority is critical because a shipped, headline capability is
+      wholly unusable on real data and this blocks all hands-on testing of 0.3, including the
+      throughput and threshold measurements in WORK-021 and WORK-025.
+    acceptance:
+      - An analysis run completes end to end on a library containing tracks whose fingerprints exceed PostgreSQL's btree index row limit, and records its evidence rather than aborting with "Analysis failed".
+      - A regression test inserts fingerprint evidence whose value is well beyond the btree limit - at least 10,000 characters, matching the real failure - and asserts the INSERT succeeds and the full value round-trips unaltered. It runs against a real PostgreSQL, not a mock, since the failure is a database constraint.
+      - The regression test is written so that it would fail on the current schema, and the implementer records having seen it fail there before the fix. A test that passes either way proves nothing.
+      - A second test drives the whole analysis path - not only the persistence layer - on a fixture track long enough to produce an oversized fingerprint, and asserts the run reaches a completed state and its fingerprint evidence is queryable afterwards.
+      - Fingerprint comparison results are unchanged by the fix. A test asserts the same pair of fixtures scores identically before and after, so that changing how fingerprints are stored or indexed cannot alter what is compared.
+      - Duplicate grouping results are unchanged for PAYLOAD and DECODED evidence. The existing grouping tests still pass unmodified, and no query that relied on an index over value for those mechanisms loses its index support.
+      - The stored fingerprint is not shortened, truncated or otherwise altered to make it fit - the failure is cured on the index side, not by discarding evidence. Where that is not possible the reason is recorded in the ADR.
+      - The fix does not rely on mocking, patching or lowering the constraint in the test configuration.
+      - A fixture that produces a full-length fingerprint exists under fixtures/ - synthetic audio of at least 60 seconds, which yields roughly 4.6 KB of serialized fingerprint against the 2704-byte limit - and the tests in the criteria above use it. It is owned by test-engineer rather than by whoever writes the migration, contains no real music, and its provenance is recorded in fixtures/README.md. The existing fixtures are short tones that fpcalc rejects as an empty fingerprint, which is why this defect reached a real library without CI noticing; the fixture is what stops the class recurring.
+      - The analysis run's memory use does not grow with the size of the stored fingerprint values. Loading existing evidence to decide whether a file is current reads only the columns that decision uses, not whole rows carrying the fingerprint value, so that a 45,000-file library does not hold hundreds of megabytes of fingerprint strings for the length of the fingerprint stage. A test asserts the current-ness check does not load the value column, or that its peak memory is independent of value size; the fingerprint itself continues to be fetched through its bounded cache.
+      - The docstring on the existing-evidence loader no longer claims the fingerprint value is needed there, and states what the result is used for.
+      - An Alembic migration carries any schema change, and round-trips cleanly - upgrade head, downgrade base, upgrade head - with no model drift reported. The round-trip is run, not assumed, and its result recorded in the active release's verification bar.
+      - The migration applies to a database already holding file_evidence rows from earlier runs, preserves every existing row, and where it adds anything derived (for example a hash) backfills existing rows rather than leaving them unindexed or null.
+      - A test covers the failure path as well as the success path - for example that a database with the old index in place reproduces the rejection, or that evidence which cannot be recorded for any reason fails the run with a diagnosable message naming the cause rather than a bare "Analysis failed".
+      - The run's failure message distinguishes a database rejection of evidence from other analysis failures, so the next occurrence of any such error is diagnosable without reading the log of a failed NAS run.
+      - Principal-architect's decision on the fix's shape is recorded in docs/adr/ before the migration is written, and the implementation matches it. The ADR answers whether truncated - true in the evidence detail means stored fingerprints are incomplete.
+      - docs/TECHNICAL_ARCHITECTURE.md, backend/README.md and .env.example are updated if the decision changes anything they describe, and CHANGELOG.md records the fix.
+      - make verify passes, and was run with the test database up so the integration and migration tests execute rather than skip.
+    remaining: None for local implementation. See the release record for owner acceptance.
+    dependencies: []
+    suggested_agents: [principal-architect, backend-developer, test-engineer]
+    evidence: docs/work/requests.md REQ-025; backend/trackledger/persistence/analysis.py:439; backend/trackledger/analysis/grouping.py:232-238; backend/trackledger/analysis/engine.py:452; backend/trackledger/analysis/fingerprint.py:291; ADR-0021
+    done_in: ["v0.3.5"]
+
+  # -------------------------------------------------------------------------
+  # Arrived from the 0.3.5 release's deferred-items block rather than from an
+  # ask, so both carry source_release and no source_request.
+  # -------------------------------------------------------------------------
