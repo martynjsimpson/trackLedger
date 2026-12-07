@@ -106,6 +106,26 @@ Source: docs/work/active-release.md, release coordinator's reconciliation note o
 Parked since: 0.3.9
 Reviewed: 1 - last 0.3.10, still open, but narrowed: 0.3.10 used the long form, so the question is now whether to confirm it rather than which of two to pick. No work follows from either answer.
 
+### REQ-039
+Request ID: REQ-039
+Title: A failed job tells you nothing about why it failed
+Type: improvement
+Status: inbox
+Priority: medium
+Summary: When a job fails, the job activity log shows that it failed and nothing more — the details it would need to be diagnosable are either absent or never reached the screen. The motivating case is waveform generation failing intermittently (REQ-040): the failure is visible, the cause is not, and there is nothing to copy out and act on. What is wanted is a failed job that explains itself: what it was working on, how far it got, and what went wrong, in enough detail that the failure can be investigated afterwards without going into PostgreSQL or the container logs. The practical test is whether a person can look at a failed job in the interface, copy what it says, and hand it to someone as the starting point of a diagnosis.
+Notes: Grounding for whoever picks this up, from reading backend/trackledger/api/job_table.py as it stands. The `_ROWS` query builds a `result` column from a CASE expression whose arms are all success-shaped — "Waveform recorded", "Superseded", step and pair counts — so for a failed job none of them match and `result` comes back null. The only failure-side field is `error`, coalesced from `j.error` and `s.error`, which means whatever a worker happened to record there and nothing about progress or subject. Whether the gap is that workers record too little, that the query exposes too little, or that the interface does not show what exists is exactly what needs establishing first; this request should not be read as pre-judging that. REQ-040 is waiting on the outcome of this one for its evidence, so delivering this first is the point rather than an ordering preference. Priority set to medium rather than asked about: nothing is broken by the gap itself, but it is the thing standing between an intermittent failure and a diagnosis.
+Source: human request (direct)
+
+### REQ-040
+Request ID: REQ-040
+Title: Waveform generation sometimes fails, and nobody knows why
+Type: bug
+Status: inbox
+Priority: medium
+Summary: Peak envelope generation — the job that produces a file's waveform — occasionally fails. It is intermittent rather than consistent, so some files get a waveform and some do not, and there is at present no account of what distinguishes the two. The cause is unknown because the failure leaves nothing diagnosable behind, which is the subject of REQ-039; the owner will supply an example of a failed job's details once that lands, and this request is expected to wait for it rather than be investigated speculatively beforehand.
+Notes: The job kind in the code is `peak_envelope`, spelled that way in backend/trackledger/persistence/models.py and in backend/trackledger/api/job_table.py; it was reported as "peek_envelope", which is worth knowing so a search on the reported spelling finds this. The worker and the envelope itself live in backend/trackledger/media/peaks.py. Deliberately separate from REQ-039 rather than folded into it: one is a gap in what the system reports and is actionable now, the other is a defect whose cause is not yet known and whose investigation depends on the first. Do not start this without the example log — guessing at an intermittent failure is how the wrong thing gets fixed. Priority set to medium rather than asked about, on the reasoning that the frequency and the blast radius are both unknown; it is worth revisiting once the example arrives and says how often and for which files this happens.
+Source: human request (direct)
+
 ## Refined requests
 
 ### REQ-037
