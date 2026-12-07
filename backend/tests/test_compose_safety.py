@@ -1,7 +1,7 @@
 """Safety assertions about the Compose files.
 
-These are in the "must not be deferred" set in ``docs/TEST_DEBT.md``: they stay
-mandatory regardless of the direction to prioritise speed over coverage, because
+These assertions must not be deferred or dropped to save time: they stay
+mandatory regardless of any pressure to prioritise speed over coverage, because
 their failure cost is damage to a 20,000-file music library rather than a bug
 report.
 
@@ -233,10 +233,12 @@ class TestContainerUser:
 
 
 class TestContainerHardening:
-    """Closes the last P0 in TEST_DEBT.md.
+    """Fails if container hardening regresses.
 
-    Non-root execution and dropped capabilities were verified by hand in W7 and
-    on the NAS, but nothing failed if they regressed. They do now.
+    Non-root execution, dropped capabilities, no privilege escalation, a
+    read-only root filesystem, no Docker socket and no privileged mode were
+    verified by hand in W7 and on the NAS, but nothing failed if they regressed.
+    They do now.
     """
 
     APPLICATION_SERVICES: ClassVar[set[str]] = {

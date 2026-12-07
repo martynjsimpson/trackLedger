@@ -1,10 +1,9 @@
 """Integration tests for the job queue and worker.
 
-Deliberately a focused set, not full coverage: the owner's direction from
-2026-11-30 is to prioritise a working stack, with gaps logged in
-``docs/TEST_DEBT.md`` instead of closed. The concurrency tests listed there —
-two workers racing for one job, a killed worker's job being retried — are the
-ones most worth coming back to.
+Deliberately a focused, single-threaded set, not full coverage. Concurrency
+claims (two workers racing for one job, a killed worker's job being retried,
+lease renewal) are not asserted here; they live in
+``test_job_queue_concurrency.py``.
 
 What is covered here is the end-to-end path the release gate depends on (enqueue,
 claim, progress, complete, with a correct event history) plus lease fencing,
