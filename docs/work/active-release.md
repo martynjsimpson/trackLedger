@@ -269,9 +269,11 @@ nothing outside the repository. No item depends on an unrun spike.
   (`minWidth={760}`), which is what makes the absence here look like an oversight rather than a
   choice. Measured at 390: the table is 584 pixels wide inside a Card of client width 348, which
   clips with `overflow: hidden` and no way to scroll, so every column past "Time" — the state
-  badge column included — is unreachable. ADR-0028 line 94 states the catalogue table "already
-  scrolls horizontally there" and reasons from it that growing a badge inside an
-  already-scrolling table is not a new failure. That premise is false. To the ADR's credit, the
+  badge column included — is unreachable. ADR-0028 states the catalogue table "already scrolls
+  horizontally there" and reasons from it that growing a badge inside an already-scrolling
+  table is not a new failure. The claim is at line 74 after the ADR rewrite of 2026-12-07,
+  which moved it from line 94 and left it unchanged — so the rewrite is not a fix and the
+  correction is still outstanding. That premise is false. To the ADR's credit, the
   same paragraph tells the implementer to measure rather than take the arithmetic as
   verification, which is how this surfaced.
   Two consequences worth separating. The defect is for frontend-developer: the badges themselves
@@ -311,3 +313,68 @@ nothing outside the repository. No item depends on an unrun spike.
   redefinition. It works and the exception is commented, but the cleaner shape is to move
   `api_settings`, `client` and `seeded` into `backend/tests/conftest.py` so both modules take
   them from there and the suppression goes away. Small, self-contained, and test-engineer's.
+
+- **Refinement estimated 39 test-debt entries; there were 148.** A four-fold undercount of a
+  517-line file, found when WORK-040 established the count itself rather than accepting the
+  figure. The counting rule it used is stated in the file's audit header and in commit
+  `34b11ce`: every top-level bullet is one entry, giving 118 open, 26 ticked and 4 "not a test
+  gap" notes. Recorded not as a reproach but because the item's own criterion was "no entry is
+  left undecided, checked by count rather than by impression" - an item whose scope figure is
+  wrong by that margin would have been reported complete against the wrong denominator had the
+  implementer been told to reconcile to 39. Worth considering whether refinement should count
+  rather than estimate whenever a criterion is expressed as a count.
+
+- **A second Retry of a cancelled scan returns 200 and leaves two queued scans.** Found by
+  WORK-040 and pinned by a strict xfail at
+  `backend/tests/test_catalogue_api.py::TestJobControl::test_retrying_a_cancelled_scan_twice_never_leaves_two_scans_live`.
+  Strict means the test fails the moment the endpoint refuses the second Retry or returns the
+  existing job, so the marker cannot outlive the defect - but it also means this release ships
+  a known bug recorded rather than fixed. backend-developer's. The owner was told during the
+  release rather than discovering it in the suite.
+
+- **`TRACKLEDGER_ANALYSIS_CONCURRENCY` is declared and documented but read by nothing.** It
+  exists in `backend/trackledger/config.py` and is described in `.env.example`, and no code in
+  `trackledger` consults it. So an operator can set it, see it accepted, and get no effect -
+  which is worse than its absence. Two owners: backend-developer for the setting,
+  devops-engineer for the `.env.example` entry. Either implement it or remove both halves; the
+  one thing not to do is leave a documented knob that does nothing.
+
+- **`pk_uuid_column` in `backend/trackledger/persistence/base.py` is dead code**, referenced
+  nowhere. backend-developer's to delete.
+
+- **The JSON log renderer raises `RecursionError` before redaction runs** on a structure around
+  5,000 deep. WORK-040 covered `_redact_value` directly instead, so redaction itself is tested,
+  but the renderer's own depth limit is not defended. Whether that is reachable in practice is
+  the question to settle before deciding it matters - nothing in the application is known to
+  build structures that deep. backend-developer's.
+
+- **The Overview's unreadable-directory list stops at five with no "and N more".** A reader with
+  six unreadable directories is told about five and cannot tell there are others.
+  frontend-developer's.
+
+- **The dev stack and the disposable test database both still default to port 55432** - `Makefile`
+  line 16 and `compose.dev.yaml` line 104. WORK-040 improved the symptom, so wrong credentials
+  now fail with a clear message rather than 280 unexplained errors, but the collision itself
+  stands and is the direct cause of the hazard WORK-029 had to write up in `CONTRIBUTING.md`.
+  devops-engineer's. Worth fixing at the root now that two separate items have paid for it.
+
+- **The route-guard test was vacuous and is now not.** The previous `test_auth.py` guard saw 6 of
+  46 operations, because FastAPI 0.165 hides routes included from sub-routers in the place that
+  test was looking. WORK-040 replaced it with an inventory derived from the OpenAPI schema, which
+  now also drives the filesystem-safety test. Recorded for the same reason as the 0.3.10 badge
+  measurement above: the test passed throughout, so nothing failed to tell anyone that
+  forty operations were unguarded by assertion. Both findings this release are of that shape - a
+  green test whose reach was smaller than its name implied - and that pattern is worth a look in
+  its own right rather than two separate fixes.
+
+- **One test cannot run on macOS and has never run on this machine.**
+  `backend/tests/test_scanner_branches.py:639` needs a non-UTF-8 filename, which APFS refuses
+  ("Illegal byte sequence"). It skips with that message, which is what `CONTRIBUTING.md` requires
+  rather than a silent pass, and WORK-040 confirmed the behaviour in a Linux container. It runs
+  on Linux CI, so the coverage exists - but no local `make verify` on a Mac will ever exercise it,
+  and that is worth knowing when reading a local run as complete.
+
+- **Left undone, deliberately and by agreement:** the `# ruff: noqa: F811` fixture sharing in
+  `backend/tests/test_badge_state_reach.py` was offered to WORK-040 as an optional cleanup and
+  declined for want of time. Moving `api_settings`, `client` and `seeded` into
+  `backend/tests/conftest.py` removes the suppression. test-engineer's, small, self-contained.
