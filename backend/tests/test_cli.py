@@ -135,3 +135,49 @@ def _summary_json(stdout: str) -> str:
     decoder = json.JSONDecoder()
     _, end = decoder.raw_decode(stdout.lstrip())
     return stdout.lstrip()[:end]
+
+
+class TestEntryPoints:
+    """The two ways the program is started, as a process rather than a function call.
+
+    ``main`` is tested everywhere; what no test reached was the wiring around it.
+    The container runs the ``trackledger`` console script and nothing else, so a
+    renamed function or a broken ``pyproject`` mapping would pass every other test
+    and produce an image whose ENTRYPOINT does not start.
+    """
+
+    def test_the_console_script_resolves_to_main(self) -> None:
+        from importlib.metadata import entry_points
+
+        scripts = {entry.name: entry for entry in entry_points(group="console_scripts")}
+        assert "trackledger" in scripts, "the package is not installed with its console script"
+        assert scripts["trackledger"].value == "trackledger.cli:main"
+        assert scripts["trackledger"].load() is main
+
+    def test_running_the_module_as_a_program_reaches_main_and_exits_cleanly(self) -> None:
+        import subprocess
+        import sys
+
+        result = subprocess.run(
+            [sys.executable, "-m", "trackledger.cli", "--version"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        assert result.returncode == EXIT_OK
+        assert f"trackledger {__version__}" in result.stdout
+
+    def test_the_exit_code_of_main_is_the_process_exit_code(self) -> None:
+        import subprocess
+        import sys
+
+        result = subprocess.run(
+            [sys.executable, "-m", "trackledger.cli"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        assert result.returncode == EXIT_ERROR
+        assert "config-check" in result.stderr

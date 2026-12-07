@@ -228,3 +228,59 @@ class TestIdempotentConfiguration:
         get_logger(__name__).info("once_only")
         assert len(_records(stream)) == 1
         logging.getLogger().handlers.clear()
+
+
+class TestRedactionDepth:
+    """Redaction walks nested structures to a bounded depth.
+
+    The bound exists so that a self-referential structure turns a log call into a
+    redacted line rather than a hang or a ``RecursionError`` inside the logging
+    path, where an exception would take the request that was only trying to
+    report something.
+    """
+
+    @staticmethod
+    def _nest(leaf: object, depth: int) -> object:
+        value = leaf
+        for _ in range(depth):
+            value = {"inner": [value]}
+        return value
+
+    def test_the_walk_stops_at_the_bound_however_deep_the_structure_is(self) -> None:
+        """Called directly: the redaction walk's own termination, not the renderer's.
+
+        The JSON renderer has recursion limits of its own and would fail on a
+        structure this deep regardless; that is not what the bound is for.
+        """
+        from trackledger.logging import _redact_value
+
+        register_secret("deep-secret-value")
+        deep = self._nest("leaf", 5000)
+        # No RecursionError: the walk gave up at the bound and returned the rest as it was.
+        assert _redact_value(deep) is not None
+
+    def test_a_self_referential_structure_does_not_hang_the_redaction_walk(self) -> None:
+        loop: dict[str, Any] = {}
+        loop["me"] = loop
+        # The JSON renderer cannot serialise a cycle, and that is its failure to
+        # report; what is asserted is that *redaction* terminates on it.
+        from trackledger.logging import _redact_value
+
+        assert _redact_value({"loop": loop}) is not None
+
+    def test_secrets_are_redacted_at_every_depth_the_walk_covers(
+        self, captured: io.StringIO
+    ) -> None:
+        from trackledger.logging import _MAX_REDACTION_DEPTH
+
+        register_secret("covered-secret-value")
+        # Each level of `_nest` is a dict and a list, so two steps of depth apiece.
+        covered = (_MAX_REDACTION_DEPTH - 1) // 2
+        get_logger(__name__).info("nested", detail=self._nest("covered-secret-value", covered))
+        assert "covered-secret-value" not in captured.getvalue()
+
+    def test_the_bound_is_deep_enough_for_what_the_application_logs(self) -> None:
+        """Real payloads are two or three levels: an error with a detail dict holding a list."""
+        from trackledger.logging import _MAX_REDACTION_DEPTH
+
+        assert _MAX_REDACTION_DEPTH >= 6

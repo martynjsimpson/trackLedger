@@ -1146,3 +1146,33 @@ class TestFullVersusIncremental:
                 )
             ).scalar_one()
             assert remaining == 0
+
+
+class TestOversizedCandidateBlock:
+    """A block bigger than the cap is skipped, counted, and never reported as covered.
+
+    Comparing every pair in a block of thousands identically titled files is the
+    quadratic blow-up the cap exists to prevent. Skipping must not be silent: the
+    run has to say it did not look.
+    """
+
+    def test_a_block_over_the_cap_is_counted_and_coverage_is_not_claimed(
+        self, analysed: dict[str, Any]
+    ) -> None:
+        capped = analysed["settings"].model_copy(update={"analysis_max_block_size": 1})
+        result = AnalysisEngine(analysed["factory"], capped).run(
+            analysed["library_id"], mode="full"
+        )
+
+        assert result.status is AnalysisStatus.COMPLETED
+        assert result.progress.blocks_capped > 0, "the fixture library has blocks of two or more"
+        assert result.coverage_complete is False
+
+    def test_the_uncapped_run_afterwards_claims_coverage_again(
+        self, analysed: dict[str, Any]
+    ) -> None:
+        result = AnalysisEngine(analysed["factory"], analysed["settings"]).run(
+            analysed["library_id"], mode="full"
+        )
+        assert result.progress.blocks_capped == 0
+        assert result.coverage_complete is True

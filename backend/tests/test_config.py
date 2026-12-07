@@ -349,3 +349,115 @@ class TestSqlalchemyUrlRobustness:
         stripped = settings.model_copy(update={"database_url": None, "db_password": None})
         with pytest.raises(ConfigurationError, match="No database credentials"):
             _ = stripped.sqlalchemy_url
+
+
+class TestBlankValuesAreAbsentValues:
+    """An empty variable means "not set".
+
+    Compose turns ``${DATABASE_URL:-}`` into an empty string rather than omitting
+    the variable, and Portainer makes blank variables trivially easy to create.
+    Without this the blank was parsed as a real value, which surfaced as "Could not
+    parse SQLAlchemy URL from given URL string" the first time the production stack
+    started. Covered only indirectly until now.
+    """
+
+    @pytest.mark.parametrize("blank", ["", " ", "   \t"])
+    def test_a_blank_database_url_does_not_override_the_discrete_variables(
+        self, make_settings: SettingsFactory, blank: str
+    ) -> None:
+        settings = make_settings(DATABASE_URL=blank, DB_PASSWORD="from-discrete")
+        assert settings.database_url is None
+        assert settings.database_url_is_override is False
+        assert "from-discrete" in settings.sqlalchemy_url.get_secret_value()
+
+    def test_the_failure_it_fixed_through_the_real_environment(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """What the container actually sees, rather than a keyword argument."""
+        monkeypatch.setenv("DATABASE_URL", "")
+        monkeypatch.setenv("DB_PASSWORD", "from-the-environment")
+        settings = load_settings(_env_file=None)
+        assert settings.database_url_is_override is False
+        assert settings.sqlalchemy_url.get_secret_value().startswith("postgresql+psycopg://")
+
+    @pytest.mark.parametrize(
+        ("variable", "attribute"),
+        [
+            ("TRACKLEDGER_OWNER_PASSWORD", "owner_password"),
+            ("DB_API_PASSWORD", "db_api_password"),
+            ("DB_WORKER_PASSWORD", "db_worker_password"),
+            ("TRACKLEDGER_BUILD_SHA", "build_sha"),
+        ],
+    )
+    def test_every_optional_setting_treats_blank_as_unset(
+        self, make_settings: SettingsFactory, variable: str, attribute: str
+    ) -> None:
+        settings = make_settings(**{variable: ""})
+        assert getattr(settings, attribute) is None
+
+    def test_a_blank_owner_password_still_fails_authentication_setup(
+        self, make_settings: SettingsFactory
+    ) -> None:
+        """Blank is absent, and absent has no default: it must not become an empty password."""
+        from trackledger.api.auth import owner_password_hash
+
+        settings = make_settings(TRACKLEDGER_OWNER_PASSWORD="")
+        with pytest.raises(RuntimeError, match="TRACKLEDGER_OWNER_PASSWORD is not set"):
+            owner_password_hash(settings)
+
+    def test_a_blank_required_password_is_reported_as_missing_not_as_empty(self) -> None:
+        with pytest.raises(ConfigurationError) as caught:
+            load_settings(_env_file=None, DB_PASSWORD="")
+        assert "DB_PASSWORD" in str(caught.value)
+
+    def test_a_real_value_is_untouched(self, make_settings: SettingsFactory) -> None:
+        assert make_settings(TRACKLEDGER_BUILD_SHA="abc123").build_sha == "abc123"
+
+
+class TestSettingsAsJson:
+    """The operator-facing summary, asserted directly rather than through the CLI."""
+
+    def test_is_valid_indented_json_with_stable_key_order(self, settings: Settings) -> None:
+        from trackledger.config import settings_as_json
+
+        rendered = settings_as_json(settings)
+        assert json.loads(rendered) == settings.safe_summary()
+        assert rendered.startswith('{\n  "')
+        keys = [line.split('"')[1] for line in rendered.splitlines() if line.startswith('  "')]
+        assert keys == sorted(keys), "keys are sorted so two summaries can be diffed"
+
+    def test_has_every_documented_section(self, settings: Settings) -> None:
+        from trackledger.config import settings_as_json
+
+        summary = json.loads(settings_as_json(settings))
+        for section in (
+            "database",
+            "logging",
+            "api",
+            "auth",
+            "mounts",
+            "library",
+            "workers",
+            "jobs",
+        ):
+            assert section in summary, section
+        assert summary["database"]["source"] == "DB_* variables"
+        assert summary["auth"]["configured"] is False
+
+    def test_never_contains_a_secret(self, make_settings: SettingsFactory) -> None:
+        from trackledger.config import settings_as_json
+
+        settings = make_settings(
+            TRACKLEDGER_OWNER_PASSWORD="owner-secret-value",
+            DB_API_PASSWORD="api-secret-value",
+            DB_WORKER_PASSWORD="worker-secret-value",
+        )
+        rendered = settings_as_json(settings)
+        for secret in (
+            AWKWARD_PASSWORD,
+            "owner-secret-value",
+            "api-secret-value",
+            "worker-secret-value",
+        ):
+            assert secret not in rendered
+        assert json.loads(rendered)["auth"]["configured"] is True

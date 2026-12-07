@@ -1,0 +1,139 @@
+"""Migrations against a database that holds data, not an empty schema.
+
+The round-trip tests upgrade, downgrade and upgrade an empty database. Two things
+only show up with rows present: the 0005 downgrade, which is designed to refuse
+once fingerprint evidence exists (ADR-0025), and a library row created by an
+earlier schema version being reconciled by the current code.
+"""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
+from alembic import command as alembic_command
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import sessionmaker
+
+from trackledger.catalogue.scanner import Scanner
+from trackledger.config import load_settings
+from trackledger.persistence.analysis import EvidenceMechanism, EvidenceStatus, FileEvidence
+from trackledger.persistence.catalogue import File, FileRevision, Library, ScanMode
+from trackledger.persistence.library import ensure_library
+from trackledger.persistence.schema import alembic_config, current_revision, expected_head
+
+if TYPE_CHECKING:
+    from alembic.config import Config
+    from sqlalchemy.engine import Engine
+    from sqlalchemy.orm import Session
+
+pytestmark = pytest.mark.integration
+
+_FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "music"
+
+
+def _mp3() -> Path:
+    for candidate in sorted(_FIXTURES.rglob("*.mp3")):
+        if "_quarantine" not in candidate.parts and "malformed" not in candidate.name:
+            return candidate
+    pytest.skip("no usable fixture MP3")
+
+
+class TestDowngradeRefusesWhileFingerprintsExist:
+    @pytest.fixture
+    def populated(
+        self, migrated_engine: Engine, test_database_url: str, tmp_path: Path
+    ) -> tuple[Config, sessionmaker[Session]]:
+        music = tmp_path / "music"
+        music.mkdir()
+        shutil.copy(_mp3(), music / "a.mp3")
+        (tmp_path / "assets").mkdir()
+        factory = sessionmaker(migrated_engine, expire_on_commit=False)
+        with factory() as session, session.begin():
+            library = Library(name="L", root_path=str(music))
+            session.add(library)
+            session.flush()
+            library_id = library.id
+        Scanner(factory, assets_dir=tmp_path / "assets").scan(library_id, mode=ScanMode.FULL)
+        with factory() as session, session.begin():
+            revision = session.execute(select(FileRevision)).scalars().first()
+            assert revision is not None
+            session.add(
+                FileEvidence(
+                    library_id=library_id,
+                    file_id=revision.file_id,
+                    revision_id=revision.id,
+                    mechanism=EvidenceMechanism.FINGERPRINT.value,
+                    status=EvidenceStatus.OK.value,
+                    value=",".join(
+                        str(n * 2654435761 % 4294967296) for n in range(1, 900)
+                    ),  # incompressible, past the btree limit
+                    comparison_domain="chromaprint:v1:algorithm2",
+                    algorithm="chromaprint",
+                    algorithm_version="test",
+                    config_hash="0" * 64,
+                    detail={},
+                )
+            )
+        return alembic_config(test_database_url), factory
+
+    def test_the_downgrade_stops_and_leaves_everything_as_it_was(
+        self, populated: tuple[Config, sessionmaker[Session]], migrated_engine: Engine
+    ) -> None:
+        config, factory = populated
+        with pytest.raises(DBAPIError):
+            alembic_command.downgrade(config, "0004")
+
+        # One transaction: the steps before the failing one were undone with it.
+        assert current_revision(migrated_engine) == expected_head()
+        with factory() as session:
+            rows = session.execute(select(FileEvidence.value)).scalars().all()
+        assert len(rows) == 1
+        assert rows[0] is not None
+        assert len(rows[0]) > 2704
+
+    def test_the_documented_remedy_lets_it_proceed_and_the_upgrade_returns(
+        self, populated: tuple[Config, sessionmaker[Session]], migrated_engine: Engine
+    ) -> None:
+        config, factory = populated
+        with factory() as session, session.begin():
+            session.execute(text("DELETE FROM file_evidence WHERE mechanism = 'fingerprint'"))
+        alembic_command.downgrade(config, "0004")
+        assert current_revision(migrated_engine) == "0004"
+        alembic_command.upgrade(config, "head")
+        assert current_revision(migrated_engine) == expected_head()
+
+
+class TestLibraryFromAnEarlierSchema:
+    def test_a_row_written_at_0002_is_reconciled_not_duplicated(
+        self, clean_engine: Engine, test_database_url: str, tmp_path: Path
+    ) -> None:
+        config = alembic_config(test_database_url)
+        alembic_command.upgrade(config, "0002")
+        with clean_engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO library (id, name, root_path) VALUES (gen_random_uuid(), 'Old name', '/old-root')"
+                )
+            )
+        alembic_command.upgrade(config, "head")
+
+        settings = load_settings(
+            _env_file=None,
+            DATABASE_URL=test_database_url,
+            TRACKLEDGER_MUSIC_DIR="/music",
+            TRACKLEDGER_LIBRARY_NAME="New name",
+        )
+        factory = sessionmaker(clean_engine)
+        with factory() as session, session.begin():
+            before = session.execute(select(Library.id)).scalar_one()
+            library = ensure_library(session, settings)
+            assert library.id == before
+        with factory() as session:
+            rows = session.execute(select(Library)).scalars().all()
+            assert len(rows) == 1
+            assert (rows[0].name, rows[0].root_path) == ("New name", "/music")
+            assert session.execute(select(File)).scalars().all() == []
