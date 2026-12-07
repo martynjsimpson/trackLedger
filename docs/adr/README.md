@@ -7,38 +7,46 @@ baseline. An ADR records a decision that **deviates from that baseline**, **reso
 left open**, or **chose between materially different options** where the rationale would not be obvious from
 the code later.
 
+**Nobody reads these as documents.** A record is consulted when a later session needs to know why something
+is the way it is, or when the owner notices a decision they dislike and asks an agent to explain it. So a
+record does not have to be readable — it has to be **explainable on demand**. That fixes what it must contain
+and frees how it reads. Read the index first; open a record only when its decision line says it matters.
+
 ## Index
 
-| # | Title | Status | Deviation? |
-|---|---|---|---|
-| [0001](0001-toolchain-and-runtime-versions.md) | Toolchain and runtime versions | Accepted | No — resolves an open item |
-| [0002](0002-apache-2-licence.md) | Apache-2.0 licence | Accepted | No — confirms the recommendation |
-| [0003](0003-database-credential-contract.md) | Database credential contract | Accepted | **Yes** — owner approved |
-| [0004](0004-single-database-role-in-0-1.md) | Single application database role in release 0.1 | Accepted | **Yes** — owner approved |
-| [0005](0005-read-only-mount-verification.md) | Verifying the read-only music mount without writing to it | Accepted — extended by [0007](0007-library-access-mode-detection.md) | No — resolves an open item |
-| [0006](0006-synchronous-database-access.md) | Synchronous database access throughout | Accepted | No — resolves an open item |
-| [0007](0007-library-access-mode-detection.md) | Library access is a detected mode, not a fixed assumption | Accepted | No — refines an open item |
-| [0008](0008-configurable-container-uid-gid.md) | Configurable container UID and GID (PUID/PGID) | Accepted | No — implements a requirement |
-| [0009](0009-no-ffmpeg-in-release-0-2.md) | No FFmpeg in release 0.2 | Accepted | **Yes** — owner approved |
-| [0010](0010-technical-properties-on-the-revision.md) | Technical audio properties on the revision | Accepted | Minor — see the ADR |
-| [0011](0011-library-provisioned-from-configuration.md) | The library is provisioned from configuration by the migration task | Accepted | No |
-| [0012](0012-real-world-text-is-not-storable-text.md) | Real-world tag text is cleaned and fitted; each file is isolated in a savepoint | Accepted | No |
-| [0013](0013-issue-counts-are-about-audio.md) | Issue counts are about audio; files that are not audio get their own tile and filter | Accepted | No |
-| [0014](0014-per-format-reader-versions.md) | Reader versions are per format, and re-reading refreshes the observation | Accepted | Minor — see the ADR |
-| [0015](0015-bitrate-is-not-comparable-across-codecs.md) | A bitrate belongs to its codec, and is never compared across codecs | Accepted — extended by [0020](0020-cross-codec-quality-is-held-for-review.md) | No |
-| [0016](0016-ffmpeg-and-chromaprint-as-separate-programs.md) | FFmpeg and Chromaprint arrive in 0.3 as separate programs, and are optional at runtime | Accepted | No — discharges [0009](0009-no-ffmpeg-in-release-0-2.md) |
-| [0017](0017-encoded-payload-hash-domains.md) | What an encoded-payload hash covers, per container, and why decoded comparison is lossless-only | Accepted | No — resolves an open item |
-| [0018](0018-equality-groups-and-fuzzy-pairs.md) | Equality is grouped, similarity is paired, and group identity is derived | Accepted | No |
-| [0019](0019-one-library-operation-at-a-time.md) | One operation per library, through an explicit reservation | Accepted | No |
-| [0020](0020-cross-codec-quality-is-held-for-review.md) | Cross-codec quality is incomparable by default, with one configurable exception | Accepted | No |
-| [0021](0021-fingerprint-thresholds-and-coverage.md) | Acoustic classification needs similarity, coverage and duration; coverage is measured against the longer track | Accepted | No — resolves an open item |
-| [0022](0022-the-worker-proves-the-assets-mount-writable.md) | The worker proves the assets mount is writable, because the API holds it read-only | Accepted | No |
-| [0023](0023-peak-envelopes-are-a-per-revision-cached-artefact.md) | Peak envelopes are a per-revision cached artefact, generated lazily in a media pool | Accepted | Minor — see the ADR |
-| [0024](0024-one-resolution-path-for-library-media.md) | One resolution path for library media, and the framework's range implementation | Accepted | No — implements a requirement |
-| [0025](0025-equality-indexes-cover-only-grouped-mechanisms.md) | Equality indexes cover only the mechanisms that group, and the value they index is bounded | Accepted | No — corrects an index against the model |
-| [0026](0026-a-dom-test-environment-and-an-explicit-media-fake.md) | A DOM test environment, opted into per file, and an explicit media fake | Accepted | No — resolves a position recorded in code |
-| [0027](0027-client-side-user-preferences.md) | Client-side user preferences: one namespaced versioned store, discarded rather than migrated | Accepted | No — resolves an open item |
-| [0028](0028-the-theme-is-a-shared-module-and-overrides-are-bounded.md) | The theme is a shared module, and an app-wide component override is bounded to the defect it answers | Accepted | No — resolves an open item |
+Every line carries the decision, not just the title, so that one short file answers most questions without
+opening anything. Adding that line is part of recording the decision, not a follow-up.
+
+| # | Title | Decision | Status | Deviation? |
+|---|---|---|---|---|
+| [0001](0001-toolchain-and-runtime-versions.md) | Toolchain and runtime versions | Python 3.13, Node 24 LTS, TypeScript 6.0.3, PostgreSQL 16 — each pinned in a file rather than a document | Accepted | No — resolves an open item |
+| [0002](0002-apache-2-licence.md) | Apache-2.0 licence | Apache-2.0, with `LICENSE` committed verbatim and third-party terms carved out in `NOTICE`; provider metadata and artwork are not covered | Accepted | No — confirms the recommendation |
+| [0003](0003-database-credential-contract.md) | Database credential contract | Discrete `DB_*` variables are canonical rather than a composed URL, and `DB_PASSWORD` is required with no default | Accepted | **Yes** — owner approved |
+| [0004](0004-single-database-role-in-0-1.md) | Single application database role in release 0.1 | One application role serves migrations, API and both workers in 0.1; the split is required work for 0.2, not an aspiration | Accepted | **Yes** — owner approved |
+| [0005](0005-read-only-mount-verification.md) | Verifying the read-only music mount without writing to it | Production reads the kernel `ro` flag and never attempts a write against the music mount; only the synthetic fixture mount is write-probed | Accepted — extended by [0007](0007-library-access-mode-detection.md) | No — resolves an open item |
+| [0006](0006-synchronous-database-access.md) | Synchronous database access throughout | Synchronous SQLAlchemy 2 in API, workers, migrations and tests, with FastAPI endpoints declared `def` so they run in the threadpool | Accepted | No — resolves an open item |
+| [0007](0007-library-access-mode-detection.md) | Library access is a detected mode, not a fixed assumption | Detection reports an observed mount fact and policy decides what to do about it; the two are kept separate | Accepted | No — refines an open item |
+| [0008](0008-configurable-container-uid-gid.md) | Configurable container UID and GID (PUID/PGID) | Backend services accept `PUID` and `PGID`, defaulting to the image's own `10001:10001` so a deployment that sets neither behaves exactly as before | Accepted | No — implements a requirement |
+| [0009](0009-no-ffmpeg-in-release-0-2.md) | No FFmpeg in release 0.2 | Mutagen alone for 0.2; FFmpeg arrives with the release that first needs it, together with the licence review | Accepted | **Yes** — owner approved |
+| [0010](0010-technical-properties-on-the-revision.md) | Technical audio properties on the revision | `file_revision` carries the technical properties, all nullable so unavailable is distinguishable from zero; `audio_analysis` is created by the release that first produces one | Accepted | Minor — see the ADR |
+| [0011](0011-library-provisioned-from-configuration.md) | The library is provisioned from configuration by the migration task | `ensure_library()` runs inside `apply_migrations()`, idempotent and reconciling, so a changed variable takes effect on redeployment rather than being silently ignored | Accepted | No |
+| [0012](0012-real-world-text-is-not-storable-text.md) | Real-world tag text is cleaned and fitted; each file is isolated in a savepoint | Values are cleaned and fitted at the point of writing, with column widths introspected from the models rather than restated as constants | Accepted | No |
+| [0013](0013-issue-counts-are-about-audio.md) | Issue counts are about audio; files that are not audio get their own tile and filter | Every issue predicate is wrapped to exclude non-audio in the one place the predicates are defined, so a count and the view it opens cannot disagree | Accepted | No |
+| [0014](0014-per-format-reader-versions.md) | Reader versions are per format, and re-reading refreshes the observation | A reader version is declared per suffix, so adding a format's reader does not invalidate observations of the others | Accepted | Minor — see the ADR |
+| [0015](0015-bitrate-is-not-comparable-across-codecs.md) | A bitrate belongs to its codec, and is never compared across codecs | Every bitrate is stored with the source it was measured from, and two bitrates from different sources are never compared | Accepted — extended by [0020](0020-cross-codec-quality-is-held-for-review.md) | No |
+| [0016](0016-ffmpeg-and-chromaprint-as-separate-programs.md) | FFmpeg and Chromaprint arrive in 0.3 as separate programs, and are optional at runtime | Debian's `ffmpeg` and `libchromaprint-tools`, invoked as separate programs through argument arrays, detected at runtime and optional — an absent one degrades its mechanism rather than the release | Accepted | No — discharges [0009](0009-no-ffmpeg-in-release-0-2.md) |
+| [0017](0017-encoded-payload-hash-domains.md) | What an encoded-payload hash covers, per container, and why decoded comparison is lossless-only | A hash covers the audio payload only, with each container's tag and header regions named and excluded; decoded comparison stays lossless-only | Accepted | No — resolves an open item |
+| [0018](0018-equality-groups-and-fuzzy-pairs.md) | Equality is grouped, similarity is paired, and group identity is derived | Equality forms groups and similarity forms pairs, and a pair already inside an equality group never also becomes a candidate | Accepted | No |
+| [0019](0019-one-library-operation-at-a-time.md) | One operation per library, through an explicit reservation | A `library_operation` row under a partial unique index makes at most one exist, and the owning job's lease rather than the row is the fence | Accepted | No |
+| [0020](0020-cross-codec-quality-is-held-for-review.md) | Cross-codec quality is incomparable by default, with one configurable exception | `compare_quality` has a fourth answer, `INCOMPARABLE`, and it means unknown rather than about the same | Accepted | No |
+| [0021](0021-fingerprint-thresholds-and-coverage.md) | Acoustic classification needs similarity, coverage and duration; coverage is measured against the longer track | A pair is probably the same recording only when similarity, coverage of the longer fingerprint and duration difference all hold together | Accepted | No — resolves an open item |
+| [0022](0022-the-worker-proves-the-assets-mount-writable.md) | The worker proves the assets mount is writable, because the API holds it read-only | The worker performs the write probe and records the outcome with its heartbeat; the API reports that result alongside its own read probe, and neither mount's permissions change | Accepted | No |
+| [0023](0023-peak-envelopes-are-a-per-revision-cached-artefact.md) | Peak envelopes are a per-revision cached artefact, generated lazily in a media pool | Envelopes are cached per revision, generated lazily in a bounded media pool, and decoded with no new dependency | Accepted | Minor — see the ADR |
+| [0024](0024-one-resolution-path-for-library-media.md) | One resolution path for library media, and the framework's range implementation | All library media resolves through one function in `media/resolution.py`, and byte-range handling is left to the framework | Accepted | No — implements a requirement |
+| [0025](0025-equality-indexes-cover-only-grouped-mechanisms.md) | Equality indexes cover only the mechanisms that group, and the value they index is bounded | The evidence-value index is restricted to the mechanisms that group and the indexed value is bounded, in one migration with no data repair | Accepted | No — corrects an index against the model |
+| [0026](0026-a-dom-test-environment-and-an-explicit-media-fake.md) | A DOM test environment, opted into per file, and an explicit media fake | `jsdom` and Testing Library as exactly pinned development-only dependencies, opted into per file, with media faked explicitly rather than stubbed per test | Accepted | No — resolves a position recorded in code |
+| [0027](0027-client-side-user-preferences.md) | Client-side user preferences: one namespaced versioned store, discarded rather than migrated | One module declares every preference as a key, version, default and validator together, and a version change discards the stored value rather than migrating it | Accepted | No — resolves an open item |
+| [0028](0028-the-theme-is-a-shared-module-and-overrides-are-bounded.md) | The theme is a shared module, and an app-wide component override is bounded to the defect it answers | `theme.ts` is exported and imported by both the app and the test harness, and an app-wide component override may change only the properties of the defect it answers | Accepted | No — resolves an open item |
 
 ## Status values
 
@@ -64,8 +72,52 @@ Routine engineering choices do not need one. If the code makes the reasoning obv
 
 ## Format
 
-Copy [`TEMPLATE.md`](TEMPLATE.md). Number sequentially, never reuse a number.
+Copy [`TEMPLATE.md`](TEMPLATE.md). Number sequentially, never reuse a number. A record carries these fields
+and no others:
 
-Every ADR carries a **Verification** section, because this project does not accept decisions justified by
-assumption. If a decision rests on how a tool actually behaves, that behaviour must have been observed and
-the observation recorded — or the section must say plainly that it has not been.
+| Field | Why it is required |
+|---|---|
+| `Decision:` | One line, so the record is skippable. An agent consulting a directory of forty records pays mostly for having to open each one to find out whether it matters |
+| `Forced-by:` | The constraint or conflict that made a decision necessary. Without it the record can be recited but not explained, which is the one thing it is for |
+| `Rejected:` | One line per option — the option and the consequence that killed it. A re-litigation guard, not a courtesy: it stops a later session proposing what was already ruled out |
+| `Consequences:` | What this commits the project to, and the follow-up work with when it falls due |
+| `Verification:` | How it was validated and what was observed |
+
+Two rules come with the field set:
+
+**One decision per record.** A record weighing three separable questions is three records sharing a date.
+Splitting them is what lets a later session cite the one it means, and what stops a revisit to one reopening
+the other two.
+
+**No implementation detail.** Schemas, signatures, index definitions, algorithms, threshold tables and
+per-release task lists are not decisions — they belong in the work item's acceptance criteria, in
+`TECHNICAL_ARCHITECTURE.md`, or in the code. A record that specifies the implementation goes stale the first
+time the implementation changes, and it goes stale *silently*, because nothing re-reads a record whose
+decision still holds. The next session is then told something false by a document it has every reason to
+trust.
+
+Content that fits none of the fields is content belonging in another file. That is the test, and it is the
+reason the field set is fixed rather than advisory.
+
+Every ADR carries **Verification**, because this project does not accept decisions justified by assumption.
+If a decision rests on how a tool actually behaves, that behaviour must have been observed and the
+observation recorded — or the field must say plainly that it has not been.
+
+**Records 0001–0028 were written as prose — `## Context`, a section per option, `## Decision` — and were
+rewritten into the fields above on 2026-12-07.** The rewrite changed form only. No decision, reason code,
+threshold, check order or verification result was altered; the two corrections already embedded in 0024 and
+0026 are preserved verbatim, because a contradiction that was acted on has to stay visible. What was removed
+is implementation that lives elsewhere and would go stale here: table definitions, SQL, function signatures,
+API response bodies, settings tables and environment-variable names, all of which are in the models,
+migrations, generated OpenAPI schema and configuration module. Two things were added rather than removed:
+0013 and 0014 had no deviation line at all and now carry one, and the `Supersedes: nothing` lines that said
+nothing were folded into the deviation line of the record they refine. Earlier wording is in git history if
+it is ever needed.
+
+**Two records decide more than one thing**, against the one-decision rule above, and say so in a
+`Decides … together` line under their header: [0023](0023-peak-envelopes-are-a-per-revision-cached-artefact.md)
+(storage, pool and decoder) and [0026](0026-a-dom-test-environment-and-an-explicit-media-fake.md) (test
+environment and media fake). They were not split, because the numbers are cited
+over three hundred times across the code and the other records, and splitting would renumber identifiers
+that other files depend on. Splitting one is a decision of its own, and would be done by superseding rather
+than by renumbering.

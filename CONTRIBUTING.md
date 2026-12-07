@@ -223,8 +223,10 @@ Keep them focused. A reviewer who cannot hold the change in their head cannot as
 
 ## Architecture decision records
 
-Material decisions are recorded in [`docs/adr/`](docs/adr/) as `NNNN-short-title.md`, following the existing
-format: context, options considered, decision, consequences, and how it was verified.
+Material decisions are recorded in [`docs/adr/`](docs/adr/) as `NNNN-short-title.md`.
+[`docs/adr/TEMPLATE.md`](docs/adr/TEMPLATE.md) governs the fields and
+[`docs/adr/README.md`](docs/adr/README.md) explains why each is required; one decision per record, no
+implementation detail, and a line in the index carrying the decision itself.
 
 Write an ADR when you deviate from the specifications, choose between materially different approaches, pin or
 change a dependency for a compatibility reason, or make a decision whose rationale will not be obvious from
