@@ -2,7 +2,7 @@
 
 Version: 0.3.11
 Branch: release/trackledger-0.3.11
-Status: ready-for-release
+Status: released
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -264,6 +264,20 @@ rather than the fixtures. A test that can only fail on one platform is worth tre
 category.
 
 ## Deferred items for PM
+
+- **The changelog's `(Released)` marker stopped at 0.3.9 and is documented nowhere.** Entries
+  0.3.5 through 0.3.9 carry `(Released)` in their heading; 0.3.10 and 0.3.11 do not, though both
+  shipped. Nothing in `CONTRIBUTING.md` or the manifest asks for it, so there is no rule to
+  follow and no way to tell a missing marker from an unreleased version. Not fixed here: adding
+  it to 0.3.11 alone would have implied 0.3.10 never shipped, and amending released entries is
+  not a release-time call. Either mark every shipped entry or drop the marker from the older
+  ones and let the tag be the record — the second is cheaper and already how 0.3.10 and 0.3.11
+  read.
+- **0.3.10 was never set to `Status: released`.** Its last status write was
+  `c6f6bf6 docs(release): mark 0.3.10 verified and ready for release`, and closeout followed
+  without the transition. 0.3.11 has it. Worth knowing because the status line is what anything
+  outside the release session reads, so a release that ships while still reading
+  `ready-for-release` is indistinguishable from one that stalled.
 
 - **`frontend/package-lock.json` records version `0.3.9` and is not a declared version mirror.**
   Found by the release coordinator while writing the 0.3.11 bump. `docs/work/project.yml` lists
