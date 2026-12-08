@@ -15,6 +15,79 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+## 0.3.11 — Verification
+
+**No user-facing change, deliberately.** This release is about the project's own verification
+rather than the product: nothing it contains alters what the application does, and there is
+accordingly nothing in it to try out. It was taken before the 0.4 work because the 0.3.10
+release found two gaps in its own verification.
+
+- The standing list of tests deliberately not written is retired. All 148 of its entries were
+  judged once, on whether each would catch something the suite would otherwise miss: 81 tests
+  written, 37 confirmed already covered by a test that exists, 28 dropped with the reason
+  recorded, 2 closed by this release's frontend work. Two entries marked resolved turned out
+  not to be, and are now actually covered. The judged file is preserved in git history at its
+  deletion commit; no copy is kept in the repository.
+- The test suite grew from 1090 to 1381 backend tests, and from 240 frontend tests in 21 files
+  to 267 in 25.
+- The central theme's Drawer and Modal footer-offset overrides are under test for the first
+  time. They shipped untested because the test harness mounted the provider without the
+  theme; 0.3.10 made them testable and added no tests for them.
+- Four badge states the fixture library could not produce — an automatically matched pair, a
+  recorded owner verdict, a review gone stale, and a degraded system status — are now
+  reachable by tests that establish them, so the longest labels REQ-033 named can be asserted
+  rather than assumed.
+- `CONTRIBUTING.md` now records that running `pytest` directly, with the test-database URL
+  unset, resets whichever database is listening on the development port. It names the port,
+  the credentials and the database, so a reader can tell whether their own is at risk. The
+  behaviour arrived in 0.3.5 and was documented only in a module docstring until now.
+
+### Measured badge geometry
+
+Recorded here because it is a hand measurement that no test reproduces. Method, stated so it
+is comparable with 0.3.10's: the application was driven at each width with the backend and a
+seeded throwaway database, and per badge the root and label `scrollWidth` were compared
+against `clientWidth` — the same overflow test 0.3.10 used — plus the text range's rectangle
+against the badge's own box, the label's `text-overflow`, and whether any non-scrolling
+`overflow: hidden` ancestor cuts the text. That last check is new in this release and is
+stronger than 0.3.10's, which compared each badge only against its own box. Row heights are
+`getBoundingClientRect().height`.
+
+No badge clips at 1440, 1024, 768 or 390 pixels, on the duplicate group list, the group
+drawer, candidate pairs or Settings. Label sizes are constant across widths, the badges not
+being shrinkable:
+
+| Label | Width × height (px) |
+| --- | --- |
+| Automatically matched | 149.2 × 16 |
+| you judged: equivalent | 147.7 × 16 |
+| you judged: distinct | 132.1 × 16 |
+| changed since reviewed | 150.5 × 16 |
+| 1 changed | 71.1 × 16 |
+| ! Degraded | 94.3 × 20 |
+
+Maximum row height in pixels by viewport width:
+
+| Table | 1440 | 1024 | 768 | 390 |
+| --- | --- | --- | --- | --- |
+| Duplicate group row | 55.6 | 75.9 | 75.9 | 75.9 |
+| Catalogue rows | 43 | 43 | 55.6 | 55.6 |
+| Settings rows | 43 | 61.6 | 81.9 | 142.8 |
+
+Settings rows grow as columns narrow, which is the layout working rather than failing. These
+are absolute figures; unlike 0.3.10's they have no before-and-after pair, because this release
+changed no layout — it only made states reachable that could not previously be rendered.
+
+### Known and deliberate
+
+- A second Retry of a cancelled scan returns 200 and leaves two queued scans. Found by this
+  release's audit and not fixed by it, because the item that found it writes tests rather than
+  backend code. It is pinned by a strict expected-failure test, so the test fails the moment
+  the endpoint is corrected and the marker cannot outlive the defect.
+- One test cannot run on macOS, needing a filename the filesystem refuses to create. It skips
+  with that reason stated and runs on Linux CI, so a local run on a Mac is one test short of a
+  CI run.
+
 ## 0.3.10 — Catalogue search, sorting and columns
 
 - Catalogue search now matches every word wherever each one appears, so a search combining an artist word and an album word finds the track even though the words come from different fields. A search accepts up to eight words, and `%` and `_` are searched for as characters rather than as wildcards.
