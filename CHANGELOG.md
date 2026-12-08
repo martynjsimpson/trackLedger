@@ -17,10 +17,12 @@ invented history reads exactly like a real one.
 
 ## 0.3.11 — Verification
 
-**No user-facing change, deliberately.** This release is about the project's own verification
-rather than the product: nothing it contains alters what the application does, and there is
-accordingly nothing in it to try out. It was taken before the 0.4 work because the 0.3.10
-release found two gaps in its own verification.
+**One fix aside, no user-facing change, deliberately.** This release is about the project's
+own verification rather than the product: apart from the concurrency fix recorded below,
+nothing it contains alters what the application does, and there is accordingly little in it to
+try out. It was taken before the 0.4 work because the 0.3.10 release found two gaps in its own
+verification. The fix is here because a test written for this release found a real defect,
+which is what the release was for.
 
 - The standing list of tests deliberately not written is retired. All 148 of its entries were
   judged once, on whether each would catch something the suite would otherwise miss: 81 tests
@@ -28,7 +30,7 @@ release found two gaps in its own verification.
   recorded, 2 closed by this release's frontend work. Two entries marked resolved turned out
   not to be, and are now actually covered. The judged file is preserved in git history at its
   deletion commit; no copy is kept in the repository.
-- The test suite grew from 1090 to 1381 backend tests, and from 240 frontend tests in 21 files
+- The test suite grew from 1090 to 1382 backend tests, and from 240 frontend tests in 21 files
   to 267 in 25.
 - The central theme's Drawer and Modal footer-offset overrides are under test for the first
   time. They shipped untested because the test harness mounted the provider without the
@@ -41,6 +43,16 @@ release found two gaps in its own verification.
   unset, resets whichever database is listening on the development port. It names the port,
   the credentials and the database, so a reader can tell whether their own is at risk. The
   behaviour arrived in 0.3.5 and was documented only in a module docstring until now.
+
+### Fixed
+
+- Two simultaneous requests to scan or analyse the same library no longer give one of them an
+  internal error. Which caller wins is settled by a database constraint, and the loser was
+  told so properly only when it owned no transaction of its own — but every real caller owns
+  one, so in practice the loser received the raw constraint violation and found its
+  transaction already discarded. The losing caller now gets the ordinary "library is busy"
+  refusal, with its transaction intact. Found by a race test written for this release, which
+  failed on CI after passing on macOS, where the threads did not collide.
 
 ### Measured badge geometry
 

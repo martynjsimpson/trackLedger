@@ -227,6 +227,42 @@ the owner's removal of `docs/TEST_DEBT.md` from `docs/work/project.yml` and the 
 re-run, which must happen before the file is deleted. WORK-039, WORK-040 and WORK-029 depend on
 nothing outside the repository. No item depends on an unrun spike.
 
+## Scope added during verification
+
+One change in this release was not proposed in its scope. It is recorded here rather than
+folded silently into the items above.
+
+**A concurrency defect in `acquire()`, found by WORK-040's own race test.** The test raced six
+callers at one library's reservation. It passed on macOS throughout development and failed on
+Linux CI, where the threads genuinely collided: two losers received
+`InvalidRequestError` wrapping the constraint violation instead of `LibraryBusyError`, because
+`acquire()` recovered from a lost insert with `session.rollback()`, which discards the
+caller's transaction. Both production call sites — `analysis/engine.py:337` and
+`jobs/scan_handler.py:101` — call it inside a transaction they own, so the loser's transaction
+was dead before `acquire()` could ask who had won. In production that is a 500 on one of two
+simultaneous scan requests.
+
+Fixed in `backend/trackledger/analysis/reservations.py` with a `begin_nested()` savepoint, so
+only the rejected insert is rolled back. Verified by reproducing the CI error deterministically
+against the unfixed code and confirming it is gone against the fix.
+
+A second test went in alongside it, because the threaded test cannot be relied on to reach this
+path: on this Mac the unfixed code still passed it. The new test blinds the pre-insert check for
+one call, so the loss is certain whatever the scheduler does, and asserts that the loser gets
+`LibraryBusyError` and keeps a usable transaction. Checked in both directions — it fails against
+the unfixed code and passes against the fix. Backend tests: 1382 passing, one skipped on macOS,
+one strict expected failure.
+
+The alternative was a strict expected-failure test pinning the defect and shipping without the
+fix, as this release did for the double-Retry defect. It was not taken: this one is reachable
+from the API on a concurrent path, and the fix is small and provable. The owner was told the
+scope had grown and that the pin remained available.
+
+For the PM at closeout: this is the second finding in this release where a green test's reach
+was narrower than its name implied, and the first where the narrowness was the operating system
+rather than the fixtures. A test that can only fail on one platform is worth treating as a
+category.
+
 ## Deferred items for PM
 
 - **`frontend/package-lock.json` records version `0.3.9` and is not a declared version mirror.**
