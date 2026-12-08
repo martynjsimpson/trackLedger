@@ -2,7 +2,7 @@
 
 Version: 0.3.11
 Branch: release/trackledger-0.3.11
-Status: testing
+Status: ready-for-release
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -81,7 +81,7 @@ at any point.
 
 ### WORK-039 - Close the two gaps 0.3.10 left in what the frontend tests can reach
 Source: v0.3.10 (release finding, no request)
-Type: audit | Priority: medium | Status: ready
+Type: audit | Priority: medium | Status: done
 Two places where the frontend tests cannot reach the behaviour they are meant to cover, both
 found during 0.3.10 and both deliberately left, because fixing either would have been scope
 creep on a badge item. The theme's Drawer and Modal overrides have never been asserted -
@@ -93,7 +93,7 @@ four. Full acceptance criteria in `backlog.yml`.
 
 ### WORK-040 - Decide each outstanding test-debt entry on its merits, and write the ones that earn it
 Source: REQ-037
-Type: audit | Priority: medium | Status: ready
+Type: audit | Priority: medium | Status: done
 The substance of the owner's request, and the largest item here. 517 lines, 39 entries, judged
 one at a time against a single bar: does this catch something the suite would otherwise miss?
 Write those, drop the rest with the reason recorded, and confirm rather than trust the sections
@@ -104,7 +104,7 @@ acceptance criteria in `backlog.yml`.
 
 ### WORK-041 - Retire the test-debt list and clear what points at it
 Source: REQ-037
-Type: chore | Priority: low | Status: ready
+Type: chore | Priority: low | Status: done
 The completion of the same request. Three backend test modules and the active-release record
 point at the file by name and need editing by hand; `docs/adr/0012` also cites it and is
 deliberately left alone. The deletion itself comes last, after the owner has removed the path
@@ -114,7 +114,7 @@ criteria in `backlog.yml`.
 
 ### WORK-029 - Record that a bare pytest run resets whichever database is listening on the development port
 Source: v0.3.5 (release finding, no request)
-Type: chore | Priority: low | Status: ready
+Type: chore | Priority: low | Status: done
 Carried since 0.3.5 and blocked for want of a writer until this session. WORK-024 gave the
 database probe a fallback to the development database, which means a direct `pytest` with the
 test URL unset now resets the public schema of whatever is on the development port instead of
