@@ -2,7 +2,7 @@
 
 Version: 0.3.11
 Branch: release/trackledger-0.3.11
-Status: in-progress
+Status: testing
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
