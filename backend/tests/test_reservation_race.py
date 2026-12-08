@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import threading
 from typing import TYPE_CHECKING
+from unittest import mock
 
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from trackledger.analysis import reservations
 from trackledger.analysis.reservations import (
     LibraryBusyError,
     acquire,
@@ -112,3 +114,55 @@ def test_the_library_is_available_again_once_the_winner_lets_go(
     with factory() as session, session.begin():
         again = acquire(session, library_id, OperationKind.ANALYSIS, lease_seconds=300)  # type: ignore[arg-type]
         release(session, again)
+
+
+def test_forced_lost_insert_raises_busy_and_keeps_the_callers_transaction(
+    factory: sessionmaker[Session], library_id: object
+) -> None:
+    """Force the lost insert the threaded test only sometimes reaches.
+
+    The threaded test above needs its threads to collide, and on some machines
+    they never do: it passed on macOS while ``acquire`` was rolling back the
+    caller's whole transaction on a unique violation, and only CI, where the
+    threads genuinely collide, caught it. This one does not depend on timing.
+    The pre-insert check is blinded for its first call, so the insert goes
+    ahead against a constraint a winner has already satisfied, and the loss is
+    certain. A loser must get ``LibraryBusyError`` and keep a transaction the
+    caller can still use, since every caller owns one through ``session.begin()``.
+    """
+    with factory() as session, session.begin():
+        acquire(session, library_id, OperationKind.SCAN, lease_seconds=300)  # type: ignore[arg-type]
+
+    real = reservations.active_operation
+    pending_blind = [True]  # the first look finds nothing; every later one is real
+
+    def blinded_once(session: Session, library: object) -> object:
+        if pending_blind:
+            pending_blind.clear()
+            return None
+        return real(session, library)  # type: ignore[arg-type]
+
+    with (
+        mock.patch.object(reservations, "active_operation", side_effect=blinded_once) as lookup,
+        factory() as session,
+        session.begin(),
+    ):
+        with pytest.raises(LibraryBusyError):
+            acquire(session, library_id, OperationKind.ANALYSIS, lease_seconds=300)  # type: ignore[arg-type]
+
+        # Two lookups: the blinded pre-insert check, then the one that names
+        # the holder after the violation. Fewer means the lost-insert path
+        # never ran and this test proved nothing.
+        assert lookup.call_count == 2
+
+        session.flush()
+        session.flush()
+        live = session.scalar(
+            select(func.count())
+            .select_from(LibraryOperation)
+            .where(
+                LibraryOperation.library_id == library_id,
+                LibraryOperation.released_at.is_(None),
+            )
+        )
+        assert live == 1, "the winner's reservation, and only that, is held"

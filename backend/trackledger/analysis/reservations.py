@@ -218,16 +218,28 @@ def acquire(
     if lease_seconds is not None:
         operation.lease_expires_at = utc_now() + timedelta(seconds=lease_seconds)
 
-    session.add(operation)
     try:
-        session.flush()
+        # A savepoint, so a rejected insert rolls back only itself. Callers run
+        # this inside a transaction they own (``session.begin()``); a plain
+        # ``session.rollback()`` would end that transaction and leave the
+        # follow-up query below unable to run. The ``add`` is inside the
+        # savepoint on purpose: ``begin_nested()`` flushes whatever is already
+        # pending before it opens, so adding first would send the insert
+        # outside the savepoint and fail there.
+        with session.begin_nested():
+            session.add(operation)
+            session.flush()
     except IntegrityError as exc:
-        # Lost the race. The other party's row is what the database now holds,
-        # so report that rather than this attempt.
-        session.rollback()
+        # Lost the race: the partial unique index rejected the insert. The
+        # savepoint has rolled back, so the caller's transaction is still usable.
+        # The other party's row is what the database now holds, so report that
+        # rather than this attempt.
+        # The savepoint rollback returns ``operation`` to transient (verified),
+        # so it is no longer in the session and cannot be re-flushed later.
         holder_row = active_operation(session, library_id)
         if holder_row is not None:
             raise LibraryBusyError(holder_row.kind, holder_row.job_id) from exc
+        # The winner released between the violation and the query.
         raise LibraryBusyError(kind.value, job_id) from exc
 
     _logger.info(
