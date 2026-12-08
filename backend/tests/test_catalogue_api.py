@@ -308,6 +308,145 @@ class TestBrowse:
         assert response.status_code == 422
 
 
+class TestUserSuppliedNamesAreAllowlisted:
+    """Sort, state, issue and format name SQL columns or predicates; none may be free text."""
+
+    @pytest.mark.parametrize(
+        "params",
+        [
+            {"sort": "evil"},
+            {"sort": "path; DROP TABLE file"},
+            {"sort": "PATH"},
+            {"state": "evil"},
+            {"issue": "evil"},
+            {"format": "evil"},
+        ],
+    )
+    def test_an_unlisted_name_is_refused_not_interpreted(
+        self, client: Any, params: dict[str, str]
+    ) -> None:
+        for path in ("files", "selection"):
+            if path == "files":
+                response = client.get(f"{API_PREFIX}/catalogue/files", params=params)
+            else:
+                body = {k: v for k, v in params.items() if k != "sort"}
+                if not body:
+                    continue
+                response = client.post(f"{API_PREFIX}/catalogue/selection", json=body)
+            assert response.status_code == 422, (path, params, response.text)
+
+    def test_the_file_table_survives_the_attempt(self, client: Any) -> None:
+        client.get(f"{API_PREFIX}/catalogue/files", params={"sort": "path; DROP TABLE file"})
+        assert client.get(f"{API_PREFIX}/catalogue/files").json()["total"] == 6
+
+    def test_every_listed_sort_is_accepted_in_both_directions(self, client: Any) -> None:
+        from trackledger.api.catalogue_routes import SORTABLE
+
+        for sort in SORTABLE:
+            for direction in ("asc", "desc"):
+                response = client.get(
+                    f"{API_PREFIX}/catalogue/files", params={"sort": sort, "direction": direction}
+                )
+                assert response.status_code == 200, (sort, direction, response.text)
+
+    def test_a_direction_other_than_asc_or_desc_is_refused(self, client: Any) -> None:
+        response = client.get(f"{API_PREFIX}/catalogue/files", params={"direction": "sideways"})
+        assert response.status_code == 422
+
+
+class TestPagingBeyondOnePage:
+    """The fixture library fits on one page; a real one has thousands of artists."""
+
+    @pytest.fixture
+    def many_artists(self, catalogue: Session) -> Session:
+        from sqlalchemy import select
+
+        library = catalogue.execute(select(Library)).scalars().one()
+        run = catalogue.execute(select(ScanRun)).scalars().one()
+        for number in range(1, 8):
+            _audio(
+                catalogue,
+                library,
+                run,
+                f"Artist {number}/Album/track.mp3",
+                artist=f"Artist {number}",
+                album="Album",
+                title=f"Track {number}",
+            )
+        catalogue.commit()
+        return catalogue
+
+    def test_walking_every_browse_page_shows_each_group_exactly_once(
+        self, client: Any, many_artists: Session
+    ) -> None:
+        del many_artists
+        seen: list[Any] = []
+        page = 1
+        while True:
+            body = client.get(
+                f"{API_PREFIX}/catalogue/browse",
+                params={"by": "artist", "page": page, "page_size": 3},
+            ).json()
+            assert len(body["groups"]) <= 3
+            seen.extend(group["value"] for group in body["groups"])
+            if page >= body["pages"]:
+                break
+            page += 1
+
+        # 2 original named artists, 7 added, and the untagged file's null group.
+        assert body["total"] == 10
+        assert body["pages"] == 4
+        assert len(seen) == 10
+        assert len(set(seen)) == 10
+
+    def test_a_page_past_the_end_is_empty_not_an_error(
+        self, client: Any, many_artists: Session
+    ) -> None:
+        del many_artists
+        response = client.get(
+            f"{API_PREFIX}/catalogue/browse", params={"by": "artist", "page": 9, "page_size": 3}
+        )
+        assert response.status_code == 200
+        assert response.json()["groups"] == []
+        assert response.json()["total"] == 10
+
+    def test_walking_every_file_page_shows_each_file_exactly_once(
+        self, client: Any, many_artists: Session
+    ) -> None:
+        del many_artists
+        paths: list[str] = []
+        page = 1
+        while True:
+            body = client.get(
+                f"{API_PREFIX}/catalogue/files", params={"page": page, "page_size": 4}
+            ).json()
+            paths.extend(row["path"] for row in body["files"])
+            if page >= body["pages"]:
+                break
+            page += 1
+        assert len(paths) == body["total"] == len(set(paths))
+
+    def test_a_frozen_selection_holds_the_ids_a_listing_shows(
+        self, client: Any, many_artists: Session
+    ) -> None:
+        """What the owner is told will be acted on is what the listing displayed."""
+        del many_artists
+        for params in ({"artist": "orbital"}, {"album": "album"}, {"search": "artist"}, {}):
+            selection = client.post(f"{API_PREFIX}/catalogue/selection", json=params).json()
+            listed: set[str] = set()
+            page = 1
+            while True:
+                body = client.get(
+                    f"{API_PREFIX}/catalogue/files", params={**params, "page": page, "page_size": 4}
+                ).json()
+                listed.update(row["id"] for row in body["files"])
+                if page >= body["pages"]:
+                    break
+                page += 1
+            assert set(selection["file_ids"]) == listed, params
+            assert selection["count"] == len(listed), params
+
+
 class TestDistribution:
     """CAT-06: format and bitrate distribution."""
 
@@ -366,6 +505,30 @@ class TestJobControl:
             job["job_id"]: job["state"] for job in client.get(f"{API_PREFIX}/jobs").json()["jobs"]
         }
         assert states[job_id] == "cancelled"
+
+    @pytest.mark.xfail(
+        strict=True,
+        reason=(
+            "Found by WORK-040: a second Retry of the same job enqueues a second queued scan "
+            "(both answered 200). Reported to the backend developer; strict, so it fails the "
+            "moment the endpoint refuses or returns the existing job, and this marker must go."
+        ),
+    )
+    def test_retrying_a_cancelled_scan_twice_never_leaves_two_scans_live(self, client: Any) -> None:
+        """A double click on Retry must not start the same scan twice."""
+        job_id = self._enqueue(client)
+        client.post(f"{API_PREFIX}/jobs/{job_id}/cancel")
+
+        first = client.post(f"{API_PREFIX}/jobs/{job_id}/retry")
+        second = client.post(f"{API_PREFIX}/jobs/{job_id}/retry")
+
+        assert first.status_code == 200
+        live = [
+            job
+            for job in client.get(f"{API_PREFIX}/jobs").json()["jobs"]
+            if job["state"] in {"queued", "running"} and job["kind"] == "library_scan"
+        ]
+        assert len(live) == 1, (second.status_code, second.text)
 
     def test_a_queued_job_cannot_be_retried(self, client: Any) -> None:
         """Retrying something that has not finished would duplicate the work."""

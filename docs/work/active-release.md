@@ -1,7 +1,7 @@
 # Active Release
 
-Version: 0.3.10
-Branch: release/trackledger-0.3.10
+Version: 0.3.11
+Branch: release/trackledger-0.3.11
 Status: ready-for-release
 
 <!--
@@ -60,430 +60,357 @@ Section skeleton for a proposed release:
 
 ## Release goal
 
-Make the catalogue and the app's other tables workable on a fifty-thousand-file library.
-Six changes to how the owner reads and drives a table: search that finds a track when the
-words come from different fields, sorting by clicking the column you are looking at,
-columns you choose and keep, playback controls that read last instead of first, one
-control that clears a filter row, and badges that never cut their label off. Every item
-here is a defect or a friction the owner reported on 5 December 2026 against a product
-that already works, and none of it changes what the application knows about a file.
+Make the test suite the record of what this project has tested, and retire the list that has
+been standing in for it. Four items, all about the project's own verification rather than
+about the product: settle every one of the 39 outstanding test-debt entries on its merits and
+write the tests that earn their place, then delete the file that collected them; close the two
+gaps the 0.3.10 release found in what the frontend tests can reach; and write down the one
+testing hazard that has been recorded nowhere a reader would look. Nothing here changes what
+the application does, so there is no user-facing behaviour to verify and the changelog entry
+for this release is about the project rather than the product.
 
-Sequencing matters because four of the six touch the same table. WORK-033 is backend and
-independent, so it can run at any point. WORK-032 comes before WORK-023 and WORK-034: it
-extracts the shared sortable-header component those two then build on, and doing it after
-either would mean teaching a second copy about configurable columns. WORK-036 comes last
-of the frontend items, because its measured row-height criterion can only be checked
-against the final table.
+Sequencing. WORK-039 goes first: it extends what the harness and the fixtures can reach, and
+several of the 39 entries are "we cannot test this" entries whose honest verdict changes once
+they can. WORK-040 then judges the entries, two of which WORK-039 has already settled.
+WORK-041 goes last and cannot start earlier - it deletes the file, which requires both that
+WORK-040 has finished deciding what it says and that the owner has taken the manifest step the
+item names. WORK-029 is a single paragraph in a document nothing else here touches and can run
+at any point.
 
 ## Selected work items
 
-### WORK-033 — Catalogue search matches all of the words, wherever each one appears
-Source: REQ-029
-Type: bug | Priority: high | Status: done
-Searching for "Prince purple" returns nothing although the library holds several copies of
-Purple Rain by Prince. The whole query string becomes one LIKE pattern matched separately
-against artist, title, album and path, so two words only match where they sit adjacent
-inside one field. Split on whitespace; require every term to match; match each term against
-any of the four fields. Escape LIKE's own `%` and `_`, which are unescaped today, and bound
-the number of terms. Single-term behaviour, including the existing case and Unicode-form
-normalisation, must be provably unchanged. Backend only, no schema change. Full acceptance
+### WORK-039 - Close the two gaps 0.3.10 left in what the frontend tests can reach
+Source: v0.3.10 (release finding, no request)
+Type: audit | Priority: medium | Status: done
+Two places where the frontend tests cannot reach the behaviour they are meant to cover, both
+found during 0.3.10 and both deliberately left, because fixing either would have been scope
+creep on a badge item. The theme's Drawer and Modal overrides have never been asserted -
+the harness mounted MantineProvider with no theme prop while its docstring claimed to match
+the app, so WORK-036 made them testable and added no tests for them. And four of the longest
+badge labels REQ-033 named cannot be produced by the fixture library at all, so the one
+window width that caught a real clipping was never exercised against them. Goes first of the
+four. Full acceptance criteria in `backlog.yml`.
+
+### WORK-040 - Decide each outstanding test-debt entry on its merits, and write the ones that earn it
+Source: REQ-037
+Type: audit | Priority: medium | Status: done
+The substance of the owner's request, and the largest item here. 517 lines, 39 entries, judged
+one at a time against a single bar: does this catch something the suite would otherwise miss?
+Write those, drop the rest with the reason recorded, and confirm rather than trust the sections
+already marked resolved. The owner's framing sets the bar - the list was a device for reaching
+a proof of concept without any single test holding up the build-out, and a standing test
+engineer removes that reason - so this is not a backlog to clear but a habit to end. Full
+acceptance criteria in `backlog.yml`.
+
+### WORK-041 - Retire the test-debt list and clear what points at it
+Source: REQ-037
+Type: chore | Priority: low | Status: done
+The completion of the same request. Three backend test modules and the active-release record
+point at the file by name and need editing by hand; `docs/adr/0012` also cites it and is
+deliberately left alone. The deletion itself comes last, after the owner has removed the path
+from `project.yml` and re-run `/work-init`, because no agent may edit the manifest and deleting
+a path the manifest still claims leaves the roster wrong. Depends on WORK-040. Full acceptance
 criteria in `backlog.yml`.
 
-### WORK-032 — Sort the catalogue by clicking a column header
-Source: REQ-028
-Type: improvement | Priority: medium | Status: done
-Sorting already works but is only reachable from a dropdown above the table, so the field is
-chosen in one place while being looked at in another. The jobs table already has the exact
-interaction — click to sort, click again to reverse, new column starts descending, page
-resets, direction arrow and `aria-sort` on the cell. Extract that helper into one shared
-component and use it in both tables, removing the local copy. The existing "Sort by"
-dropdown stays and must agree with the headers in both directions. Sorting remains
-server-side. Goes first of the frontend items. Full acceptance criteria in `backlog.yml`.
-
-### WORK-023 — Configurable catalogue columns
-Source: REQ-020
-Type: feature | Priority: medium | Status: done
-The half of CAT-09 that can be specified without a product decision, carried since 0.3.1
-and restated by the owner on 5 December. The table's eight columns are fixed; on a
-fifty-thousand-file library the useful column depends entirely on what is being reviewed.
-Add, remove and reorder, from an offerable set driven by what the catalogue actually holds
-and covering the field groups the file detail panel already shows — metadata, format, audio
-measured from the file, identity. The chosen set and its order persist client side, through
-a refresh and a browser restart, not only the session. Today's columns and order are the
-default, so a user who changes nothing sees exactly what they see now. Hiding a column must
-never narrow a query, and must not disturb pagination, cross-page selection scope or exact
-counts. Full acceptance criteria in `backlog.yml`.
-
-### WORK-034 — Playback controls read last in a catalogue row and sit inline in the drawers
-Source: REQ-031
-Type: improvement | Priority: medium | Status: done
-The play and add-to-queue pair leads every catalogue row in a Playback column before Artist,
-so a row reads as its actions before its content, and in the two drawers the same pair sits
-on a line of its own. Move the column to last, after State, keeping every other column in
-its current relative order, and inline the pair with the text it belongs to in the group and
-file detail drawers. Row height is a measured criterion, not a mechanism: no greater than
-today at 1440, 1024, 768 and 390 pixels, measured and recorded. Whether that comes from
-smaller controls or deliberate row sizing is the implementer's call. Every WORK-003 behaviour
-survives — no navigation, selection or drawer opening as a side effect, and identity still
-resolved on catalogue file ID. Full acceptance criteria in `backlog.yml`.
-
-### WORK-035 — One control returns a table's filters to unfiltered
-Source: REQ-032
-Type: improvement | Priority: medium | Status: done
-Four filter rows, not one: the catalogue, the duplicate groups table, the duplicate pairs
-table, and the jobs table, whose filter set changes with the mode shown. Each gets a reset
-placed last among that row's filter controls. The real work is in the jobs row, whose
-`NativeSelect`s are uncontrolled and would keep displaying the old option after a reset; they
-become controlled here. Sorting, column configuration and any cross-page selection are not
-filters and must survive a reset. Full acceptance criteria in `backlog.yml`.
-
-### WORK-036 — A badge shows its whole label at every window width
-Source: REQ-033
-Type: improvement | Priority: medium | Status: done
-Twenty-eight badges across nine files clip their labels inside narrow flex parents, because
-Mantine's own Badge sets nowrap with hidden overflow and an ellipsis and the frontend has no
-stylesheets of its own. Answer it once in the central theme in `main.tsx`, which already
-overrides Drawer and Modal, rather than at twenty-eight call sites. Two criteria constrain
-the answer and they pull against each other deliberately: every badge renders its full label
-at 1440, 1024, 768 and 390 pixels, and no table's row height increases as a result. No label
-may be shortened, abbreviated or replaced by a tooltip. `StateBadge` must keep both halves of
-ADR-0026's guarantee — distinct glyph and full text — so a state survives into a pasted
-screenshot. Goes last of the frontend items. Full acceptance criteria in `backlog.yml`.
+### WORK-029 - Record that a bare pytest run resets whichever database is listening on the development port
+Source: v0.3.5 (release finding, no request)
+Type: chore | Priority: low | Status: done
+Carried since 0.3.5 and blocked for want of a writer until this session. WORK-024 gave the
+database probe a fallback to the development database, which means a direct `pytest` with the
+test URL unset now resets the public schema of whatever is on the development port instead of
+skipping. That is defensible - the port is non-standard and the credentials must match - but it
+is recorded only in a module docstring, where nobody looking for the project's testing rules
+will find it. A paragraph in `CONTRIBUTING.md`. Note the item's own standing exclusion: a test
+asserting the probe constant equals the Makefile's URL was proposed and declined with reasons
+during 0.3.5 and must not be added without reversing that decision explicitly.
 
 ## Decisions
 
-- **The sortable-header helper becomes one shared component, and the local copy in
-  `JobsPage.tsx` is removed rather than left beside it.** Two copies of an interaction this
-  specific will drift, and WORK-023 is adding configurable columns to the same table in this
-  release — a second copy would have to be taught about them too.
-- **Catalogue search requires every term and matches each term against any field.** Not
-  any-term, which would loosen search into noise, and not phrase matching, which is what it
-  does today and what fails. A term from the artist plus a term from the title finds the
-  file; a query with one term that matches nothing returns nothing.
-- **LIKE escaping is fixed in WORK-033 rather than carried forward.** `%` and `_` are
-  unescaped in the same expression being changed. It is a pre-existing hazard, it is one
-  line, and leaving it would mean touching this code twice.
-- **WORK-033's priority is high, raised from the medium it was captured at.** A defect
-  against a P0 requirement whose failure mode actively misleads — an empty result reads as an
-  empty library — and the fix is small and contained.
-- **Column configuration is stored client side, not server side.** The owner asked for
-  persistence beyond the session; a per-user server-side preference store is a larger
-  decision this release does not need to take, and client-side storage delivers what was
-  asked. It does not follow the owner to another browser or device, which is stated as out of
-  scope below rather than left to be discovered.
-- **The filter reset goes last among each row's filter controls, not rightmost in the row.**
-  On the catalogue the two rightmost controls are the sort-direction button and "Select all
-  matching", which are actions rather than filters. "Last of the filters" holds on all four
-  rows; "rightmost in the row" would put the reset in a different relative position on each,
-  which defeats the consistency being asked for.
-- **Row height is a measured criterion in WORK-034 and WORK-036, and the mechanism is the
-  implementer's.** The controls are default-size ActionIcons at roughly 28px and that is what
-  sets the catalogue row height today, so moving a column changes reading order and not
-  height. Stating the number rather than the method is what stops the two items fighting:
-  WORK-036's obvious fix is to let labels wrap, which makes rows taller, and WORK-034 exists
-  to make them shorter.
-- **WORK-036 stays an improvement and cites ADR-0026, not PRD §7.** "Status is never conveyed
-  by colour alone" is not in the PRD — §7's accessibility section sets no compliance target
-  at all — and the requirement actually lives in ADR-0026 and in the `StateBadge`,
-  `DockedPlayer` and `mediaState` docstrings. The capture's note said this call belonged to
-  refinement; this is it.
-- **The existing "Sort by" dropdown is kept and must stay in agreement with the headers.**
-  Whether it is eventually removed is a separate question and is not decided here.
+- **WORK-029 is unblocked and is in this release because the blocker resolved, not because it
+  was waived.** `docs/work/project.yml` now lists `CONTRIBUTING.md` under principal-architect's
+  `owns`, recorded in the manifest as the owner's decision of December 2026. The item's
+  `blocked_on` is removed and its agent is principal-architect.
+- **WORK-039 runs before WORK-040, and the two entries it closes are not judged twice.**
+  `docs/TEST_DEBT.md` already carries entries for both of WORK-039's gaps - a P1 entry on badge
+  and row-height layout and a P2 entry on the untested Drawer and Modal overrides. WORK-039
+  closes them by doing the work; WORK-040 records them as closed rather than re-deciding them.
+- **WORK-040 is not blocked on REQ-038, and entries that need a browser cite it rather than
+  disappearing.** Whether to build the Playwright layer `TECHNICAL_ARCHITECTURE.md` §11 already
+  specifies is an open question for the owner, raised this session. An entry whose only honest
+  answer is a browser-driven test is dropped with REQ-038 named as the reason, so the decision
+  stays visible. If the owner answers before the release runs, those entries are judged against
+  the answer instead.
+- **`docs/adr/0012`'s reference to the test-debt file stays as written.** An ADR records what
+  was decided at the time. Editing it to remove a file that existed then falsifies the record
+  rather than tidying it.
+- **No retired copy of `docs/TEST_DEBT.md` is kept.** The owner's decision, given with the
+  request: the file is deleted outright rather than archived.
+- **This release ships no user-facing change, and that is deliberate.** It was chosen over the
+  0.4 Planning work for one cycle because the 0.3.10 release found two gaps in its own
+  verification and the owner's most recent direct request is this one; a release about
+  verification is worth more before the largest feature milestone than after it.
 
 ## Decisions needed
 
-- **Nothing blocks implementation.** Every open question the captures raised has been
-  answered above or converted into a measured criterion.
-- **principal-architect must be consulted before WORK-023 and WORK-036 begin**, as recorded
-  under Required agents. Neither is a blocker: both are patterns to agree, not facts to
-  discover.
-- **REQ-020's other half is still unanswered and is not part of this release.** A cross-page
-  catalogue selection can be made but nothing can be done with it, and in a read-only product
-  the only candidate operations already exist as bulk review or arrive with 0.4's proposals.
-  The question — what a cross-page selection should actually perform — is the owner's, it is
-  at the end of REQ-020's `Summary:`, and WORK-023 proceeds regardless of the answer.
+- **REQ-038 - whether to build the Playwright end-to-end layer §11 specifies.** The owner's, and
+  it changes the verdict on an unknown number of WORK-040's 39 entries. It blocks nothing here;
+  an answer during the release improves the result.
+- **The owner's manifest step in WORK-041.** Removing `docs/TEST_DEBT.md` from
+  `docs/work/project.yml` and re-running `/work-init` is the owner's by construction, must
+  happen before the file is deleted, and is the one thing in this release that can stall it.
+- **Nothing else is open.** No item here needs a product decision or an unrun spike.
 
 ## Out of scope
 
-- Column configuration following the owner to another browser, another device or another
-  session on a cleared browser. It is stored client side only.
-- The bulk-operations half of CAT-09. A cross-page catalogue selection still performs nothing
-  it cannot perform today; only which columns are shown and how they are sorted changes.
-- Removing the catalogue's existing "Sort by" dropdown and direction toggle. Click-to-sort is
-  added alongside them and the two stay in agreement.
+- Building the browser-driven test layer itself. The geometry check in WORK-039 is performed by
+  hand and recorded, exactly as 0.3.10 did it; whether that stops being necessary is REQ-038.
+- Editing `docs/work/project.yml`, or regenerating the agent briefs under `.claude/agents`. Both
+  are the owner's, through `/work-init`, and WORK-041 waits for them rather than working around
+  them.
+- Any new test the 39 entries do not name. WORK-040 judges what is on the list; it is not a
+  mandate to raise coverage generally, and treating it as one would make the item unfinishable.
 
 ## Required agents
 
-- **backend-developer** — WORK-033 alone: the search condition, its term splitting, its LIKE
-  escaping and its bound. No other item has backend work and there is no schema change in
-  this release.
-- **frontend-developer** — WORK-032 the shared sortable header, WORK-023 the configurable
-  columns and their client-side persistence, WORK-034 the control placement, WORK-035 the
-  four filter resets and the controlled jobs selects, WORK-036 the theme-level badge answer.
-  Five of the six items, which is why the sequencing above is stated rather than implied.
-- **test-engineer** — every item. Specifically: the cross-field match, all-terms-required,
-  escaping and unchanged-single-term cases on WORK-033; the repeat-click reversal, page reset,
-  `aria-sort` value and unchanged jobs table on WORK-032; the hidden-column sort and the
-  selection-survives-reconfiguration cases on WORK-023; the no-side-effect activation and the
-  two-rows-one-recording identity case on WORK-034; a reset on each of the four rows plus the
-  controlled selects and the selection-survives-reset case on WORK-035; and the full-label
-  assertion across every `StateBadge` state on WORK-036.
-- **principal-architect** — consulted before two items start, both on the `consult_before`
-  trigger for a new cross-cutting pattern. WORK-023 introduces the project's first persisted
-  client-side user preference, which is a pattern every later preference will copy. WORK-036
-  introduces the first app-wide component override in the central theme beyond the two
-  structural ones already there. Neither is a data-model change and neither adds a dependency;
-  the consultation is about the shape, not about permission.
-- **devops-engineer** — not required. No workflow, Compose file, Makefile or environment
-  variable changes in this release.
+- **test-engineer** - WORK-039, WORK-040 and WORK-041. Three of the four items, and all of the
+  substance. Every path these items touch is already this agent's: `backend/tests`,
+  `frontend/tests`, `fixtures` and `docs/TEST_DEBT.md` itself.
+- **principal-architect** - WORK-029, as the owner of `CONTRIBUTING.md` since the December 2026
+  roster refresh; this is the item that ownership unblocked. Also consulted if WORK-040 concludes
+  that an entry's right answer needs a new dependency, which is a `consult_before` trigger - the
+  likely case being a browser-driven runner, which is REQ-038 and should be routed there rather
+  than decided inside the item.
+- **backend-developer and frontend-developer** - not required. WORK-039 and WORK-040 write tests
+  and fixtures, not application code. If judging an entry turns up a defect in the code under
+  test, that is a finding for the deferred block, not a licence to fix it here.
+- **devops-engineer** - not required. No workflow, Compose file, Makefile or environment change.
 
 ## Verification bar
 
 `<testing.policy_document>` is `CONTRIBUTING.md`, and its Definition of done applies to every
-item in full: `make verify` passes and was actually run, tests cover the new behaviour
-including its failure paths, documentation and `.env.example` match the code, `CHANGELOG.md`
-carries the release entry, this section records what was actually verified as executed
-results rather than impressions, and no secrets, credentials or real music are committed. No
-item in this release changes the schema, so the migration round-trip is not applicable — and
-that absence is itself to be confirmed rather than assumed, by `alembic check` reporting no
-new upgrade operations at the end of the release. Per item, additionally:
+item: `make verify` passes and was actually run, tests cover the new behaviour including its
+failure paths, documentation matches the code, `CHANGELOG.md` carries the release entry, this
+section records executed results rather than impressions, and no secrets, credentials or real
+music are committed. No item changes the schema, and that absence is to be confirmed rather
+than assumed, by `alembic check` reporting no new upgrade operations at the end of the release.
+Per item, additionally:
 
-- **WORK-033** — Backend tests, against a real database, prove each of: an artist term plus a
-  title term finds the file; an artist term plus an album term finds it; a path-only term plus
-  a tag-only term finds it; one matching and one non-matching term returns nothing; term order
-  and repeated whitespace change nothing. A test asserts a single-term search returns exactly
-  what it returns today, so the normalisation behaviour is pinned rather than trusted. A query
-  containing `%` or `_` searches for those characters. The term bound is tested at its limit.
-  An artist or album browse drill-down combined with a multi-term search is tested, since that
-  path shares the query builder. The reported numbers must include the test count added.
-- **WORK-032** — Frontend tests prove the first click sorts, the repeat click reverses, a
-  newly chosen column starts descending, the page resets to 1, and the header cell's
-  `aria-sort` carries the right value in each state. A test proves the jobs table's behaviour
-  is unchanged by the extraction — this is the regression the shared component risks. A test
-  proves the dropdown and the headers agree in both directions. A column the server cannot
-  sort on is not clickable.
-- **WORK-023** — A test proves sorting and filtering still work on a column that is currently
-  hidden, so hiding never silently narrows a query. A test proves a cross-page selection
-  survives a column reconfiguration with its scope and count intact. A test proves the default
-  configuration is today's columns in today's order. A test proves the last column cannot be
-  removed. The persisted configuration is shown to survive a reload in a test rather than by
-  inspection. A column whose value is unavailable, not applicable, not analysed or malformed
-  renders that state distinctly, per CAT-04.
-- **WORK-034** — Catalogue row height is **measured** at 1440, 1024, 768 and 390 pixels,
-  before and after, and both numbers are recorded here. A description of the improvement is
-  not acceptance. Frontend tests prove the Playback column is last, that activating a control
-  neither navigates, selects, toggles a checkbox nor opens a drawer, that two rows for the
-  same recording never both light up, and that the drawer controls are inline. The existing
-  WORK-003 tests pass unmodified, or each modification is justified here.
-- **WORK-035** — A reset is exercised on each of the four rows, including the jobs row in each
-  of its modes and its history-only Finished since filter. A test proves the jobs selects
-  display their unfiltered option after a reset, which is the case that would silently look
-  broken. A test proves a cross-page selection and the current sort survive a reset. The reset
-  is inert when nothing is filtered.
-- **WORK-036** — Every badge's rendered label is checked against its full label at 1440, 1024,
-  768 and 390 pixels, with the longest labels named in REQ-033 — "Automatically matched", "you
-  judged: <verdict>", "changed since reviewed" and "Degraded" — checked by name. Row heights
-  for the catalogue, duplicate groups, duplicate pairs and jobs tables are **measured** at
-  those widths and recorded here, proving no increase. A test asserts the rendered text equals
-  the full label for every state `StateBadge` can show. Any named per-context exception is
-  stated here with its reason.
-
-## Verification results — measured geometry
-
-How these numbers were obtained. "Before" is a `git worktree` at the release base
-`46bb2d6` (its `package.json` reads 0.3.9), served by Vite on `localhost:5173` with `/api`
-proxied to the running dev stack. "After" is that same dev stack's web container, built
-from this branch, on `127.0.0.1:8080`. Both therefore ran against one PostgreSQL instance,
-the same 50 `fixtures/music` files and the same account, so only the frontend differs. Every
-pair below was taken in a single pass with one script reading
-`getBoundingClientRect()` / `offsetHeight`, at emulated widths confirmed by reading
-`window.innerWidth` and `documentElement.clientWidth` on each measurement rather than
-trusting the emulator. The 390 px case needs the mobile preset applied before 390x844, or
-the emulator silently reports a wider viewport. The before worktree's `vite.config.ts` had
-`server.proxy['/api'].changeOrigin` flipped to `false` so the backend's `Origin == Host`
-CSRF check would accept a proxied login; that touches the dev proxy only and nothing that
-renders.
-
-Maximum row height in pixels, before → after:
-
-| Width | Catalogue | Duplicate groups | Jobs |
-| ----- | --------- | ---------------- | ---- |
-| 1440  | 43 → 43   | 56 → 56          | 58 → 58 |
-| 1024  | 56 → 56   | 76 → 76          | 145 → 145 |
-| 768   | 56 → 56   | 76 → 76          | 145 → 145 |
-| 390   | 56 → 56   | 76 → 76          | 145 → 145 |
-
-No row in any of the three tables grew at any width; every figure is identical to its
-baseline. Duplicate pairs are cards rather than table rows, so the comparable figure is the
-page's `scrollHeight` with the Candidates view selected, before → after: 1440 7640 → 7640,
-1024 7913 → 7961, 768 12761 → 12761, 390 14210 → 14117. The 25 candidate cards' individual
-heights are identical before and after at 1440, 1024 and 768.
-
-Badges whose label or root overflows its box — the programmatic test for "no ellipsis and no
-clipped overflow", `label.scrollWidth > label.clientWidth + 1 || root.scrollWidth >
-root.clientWidth + 1` — before → after:
-
-| Width | Catalogue | Duplicate groups | Jobs | Candidate pair cards |
-| ----- | --------- | ---------------- | ---- | -------------------- |
-| 1440  | 7/52 → 0  | 0/9 → 0          | 4/4 → 0 | 0/25 → 0 |
-| 1024  | 10/52 → 0 | 0/9 → 0          | 4/4 → 0 | 0/25 → 0 |
-| 768   | 10/52 → 0 | 0/9 → 0          | 4/4 → 0 | 0/25 → 0 |
-| 390   | 10/52 → 0 | 0/9 → 0          | 4/4 → 0 | 20/25 → 0 |
-
-The clipped labels in the baseline were `unsupported`, `lossless` and `malformed` in the
-catalogue and `succeeded` in jobs. Not one badge clips anywhere after the change, which is
-WORK-036's acceptance criterion met as a measurement rather than as a description.
-
-At 390 the candidates page is 93 px **shorter** after the change, not taller. Five cards
-drop 19 px each (one 485 → 466, four 522 → 503) because a badge that was being squeezed and
-clipped now takes its natural single-line width, and the text beside it stops wrapping an
-extra line. Removing the clipping therefore reduced height rather than adding any.
-
-One measured increase, and it is not WORK-036's. At 1024 the candidates page grew 48 px.
-Located precisely: the candidates filter bar, a `Group` of height 55 → 103, because
-WORK-035's new "Reset filters" button no longer fits on one line at that width and wraps the
-bar to a second row. The 25 card heights at 1024 are byte-identical before and after, and
-everything above the filter bar — header, stat tiles, segmented control — is unchanged to
-the pixel. At 768 and 390 the bar already wraps in both builds (103 → 103 and 170 → 170), so
-the button costs nothing there; at 1440 it fits on the single row (55 → 55). This is the
-expected cost of a new control, not a regression in badge layout.
-
-WORK-034's column order was confirmed in the browser rather than inferred. Before, the
-catalogue headers read Playback, Artist, Title, Album, Format, Time, Rate, Size, State.
-After, they read Artist, Title, Album, Format, Time, Rate, Size, State, Playback — Playback
-last, as the item requires.
-
-Limitations, stated rather than papered over:
-
-- These numbers cannot come from the test suite and were never going to.
-  `frontend/vitest.config.ts` sets `environment: 'node'` with jsdom as a per-file opt-in, and
-  jsdom performs no layout — `frontend/tests/playback/player.test.tsx` has to stub
-  `getBoundingClientRect` with a literal `DOMRect` for exactly this reason. Geometry is
-  therefore verified in a real browser and recorded here; the frontend tests assert label
-  text, not pixels. Adding a browser-driven test runner would have meant a new dependency
-  and CI work by a role this release does not require, so it was not done.
-- The fixture library produces the badge states `unsupported`, `lossless`, `malformed`,
-  `succeeded`, `not reviewed`, `N decided`, `Identical audio`, `Identical files`,
-  `Identical when decoded`, `suggested`, `competing values`, `Probably the same recording`,
-  `Related` and `Similar tags`. It does **not** produce `Automatically matched`,
-  `you judged: <verdict>`, `changed since reviewed` or `Degraded` — the four longest labels
-  REQ-033 names, which need pair and file states these 50 files do not reach. Those four
-  were therefore **not** verified in the browser, only by the frontend test that asserts
-  rendered text equals the full label for every state `StateBadge` can show. Confirming them
-  visually needs fixtures that reach those states, which is a fixture gap rather than a
-  defect in this work.
-
-## Verification results — executed tests
-
-`make verify` was run in full and exited 0. It covers backend, frontend lint, typecheck,
-tests and the production build, and Compose. Not covered by it, and not run: the container
-stack smoke test (`make stack` then `make smoke`), which the target itself names as outside
-its scope.
-
-- **Backend: 1086 passed, 0 skipped**, up 98 from the 988 at the release base. WORK-033's
-  cross-field cases were proven against a real PostgreSQL instance rather than a double, so
-  the `LIKE ... ESCAPE` behaviour that the change turns on is exercised by the database that
-  will run it.
-- **Frontend: 228 passed across 19 files**, up 131 from 97 across 12. Re-run independently of
-  the agent that wrote them, at the committed tree, with the same result.
-- **`alembic check` reports "No new upgrade operations detected."** No item in this release
-  changes the schema, and that absence is now confirmed rather than assumed, which is what
-  the bar above asks for.
-
-The single most consequential change in the test work is not one of the 131. The harness at
-`frontend/tests/support/app.tsx` mounted `MantineProvider` with no `theme` prop while its own
-docstring claimed to supply "a provider stack matching main.tsx", so every theme override in
-the application had been shipping untested, and a WORK-036 test written against that harness
-would have passed over an unthemed badge and proved nothing. The harness now imports the same
-`theme` module the app does. This was verified to be load-bearing rather than cosmetic:
-removing the prop again fails five badge tests while the pre-existing 97 continue to pass.
-Those 97 also passed unmodified immediately after the change, so the `Drawer` and `Modal`
-overrides came under test without any of them needing adjustment.
-
-Two WORK-034 criteria could not be tested as written, and were not quietly marked passing.
-"Activating a control neither navigates, selects, toggles a checkbox nor opens a drawer"
-names a checkbox the catalogue does not have — there is no row-selection control in that
-table — so the equivalent was covered in the group review drawer, where play, Enter and Add
-change no radio choice and issue no POST. Navigation, selection and drawer-opening were all
-tested directly. WORK-023's "hiding never silently narrows a query" was tested through the
-request parameters and the query key, and by the absence of any request when columns change,
-rather than through a column the server cannot sort on, because the registry cannot offer
-one — that case is unreachable by construction rather than untested.
+- **WORK-039** - The Drawer and Modal override tests are shown to be load-bearing the way
+  0.3.10 showed its own harness fix was: removing the theme from the harness must fail them. The
+  four previously unreachable badge states are demonstrated reachable by a test that establishes
+  them, not by assertion that they could be. The manual check at 1440, 1024, 768 and 390 pixels
+  is performed and its numbers recorded here, with the same method 0.3.10 used stated alongside
+  them so the two are comparable. Fixture provenance is accountable per
+  `TECHNICAL_ARCHITECTURE.md` §11 - generated by a committed script - and no real music is added.
+- **WORK-040** - The report is a count and a list, not a summary: entries in, tests written,
+  entries dropped, entries confirmed already covered, and every one of the 39 appearing exactly
+  once. Backend and frontend test counts are recorded before and after. For each entry marked
+  resolved or closed by a release, the test that covers it is named, or it is judged like the
+  rest. A dropped entry carries its reason in the record; "not worth it" alone is not a reason.
+  No entry is left undecided, and that is checked by count rather than by impression.
+- **WORK-041** - The three backend modules and the active-release record are shown to no longer
+  point at the file, and any real information their comments carried is shown to have survived
+  the removal of the pointer. `docs/adr/0012` is confirmed unchanged. The owner's manifest step
+  is confirmed done - `docs/work/project.yml` no longer names the path - before the deletion,
+  and the order is recorded here rather than assumed. No copy of the file is left in the
+  repository or in either archive.
+- **WORK-029** - The paragraph is in `CONTRIBUTING.md`, names the port and the credentials the
+  fallback targets and says why the port is non-standard, so a reader can tell whether their own
+  database is at risk. The comments in `backend/tests/database_probe.py` and the `Makefile` point
+  at it rather than repeating it. No test is expected for this item, and the declined test named
+  in its summary is confirmed still absent.
 
 ## Blockers
 
-None. No item depends on an unrun spike, an owner check, or anything outside the repository.
-The three requests raised at this release's planning — REQ-034, REQ-035 and REQ-036 — are
-open questions for the owner and block nothing selected here.
+None at proposal. One thing can stall WORK-041 mid-release and is named rather than discovered:
+the owner's removal of `docs/TEST_DEBT.md` from `docs/work/project.yml` and the `/work-init`
+re-run, which must happen before the file is deleted. WORK-039, WORK-040 and WORK-029 depend on
+nothing outside the repository. No item depends on an unrun spike.
+
+## Scope added during verification
+
+One change in this release was not proposed in its scope. It is recorded here rather than
+folded silently into the items above.
+
+**A concurrency defect in `acquire()`, found by WORK-040's own race test.** The test raced six
+callers at one library's reservation. It passed on macOS throughout development and failed on
+Linux CI, where the threads genuinely collided: two losers received
+`InvalidRequestError` wrapping the constraint violation instead of `LibraryBusyError`, because
+`acquire()` recovered from a lost insert with `session.rollback()`, which discards the
+caller's transaction. Both production call sites — `analysis/engine.py:337` and
+`jobs/scan_handler.py:101` — call it inside a transaction they own, so the loser's transaction
+was dead before `acquire()` could ask who had won. In production that is a 500 on one of two
+simultaneous scan requests.
+
+Fixed in `backend/trackledger/analysis/reservations.py` with a `begin_nested()` savepoint, so
+only the rejected insert is rolled back. Verified by reproducing the CI error deterministically
+against the unfixed code and confirming it is gone against the fix.
+
+A second test went in alongside it, because the threaded test cannot be relied on to reach this
+path: on this Mac the unfixed code still passed it. The new test blinds the pre-insert check for
+one call, so the loss is certain whatever the scheduler does, and asserts that the loser gets
+`LibraryBusyError` and keeps a usable transaction. Checked in both directions — it fails against
+the unfixed code and passes against the fix. Backend tests: 1382 passing, one skipped on macOS,
+one strict expected failure.
+
+The alternative was a strict expected-failure test pinning the defect and shipping without the
+fix, as this release did for the double-Retry defect. It was not taken: this one is reachable
+from the API on a concurrent path, and the fix is small and provable. The owner was told the
+scope had grown and that the pin remained available.
+
+For the PM at closeout: this is the second finding in this release where a green test's reach
+was narrower than its name implied, and the first where the narrowness was the operating system
+rather than the fixtures. A test that can only fail on one platform is worth treating as a
+category.
 
 ## Deferred items for PM
 
-Raised during the 0.3.10 architect consultation. Each is out of this release's scope and
-was deliberately not absorbed. Detail is recorded here so it can be triaged without this
-session.
+- **`frontend/package-lock.json` records version `0.3.9` and is not a declared version mirror.**
+  Found by the release coordinator while writing the 0.3.11 bump. `docs/work/project.yml` lists
+  `version.mirrors` as `backend/trackledger/__about__.py` and `frontend/package.json`, so the
+  lockfile's own `version` field — present twice, at the document root and under `packages[""]` —
+  is written by nobody and has drifted: 0.3.10 shipped with it reading `0.3.9`. It was left
+  untouched this release because an undeclared mirror is a manifest decision rather than a
+  release-time judgement call. Two things to weigh. The drift is currently harmless: `npm ci`
+  compares the dependency tree, not the root version, so nothing fails and no image is wrong —
+  which is also why it went unnoticed for a release. But the release workflow's `validate` job
+  asserts three files agree with the tag precisely so that there is one version and one check,
+  and a fourth file carrying a stale copy of the same fact is the drift that convention exists to
+  prevent. The decision is whether to add it to `version.mirrors` (it is a generated file, so a
+  release would need to regenerate rather than hand-edit it — `npm version --no-git-tag-version`
+  updates both occurrences), or to record deliberately that the lockfile's version field is not
+  maintained, which is a defensible position many projects take. Either way the current state —
+  undeclared and silently stale — is the one option that states nothing.
 
-- **The Identity column group is only partly deliverable, and WORK-023's criterion
-  overstates it.** WORK-023 requires the offerable column set to cover the four field
-  groups the file detail panel shows. Metadata, Format and "Audio, measured from the file"
-  are all available from the `/files` list payload. Identity is not: `FileDetailDrawer.tsx`
-  shows SHA-256, metadata format (`tag_versions`), first seen, revision count and reader
-  version, but `frontend/src/api.ts` has `FileDetail extends CatalogueFile` adding
-  `first_seen_at`, `tag_versions`, `raw_frames` and `artwork` — only `sha256` is on
-  `CatalogueFile`. Offering the rest as columns needs the list response widened, which is
-  backend work on a 50,000-row payload and is excluded by this release's own Required
-  agents section ("no other item has backend work"). **WORK-023 therefore ships Identity as
-  SHA-256, path and state.** A separate item should decide whether `/files` carries the
-  rest; it has a payload-size cost worth weighing on its own, and it is the one finding
-  here that changes what "done" means for a selected item.
-- **WORK-023's "a field the scanner records becomes offerable without a UI change listing
-  it by hand" is not literally satisfiable.** A column needs a label, width, formatter,
-  CAT-04 unavailable-value treatment and ADR-0015 codec context, none of which is derivable
-  from the payload. It has been implemented as a compile-time exhaustiveness check instead:
-  the registry is keyed on the payload's own field names, so adding a field to
-  `CatalogueFile` fails `tsc` — and therefore `make verify` — until the registry declares
-  how to show it. Suggested rewording, for the PM rather than the coordinator: "a field
-  added to the API payload fails type-checking until the column registry declares how to
-  show it", which is testable where the present wording is not.
-- **Two ad-hoc `localStorage` call sites were deliberately left alone.**
-  `frontend/src/components/RecordingRulePanel.tsx:18` (`recordingReviewJob`) and
-  `frontend/src/pages/DuplicatesPage.tsx:189` (`keeperBatch`) use bare unnamespaced keys with
-  no version and no validation on read. They are not preferences — they are in-flight job
-  handles with a different failure mode and a different correct recovery, so ADR-0027 does
-  not govern them. Renaming the keys now would lose the handle: anyone upgrading to 0.3.10
-  with a keeper batch or recording review in flight would find its progress panel gone, for
-  no benefit in this release. Doing it properly means a dual read — read the old key, write
-  the new, delete the old — plus a test per site, and it would drag WORK-023's diff into the
-  duplicates workflow, which this release does not otherwise touch. Suggested shape: bring
-  both under `trackledger:job:<name>` with a one-release dual read, add validation on read,
-  and remove the dual read in the following release.
-- **Pre-existing test gap: nothing exercises the `Drawer` and `Modal` theme overrides.** The
-  footer-offset behaviour in `frontend/src/main.tsx` has never been under test, because
-  `frontend/tests/support/app.tsx` mounted `MantineProvider` with no `theme` prop while
-  claiming in its own docstring to match `main.tsx`. WORK-036 makes these testable by
-  exporting the theme and having the harness import it, and the harness docstring becomes
-  true for the first time — but WORK-036 does not add those tests, which would be scope
-  creep. Belongs in `docs/TEST_DEBT.md`, which is test-engineer's to write; recorded here so
-  it reads as a known remaining gap rather than something 0.3.10 closed.
-- **In scope and proceeding, but not acknowledged in the recorded decisions: WORK-032
-  changes the catalogue "Sort by" dropdown's behaviour.** Today
-  `onChange={(value) => setSort(value ?? 'path')}` neither resets the page nor touches
-  direction, so a user on page 40 of a path sort who picks "Artist" lands on page 40 of an
-  artist sort. Making the dropdown and the headers agree — which the release requires —
-  means the dropdown adopts the header's transition rule: a newly chosen column starts
-  descending and the page resets to 1. The alternative is two different semantics and
-  "agree" shrinking to "display the same active column". The former was taken, as one rule
-  rather than two. This is a visible behaviour change rather than a pure extraction, so it
-  needs a `CHANGELOG.md` line of its own and is noted here for the PM.
-- **Fixture gap: four of the badge states REQ-033 names cannot be reached by the fixture
-  library.** WORK-036's verification bar names "Automatically matched", "you judged:
-  <verdict>", "changed since reviewed" and "Degraded" as the longest labels to check by
-  name. The 50 files in `fixtures/music` produce fourteen other badge states but none of
-  these four: they need duplicate pairs that have been auto-matched or hand-judged, a file
-  whose review has gone stale, and a degraded-quality verdict. They were verified by a
-  frontend test asserting rendered text equals the full label for every state `StateBadge`
-  can show, which is the stronger check for text, but no one has seen them laid out at 390
-  pixels — and the one genuine clipping this release fixed only showed up as a measurement
-  at 390. A fixture set, or a seeded review state, that reaches those four states would let
-  the visual check actually cover the labels the requirement singles out. Fixtures are
-  test-engineer's to own; recorded here because it is a gap in what the release could
-  verify, not in what it built.
+- **This release's `## Required agents` block contradicted a selected item's own acceptance
+  criteria, and the criteria were right.** The block states "devops-engineer - not required. No
+  workflow, Compose file, Makefile or environment change." WORK-029's fourth criterion names the
+  `Makefile` explicitly, and `docs/work/project.yml` gives the `Makefile` to devops-engineer. So
+  the item needed three owners, not one: `CONTRIBUTING.md` (principal-architect, the item's
+  assigned agent), `backend/tests/database_probe.py` (test-engineer) and the `Makefile`
+  (devops-engineer). The release coordinator surfaced it rather than resolving it, and the owner
+  chose to bring devops-engineer in for the one comment block; the alternative on the table was
+  dropping that half of the criterion. Recorded as a scoping check rather than as a fault: an
+  item whose summary reads as small - "a paragraph in `CONTRIBUTING.md`" - can still span
+  ownership boundaries through a single criterion about keeping cross-references in step, and
+  that is the kind of item where the required-agents list is easiest to get wrong. Worth a look
+  at whether refinement should derive the required agents from the paths the criteria name, which
+  would have caught this before approval.
+
+- **The catalogue files table has no horizontal scroll container, so at 390 pixels its state
+  badge column cannot be reached at all — and `docs/adr/0028` says otherwise.** Found by
+  WORK-039's manual check and confirmed against the source by the release coordinator. The table
+  at `frontend/src/pages/CataloguePage.tsx:357` sits in a `Card` with `<Table>` directly inside
+  and no `Table.ScrollContainer`; the jobs table at `frontend/src/pages/JobsPage.tsx:147` has one
+  (`minWidth={760}`), which is what makes the absence here look like an oversight rather than a
+  choice. Measured at 390: the table is 584 pixels wide inside a Card of client width 348, which
+  clips with `overflow: hidden` and no way to scroll, so every column past "Time" — the state
+  badge column included — is unreachable. ADR-0028 states the catalogue table "already scrolls
+  horizontally there" and reasons from it that growing a badge inside an already-scrolling
+  table is not a new failure. The claim is at line 74 after the ADR rewrite of 2026-12-07,
+  which moved it from line 94 and left it unchanged — so the rewrite is not a fix and the
+  correction is still outstanding. That premise is false. To the ADR's credit, the
+  same paragraph tells the implementer to measure rather than take the arithmetic as
+  verification, which is how this surfaced.
+  Two consequences worth separating. The defect is for frontend-developer: the badges themselves
+  are intact and do not overflow their own boxes, so this is a container problem, not a badge
+  problem. The second is about verification rather than code, and is the more interesting one:
+  0.3.10 recorded "0/52 clipped" for the catalogue at 390 and that figure was correct by its own
+  test, which compared each badge's `scrollWidth` against its `clientWidth` and therefore could
+  not see a badge clipped by a non-scrolling ancestor. WORK-039 added exactly that check. So
+  WORK-036's criterion "every badge renders its full label at 390 pixels" passed against a test
+  blind to the case that actually fails. The ADR's factual error is principal-architect's to
+  correct, and whether to correct an ADR in place or supersede it is that role's call, not this
+  release's.
+
+- **The candidate pair card clips the "Choose a keeper" button at 390 pixels**, rendering as
+  "Choose a keepe". Found by the same manual check. A button rather than a badge, so outside
+  WORK-039's criteria, and not fixed. For frontend-developer.
+
+- **`CheckState.DEGRADED` is unreachable: it is defined, ranked, rendered, and never produced.**
+  `backend/trackledger/api/status.py:64` defines it and line 115 ranks it in `_worst()`'s
+  precedence between FAILED and UNKNOWN, and `frontend/src/components/StateBadge.tsx:15` renders
+  it as the label "Degraded" with a yellow "!" glyph. But every one of the twenty-one `state=`
+  assignments in `status.py` is `OK`, `FAILED` or `UNKNOWN`, and the aggregate at line 442 can
+  only return a state its inputs carry — so the DEGRADED branch of `_worst()` is dead and no
+  deployment can ever show that badge. Verified by the release coordinator, not merely reported.
+  This is a product decision rather than a defect: either some check should report degraded
+  (a partially working subsystem is a real condition, and the status page's own docstring at
+  lines 11-12 promises to say *which part* is degraded), or the state should be removed from all
+  three places. Leaving it is the option that keeps a badge in the design that no user can see.
+  Note for refinement: WORK-039's criterion called this "a degraded quality verdict", which
+  conflates two unrelated vocabularies — `QualityVerdict` in `backend/trackledger/analysis/
+  keeper.py:88` is `BETTER | WORSE | EQUAL | INCOMPARABLE` and has no degraded member at all.
+  The criterion was unsatisfiable as written on both counts, which is why it was met by rendering
+  a supplied payload rather than by reaching the state.
+
+- **`backend/tests/test_badge_state_reach.py` shares fixtures by importing them from another test
+  module**, carrying a file-level `# ruff: noqa: F811` to silence what ruff reads as
+  redefinition. It works and the exception is commented, but the cleaner shape is to move
+  `api_settings`, `client` and `seeded` into `backend/tests/conftest.py` so both modules take
+  them from there and the suppression goes away. Small, self-contained, and test-engineer's.
+
+- **Refinement estimated 39 test-debt entries; there were 148.** A four-fold undercount of a
+  517-line file, found when WORK-040 established the count itself rather than accepting the
+  figure. The counting rule it used is stated in the file's audit header and in commit
+  `34b11ce`: every top-level bullet is one entry, giving 118 open, 26 ticked and 4 "not a test
+  gap" notes. Recorded not as a reproach but because the item's own criterion was "no entry is
+  left undecided, checked by count rather than by impression" - an item whose scope figure is
+  wrong by that margin would have been reported complete against the wrong denominator had the
+  implementer been told to reconcile to 39. Worth considering whether refinement should count
+  rather than estimate whenever a criterion is expressed as a count.
+
+- **A second Retry of a cancelled scan returns 200 and leaves two queued scans.** Found by
+  WORK-040 and pinned by a strict xfail at
+  `backend/tests/test_catalogue_api.py::TestJobControl::test_retrying_a_cancelled_scan_twice_never_leaves_two_scans_live`.
+  Strict means the test fails the moment the endpoint refuses the second Retry or returns the
+  existing job, so the marker cannot outlive the defect - but it also means this release ships
+  a known bug recorded rather than fixed. backend-developer's. The owner was told during the
+  release rather than discovering it in the suite.
+
+- **`TRACKLEDGER_ANALYSIS_CONCURRENCY` is declared and documented but read by nothing.** It
+  exists in `backend/trackledger/config.py` and is described in `.env.example`, and no code in
+  `trackledger` consults it. So an operator can set it, see it accepted, and get no effect -
+  which is worse than its absence. Two owners: backend-developer for the setting,
+  devops-engineer for the `.env.example` entry. Either implement it or remove both halves; the
+  one thing not to do is leave a documented knob that does nothing.
+
+- **`pk_uuid_column` in `backend/trackledger/persistence/base.py` is dead code**, referenced
+  nowhere. backend-developer's to delete.
+
+- **The JSON log renderer raises `RecursionError` before redaction runs** on a structure around
+  5,000 deep. WORK-040 covered `_redact_value` directly instead, so redaction itself is tested,
+  but the renderer's own depth limit is not defended. Whether that is reachable in practice is
+  the question to settle before deciding it matters - nothing in the application is known to
+  build structures that deep. backend-developer's.
+
+- **The Overview's unreadable-directory list stops at five with no "and N more".** A reader with
+  six unreadable directories is told about five and cannot tell there are others.
+  frontend-developer's.
+
+- **The dev stack and the disposable test database both still default to port 55432** - `Makefile`
+  line 16 and `compose.dev.yaml` line 104. WORK-040 improved the symptom, so wrong credentials
+  now fail with a clear message rather than 280 unexplained errors, but the collision itself
+  stands and is the direct cause of the hazard WORK-029 had to write up in `CONTRIBUTING.md`.
+  devops-engineer's. Worth fixing at the root now that two separate items have paid for it.
+
+- **The route-guard test was vacuous and is now not.** The previous `test_auth.py` guard saw 6 of
+  46 operations, because FastAPI 0.165 hides routes included from sub-routers in the place that
+  test was looking. WORK-040 replaced it with an inventory derived from the OpenAPI schema, which
+  now also drives the filesystem-safety test. Recorded for the same reason as the 0.3.10 badge
+  measurement above: the test passed throughout, so nothing failed to tell anyone that
+  forty operations were unguarded by assertion. Both findings this release are of that shape - a
+  green test whose reach was smaller than its name implied - and that pattern is worth a look in
+  its own right rather than two separate fixes.
+
+- **One test cannot run on macOS and has never run on this machine.**
+  `backend/tests/test_scanner_branches.py:639` needs a non-UTF-8 filename, which APFS refuses
+  ("Illegal byte sequence"). It skips with that message, which is what `CONTRIBUTING.md` requires
+  rather than a silent pass, and WORK-040 confirmed the behaviour in a Linux container. It runs
+  on Linux CI, so the coverage exists - but no local `make verify` on a Mac will ever exercise it,
+  and that is worth knowing when reading a local run as complete.
+
+- **Left undone, deliberately and by agreement:** the `# ruff: noqa: F811` fixture sharing in
+  `backend/tests/test_badge_state_reach.py` was offered to WORK-040 as an optional cleanup and
+  declined for want of time. Moving `api_settings`, `client` and `seeded` into
+  `backend/tests/conftest.py` removes the suppression. test-engineer's, small, self-contained.

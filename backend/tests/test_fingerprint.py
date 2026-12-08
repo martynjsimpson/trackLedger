@@ -382,3 +382,39 @@ def test_the_too_short_threshold_is_below_the_minimum_length() -> None:
     """The two bounds have to be consistent, or one of them is unreachable."""
     assert TOO_SHORT_SECONDS > 0
     assert MIN_FINGERPRINT_LENGTH >= MIN_OVERLAP
+
+
+class TestAlgorithmIsPinned:
+    """The Chromaprint algorithm is chosen by us on every call, never inherited from fpcalc.
+
+    A future fpcalc that changed its default would otherwise change every
+    fingerprint silently, while the stored ``comparison_domain`` went on claiming
+    the old algorithm.
+    """
+
+    def test_every_invocation_names_the_algorithm_explicitly(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        from trackledger.analysis import fingerprint as fingerprint_module
+
+        seen: list[list[str]] = []
+
+        def fake(argv: list[str], *, timeout_seconds: float) -> tuple[bytes, bytes]:
+            seen.append(argv)
+            return (
+                b'{"duration": 40.0, "fingerprint": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]}',
+                b"",
+            )
+
+        monkeypatch.setattr(fingerprint_module, "run_bounded", fake)
+        target = tmp_path / "a.flac"
+        target.write_bytes(b"x")
+
+        result = fingerprint_module.generate(
+            target, fpcalc_path="fpcalc", length_seconds=120, timeout_seconds=5
+        )
+
+        argv = seen[0]
+        position = argv.index("-algorithm")
+        assert argv[position + 1] == str(fingerprint_module.CHROMAPRINT_ALGORITHM)
+        assert f"algorithm{fingerprint_module.CHROMAPRINT_ALGORITHM}" in result.comparison_domain

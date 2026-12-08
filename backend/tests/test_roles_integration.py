@@ -164,3 +164,57 @@ class TestPrivilegesAreEnforced:
                 )
         finally:
             engine.dispose()
+
+
+class TestPasswordRotation:
+    """Changing a configured password must change the role, not leave the old one valid.
+
+    Roles outlive every test (they are cluster-wide), so the original password is
+    restored in a ``finally`` for the tests that follow.
+    """
+
+    def test_the_old_password_stops_working_and_the_new_one_starts(
+        self, migrated_engine: Engine, role_settings: Settings
+    ) -> None:
+        rotated = "rotated-api-password"
+        ensure_roles(migrated_engine, role_settings)
+        try:
+            outcome = ensure_roles(
+                migrated_engine,
+                role_settings.model_copy(update={"db_api_password": _secret(rotated)}),
+            )
+            assert outcome["trackledger_api"] == "password updated"
+
+            old = _connect_as(migrated_engine, "trackledger_api", API_PASSWORD)
+            try:
+                with pytest.raises(Exception, match="password authentication failed"):
+                    old.connect().close()
+            finally:
+                old.dispose()
+
+            new = _connect_as(migrated_engine, "trackledger_api", rotated)
+            try:
+                with new.connect() as connection:
+                    assert connection.execute(text("SELECT 1")).scalar_one() == 1
+            finally:
+                new.dispose()
+        finally:
+            ensure_roles(migrated_engine, role_settings)
+
+    def test_rotating_one_role_leaves_the_other_alone(
+        self, migrated_engine: Engine, role_settings: Settings
+    ) -> None:
+        ensure_roles(migrated_engine, role_settings)
+        try:
+            ensure_roles(
+                migrated_engine,
+                role_settings.model_copy(update={"db_api_password": _secret("another-one")}),
+            )
+            worker = _connect_as(migrated_engine, "trackledger_worker", WORKER_PASSWORD)
+            try:
+                with worker.connect() as connection:
+                    assert connection.execute(text("SELECT 1")).scalar_one() == 1
+            finally:
+                worker.dispose()
+        finally:
+            ensure_roles(migrated_engine, role_settings)

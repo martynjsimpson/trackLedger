@@ -183,6 +183,67 @@ class TestReconciliation:
             assert library.previous_quarantine_paths == []
 
 
+class _RecordingLogger:
+    """Stands in for the module logger, which is cached and so bypasses capture_logs."""
+
+    def __init__(self) -> None:
+        self.events: list[tuple[str, str, dict[str, Any]]] = []
+
+    def _record(self, level: str, event: str, **fields: Any) -> None:
+        self.events.append((level, event, fields))
+
+    def info(self, event: str, **fields: Any) -> None:
+        self._record("info", event, **fields)
+
+    def warning(self, event: str, **fields: Any) -> None:
+        self._record("warning", event, **fields)
+
+
+class TestMountPointChange:
+    @pytest.fixture
+    def recorder(self, monkeypatch: pytest.MonkeyPatch) -> _RecordingLogger:
+        recorder = _RecordingLogger()
+        monkeypatch.setattr("trackledger.persistence.library._logger", recorder)
+        return recorder
+
+    def test_a_changed_music_directory_is_updated_and_warned_about(
+        self,
+        migrated_engine: Engine,
+        library_settings: Callable[..., Settings],
+        recorder: _RecordingLogger,
+    ) -> None:
+        """A moved mount invalidates every catalogued relative path, so it must be loud."""
+        with Session(migrated_engine) as session, session.begin():
+            library_id = ensure_library(
+                session, library_settings(TRACKLEDGER_MUSIC_DIR="/music")
+            ).id
+        recorder.events.clear()
+        with Session(migrated_engine) as session, session.begin():
+            library = ensure_library(session, library_settings(TRACKLEDGER_MUSIC_DIR="/elsewhere"))
+            assert library.id == library_id
+            assert library.root_path == "/elsewhere"
+
+        warnings = [e for e in recorder.events if e[1] == "library_root_changed"]
+        assert len(warnings) == 1
+        level, _, fields = warnings[0]
+        assert level == "warning"
+        assert fields["previous"] == "/music"
+        assert fields["current"] == "/elsewhere"
+
+    def test_an_unchanged_music_directory_says_nothing(
+        self,
+        migrated_engine: Engine,
+        library_settings: Callable[..., Settings],
+        recorder: _RecordingLogger,
+    ) -> None:
+        with Session(migrated_engine) as session, session.begin():
+            ensure_library(session, library_settings(TRACKLEDGER_MUSIC_DIR="/music"))
+        recorder.events.clear()
+        with Session(migrated_engine) as session, session.begin():
+            ensure_library(session, library_settings(TRACKLEDGER_MUSIC_DIR="/music"))
+        assert not [e for e in recorder.events if e[1] == "library_root_changed"]
+
+
 class TestResolutionIsDeterministic:
     """One deployment must not disagree with itself about which library it has.
 

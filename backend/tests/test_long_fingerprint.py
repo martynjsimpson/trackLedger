@@ -403,12 +403,14 @@ class TestTheFixedSchema:
     def test_the_current_ness_check_does_not_load_the_value_column(
         self, built: dict[str, Any]
     ) -> None:
-        """Chosen over a peak-memory measurement; see the TEST_DEBT entry.
+        """Asserts SQL rather than measuring peak memory.
 
         Asserts on the statements PostgreSQL is sent while existing evidence is
         loaded for reuse decisions. A memory measurement would be flaky and
         would only fail at a size the fixtures cannot reach; this fails the
-        moment ``value`` re-enters the select list, at any size. The price is
+        moment ``value`` re-enters the select list, at any size. What it does
+        not show is that peak memory is independent of value size; no test
+        measures that. The price is
         coupling to the loader, named in the acceptance criterion. This test
         tracks ``_existing_evidence`` by name; it deliberately does not assert
         the loader's return type, so a refactor that keeps the property passes.

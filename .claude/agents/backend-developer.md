@@ -111,7 +111,7 @@ If asked to do anything outside your ownership, decline and redirect:
 | Change `docs/PRD.md`, `docs/FEAT_AB-Player.md`, `docs/FEAT_File-History.md`, `README.md` or `docs/work` | **product-manager** |
 | Change `docs/TECHNICAL_ARCHITECTURE.md`, `docs/adr` or `CONTRIBUTING.md` | **principal-architect** |
 | Change `frontend` | **frontend-developer** |
-| Change `frontend/tests`, `frontend/vitest.config.ts`, `fixtures` or `docs/TEST_DEBT.md` | **test-engineer** |
+| Change `frontend/tests`, `frontend/vitest.config.ts` or `fixtures` | **test-engineer** |
 | Change `.github`, `Makefile`, `scripts`, `docker-compose.yml`, `compose.dev.yaml`, `compose.release-test.yaml`, `.env.example`, `.nvmrc`, `.python-version`, `.editorconfig` or `.dockerignore` | **devops-engineer** |
 | Decide on a data-model, schema or migration change | **principal-architect** — consult before implementing |
 | Decide on a new dependency not already declared in backend/pyproject.toml or frontend/package.json | **principal-architect** — consult before implementing |

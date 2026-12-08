@@ -1,0 +1,162 @@
+// @vitest-environment jsdom
+//
+// The Overview's metric states and the scan-start failure path. MetricCard exists
+// to keep "measured zero" apart from "not looked at yet" (CAT-08): rendering
+// `count ?? 0` would lose it silently, so each state is asserted by what the owner
+// would read.
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+
+import type { Metric } from '../../src/api';
+import { MetricCard } from '../../src/components/MetricCard';
+import { OverviewPage } from '../../src/pages/OverviewPage';
+import { API, installDomPolyfills, json, mockFetch, renderWithProviders } from '../support/app';
+
+installDomPolyfills();
+
+const metric = (over: Partial<Metric>): Metric => ({
+  key: 'missing_artist',
+  label: 'Missing artist',
+  state: 'ok',
+  count: 3,
+  detail: null,
+  filter: 'missing_artist',
+  ...over,
+});
+
+describe('MetricCard states', () => {
+  it('shows a measured number', () => {
+    renderWithProviders(<MetricCard metric={metric({ count: 1234 })} />);
+    expect(screen.getByText('1,234')).toBeTruthy();
+  });
+
+  it('shows a measured zero as 0, not as "not analysed"', () => {
+    renderWithProviders(<MetricCard metric={metric({ count: 0 })} />);
+    expect(screen.getByText('0')).toBeTruthy();
+    expect(screen.queryByText('Not analysed')).toBeNull();
+  });
+
+  it('says "Not analysed" and shows no number when nothing has been looked at', () => {
+    renderWithProviders(<MetricCard metric={metric({ state: 'not_analysed', count: null })} />);
+    expect(screen.getByText('Not analysed')).toBeTruthy();
+    expect(screen.queryByText('0')).toBeNull();
+  });
+
+  it('says "Scanning…" while a scan is in progress', () => {
+    renderWithProviders(<MetricCard metric={metric({ state: 'in_progress', count: null })} />);
+    expect(screen.getByText('Scanning…')).toBeTruthy();
+  });
+
+  it('says "Not in this release" for a metric that does not exist yet', () => {
+    renderWithProviders(<MetricCard metric={metric({ state: 'unavailable', count: null })} />);
+    expect(screen.getByText('Not in this release')).toBeTruthy();
+  });
+
+  it('opens its files only when there is something to open', () => {
+    const open = vi.fn();
+    const { unmount } = renderWithProviders(<MetricCard metric={metric({ count: 3 })} onOpen={open} />);
+    fireEvent.click(screen.getByText('Missing artist'));
+    expect(open).toHaveBeenCalledWith('missing_artist');
+    unmount();
+
+    open.mockClear();
+    renderWithProviders(<MetricCard metric={metric({ count: 0 })} onOpen={open} />);
+    fireEvent.click(screen.getByText('Missing artist'));
+    expect(screen.queryByText('View these files →')).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('is not clickable when its state is not ok, whatever count it carries', () => {
+    const open = vi.fn();
+    renderWithProviders(
+      <MetricCard metric={metric({ state: 'not_analysed', count: 9 })} onOpen={open} />,
+    );
+    fireEvent.click(screen.getByText('Missing artist'));
+    expect(open).not.toHaveBeenCalled();
+  });
+});
+
+describe('starting a scan', () => {
+  const library = {
+    id: 'lib', name: 'Main', root_path: '/music', quarantine_path: '_quarantine', exclusions: [],
+  };
+
+  it('tells the owner when the scan could not be started, and why', async () => {
+    mockFetch({
+      [`${API}/catalogue/overview`]: () => json({ library, last_scan: null, metrics: [] }),
+      [`${API}/jobs`]: () => json({ total: 0, jobs: [] }),
+      [`${API}/catalogue/scans`]: () =>
+        json({ code: 'conflict', message: 'A scan is already running.' }, 409),
+    });
+    renderWithProviders(<OverviewPage onOpenFilter={() => undefined} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Scan for changes' }));
+
+    expect(await screen.findByText('Could not start the scan')).toBeTruthy();
+    await waitFor(() => expect(screen.getByText('A scan is already running.')).toBeTruthy());
+  });
+
+  it('offers no scan when no library exists, and says what to check', async () => {
+    mockFetch({
+      [`${API}/catalogue/overview`]: () => json({ library: null, last_scan: null, metrics: [] }),
+      [`${API}/jobs`]: () => json({ total: 0, jobs: [] }),
+    });
+    renderWithProviders(<OverviewPage onOpenFilter={() => undefined} />);
+
+    expect(await screen.findByText('No library configured')).toBeTruthy();
+    const button = screen.getByRole('button', { name: 'Scan for changes' });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('the last scan when it did not go cleanly', () => {
+  const library = {
+    id: 'lib', name: 'Main', root_path: '/music', quarantine_path: '_quarantine', exclusions: [],
+  };
+  const scan = {
+    id: 's1', mode: 'full', status: 'completed', coverage_complete: false, files_seen: 100,
+    files_added: 90, files_updated: 0, files_unchanged: 0, files_unsupported: 4, files_promoted: 0,
+    files_failed: 6, files_missing: 0, errors: 8, error: null,
+    started_at: '2026-12-01T10:00:00Z', finished_at: '2026-12-01T10:05:00Z',
+    inaccessible_paths: Array.from({ length: 8 }, (_, n) => ({
+      path: `Unreadable/${n}`, error: 'Permission denied',
+    })),
+  };
+
+  it('says coverage was incomplete, that nothing was marked missing, and how many files failed', async () => {
+    mockFetch({
+      [`${API}/catalogue/overview`]: () => json({ library, last_scan: scan, metrics: [] }),
+      [`${API}/jobs`]: () => json({ total: 0, jobs: [] }),
+    });
+    renderWithProviders(<OverviewPage onOpenFilter={() => undefined} />);
+
+    const alert = (await screen.findByText('Coverage was incomplete')).closest('[role="alert"]');
+    expect(alert?.textContent).toContain('no file has been marked missing');
+    expect(screen.getByText('Failed').nextSibling?.textContent).toBe('6');
+    expect(screen.getByText('Missing').nextSibling?.textContent).toBe('0');
+  });
+
+  it('lists the unreadable directories it names, and stops at five of eight', async () => {
+    mockFetch({
+      [`${API}/catalogue/overview`]: () => json({ library, last_scan: scan, metrics: [] }),
+      [`${API}/jobs`]: () => json({ total: 0, jobs: [] }),
+    });
+    renderWithProviders(<OverviewPage onOpenFilter={() => undefined} />);
+
+    await screen.findByText('Coverage was incomplete');
+    expect(screen.getAllByText('Permission denied')).toHaveLength(5);
+    expect(screen.getByText('Unreadable/0')).toBeTruthy();
+    expect(screen.queryByText('Unreadable/5')).toBeNull();
+  });
+
+  it('shows a clean scan with no alert', async () => {
+    mockFetch({
+      [`${API}/catalogue/overview`]: () =>
+        json({ library, last_scan: { ...scan, coverage_complete: true, files_failed: 0 }, metrics: [] }),
+      [`${API}/jobs`]: () => json({ total: 0, jobs: [] }),
+    });
+    renderWithProviders(<OverviewPage onOpenFilter={() => undefined} />);
+    await screen.findByText('Last scan');
+    expect(screen.queryByText('Coverage was incomplete')).toBeNull();
+  });
+});

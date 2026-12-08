@@ -91,7 +91,7 @@ irreplaceable files. Safety is architectural, not a setting.
 
 > **Read-only is a permanently supported mode, not a temporary limitation.** Discovery, analysis, metadata
 > enrichment, reconciliation, planning and approval are all designed to work without write access, and will
-> continue to. A read/write deployment becomes available as an *opt-in* in release 0.7, behind a separate
+> continue to. A read/write deployment becomes available as an _opt-in_ in release 0.7, behind a separate
 > Compose profile, an in-app enable flag and explicit per-batch confirmation — after backup and restore have
 > been tested. Choosing never to grant write access remains a fully supported way to run TrackLedger.
 
@@ -113,13 +113,13 @@ browser ──▶ web (nginx, SPA + /api proxy)
             migrate (one-shot, runs before the rest) ─▶ db
 ```
 
-| Component | Technology |
-|---|---|
-| Frontend | React 19, TypeScript, Mantine, Vite |
-| Backend | Python 3.13, FastAPI, SQLAlchemy 2, Alembic |
-| Database | PostgreSQL 16 |
-| Jobs | PostgreSQL-backed durable queue (`FOR UPDATE SKIP LOCKED`, leases, heartbeats) |
-| Delivery | GitHub Actions → GitHub Container Registry → Portainer Git stack |
+| Component | Technology                                                                     |
+| --------- | ------------------------------------------------------------------------------ |
+| Frontend  | React 19, TypeScript, Mantine, Vite                                            |
+| Backend   | Python 3.13, FastAPI, SQLAlchemy 2, Alembic                                    |
+| Database  | PostgreSQL 16                                                                  |
+| Jobs      | PostgreSQL-backed durable queue (`FOR UPDATE SKIP LOCKED`, leases, heartbeats) |
+| Delivery  | GitHub Actions → GitHub Container Registry → Portainer Git stack               |
 
 All three worker pools run the **same backend image** with different commands. Only the web service publishes a host
 port; the database, API and workers are reachable only on the stack's private network.
@@ -140,7 +140,7 @@ Over SSH on the NAS. Use your own volume name if it is not `volume1`.
 mkdir -p /volume1/docker/trackledger/postgres /volume1/docker/trackledger/assets
 ```
 
-Find the UID and GID the containers must run as — these are *your* account's values, not root's:
+Find the UID and GID the containers must run as — these are _your_ account's values, not root's:
 
 ```bash
 id -u; id -g
@@ -154,7 +154,7 @@ chown -R "$(id -u):$(id -g)" /volume1/docker/trackledger/assets
 ```
 
 > **This is the single most common deployment failure.** If the assets directory is not writable by
-> `PUID:PGID`, everything comes up green *except* "Application storage", because the workers are the only
+> `PUID:PGID`, everything comes up green _except_ "Application storage", because the workers are the only
 > containers that need write access there. See [ADR-0008](docs/adr/0008-configurable-container-uid-gid.md).
 
 The PostgreSQL directory needs no `chown`: the database image manages its own ownership.
@@ -163,13 +163,13 @@ The PostgreSQL directory needs no `chown`: the database image manages its own ow
 
 **Stacks → Add stack → Git repository**
 
-| Field | Value |
-|---|---|
-| Name | `trackledger` |
-| Repository URL | `https://github.com/martynjsimpson/trackLedger` |
-| Repository reference | `refs/tags/v0.2.5` |
-| Compose path | `docker-compose.yml` |
-| Automatic updates | **Disabled** |
+| Field                | Value                                           |
+| -------------------- | ----------------------------------------------- |
+| Name                 | `trackledger`                                   |
+| Repository URL       | `https://github.com/martynjsimpson/trackLedger` |
+| Repository reference | `refs/tags/v0.2.5`                              |
+| Compose path         | `docker-compose.yml`                            |
+| Automatic updates    | **Disabled**                                    |
 
 Pin a release tag, not a branch. Upgrades should be a decision, not something that happens overnight.
 
@@ -190,12 +190,12 @@ PUID=1029
 PGID=100
 ```
 
-| Change this | To |
-|---|---|
-| `BIND_ADDRESS` | Your NAS's LAN IP. There is no default: exposure is always an explicit decision |
-| `MUSIC_PATH` | Where your music actually lives |
-| `DB_PASSWORD` | A strong random value — `openssl rand -base64 24` |
-| `PUID` / `PGID` | The values from `id -u` and `id -g` in step 1 |
+| Change this     | To                                                                              |
+| --------------- | ------------------------------------------------------------------------------- |
+| `BIND_ADDRESS`  | Your NAS's LAN IP. There is no default: exposure is always an explicit decision |
+| `MUSIC_PATH`    | Where your music actually lives                                                 |
+| `DB_PASSWORD`   | A strong random value — `openssl rand -base64 24`                               |
+| `PUID` / `PGID` | The values from `id -u` and `id -g` in step 1                                   |
 
 `TRACKLEDGER_VERSION` must match the Git tag without the `v`. Tag `v0.2.5` → `TRACKLEDGER_VERSION=0.2.5`.
 
@@ -205,14 +205,14 @@ Then **Deploy the stack**.
 
 Open `http://<BIND_ADDRESS>:<WEB_PORT>`. Every indicator on the status page should read **OK**:
 
-| Indicator | What green means |
-|---|---|
-| PostgreSQL | The database answered a real query |
-| Database migrations | The schema is at the revision this build expects |
-| Background workers | All three pools wrote a heartbeat within the staleness threshold |
-| Persistent data | The installation marker was found — your data directory is being used |
-| Application storage | A worker wrote, fsynced, read back and deleted a probe file |
-| Music library mount | The kernel reports the mount as `ro`, and it is readable |
+| Indicator           | What green means                                                      |
+| ------------------- | --------------------------------------------------------------------- |
+| PostgreSQL          | The database answered a real query                                    |
+| Database migrations | The schema is at the revision this build expects                      |
+| Background workers  | All three pools wrote a heartbeat within the staleness threshold      |
+| Persistent data     | The installation marker was found — your data directory is being used |
+| Application storage | A worker wrote, fsynced, read back and deleted a probe file           |
+| Music library mount | The kernel reports the mount as `ro`, and it is readable              |
 
 Then press **Run a test job**. It should move `queued → running → succeeded` with visible progress. That
 single action proves the whole chain: browser → web → API → PostgreSQL → worker → back.
@@ -235,55 +235,55 @@ Every setting comes from the environment, so one image serves development, CI an
 
 ### Required — the stack refuses to start without these
 
-| Variable | Purpose | Example |
-|---|---|---|
-| `GHCR_OWNER` | Registry namespace holding the published images | `martynjsimpson` |
-| `TRACKLEDGER_VERSION` | Image tag to deploy, without the leading `v` | `0.2.5` |
-| `BIND_ADDRESS` | Host address the web interface binds to. No default, deliberately | `192.168.1.10` |
-| `MUSIC_PATH` | Absolute host path to your music. **Mounted read-only** | `/volume1/music` |
-| `DB_DATA_PATH` | Absolute host path for PostgreSQL data | `/volume1/docker/trackledger/postgres` |
-| `ASSETS_PATH` | Absolute host path for application storage. Must be writable by `PUID:PGID` | `/volume1/docker/trackledger/assets` |
-| `DB_PASSWORD` | Owner role password; owns the schema and runs migrations | — |
-| `DB_API_PASSWORD` | API role password. Reads the catalogue, enqueues jobs, no DDL | — |
-| `DB_WORKER_PASSWORD` | Worker role password. Reads and writes catalogue data, no DDL | — |
-| `TRACKLEDGER_OWNER_PASSWORD` | Your login password. No default | — |
+| Variable                     | Purpose                                                                     | Example                                |
+| ---------------------------- | --------------------------------------------------------------------------- | -------------------------------------- |
+| `GHCR_OWNER`                 | Registry namespace holding the published images                             | `martynjsimpson`                       |
+| `TRACKLEDGER_VERSION`        | Image tag to deploy, without the leading `v`                                | `0.2.5`                                |
+| `BIND_ADDRESS`               | Host address the web interface binds to. No default, deliberately           | `192.168.1.10`                         |
+| `MUSIC_PATH`                 | Absolute host path to your music. **Mounted read-only**                     | `/volume1/music`                       |
+| `DB_DATA_PATH`               | Absolute host path for PostgreSQL data                                      | `/volume1/docker/trackledger/postgres` |
+| `ASSETS_PATH`                | Absolute host path for application storage. Must be writable by `PUID:PGID` | `/volume1/docker/trackledger/assets`   |
+| `DB_PASSWORD`                | Owner role password; owns the schema and runs migrations                    | —                                      |
+| `DB_API_PASSWORD`            | API role password. Reads the catalogue, enqueues jobs, no DDL               | —                                      |
+| `DB_WORKER_PASSWORD`         | Worker role password. Reads and writes catalogue data, no DDL               | —                                      |
+| `TRACKLEDGER_OWNER_PASSWORD` | Your login password. No default                                             | —                                      |
 
 ### Defaulted — override only if you need to
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `WEB_PORT` | `8080` | Published host port. Change freely; no rebuild needed |
-| `TRACKLEDGER_OWNER_USERNAME` | `owner` | Your login username |
-| `TRACKLEDGER_SESSION_LIFETIME_SECONDS` | `604800` | How long a login lasts. Seven days |
-| `TRACKLEDGER_ALLOW_INSECURE_COOKIES` | `false` | Set `true` for plain HTTP on a trusted LAN. See the upgrade notes |
-| `DB_API_USER` | `trackledger_api` | API role name |
-| `DB_WORKER_USER` | `trackledger_worker` | Worker role name |
-| `PUID` | `10001` | UID the backend containers run as. Set to `id -u` on a NAS |
-| `PGID` | `10001` | GID the backend containers run as. Set to `id -g` on a NAS |
-| `DB_NAME` | `trackledger` | Database name |
-| `DB_USER` | `trackledger` | Database role |
-| `TRACKLEDGER_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR` |
-| `TRACKLEDGER_LOG_FORMAT` | `json` | `json` for production, `console` for development |
-| `TZ` | `UTC` | Affects log rendering only; timestamps are stored in UTC |
-| `TRACKLEDGER_MEDIA_CONCURRENCY` | `1` | Media worker replicas, 1–8 |
-| `TRACKLEDGER_PEAKS_BUCKET_COUNT` | `2000` | Maximum display buckets, 100–8000 |
-| `TRACKLEDGER_PEAKS_DECODE_TIMEOUT_SECONDS` | `300` | Wall-clock decode deadline, 1–3600 seconds |
-| `TRACKLEDGER_PEAKS_MAX_DECODED_SECONDS` | `7200` | Longest audio to display, 1–43200 seconds |
-| `TRACKLEDGER_WORKER_HEARTBEAT_SECONDS` | `10` | Seconds between worker heartbeats |
-| `TRACKLEDGER_WORKER_HEARTBEAT_STALE_SECONDS` | `45` | Age at which a worker is reported stale. Must exceed the interval above |
-| `TRACKLEDGER_JOB_LEASE_SECONDS` | `60` | Job lease duration. Must exceed the heartbeat interval |
-| `TRACKLEDGER_JOB_POLL_INTERVAL_SECONDS` | `2` | Idle polling interval |
-| `TRACKLEDGER_JOB_MAX_ATTEMPTS` | `3` | Attempts before a job is marked failed |
-| `TRACKLEDGER_LIBRARY_NAME` | `Music library` | Display name for your library |
-| `TRACKLEDGER_QUARANTINE_DIR` | `_quarantine` | Subtree reserved and never catalogued, relative to the library root. Changing it is not free — see below |
-| `TRACKLEDGER_SCAN_EXCLUSIONS` | *(empty)* | Comma-separated directories to skip, relative to the library root |
+| Variable                                     | Default              | Purpose                                                                                                  |
+| -------------------------------------------- | -------------------- | -------------------------------------------------------------------------------------------------------- |
+| `WEB_PORT`                                   | `8080`               | Published host port. Change freely; no rebuild needed                                                    |
+| `TRACKLEDGER_OWNER_USERNAME`                 | `owner`              | Your login username                                                                                      |
+| `TRACKLEDGER_SESSION_LIFETIME_SECONDS`       | `604800`             | How long a login lasts. Seven days                                                                       |
+| `TRACKLEDGER_ALLOW_INSECURE_COOKIES`         | `false`              | Set `true` for plain HTTP on a trusted LAN. See the upgrade notes                                        |
+| `DB_API_USER`                                | `trackledger_api`    | API role name                                                                                            |
+| `DB_WORKER_USER`                             | `trackledger_worker` | Worker role name                                                                                         |
+| `PUID`                                       | `10001`              | UID the backend containers run as. Set to `id -u` on a NAS                                               |
+| `PGID`                                       | `10001`              | GID the backend containers run as. Set to `id -g` on a NAS                                               |
+| `DB_NAME`                                    | `trackledger`        | Database name                                                                                            |
+| `DB_USER`                                    | `trackledger`        | Database role                                                                                            |
+| `TRACKLEDGER_LOG_LEVEL`                      | `INFO`               | `DEBUG`, `INFO`, `WARNING` or `ERROR`                                                                    |
+| `TRACKLEDGER_LOG_FORMAT`                     | `json`               | `json` for production, `console` for development                                                         |
+| `TZ`                                         | `UTC`                | Affects log rendering only; timestamps are stored in UTC                                                 |
+| `TRACKLEDGER_MEDIA_CONCURRENCY`              | `1`                  | Media worker replicas, 1–8                                                                               |
+| `TRACKLEDGER_PEAKS_BUCKET_COUNT`             | `2000`               | Maximum display buckets, 100–8000                                                                        |
+| `TRACKLEDGER_PEAKS_DECODE_TIMEOUT_SECONDS`   | `300`                | Wall-clock decode deadline, 1–3600 seconds                                                               |
+| `TRACKLEDGER_PEAKS_MAX_DECODED_SECONDS`      | `7200`               | Longest audio to display, 1–43200 seconds                                                                |
+| `TRACKLEDGER_WORKER_HEARTBEAT_SECONDS`       | `10`                 | Seconds between worker heartbeats                                                                        |
+| `TRACKLEDGER_WORKER_HEARTBEAT_STALE_SECONDS` | `45`                 | Age at which a worker is reported stale. Must exceed the interval above                                  |
+| `TRACKLEDGER_JOB_LEASE_SECONDS`              | `60`                 | Job lease duration. Must exceed the heartbeat interval                                                   |
+| `TRACKLEDGER_JOB_POLL_INTERVAL_SECONDS`      | `2`                  | Idle polling interval                                                                                    |
+| `TRACKLEDGER_JOB_MAX_ATTEMPTS`               | `3`                  | Attempts before a job is marked failed                                                                   |
+| `TRACKLEDGER_LIBRARY_NAME`                   | `Music library`      | Display name for your library                                                                            |
+| `TRACKLEDGER_QUARANTINE_DIR`                 | `_quarantine`        | Subtree reserved and never catalogued, relative to the library root. Changing it is not free — see below |
+| `TRACKLEDGER_SCAN_EXCLUSIONS`                | _(empty)_            | Comma-separated directories to skip, relative to the library root                                        |
 
 ### Optional
 
-| Variable | Purpose |
-|---|---|
+| Variable       | Purpose                                                                                                                                                                      |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `DATABASE_URL` | Full connection URL, overriding the discrete `DB_*` variables. Only for an external PostgreSQL; you own the percent-encoding. Leaving it blank is the same as not setting it |
-| `VAULT_PATH` | Reserved for release 0.7. Unused in 0.1 |
+| `VAULT_PATH`   | Reserved for release 0.7. Unused in 0.1                                                                                                                                      |
 
 The stack validates these at startup and fails with a message naming the variable you would actually edit.
 To check configuration without deploying, run `trackledger config-check` inside the API container — it prints
@@ -301,9 +301,9 @@ session, by design.
 
 **Nothing scans on deployment.** Start one yourself from the Overview:
 
-| Scan | What it does |
-|---|---|
-| **Scan for changes** | Incremental. Skips files whose size and modification time are unchanged. Fast |
+| Scan                       | What it does                                                                                              |
+| -------------------------- | --------------------------------------------------------------------------------------------------------- |
+| **Scan for changes**       | Incremental. Skips files whose size and modification time are unchanged. Fast                             |
 | **Full verification scan** | Re-reads and re-hashes every file. The only way to catch a change that did not move the modification time |
 
 Scans run as background jobs, so you can close the browser. Progress, cancellation and history are on the
@@ -315,23 +315,23 @@ could not read.
 
 ### What is excluded
 
-| Excluded | Why |
-|---|---|
+| Excluded                                          | Why                                                                                                                                |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | The quarantine subtree (`_quarantine` by default) | Reserved from the first scan. Anything placed there is never catalogued, and changing the setting keeps excluding the old location |
-| Directories you configure | Pruned during traversal, so they are never read |
-| Symlinks | Never followed. A symlink out of the library would let the catalogue escape its root |
+| Directories you configure                         | Pruned during traversal, so they are never read                                                                                    |
+| Symlinks                                          | Never followed. A symlink out of the library would let the catalogue escape its root                                               |
 
 ### The Overview
 
 Issue-driven: each count is a link that opens the catalogue filtered to exactly those files, using the same
 definition the count came from. Counts distinguish four things:
 
-| Shown | Means |
-|---|---|
-| A number | Measured |
-| *Not analysed* | No scan has completed. **Not the same as zero** |
-| *Scanning…* | A scan is running now |
-| *Not in this release* | Arrives later; the release is named |
+| Shown                 | Means                                           |
+| --------------------- | ----------------------------------------------- |
+| A number              | Measured                                        |
+| _Not analysed_        | No scan has completed. **Not the same as zero** |
+| _Scanning…_           | A scan is running now                           |
+| _Not in this release_ | Arrives later; the release is named             |
 
 ### The catalogue
 
@@ -378,22 +378,22 @@ Analysis is **separate from scanning** and you start it yourself. A scan records
 works out what the recordings mean. Nothing analyses on deployment, and a scan and an analysis can never run
 at the same time.
 
-Open **Duplicates** and press *Analyse*. The first run on a large library is slow — it reads every file twice
+Open **Duplicates** and press _Analyse_. The first run on a large library is slow — it reads every file twice
 over, once to hash its encoded audio and once to fingerprint it. Every run after that is incremental: only
-new and changed files are examined, so re-running after adding a few albums takes seconds. *Full reanalysis*
+new and changed files are examined, so re-running after adding a few albums takes seconds. _Full reanalysis_
 recomputes everything from scratch, and is the answer to not trusting what is stored.
 
 #### What the evidence means
 
 The page keeps these apart deliberately, because they support different conclusions.
 
-| Evidence | What it establishes | What it does **not** |
-|---|---|---|
-| **Identical files** | Byte-for-byte identical, tags and artwork included | Permission to remove one. Two copies in different places can both be wanted |
-| **Identical audio** | The same encoded audio under a documented rule for that codec | That the album, artwork or context match |
-| **Identical when decoded** | The same samples, at the same rate and channel count. Finds a FLAC and an ALAC of one master | That either is the better master, or the same release |
-| **Probably the same recording** | Aligned acoustic similarity, with coverage and duration agreeing | Anything on its own. A score is evidence, not a probability, and nothing acts on it without you |
-| **Similar tags** | Artist, title, filename and duration agree closely | Anything at all about the audio. A different recording of the same song looks exactly like this |
+| Evidence                        | What it establishes                                                                          | What it does **not**                                                                            |
+| ------------------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| **Identical files**             | Byte-for-byte identical, tags and artwork included                                           | Permission to remove one. Two copies in different places can both be wanted                     |
+| **Identical audio**             | The same encoded audio under a documented rule for that codec                                | That the album, artwork or context match                                                        |
+| **Identical when decoded**      | The same samples, at the same rate and channel count. Finds a FLAC and an ALAC of one master | That either is the better master, or the same release                                           |
+| **Probably the same recording** | Aligned acoustic similarity, with coverage and duration agreeing                             | Anything on its own. A score is evidence, not a probability, and nothing acts on it without you |
+| **Similar tags**                | Artist, title, filename and duration agree closely                                           | Anything at all about the audio. A different recording of the same song looks exactly like this |
 
 Under **Proven equality**, **Accept suggested keepers** previews all eligible groups in the selected
 relation. Confirm once to start a background job. Its progress dialog shows committed decisions and
@@ -422,7 +422,7 @@ tie-breaker. Better tags never win for a worse-sounding file.
 
 Where quality genuinely cannot be compared, TrackLedger says so instead of guessing. 256 kbps AAC and 320
 kbps MP3 are not comparable numbers; nor is a lossless file against a good MP3, because a FLAC extension is
-not evidence of a good source. Those groups are marked *held for you to decide*, with the differing
+not evidence of a good source. Those groups are marked _held for you to decide_, with the differing
 properties side by side. The one exception is configurable: a lossy copy below 192 kbps loses to a lossless
 one.
 
@@ -449,12 +449,12 @@ you to choose rather than filled in. Accepting records intent. **Nothing is writ
 
 ### Prerequisites
 
-| Tool | Version | Notes |
-|---|---|---|
-| Docker | with Compose v2 | Docker Desktop, OrbStack or Colima all work |
-| Python | 3.13 | Pinned in `.python-version`; [`uv`](https://docs.astral.sh/uv/) will provision it |
-| Node.js | 24 LTS | Pinned in `.nvmrc`; `nvm use` or `fnm use` |
-| uv | latest | `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
+| Tool    | Version         | Notes                                                                             |
+| ------- | --------------- | --------------------------------------------------------------------------------- |
+| Docker  | with Compose v2 | Docker Desktop, OrbStack or Colima all work                                       |
+| Python  | 3.13            | Pinned in `.python-version`; [`uv`](https://docs.astral.sh/uv/) will provision it |
+| Node.js | 24 LTS          | Pinned in `.nvmrc`; `nvm use` or `fnm use`                                        |
+| uv      | latest          | `curl -LsSf https://astral.sh/uv/install.sh \| sh`                                |
 
 > Node 25 and newer odd-numbered releases are outside the supported range of the test runner. Use Node 24.
 
@@ -467,13 +467,13 @@ make stack
 Builds both images and starts the full production topology locally at <http://localhost:8080>, with a
 synthetic read-only music fixture. **Your real library is never used in development.**
 
-| Command | What it does |
-|---|---|
-| `make stack` | Build and start the development stack |
-| `make smoke` | Run the smoke test against it |
-| `make stack-logs` | Follow the logs |
-| `make stack-down` | Stop it, keeping data |
-| `make dev-db` | Start only PostgreSQL, for running tests against |
+| Command           | What it does                                     |
+| ----------------- | ------------------------------------------------ |
+| `make stack`      | Build and start the development stack            |
+| `make smoke`      | Run the smoke test against it                    |
+| `make stack-logs` | Follow the logs                                  |
+| `make stack-down` | Stop it, keeping data                            |
+| `make dev-db`     | Start only PostgreSQL, for running tests against |
 
 To work on the frontend with hot reload, run the stack for its backend and Vite separately:
 
@@ -506,8 +506,7 @@ indicator, that the music mount reports `read_only` from the kernel's own flags,
 synthetic job through to completion, that the fixture bytes are unchanged, and that no credentials appear in
 responses.
 
-**No test in this project ever reads or writes a real music library.** Known gaps are tracked in
-[`docs/TEST_DEBT.md`](docs/TEST_DEBT.md).
+**No test in this project ever reads or writes a real music library.**
 
 ## Building and publishing a release
 
@@ -576,7 +575,7 @@ automatically** — that is deliberate.
 >
 > **Two numbers on the Overview change, and one is renamed.** "Below 192 kbps" is now **"MP3 below
 > 192 kbps"** and counts MP3 only. That threshold is an MP3 threshold: it is meaningless for FLAC, and for
-> ALAC it would be actively wrong, because the bitrate an ALAC file declares is its *decoded* rate —
+> ALAC it would be actively wrong, because the bitrate an ALAC file declares is its _decoded_ rate —
 > roughly ten times what it actually stores. The bitrate chart is MP3's, labelled as such, with a separate
 > one per other codec. There is deliberately no single quality score across formats.
 >
@@ -630,7 +629,7 @@ Never remove the persistent volumes during a routine upgrade.
 Only safe when the schema is compatible — that is, when no migration ran between the two versions.
 
 - **Same schema:** point the reference and `TRACKLEDGER_VERSION` back at the previous tag and redeploy.
-- **Schema changed:** restore the database backup taken before the upgrade, *then* deploy the older version.
+- **Schema changed:** restore the database backup taken before the upgrade, _then_ deploy the older version.
 
 Do **not** downgrade a database to roll back an application version. The migration task detects this and
 refuses to run, exiting with code 4 and a message saying so, rather than leaving the application querying a
@@ -665,7 +664,7 @@ tar czf trackledger-assets-$(date +%F).tar.gz -C /volume1/docker/trackledger ass
 
 ### What a good backup proves
 
-After restoring, the status page's **Persistent data** indicator should show the *same* installation ID as
+After restoring, the status page's **Persistent data** indicator should show the _same_ installation ID as
 before. If it shows a new one, you are looking at a fresh database, not your restored one.
 
 > A DSM snapshot of the volume is useful additional protection, but it is not a substitute for a tested
@@ -708,12 +707,12 @@ assumes. Expected on non-Linux hosts; on a NAS, report it as a bug.
 Check the `migrate` container's logs first. It runs before everything else and its exit code says what
 happened:
 
-| Exit code | Meaning | What to do |
-|---|---|---|
-| `2` | Configuration invalid | The message names the variable. Check `DB_PASSWORD` is set |
-| `3` | Database unreachable | Check the `db` container is healthy |
-| `4` | Database newer than this image | Deploy the matching version, or restore the matching backup. **Do not migrate** |
-| `5` | Migrations did not reach the expected revision | Capture the logs and open an issue |
+| Exit code | Meaning                                        | What to do                                                                      |
+| --------- | ---------------------------------------------- | ------------------------------------------------------------------------------- |
+| `2`       | Configuration invalid                          | The message names the variable. Check `DB_PASSWORD` is set                      |
+| `3`       | Database unreachable                           | Check the `db` container is healthy                                             |
+| `4`       | Database newer than this image                 | Deploy the matching version, or restore the matching backup. **Do not migrate** |
+| `5`       | Migrations did not reach the expected revision | Capture the logs and open an issue                                              |
 
 ### "Background workers: no live worker"
 
@@ -737,21 +736,21 @@ Prints the effective configuration with credentials redacted.
 
 Releases are independently deployable.
 
-| Release | Scope | Status |
-|---|---|---|
-| 0.1 | Foundation: production stack, CI/CD, deployment proof | ✅ Released — deployed and verified on a Synology DS1621+ |
-| 0.2 | Catalogue: auth, read-only scanning, tags, artwork, issue-driven overview, search | ✅ Released |
-| **0.2.5** | **Native FLAC and M4A support: native metadata and artwork, container and codec detection, format-aware statistics** | ✅ **Released** |
-| 0.3 | **Duplicate discovery and review:** five kinds of evidence in one review, explainable keepers, durable decisions, metadata inheritance suggestions. No writes | ✅ Released — awaiting NAS acceptance |
-| 0.3.5 | Audition physical copies, queue upcoming tracks and seek through cached waveforms | ✅ Released |
-| 0.3.6 | Duplicate analysis lease renewal, FFmpeg probe recovery and accurate coverage counts | ✅ Released |
-| 0.3.8 | Release verification reuse, job history, recording rules and resumable keeper acceptance | Release candidate |
-| 0.3.7 | Current-file candidates, side-by-side waveforms and clearer keeper review | Released |
-| 0.4 | Planning: policy simulation, action queue, projection, approvals | Next |
-| 0.5 | Metadata: provider adapters, candidates, per-field decisions | Not started |
-| 0.6 | Enrichment: artwork, BPM and key analysis, quality hints | Not started |
-| 0.7 | Execution: backup, quarantine, tag writes, moves, recovery, rollback | Not started |
-| 0.8 | Maintenance: scheduled ingestion, exports, optional AI | Not started |
+| Release   | Scope                                                                                                                                                         | Status                                                    |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| 0.1       | Foundation: production stack, CI/CD, deployment proof                                                                                                         | ✅ Released — deployed and verified on a Synology DS1621+ |
+| 0.2       | Catalogue: auth, read-only scanning, tags, artwork, issue-driven overview, search                                                                             | ✅ Released                                               |
+| **0.2.5** | **Native FLAC and M4A support: native metadata and artwork, container and codec detection, format-aware statistics**                                          | ✅ **Released**                                           |
+| 0.3       | **Duplicate discovery and review:** five kinds of evidence in one review, explainable keepers, durable decisions, metadata inheritance suggestions. No writes | ✅ Released — awaiting NAS acceptance                     |
+| 0.3.5     | Audition physical copies, queue upcoming tracks and seek through cached waveforms                                                                             | ✅ Released                                               |
+| 0.3.6     | Duplicate analysis lease renewal, FFmpeg probe recovery and accurate coverage counts                                                                          | ✅ Released                                               |
+| 0.3.8     | Release verification reuse, job history, recording rules and resumable keeper acceptance                                                                      | Release candidate                                         |
+| 0.3.7     | Current-file candidates, side-by-side waveforms and clearer keeper review                                                                                     | Released                                                  |
+| 0.4       | Planning: policy simulation, action queue, projection, approvals                                                                                              | Next                                                      |
+| 0.5       | Metadata: provider adapters, candidates, per-field decisions                                                                                                  | Not started                                               |
+| 0.6       | Enrichment: artwork, BPM and key analysis, quality hints                                                                                                      | Not started                                               |
+| 0.7       | Execution: backup, quarantine, tag writes, moves, recovery, rollback                                                                                          | Not started                                               |
+| 0.8       | Maintenance: scheduled ingestion, exports, optional AI                                                                                                        | Not started                                               |
 
 Every release up to 0.7 requires no write access to your library. Writes are enabled only in 0.7, only
 after backup and recovery have been tested, and only with an explicit opt-in. **Transcoding and format
@@ -760,13 +759,13 @@ contradicts the one thing this project is for.
 
 ### Format support
 
-| Format | Today | Planned |
-|---|---|---|
-| MP3 | Read: ID3v1/v2 frames, embedded artwork, measured audio properties | Reconciliation, then guarded native writes |
-| FLAC (`.flac`) | Read: Vorbis comments, `PICTURE` blocks, lossless properties and bit depth | Reconciliation, then guarded native writes |
-| M4A (`.m4a`) | Read: MP4/iTunes atoms, `covr` artwork, AAC and ALAC distinguished | Reconciliation, then guarded native writes |
-| WAV, WMA, and other audio | Inventoried and counted as unsupported audio; not parsed | Read-only support considered separately; no committed writer |
-| Artwork, playlists, notes and other companions | Inventoried as ancillary, excluded from audio metrics | Unchanged |
+| Format                                         | Today                                                                      | Planned                                                      |
+| ---------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| MP3                                            | Read: ID3v1/v2 frames, embedded artwork, measured audio properties         | Reconciliation, then guarded native writes                   |
+| FLAC (`.flac`)                                 | Read: Vorbis comments, `PICTURE` blocks, lossless properties and bit depth | Reconciliation, then guarded native writes                   |
+| M4A (`.m4a`)                                   | Read: MP4/iTunes atoms, `covr` artwork, AAC and ALAC distinguished         | Reconciliation, then guarded native writes                   |
+| WAV, WMA, and other audio                      | Inventoried and counted as unsupported audio; not parsed                   | Read-only support considered separately; no committed writer |
+| Artwork, playlists, notes and other companions | Inventoried as ancillary, excluded from audio metrics                      | Unchanged                                                    |
 
 Support is narrow on purpose. Each format needs its own verified reader, its own metadata mapping and —
 before anything is ever written — its own writer and an independent readback check. A file is never

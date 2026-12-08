@@ -1,7 +1,7 @@
 """Safety assertions about the Compose files.
 
-These are in the "must not be deferred" set in ``docs/TEST_DEBT.md``: they stay
-mandatory regardless of the direction to prioritise speed over coverage, because
+These assertions must not be deferred or dropped to save time: they stay
+mandatory regardless of any pressure to prioritise speed over coverage, because
 their failure cost is damage to a 20,000-file music library rather than a bug
 report.
 
@@ -233,10 +233,12 @@ class TestContainerUser:
 
 
 class TestContainerHardening:
-    """Closes the last P0 in TEST_DEBT.md.
+    """Fails if container hardening regresses.
 
-    Non-root execution and dropped capabilities were verified by hand in W7 and
-    on the NAS, but nothing failed if they regressed. They do now.
+    Non-root execution, dropped capabilities, no privilege escalation, a
+    read-only root filesystem, no Docker socket and no privileged mode were
+    verified by hand in W7 and on the NAS, but nothing failed if they regressed.
+    They do now.
     """
 
     APPLICATION_SERVICES: ClassVar[set[str]] = {
@@ -280,3 +282,44 @@ class TestContainerHardening:
     def test_no_service_runs_privileged(self) -> None:
         for name, service in _services(PRODUCTION_COMPOSE).items():
             assert service.get("privileged") is not True, f"{name} runs privileged"
+
+
+class TestStartupOrdering:
+    """The migration task runs once and gates everything that uses the schema.
+
+    Observed on the dev stack and never asserted. The ordering is what lets the
+    database be migrated before a worker reads it; a worker also waits for the
+    schema itself, so a deployment tool that ignores the condition still converges
+    (see ``test_worker_startup.py``), but the declared ordering is the primary
+    mechanism and must not silently disappear.
+    """
+
+    SCHEMA_USERS = ("api", "analysis", "metadata", "media")
+
+    def test_the_database_is_waited_for_until_it_is_healthy(self) -> None:
+        services = _services(PRODUCTION_COMPOSE)
+        for name in ("migrate", *self.SCHEMA_USERS):
+            depends = services[name].get("depends_on", {})
+            assert depends.get("db", {}).get("condition") == "service_healthy", name
+
+    def test_everything_that_reads_the_schema_waits_for_the_migration_to_succeed(self) -> None:
+        services = _services(PRODUCTION_COMPOSE)
+        for name in self.SCHEMA_USERS:
+            depends = services[name].get("depends_on", {})
+            assert (
+                depends.get("migrate", {}).get("condition") == "service_completed_successfully"
+            ), f"{name} may start before the schema exists, or after a failed migration"
+
+    def test_the_migration_task_waits_for_nothing_but_the_database(self) -> None:
+        depends = _services(PRODUCTION_COMPOSE)["migrate"].get("depends_on", {})
+        assert set(depends) == {"db"}
+
+    def test_the_migration_task_is_a_single_instance(self) -> None:
+        """Two of them racing is a possibility only if something scales it."""
+        migrate = _services(PRODUCTION_COMPOSE)["migrate"]
+        assert "replicas" not in (migrate.get("deploy") or {})
+        assert migrate.get("restart") == "no"
+
+    def test_the_web_container_waits_for_the_api(self) -> None:
+        depends = _services(PRODUCTION_COMPOSE)["web"].get("depends_on", {})
+        assert "api" in depends

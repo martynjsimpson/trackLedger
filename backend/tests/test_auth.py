@@ -18,6 +18,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.pool import NullPool
 
+from tests.route_inventory import concrete, declared_operations
 from trackledger.api.app import API_PREFIX, create_app
 from trackledger.api.auth import (
     AuthenticationError,
@@ -131,53 +132,71 @@ class TestLoginThrottle:
 class TestEveryRouteIsGuarded:
     """Enumerates the app's real routes rather than a hand-written list."""
 
+    def test_the_enumeration_sees_the_included_routers(self) -> None:
+        """The guard below is only worth anything if it can see the routes it guards.
+
+        It once could not, and passed. These are one route from each router
+        module, so a framework change that hides them again fails here loudly
+        instead of turning the guard vacuous.
+        """
+        app = create_app(_settings(), engine=_null_engine())
+        seen = {path for _method, path in declared_operations(app)}
+        for expected in (
+            f"{API_PREFIX}/catalogue/files",
+            f"{API_PREFIX}/duplicates/groups",
+            f"{API_PREFIX}/analysis/status",
+            f"{API_PREFIX}/job-activity",
+            f"{API_PREFIX}/catalogue/files/{{file_id}}/audio",
+        ):
+            assert expected in seen, f"{expected} is not enumerated; the guard cannot see it"
+        assert len(seen) > 40
+
     def test_no_route_is_accidentally_public(self) -> None:
-        """Every route must be either explicitly public, or require a session.
+        """Every route must be either explicitly public, or refuse an anonymous caller.
 
         This is the test that would have caught `POST /system/jobs/synthetic`
         being left unguarded. Adding a route without classifying it fails here.
+
+        It asks each route, anonymously, rather than inspecting how it was
+        declared: what matters is the answer a stranger gets, and a declaration
+        can be right while the behaviour is not.
         """
         app = create_app(_settings(), engine=_null_engine())
-        unclassified: list[str] = []
+        unguarded: list[str] = []
 
-        for route in app.routes:
-            path = getattr(route, "path", None)
-            methods = getattr(route, "methods", None)
-            if path is None or methods is None or not path.startswith(API_PREFIX):
-                continue
-            for method in methods - {"HEAD", "OPTIONS"}:
+        with TestClient(app) as client:
+            for method, path in declared_operations(app):
                 if (method, path) in PUBLIC_ROUTES:
                     continue
-                dependencies = str(getattr(route, "dependant", ""))
-                endpoint = getattr(route, "endpoint", None)
-                annotations = getattr(endpoint, "__annotations__", {})
-                guarded = (
-                    any(
-                        "OwnerDep" in str(a) or "require_owner" in str(a)
-                        for a in annotations.values()
-                    )
-                    or "require_owner" in dependencies
+                response = client.request(
+                    method, concrete(path), json={} if method != "GET" else None
                 )
-                if not guarded:
-                    unclassified.append(f"{method} {path}")
+                if response.status_code != 401:
+                    unguarded.append(f"{method} {path} -> {response.status_code}")
 
-        assert not unclassified, (
-            "These routes neither require a session nor appear in PUBLIC_ROUTES. "
-            "Add the OwnerDep dependency, or add them to PUBLIC_ROUTES with a "
-            f"reason: {sorted(unclassified)}"
+        assert not unguarded, (
+            "These routes answered an anonymous request with something other than 401 and "
+            "do not appear in PUBLIC_ROUTES. Add the OwnerDep dependency, or add them to "
+            f"PUBLIC_ROUTES with a reason: {sorted(unguarded)}"
         )
 
     def test_public_routes_all_exist(self) -> None:
-        """A stale entry in PUBLIC_ROUTES would silently weaken the test above."""
+        """A stale entry in PUBLIC_ROUTES would silently weaken the test above.
+
+        Documentation routes are served by Starlette outside the schema, so they
+        are checked by asking for them.
+        """
         app = create_app(_settings(), engine=_null_engine())
-        actual = {
-            (method, str(getattr(route, "path", "")))
-            for route in app.routes
-            for method in (getattr(route, "methods", None) or set())
-            if str(getattr(route, "path", "")).startswith(API_PREFIX)
+        actual = set(declared_operations(app))
+        schema_served = {
+            key for key in PUBLIC_ROUTES if "/docs" not in key[1] and "openapi" not in key[1]
         }
-        stale = set(PUBLIC_ROUTES) - actual
+        stale = schema_served - actual
         assert not stale, f"PUBLIC_ROUTES lists routes that do not exist: {sorted(stale)}"
+
+        with TestClient(app) as client:
+            for _method, path in set(PUBLIC_ROUTES) - schema_served:
+                assert client.get(path).status_code == 200, path
 
 
 class TestHttpBehaviour:
