@@ -381,6 +381,8 @@ class TestConfirmation:
 
         assert users == {
             "api/batch_routes.py": {"batches"},
+            # Reads the open batch for the suggested next step.
+            "api/workspace_routes.py": {"open_batch", "state_of"},
             "jobs/worker.py": {"prune_discarded"},
         }
 

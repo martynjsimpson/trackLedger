@@ -64,10 +64,12 @@ from trackledger.planning.decisions import (
 )
 from trackledger.planning.evaluate import EVALUATOR_VERSION
 from trackledger.planning.policies import current_policies
+from trackledger.planning.stages import Stage
 from trackledger.planning.validity import BLOCKED_MEANING, Blocked, validity
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from datetime import datetime
 
     from sqlalchemy.orm import Session
 
@@ -488,6 +490,7 @@ def list_actions(
     needs_revalidation: bool | None = None,
     approval_ended: bool | None = None,
     waiting: bool | None = None,
+    stage: Stage | None = None,
     decision: _DecisionFilter = None,
     confidence: Confidence | None = None,
     page: _Page = 1,
@@ -513,6 +516,7 @@ def list_actions(
             needs_revalidation=needs_revalidation,
             approval_ended=approval_ended,
             waiting=waiting,
+            stage=stage,
         ),
         Action.status == state,
     ]
@@ -576,6 +580,7 @@ def group_actions(
     needs_revalidation: bool | None = None,
     approval_ended: bool | None = None,
     waiting: bool | None = None,
+    stage: Stage | None = None,
     decision: _DecisionFilter = None,
     confidence: Confidence | None = None,
 ) -> dict[str, Any]:
@@ -595,6 +600,7 @@ def group_actions(
         needs_revalidation=needs_revalidation,
         approval_ended=approval_ended,
         waiting=waiting,
+        stage=stage,
     )
     if confidence is not None:
         where.append(Action.evidence_class.in_(evidence_classes_for(confidence)))
@@ -666,7 +672,15 @@ def group_actions(
     return {"group_by": group_by, "groups": groups}
 
 
-def _inputs_changed(session: Session, library_id: uuid.UUID, run: SimulationRun) -> list[str]:
+def scan_changes(library_id: uuid.UUID, since: datetime) -> tuple[Any, ...]:
+    """A scan that changed the catalogue and finished after ``since``."""
+    changed = (
+        ScanRun.files_added + ScanRun.files_updated + ScanRun.files_missing + ScanRun.files_promoted
+    )
+    return ScanRun.library_id == library_id, ScanRun.finished_at > since, changed > 0
+
+
+def inputs_changed(session: Session, library_id: uuid.UUID, run: SimulationRun) -> list[str]:
     """What has moved since ``run`` started, so its proposals may be behind."""
     since = run.started_at
     changed = []
@@ -674,12 +688,7 @@ def _inputs_changed(session: Session, library_id: uuid.UUID, run: SimulationRun)
     def any_row(*conditions: Any) -> bool:
         return bool(session.scalar(select(select(1).where(*conditions).exists())))
 
-    if any_row(
-        ScanRun.library_id == library_id,
-        ScanRun.finished_at > since,
-        ScanRun.files_added + ScanRun.files_updated + ScanRun.files_missing + ScanRun.files_promoted
-        > 0,
-    ):
+    if any_row(*scan_changes(library_id, since)):
         changed.append("scan")
     if any_row(AnalysisRun.library_id == library_id, AnalysisRun.finished_at > since):
         changed.append("analysis")
@@ -700,8 +709,14 @@ def _inputs_changed(session: Session, library_id: uuid.UUID, run: SimulationRun)
         changed.append("decisions")
     if run.evaluator_version != EVALUATOR_VERSION:
         changed.append("evaluator")
-    used = {kind: entry["policy_id"] for kind, entry in run.policies.items()}
-    now = {kind.value: str(p.id) for kind, p in current_policies(session, library_id).items()}
+    # No simulation reads the naming rules, so a new version of them changes nothing.
+    unread = PolicyKind.PATH_NAMING
+    used = {k: entry["policy_id"] for k, entry in run.policies.items() if k != unread.value}
+    now = {
+        kind.value: str(p.id)
+        for kind, p in current_policies(session, library_id).items()
+        if kind is not unread
+    }
     if used != now:
         changed.append("policy")
     return changed
@@ -789,7 +804,7 @@ def action_summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
         )
         or 0,
         "last_run": None if last is None else _run_summary(session, last),
-        "inputs_changed": [] if last is None else _inputs_changed(session, library.id, last),
+        "inputs_changed": [] if last is None else inputs_changed(session, library.id, last),
         "path_proposals": _PATH_PROPOSALS,
     }
 

@@ -40,6 +40,7 @@ from trackledger.planning.conflicts import (
     opposing_pairs,
 )
 from trackledger.planning.projection import waiting as waiting_on
+from trackledger.planning.stages import Stage, stage_ids
 from trackledger.planning.validity import BLOCKED_MEANING, Blocked, validity
 
 if TYPE_CHECKING:
@@ -252,6 +253,7 @@ def filter_conditions(
     needs_revalidation: bool | None = None,
     approval_ended: bool | None = None,
     waiting: bool | None = None,
+    stage: Stage | None = None,
 ) -> list[Any]:
     """The filters the list, the groups and a bulk preview share."""
     where: list[Any] = [Action.library_id == library_id]
@@ -280,6 +282,8 @@ def filter_conditions(
         if wanted is not None:
             matched = is_one_of(Action.id, find(session, library_id))
             where.append(matched if wanted else ~matched)
+    if stage is not None:
+        where.append(is_one_of(Action.id, stage_ids(session, library_id, stage)))
     return where
 
 
@@ -525,6 +529,7 @@ def create_preview(
     needs_revalidation: bool | None = None,
     approval_ended: bool | None = None,
     waiting: bool | None = None,
+    stage: Stage | None = None,
 ) -> DecisionPreview:
     """Store every proposal the filter matches now, eligible or not (ADR-0034)."""
     if not evidence_classes:
@@ -544,6 +549,7 @@ def create_preview(
         "needs_revalidation": needs_revalidation,
         "approval_ended": approval_ended,
         "waiting": waiting,
+        "stage": stage.value if stage else None,
     }
     created = session.execute(select(func.clock_timestamp())).scalar_one()
     preview = DecisionPreview(
@@ -573,6 +579,7 @@ def create_preview(
         needs_revalidation=needs_revalidation,
         approval_ended=approval_ended,
         waiting=waiting,
+        stage=stage,
     )
     if decision is not None:
         where += [

@@ -34,6 +34,7 @@ from trackledger.persistence.planning import (
 )
 from trackledger.planning import decisions
 from trackledger.planning.conflicts import favour_hash_joins
+from trackledger.planning.stages import Stage
 
 __all__ = ["decision_router"]
 
@@ -74,6 +75,7 @@ class PreviewRequest(BaseModel):
     needs_revalidation: bool | None = None
     approval_ended: bool | None = None
     waiting: bool | None = None
+    stage: Stage | None = None
 
     @model_validator(mode="after")
     def _decision_names_what_to_revoke(self) -> PreviewRequest:
@@ -286,6 +288,7 @@ def create_preview(body: PreviewRequest, session: SessionDep, _owner: OwnerDep) 
         needs_revalidation=body.needs_revalidation,
         approval_ended=body.approval_ended,
         waiting=body.waiting,
+        stage=body.stage,
     )
     result = _preview_body(session, preview)
     session.commit()

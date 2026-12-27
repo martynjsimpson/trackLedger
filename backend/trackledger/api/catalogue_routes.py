@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import Select, and_, case, func, literal, or_, select, true
+from sqlalchemy import Row, Select, and_, case, func, literal, or_, select, true
 from sqlalchemy.dialects.postgresql import distinct_on
 
 from trackledger.api.admission import refuse_if_busy
@@ -37,6 +37,7 @@ from trackledger.api.deps import OwnerDep, SessionDep
 from trackledger.catalogue.formats import SUPPORTED_FORMATS, AudioCodec, Container
 from trackledger.logging import get_logger
 from trackledger.media.resolution import playable
+from trackledger.persistence.analysis import EvidenceMechanism, FileEvidence
 from trackledger.persistence.catalogue import (
     Asset,
     File,
@@ -57,6 +58,7 @@ from trackledger.persistence.planning import (
 from trackledger.planning import projection
 from trackledger.planning.conflicts import conflicted_ids, favour_hash_joins
 from trackledger.planning.projection import TAG_FIELDS, View
+from trackledger.planning.stages import Stage, stage_of
 from trackledger.planning.validity import BLOCKED_MEANING, Blocked
 
 if TYPE_CHECKING:
@@ -97,6 +99,22 @@ IS_MP3 = FileRevision.container == Container.MP3.value
 #: running the next incremental scan. Reported so the figure can be watched
 #: reaching zero rather than leaving the owner to wonder.
 AWAITING_ANALYSIS = and_(IS_NOT_AUDIO, File.kind == FileKind.AUDIO_SUPPORTED.value)
+
+
+#: Files a duplicate check can say something about.
+COMPARABLE = and_(
+    File.state == FileState.PRESENT.value,
+    File.kind == FileKind.AUDIO_SUPPORTED.value,
+    FileRevision.parse_status != ParseStatus.UNREADABLE.value,
+)
+
+#: The evidence a full check records for every comparable file. Payload is left
+#: out: some formats never get a row.
+_COMPARED_BY = (
+    EvidenceMechanism.DECODED.value,
+    EvidenceMechanism.FINGERPRINT.value,
+    EvidenceMechanism.TEXT.value,
+)
 
 
 def _audio_only(predicate: Any) -> Any:
@@ -202,6 +220,17 @@ def _issue_filters(columns: Columns) -> dict[str, Any]:
         "ancillary": and_(IS_NOT_AUDIO, File.kind == FileKind.ANCILLARY.value),
         "other_files": and_(IS_NOT_AUDIO, File.kind == FileKind.OTHER.value),
         "awaiting_analysis": AWAITING_ANALYSIS,
+        "not_compared": and_(
+            COMPARABLE,
+            select(func.count())
+            .where(
+                FileEvidence.revision_id == FileRevision.id,
+                FileEvidence.mechanism.in_(_COMPARED_BY),
+            )
+            .correlate(FileRevision)
+            .scalar_subquery()
+            < len(_COMPARED_BY),
+        ),
     }
 
 
@@ -721,26 +750,12 @@ def _metric_predicate(key: str, columns: Columns) -> Any:
     return and_(columns.state.in_(DEFAULT_STATES), predicate)
 
 
-@catalogue_router.get("/catalogue/projection")
-def compare_states(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
-    """The observed, approved and all-proposed states counted side by side."""
-    library = resolve_library(session)
-    if library is None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="No library is configured. Set one in Settings first.",
-        )
-    favour_hash_joins(session)
-    last = session.scalar(
-        select(SimulationRun)
-        .where(
-            SimulationRun.library_id == library.id,
-            SimulationRun.status == SimulationStatus.COMPLETED.value,
-        )
-        .order_by(SimulationRun.started_at.desc())
-        .limit(1)
-    )
-    source = projection.judged(library.id, conflicted_ids(session, library.id))
+def projection_counts(session: Session, library_id: uuid.UUID) -> Row[Any]:
+    """Every projection figure in one statement: each metric in each view, and the totals.
+
+    Call :func:`favour_hash_joins` first.
+    """
+    source = projection.judged(library_id, conflicted_ids(session, library_id))
     every = projection.applies(source, View.ALL_PROPOSED)
     approved = projection.applies(source, View.APPROVED)
     applied = (
@@ -794,13 +809,43 @@ def compare_states(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
             func.count().filter(wanted, stale).label("out_of_date"),
             func.count().filter(wanted, ~stale, source.c.conflicting).label("conflicting"),
             func.count().filter(source.c.rejected).label("rejected"),
+            func.count()
+            .filter(source.c.approved, source.c.conflicting)
+            .label("approved_conflicting"),
+            *(
+                func.count().filter(stage_of(source, waits) == stage.value).label(stage.value)
+                for stage in Stage
+            ),
         )
         .select_from(source)
         .outerjoin(waits, waits.c.action_id == source.c.action_id)
         .subquery()
     )
-    row = session.execute(select(metrics, totals).join_from(metrics, totals, true())).one()
+    return session.execute(select(metrics, totals).join_from(metrics, totals, true())).one()
+
+
+@catalogue_router.get("/catalogue/projection")
+def compare_states(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
+    """The observed, approved and all-proposed states counted side by side."""
+    library = resolve_library(session)
+    if library is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="No library is configured. Set one in Settings first.",
+        )
+    favour_hash_joins(session)
+    last = session.scalar(
+        select(SimulationRun)
+        .where(
+            SimulationRun.library_id == library.id,
+            SimulationRun.status == SimulationStatus.COMPLETED.value,
+        )
+        .order_by(SimulationRun.started_at.desc())
+        .limit(1)
+    )
+    row = projection_counts(session, library.id)
     found = row._mapping
+    states = tuple(View)
 
     return {
         "simulated": last is not None,
@@ -961,14 +1006,8 @@ def _revision_history(session: Session, file: File) -> list[dict[str, Any]]:
     ]
 
 
-@catalogue_router.get("/catalogue/overview")
-def overview(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
-    """Issue-driven Overview. The default landing page after a scan (CAT-08).
-
-    Every count is either measured or explicitly labelled as not measured.
-    Nothing is reported as zero before it has been looked at.
-    """
-    library = resolve_library(session)
+def scan_history(session: Session) -> tuple[ScanRun | None, bool, bool]:
+    """``(last scan, whether the library has been measured, whether a scan is running)``."""
     last_scan = session.execute(
         select(ScanRun).order_by(ScanRun.started_at.desc()).limit(1)
     ).scalar_one_or_none()
@@ -981,6 +1020,18 @@ def overview(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
         scanned = (
             session.scalar(select(ScanRun.id).where(ScanRun.files_seen > 0).limit(1)) is not None
         )
+    return last_scan, scanned, running
+
+
+@catalogue_router.get("/catalogue/overview")
+def overview(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
+    """Issue-driven Overview. The default landing page after a scan (CAT-08).
+
+    Every count is either measured or explicitly labelled as not measured.
+    Nothing is reported as zero before it has been looked at.
+    """
+    library = resolve_library(session)
+    last_scan, scanned, running = scan_history(session)
 
     metrics: list[MetricState] = []
 
@@ -1186,7 +1237,17 @@ def _duplicate_metrics(session: Session) -> list[MetricState]:
         select(AnalysisRun).order_by(AnalysisRun.started_at.desc()).limit(1)
     ).scalar_one_or_none()
 
-    if last_run is None:
+    running = last_run is not None and last_run.status == AnalysisStatus.RUNNING.value
+    measured = (
+        session.scalar(
+            select(AnalysisRun.id)
+            .where(AnalysisRun.status == AnalysisStatus.COMPLETED.value)
+            .limit(1)
+        )
+        is not None
+    )
+    # A first run that was cancelled or failed measured nothing.
+    if last_run is None or not (measured or running):
         return [
             MetricState(
                 key=key,
@@ -1195,6 +1256,9 @@ def _duplicate_metrics(session: Session) -> list[MetricState]:
                 detail=(
                     "No duplicate analysis has run yet. Start one from the Duplicates "
                     "page — nothing analyses on deployment."
+                    if last_run is None
+                    else "No duplicate analysis has finished yet. Start one from the "
+                    "Duplicates page."
                 ),
             )
             for key, label in (
@@ -1203,7 +1267,6 @@ def _duplicate_metrics(session: Session) -> list[MetricState]:
             )
         ]
 
-    running = last_run.status == AnalysisStatus.RUNNING.value
     groups = int(session.execute(select(func.count()).select_from(DuplicateGroup)).scalar_one())
     decided = int(
         session.execute(
