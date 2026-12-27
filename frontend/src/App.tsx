@@ -8,6 +8,7 @@ import { LoginPage } from './pages/LoginPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { CataloguePage } from './pages/CataloguePage';
 import { DuplicatesPage } from './pages/DuplicatesPage';
+import { ProposalsPage } from './pages/ProposalsPage';
 import { JobsPage } from './pages/JobsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { DockedPlayer, PLAYER_FOOTER_HEIGHT } from './components/DockedPlayer';
@@ -21,7 +22,7 @@ import { PlaybackProvider, usePlayback } from './playback/PlaybackProvider';
  * does, rather than sitting there disabled. Release 0.3 adds Duplicates.
  */
 
-type Page = 'overview' | 'catalogue' | 'duplicates' | 'jobs' | 'settings';
+type Page = 'overview' | 'catalogue' | 'duplicates' | 'proposals' | 'jobs' | 'settings';
 
 const PAGES: { key: Page; label: string; description: string }[] = [
   { key: 'overview', label: 'Overview', description: 'Issues and scan status' },
@@ -29,6 +30,7 @@ const PAGES: { key: Page; label: string; description: string }[] = [
   // Added in 0.3. §8.2 fixes the 0.2 navigation at four items and says the rest
   // arrives as the functionality does; this is that.
   { key: 'duplicates', label: 'Duplicates', description: 'Review copies and keepers' },
+  { key: 'proposals', label: 'Proposals', description: 'Approve or reject suggested changes' },
   { key: 'jobs', label: 'Jobs', description: 'Background work and scan history' },
   { key: 'settings', label: 'Settings', description: 'Library and system status' },
 ];
@@ -160,6 +162,7 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
         {page === 'overview' && <OverviewPage onOpenFilter={openIssue} />}
         {page === 'catalogue' && <CataloguePage key={catalogueIssue} initialIssue={catalogueIssue} />}
         {page === 'duplicates' && <DuplicatesPage />}
+        {page === 'proposals' && <ProposalsPage />}
         {page === 'jobs' && <JobsPage />}
         {page === 'settings' && <SettingsPage />}
       </AppShell.Main>

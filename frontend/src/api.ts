@@ -383,6 +383,8 @@ export interface InheritanceRow {
   conflicting_values: { value: string; sources: string[] }[];
   rationale: string | null;
   intent: 'proposed' | 'accepted' | 'declined';
+  /** False when the answer no longer matches this group; it is kept, not asked again. */
+  applies: boolean;
 }
 
 export interface GroupDetail {
@@ -601,6 +603,208 @@ export interface GroupFilter {
   page_size?: number;
 }
 
+// ---------------------------------------------------------------------------
+// Simulation and proposal review (releases 0.4 and 0.4.1)
+// ---------------------------------------------------------------------------
+
+export type ActionType = 'quarantine_file' | 'set_tag_fields' | 'set_artwork';
+export type EvidenceClass = 'bytes' | 'payload' | 'decoded' | 'owner_confirmed' | 'rule_accepted';
+export type Confidence = 'proven' | 'confirmed' | 'rule_accepted';
+export type Verdict = 'approved' | 'rejected';
+export type BulkVerb = 'approve' | 'reject' | 'revoke';
+export type ProposalGroupBy = 'type' | 'evidence_class' | 'confidence' | 'status' | 'facet';
+
+export interface SimulationRun {
+  id: string;
+  job_id: string | null;
+  status: 'running' | 'completed' | 'cancelled' | 'failed';
+  error: string | null;
+  started_at: string;
+  finished_at: string | null;
+  counters: {
+    proposals_current: number;
+    sets_considered: number;
+    sets_held: number;
+    approvals_ended?: number;
+  };
+  held: { reason: string; message: string; count: number; examples: string[] }[];
+  path_proposals: { produced: boolean; reason: string };
+}
+
+export interface ProposalSummary {
+  by_type: Record<string, number>;
+  by_status: { proposed: number; stale: number };
+  by_decision: { undecided: number; approved: number; rejected: number };
+  contested: number;
+  conflicts: Record<string, number>;
+  conflicting_proposals: number;
+  files_affected: number;
+  last_run: SimulationRun | null;
+  inputs_changed: string[];
+}
+
+export interface ProposalDecision {
+  id: string;
+  verdict: Verdict;
+  source: string;
+  note: string | null;
+  decided_at: string;
+  revoked_at?: string | null;
+  revoke_reason?: string | null;
+}
+
+export interface ProposalChange {
+  field: string;
+  before: string | null;
+  after: string | null;
+}
+
+export interface ProposalFile {
+  file_id: string;
+  revision_id: string;
+  path: string;
+}
+
+export interface Proposal {
+  id: string;
+  type: ActionType;
+  facet: string;
+  status: 'proposed' | 'stale';
+  stale_reason: string | null;
+  evidence_class: EvidenceClass;
+  confidence: Confidence;
+  changes: ProposalChange[];
+  reasons: { code: string; message: string }[];
+  target: ProposalFile;
+  counterpart: ProposalFile;
+  conflict_count: number;
+  dependency_count: number;
+  undecided_dependency_count: number;
+  source_changed: boolean;
+  decision: ProposalDecision | null;
+  blocked: string | null;
+  blocked_message: string | null;
+  contested: boolean;
+}
+
+export interface RelatedProposal {
+  id: string;
+  type: ActionType;
+  facet: string;
+  status: string;
+  reason: string;
+  changes: ProposalChange[];
+  target_path: string;
+}
+
+export interface CompetingProposal {
+  id: string;
+  is_this: boolean;
+  type: ActionType;
+  facet: string;
+  status: string;
+  changes: ProposalChange[];
+  target_path: string;
+  counterpart_path: string;
+  opposes: boolean;
+  decision: ProposalDecision | null;
+}
+
+export interface PreviousDecision extends ProposalDecision {
+  action_id: string;
+  changes: ProposalChange[];
+  status: string;
+}
+
+export interface ProposalDetail extends Proposal {
+  predecessors: RelatedProposal[];
+  successors: RelatedProposal[];
+  conflicts: { kind: string; key: string; message: string; competing: CompetingProposal[] }[];
+  decision_history: ProposalDecision[];
+  previous_decisions: PreviousDecision[];
+}
+
+export interface ProposalFilter {
+  [key: string]: string | number | boolean | undefined;
+  status?: 'proposed' | 'stale';
+  decision?: string;
+  type?: string;
+  evidence_class?: string;
+  confidence?: string;
+  facet?: string;
+  has_conflict?: boolean;
+  sort?: string;
+  direction?: 'asc' | 'desc';
+  page?: number;
+  page_size?: number;
+}
+
+export interface ProposalGroup {
+  key: string;
+  label: string;
+  count: number;
+  files_affected: number;
+  conflicting: number;
+}
+
+export interface BulkSelection {
+  verb: BulkVerb;
+  type: ActionType;
+  evidence_classes: EvidenceClass[];
+  decision?: Verdict;
+  facet?: string;
+  has_conflict?: boolean;
+}
+
+export interface CodeCount {
+  code: string;
+  message: string;
+  count: number;
+}
+
+export interface DecisionPreview {
+  id: string;
+  verb: BulkVerb;
+  type: ActionType;
+  evidence_classes: EvidenceClass[];
+  expires_at: string;
+  matched: number;
+  eligible: number;
+  files_affected: number;
+  groups_affected: number;
+  exceptions: CodeCount[];
+  notices: CodeCount[];
+}
+
+export type PreviewView = 'items' | 'groups' | 'files';
+export type PreviewSection = 'eligible' | 'exceptions' | 'skipped';
+
+export interface PreviewItem {
+  action_id: string;
+  target_path: string;
+  counterpart_path: string;
+  changes: ProposalChange[];
+  code: string | null;
+  message: string | null;
+}
+
+/** One list, keyed by the view asked for. */
+export interface PreviewPage {
+  total: number;
+  page: number;
+  pages: number;
+  items?: PreviewItem[];
+  groups?: { group_keys: string[]; paths: string[]; count: number }[];
+  files?: { path: string; count: number }[];
+}
+
+export interface BulkResult {
+  applied: number;
+  skipped: number;
+  skips: CodeCount[];
+  confirmed_at: string;
+}
+
 export const TERMINAL_JOB_STATES = ['succeeded', 'failed', 'cancelled'] as const;
 
 export function isTerminal(state: string): boolean {
@@ -724,6 +928,44 @@ export const api = {
   retryJob: (id: string) =>
     request<{ job_id: string; retry_of: string; state: string }>(`/jobs/${id}/retry`, {
       method: 'POST',
+    }),
+
+  // -- simulation and proposal review (0.4, 0.4.1) --------------------------
+
+  startSimulation: () =>
+    request<{ job_id: string; state: string }>('/simulations', { method: 'POST' }),
+  latestSimulation: () =>
+    request<{ simulations: SimulationRun[] }>('/simulations?page_size=1'),
+  proposalSummary: () => request<ProposalSummary>('/actions/summary'),
+  proposals: (filter: ProposalFilter) =>
+    request<{ actions: Proposal[]; total: number; page: number; pages: number }>(
+      `/actions${query(filter)}`,
+    ),
+  proposalGroups: (groupBy: ProposalGroupBy, filter: ProposalFilter) =>
+    request<{ group_by: string; groups: ProposalGroup[] }>(
+      `/actions/groups${query({ group_by: groupBy, ...filter })}`,
+    ),
+  proposal: (id: string) => request<ProposalDetail>(`/actions/${id}`),
+  decideProposal: (id: string, verdict: Verdict, rejectCompeting?: string[]) =>
+    request<{ id: string; verdict: Verdict; rejected_competing: string[] }>(
+      `/actions/${id}/decision`,
+      { method: 'POST', body: JSON.stringify({ verdict, reject_competing: rejectCompeting }) },
+    ),
+  revokeProposalDecision: (id: string) =>
+    request<ProposalDecision>(`/actions/${id}/decision/revoke`, { method: 'POST' }),
+  previewDecisions: (selection: BulkSelection) =>
+    request<DecisionPreview>('/actions/decisions/previews', {
+      method: 'POST',
+      body: JSON.stringify(selection),
+    }),
+  previewItems: (id: string, view: PreviewView, section: PreviewSection, page: number) =>
+    request<PreviewPage>(
+      `/actions/decisions/previews/${id}/items${query({ view, section, page, page_size: 25 })}`,
+    ),
+  confirmDecisions: (id: string, expectedCount: number) =>
+    request<BulkResult>(`/actions/decisions/previews/${id}/confirm`, {
+      method: 'POST',
+      body: JSON.stringify({ expected_count: expectedCount }),
     }),
 
   // -- duplicate discovery and review (0.3) ---------------------------------
