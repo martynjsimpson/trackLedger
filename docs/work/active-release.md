@@ -271,3 +271,16 @@ free if answered first, but its absence blocks nothing.
 The two strands share no file and no agent except test-engineer, who writes in both test trees and
 is the only point either could delay the other. WORK-042 and WORK-048 depend on nothing, inside
 this release or outside it.
+
+## Deferred items for PM
+
+- **An owner's accept or decline of an inheritance suggestion can be lost.** `inheritance._store` deletes a
+  group's answered suggestions when a recomputation yields none. Found by principal-architect reading
+  `backend/trackledger/analysis/inheritance.py` for WORK-007; read from the source, not reproduced. It matters
+  more from 0.4 because simulation reads those answers. Looks like specified work (a bug).
+- **A scan requested while another library operation runs is accepted rather than refused.** `start_scan`
+  checks only for running scans, not the reservation, so the scan waits or fails at the worker instead of
+  returning 409 as ADR-0019's other callers do. Looks like specified work, and shares a file with WORK-044.
+- **Two more tables sit in a clipping Card with no scroll container** - the Artists and Albums browse table and
+  the Settings tables. They fit at 390 pixels with the data measured in 0.4.0; a long unbroken value could be
+  cut. Not measured with such a value. Note-only unless reproduced.
