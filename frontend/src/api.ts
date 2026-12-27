@@ -74,6 +74,42 @@ export interface Overview {
   metrics: Metric[];
 }
 
+/** The page, and its filters, that lists exactly what a workspace figure counted. */
+export interface WorkspaceTarget {
+  page: 'catalogue' | 'duplicates' | 'proposals' | 'batch' | 'jobs';
+  filters: Record<string, string | boolean>;
+}
+
+export interface WorkspaceMeasure {
+  /** Anything but `ok` carries no measurement; `in_progress` may carry the last one. */
+  state: MetricStateValue;
+  count: number | null;
+  detail: string | null;
+  opens: WorkspaceTarget | null;
+}
+
+export interface WorkspaceFigure extends WorkspaceMeasure {
+  key: string;
+  label: string;
+  unit: 'file' | 'job' | 'proposal' | 'pair' | 'group' | 'change';
+}
+
+export interface Workspace {
+  computed_at: string;
+  next_step: {
+    key: string;
+    title: string;
+    reason: string;
+    count: number | null;
+    opens: WorkspaceTarget | null;
+  };
+  not_available: string;
+  states: { key: string; label: string; figures: WorkspaceFigure[] }[];
+  issues: { key: string; label: string; now: WorkspaceMeasure; projected: WorkspaceMeasure }[];
+  approved_in_projection: number | null;
+  verified: WorkspaceFigure;
+}
+
 export interface CatalogueFile {
   revision_id?: string | null;
   playable: boolean;
@@ -809,6 +845,9 @@ export interface ProposalDetail extends Proposal {
   previous_decisions: PreviousDecision[];
 }
 
+/** Where a current proposal has got to. Each is at exactly one of these, or rejected. */
+export type ProposalStage = 'ready_to_approve' | 'needs_choice' | 'approved_ready' | 'held_up';
+
 export interface ProposalFilter {
   [key: string]: string | number | boolean | undefined;
   status?: 'proposed' | 'stale';
@@ -821,6 +860,7 @@ export interface ProposalFilter {
   needs_revalidation?: boolean;
   approval_ended?: boolean;
   waiting?: boolean;
+  stage?: ProposalStage;
   sort?: string;
   direction?: 'asc' | 'desc';
   page?: number;
@@ -845,6 +885,7 @@ export interface BulkSelection {
   needs_revalidation?: boolean;
   approval_ended?: boolean;
   waiting?: boolean;
+  stage?: ProposalStage;
 }
 
 export interface CodeCount {
@@ -1008,6 +1049,7 @@ export const api = {
   backendVersion: () => request<{ version: string; build_sha: string | null }>('/version'),
 
   overview: () => request<Overview>('/catalogue/overview'),
+  workspace: () => request<Workspace>('/workspace'),
   files: (filter: CatalogueFilter) => request<FilePage>(`/catalogue/files${query(filter)}`),
   browse: (by: string, params: { search?: string; page?: number; page_size?: number }) =>
     request<BrowsePage>(`/catalogue/browse${query({ by, ...params })}`),

@@ -78,15 +78,25 @@ const RECOMMENDATION_OPTIONS = [
   { value: 'no_valid_file', label: 'No valid copy' },
 ];
 
-export function DuplicatesPage() {
+/** Where another page wants the duplicates to open. */
+export interface DuplicatesTarget {
+  tab?: 'groups' | 'candidates';
+  /** The verdict filter on candidates. */
+  decision?: string;
+  /** The review state and suggestion filters on proven equality. */
+  decision_status?: string;
+  recommendation?: string;
+}
+
+export function DuplicatesPage({ initial = {} }: { initial?: DuplicatesTarget }) {
   const client = useQueryClient();
-  const [tab, setTab] = useState<'groups' | 'candidates'>('groups');
+  const [tab, setTab] = useState<'groups' | 'candidates'>(initial.tab ?? 'groups');
   const [relation, setRelation] = useState('');
-  const [decisionStatus, setDecisionStatus] = useState('');
-  const [recommendation, setRecommendation] = useState('');
+  const [decisionStatus, setDecisionStatus] = useState(initial.decision_status ?? '');
+  const [recommendation, setRecommendation] = useState(initial.recommendation ?? '');
   const [page, setPage] = useState(1);
   const [classification, setClassification] = useState('');
-  const [pairDecision, setPairDecision] = useState('undecided');
+  const [pairDecision, setPairDecision] = useState(initial.decision ?? 'undecided');
   const [pairPage, setPairPage] = useState(1);
   const groupsFiltered = !!(relation || decisionStatus || recommendation);
   // 'Any' ('') is the unfiltered verdict; the page opens on 'Needs review', which is a filter.

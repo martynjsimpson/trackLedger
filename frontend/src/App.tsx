@@ -5,6 +5,7 @@ import { useDisclosure } from '@mantine/hooks';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api } from './api';
 import { LoginPage } from './pages/LoginPage';
+import type { WorkspaceTarget } from './api';
 import { OverviewPage } from './pages/OverviewPage';
 import { CataloguePage, type CatalogueTarget } from './pages/CataloguePage';
 import { DuplicatesPage } from './pages/DuplicatesPage';
@@ -63,10 +64,12 @@ export function App() {
 function Shell({ username, refetchSession }: { username: string | undefined; refetchSession: () => void }) {
   const client = useQueryClient();
   const [opened, { toggle }] = useDisclosure();
-  const [page, setPage] = useState<Page>('overview');
-  const [catalogueTarget, setCatalogueTarget] = useState<CatalogueTarget>({});
+  const [target, setTarget] = useState<{ page: Page; filters: WorkspaceTarget['filters'] }>({
+    page: 'overview',
+    filters: {},
+  });
+  const { page, filters } = target;
   const playback = usePlayback();
-  const [showConflicts, setShowConflicts] = useState(false);
 
   // The one place a session ends. Clearing the query cache and clearing
   // playback are different things, so both happen here. Entry points: the
@@ -96,20 +99,20 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
 
   const logout = useMutation({ mutationFn: api.logout, onSuccess: endSession });
 
+  const open = (next: Page, nextFilters: WorkspaceTarget['filters'] = {}) =>
+    setTarget({ page: next, filters: nextFilters });
+
+  const openCatalogue = (chosen: CatalogueTarget) => open('catalogue', { ...chosen });
+
   const openIssue = (issue: string) => {
     // The Overview's duplicate tiles are not catalogue filters — they are a
     // different workspace — so they navigate rather than filtering a list that
     // cannot express them.
     if (issue.startsWith('duplicate_')) {
-      setPage('duplicates');
+      open('duplicates');
       return;
     }
     openCatalogue({ issue });
-  };
-
-  const openCatalogue = (target: CatalogueTarget) => {
-    setCatalogueTarget(target);
-    setPage('catalogue');
   };
 
   return (
@@ -156,9 +159,8 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
                 label={item.label}
                 description={item.description}
                 onClick={() => {
-                  if (item.key !== 'catalogue') setCatalogueTarget({});
-                  setShowConflicts(false);
-                  setPage(item.key);
+                  // The page already showing keeps what it was opened with.
+                  if (item.key !== page) open(item.key);
                 }}
               />
             ))}
@@ -167,29 +169,33 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
       </AppShell.Navbar>
 
       <AppShell.Main>
-        {page === 'overview' && <OverviewPage onOpenFilter={openIssue} />}
-        {page === 'catalogue' && (
-          <CataloguePage
-            key={JSON.stringify(catalogueTarget)}
-            initialIssue={catalogueTarget.issue}
-            initialView={catalogueTarget.view}
-            initialState={catalogueTarget.state}
+        {page === 'overview' && (
+          <OverviewPage
+            onOpenFilter={openIssue}
+            onOpen={(chosen) => open(chosen.page, chosen.filters)}
           />
         )}
-        {page === 'duplicates' && <DuplicatesPage />}
+        {page === 'catalogue' && (
+          <CataloguePage
+            key={JSON.stringify(filters)}
+            initialIssue={(filters as CatalogueTarget).issue}
+            initialView={(filters as CatalogueTarget).view}
+            initialState={(filters as CatalogueTarget).state}
+          />
+        )}
+        {page === 'duplicates' && <DuplicatesPage initial={filters} />}
         {page === 'proposals' && (
           <ProposalsPage
             onOpenCatalogue={openCatalogue}
-            onOpenBatch={() => setPage('batch')}
-            approvedConflicts={showConflicts}
+            onOpenBatch={() => open('batch')}
+            initialFilters={filters}
           />
         )}
         {page === 'batch' && (
           <BatchPage
-            onOpenProposals={(conflictsOnly) => {
-              setShowConflicts(conflictsOnly);
-              setPage('proposals');
-            }}
+            onOpenProposals={(conflictsOnly) =>
+              open('proposals', conflictsOnly ? { decision: 'approved', has_conflict: 'true' } : {})
+            }
           />
         )}
         {page === 'jobs' && <JobsPage />}

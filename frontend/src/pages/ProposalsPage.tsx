@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   api, isTerminal, type ActionType, type BulkSelection, type BulkVerb, type Confidence,
   type DecisionPreview, type EvidenceClass, type Job, type ProposalFilter, type ProposalGroupBy,
-  type ProposalSummary, type Verdict,
+  type ProposalStage, type ProposalSummary, type Verdict, type WorkspaceTarget,
 } from '../api';
 import type { CatalogueTarget } from './CataloguePage';
 import { BulkDecisionModal } from '../components/BulkDecisionModal';
@@ -20,7 +20,7 @@ import {
   TYPE_LABEL,
 } from '../components/proposalText';
 
-type Status = 'undecided' | 'approved' | 'rejected' | 'stale';
+type Status = 'undecided' | 'approved' | 'rejected' | 'stale' | 'any';
 
 interface Filters {
   status: Status;
@@ -47,26 +47,58 @@ const STATUS_LABEL: Record<Status, string> = {
   approved: 'Approved',
   rejected: 'Rejected',
   stale: 'Out of date',
+  any: 'Any',
 };
 
-type Attention = 'needs_revalidation' | 'approval_ended' | 'waiting';
+type Attention = ProposalStage | 'needs_revalidation' | 'approval_ended' | 'waiting';
 
 const ATTENTION_LABEL: Record<Attention, string> = {
+  ready_to_approve: 'Ready to approve together',
+  needs_choice: 'Contradicting each other',
+  approved_ready: 'Approved and ready',
+  held_up: 'Cannot go ahead yet',
   needs_revalidation: 'Needs revalidation',
   approval_ended: 'Approval ended',
   waiting: 'Waiting on another decision',
 };
 
-/** The only status each of these can match. */
+/** The status each of these is listed under. A held-up proposal can carry any decision. */
 const ATTENTION_STATUS: Record<Attention, Status> = {
+  ready_to_approve: 'undecided',
+  needs_choice: 'undecided',
+  approved_ready: 'approved',
+  held_up: 'any',
   needs_revalidation: 'approved',
   approval_ended: 'undecided',
   waiting: 'approved',
 };
 
 /** The part of a list or bulk request that narrows to one of the above. */
-const attentionQuery = (attention: Attention | '') =>
-  attention === '' ? {} : { [attention]: true };
+const attentionQuery = (attention: Attention | '') => {
+  switch (attention) {
+    case '':
+      return {};
+    case 'needs_revalidation':
+    case 'approval_ended':
+    case 'waiting':
+      return { [attention]: true };
+    default:
+      return { stage: attention };
+  }
+};
+
+/** The filters another page asked this one to open with. */
+function startingFilters(initial: WorkspaceTarget['filters']): Filters {
+  const stage = String(initial.stage ?? '');
+  if (Object.hasOwn(ATTENTION_LABEL, stage)) {
+    const attention = stage as Attention;
+    return { ...UNFILTERED, attention, status: ATTENTION_STATUS[attention] };
+  }
+  if (String(initial.has_conflict) === 'true') {
+    return { ...UNFILTERED, status: 'approved', conflict: 'true' };
+  }
+  return UNFILTERED;
+}
 
 const FACETS = [
   'state', 'release', 'artwork', 'artist', 'title', 'genre', 'bpm', 'musical_key', 'comment',
@@ -99,7 +131,7 @@ const options = (labels: Record<string, string>, all: string) => [
 function toQuery(filters: Filters): ProposalFilter {
   return {
     status: filters.status === 'stale' ? 'stale' : 'proposed',
-    decision: filters.status === 'stale' ? undefined : filters.status,
+    decision: filters.status === 'stale' || filters.status === 'any' ? undefined : filters.status,
     type: filters.type,
     evidence_class: filters.evidence,
     confidence: filters.confidence,
@@ -109,6 +141,9 @@ function toQuery(filters: Filters): ProposalFilter {
   };
 }
 
+const LAPSED_WORDS =
+  'Something these approvals rest on has changed, so they are left out of the approved view. Simulate again: an approval counts again if the same change is still proposed.';
+
 const DATA_KEYS = [
   'proposals', 'proposal-groups', 'proposal-summary', 'simulation', 'proposal',
   'projection', 'file-projection', 'files', 'file', 'batch',
@@ -117,12 +152,11 @@ const DATA_KEYS = [
 export function ProposalsPage({
   onOpenCatalogue,
   onOpenBatch,
-  approvedConflicts,
+  initialFilters = {},
 }: {
   onOpenCatalogue?: (target: CatalogueTarget) => void;
   onOpenBatch?: () => void;
-  /** Start on the approved proposals that are in a conflict. */
-  approvedConflicts?: boolean;
+  initialFilters?: WorkspaceTarget['filters'];
 }) {
   const client = useQueryClient();
   const jobs = useQuery({
@@ -231,23 +265,6 @@ export function ProposalsPage({
         </Card>
       )}
 
-      {data && simulated && data.inputs_changed.length > 0 && !running && (
-        <Alert color="yellow" title="These proposals may be behind">
-          <Stack gap="xs" align="flex-start">
-            <Text size="sm">
-              Since the last simulation,{' '}
-              {data.inputs_changed.map((key) => CHANGED_WORDS[key] ?? key).join(', and ')}.
-              {(data.inputs_changed.includes('evaluator') ||
-                data.inputs_changed.includes('policy')) &&
-                ' Existing proposals cannot be approved until you simulate again.'}
-            </Text>
-            <Button size="compact-sm" loading={start.isPending} onClick={simulate}>
-              Simulate now
-            </Button>
-          </Stack>
-        </Alert>
-      )}
-
       {data && simulated && (
         <Review
           summary={data}
@@ -255,7 +272,9 @@ export function ProposalsPage({
           onSimulate={simulate}
           onChanged={refresh}
           onOpenCatalogue={onOpenCatalogue}
-          approvedConflicts={approvedConflicts}
+          initialFilters={initialFilters}
+          inputsChanged={running ? [] : data.inputs_changed}
+          starting={start.isPending}
         />
       )}
     </Stack>
@@ -380,18 +399,21 @@ function Review({
   onSimulate,
   onChanged,
   onOpenCatalogue,
-  approvedConflicts,
+  initialFilters,
+  inputsChanged,
+  starting,
 }: {
   summary: ProposalSummary;
   busy: boolean;
   onSimulate: () => void;
   onChanged: () => void;
   onOpenCatalogue?: (target: CatalogueTarget) => void;
-  approvedConflicts?: boolean;
+  initialFilters: WorkspaceTarget['filters'];
+  /** What has changed since the simulation; empty while another is running. */
+  inputsChanged: string[];
+  starting: boolean;
 }) {
-  const [filters, setFilters] = useState<Filters>(
-    approvedConflicts ? { ...UNFILTERED, status: 'approved', conflict: 'true' } : UNFILTERED,
-  );
+  const [filters, setFilters] = useState<Filters>(() => startingFilters(initialFilters));
   const [groupBy, setGroupBy] = useState<ProposalGroupBy | ''>('');
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<string | null>(null);
@@ -459,33 +481,58 @@ function Review({
     setGroupBy('');
   };
 
+  const lapsed = summary.needs_revalidation;
+  const showLapsed = (
+    <Button size="compact-sm" variant="default" onClick={() => showOnly('needs_revalidation')}>
+      Show which need revalidation
+    </Button>
+  );
+
   return (
     <>
-      {summary.needs_revalidation > 0 && (
+      {inputsChanged.length > 0 && (
+        <Alert color="yellow" title="These proposals may be behind">
+          <Stack gap="xs" align="flex-start">
+            <Text size="sm">
+              Since the last simulation,{' '}
+              {inputsChanged.map((key) => CHANGED_WORDS[key] ?? key).join(', and ')}.
+              {(inputsChanged.includes('evaluator') || inputsChanged.includes('policy')) &&
+                ' Existing proposals cannot be approved until you simulate again.'}
+            </Text>
+            {lapsed > 0 && (
+              <Text size="sm">
+                {lapsed === 1
+                  ? '1 approval needs revalidation.'
+                  : `${lapsed.toLocaleString()} approvals need revalidation.`}{' '}
+                {LAPSED_WORDS}
+              </Text>
+            )}
+            <Group gap="xs">
+              <Button size="compact-sm" loading={starting} disabled={busy} onClick={onSimulate}>
+                Simulate now
+              </Button>
+              {lapsed > 0 && showLapsed}
+            </Group>
+          </Stack>
+        </Alert>
+      )}
+
+      {lapsed > 0 && inputsChanged.length === 0 && (
         <Alert
           color="yellow"
           title={
-            summary.needs_revalidation === 1
+            lapsed === 1
               ? '1 approval needs revalidation'
-              : `${summary.needs_revalidation.toLocaleString()} approvals need revalidation`
+              : `${lapsed.toLocaleString()} approvals need revalidation`
           }
         >
           <Stack gap="xs" align="flex-start">
-            <Text size="sm">
-              Something these approvals rest on has changed, so they are left out of the approved
-              view. Simulate again: an approval counts again if the same change is still proposed.
-            </Text>
+            <Text size="sm">{LAPSED_WORDS}</Text>
             <Group gap="xs">
               <Button size="compact-sm" disabled={busy} onClick={onSimulate}>
                 Simulate again
               </Button>
-              <Button
-                size="compact-sm"
-                variant="default"
-                onClick={() => showOnly('needs_revalidation')}
-              >
-                Show which need revalidation
-              </Button>
+              {showLapsed}
             </Group>
           </Stack>
         </Alert>
@@ -813,7 +860,10 @@ function WhatWouldChange({
                                 {n(metric[view])}
                               </Button>
                             ) : (
-                              n(metric[view])
+                              // Padded like the linked numbers, so the column lines up.
+                              <Text span inherit px={9}>
+                                {n(metric[view])}
+                              </Text>
                             )}
                           </Table.Td>
                         ))}

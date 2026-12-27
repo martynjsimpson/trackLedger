@@ -37,6 +37,7 @@ const ISSUE_OPTIONS = [
   { value: 'no_artwork', label: 'No embedded artwork' },
   { value: 'unreadable', label: 'Unreadable or malformed' },
   { value: 'no_bitrate', label: 'No bitrate recorded' },
+  { value: 'not_compared', label: 'Not yet checked for duplicates' },
   // Says MP3 because the threshold is an MP3 threshold. Applying 192 kbps to
   // FLAC would be meaningless and to ALAC actively wrong, whose declared
   // bitrate is the decoded PCM rate.

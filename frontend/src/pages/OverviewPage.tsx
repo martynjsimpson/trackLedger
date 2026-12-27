@@ -1,7 +1,8 @@
 import { Alert, Badge, Button, Card, Code, Group, Loader, Progress, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, isTerminal, type Distribution, type ScanSummary } from '../api';
+import { api, isTerminal, type Distribution, type ScanSummary, type WorkspaceTarget } from '../api';
 import { MetricCard } from '../components/MetricCard';
+import { WorkspaceSummary } from '../components/WorkspaceSummary';
 
 /**
  * The default landing page after a scan (CAT-08).
@@ -24,7 +25,10 @@ import { MetricCard } from '../components/MetricCard';
  * than a filtered file list, because "identical copies" is not a property of a
  * single file.
  */
-const DUPLICATE_METRICS = ['duplicate_groups', 'duplicate_candidates'];
+const DUPLICATE_METRICS = ['duplicate_groups'];
+
+// Counted under "Where things stand" instead, from the same list the Duplicates page shows.
+const REPLACED_METRICS = ['duplicate_candidates'];
 
 const COMPOSITION_METRICS = [
   'total_files',
@@ -40,7 +44,13 @@ const COMPOSITION_METRICS = [
   'other_files',
 ];
 
-export function OverviewPage({ onOpenFilter }: { onOpenFilter: (issue: string) => void }) {
+export function OverviewPage({
+  onOpenFilter,
+  onOpen,
+}: {
+  onOpenFilter: (issue: string) => void;
+  onOpen?: (target: WorkspaceTarget) => void;
+}) {
   const client = useQueryClient();
   const { data, isPending, error } = useQuery({
     queryKey: ['overview'],
@@ -176,6 +186,8 @@ export function OverviewPage({ onOpenFilter }: { onOpenFilter: (issue: string) =
         );
       })()}
 
+      {data.library && <WorkspaceSummary onOpen={onOpen} />}
+
       <Stack gap="xs">
         <Text size="sm" fw={600} c="dimmed" tt="uppercase">
           Library
@@ -199,6 +211,7 @@ export function OverviewPage({ onOpenFilter }: { onOpenFilter: (issue: string) =
               (m) =>
                 !COMPOSITION_METRICS.includes(m.key) &&
                 !DUPLICATE_METRICS.includes(m.key) &&
+                !REPLACED_METRICS.includes(m.key) &&
                 m.state !== 'unavailable',
             )
             .map((m) => (
