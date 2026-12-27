@@ -1094,3 +1094,98 @@ items:
     suggested_agents: [devops-engineer, test-engineer]
     evidence: 0.4.0 release finding, checked against both Compose files
     done_in: ["v0.4.2"]
+
+  - id: WORK-010
+    source_request: REQ-007
+    source_release: null
+    title: Frozen execution batch review and explicit confirmation
+    type: feature
+    capability: Planning
+    status: done
+    priority: high
+    confidence: medium
+    summary: >-
+      Before any plan can run, the user reviews a frozen batch - estimated operations, affected
+      files and outstanding conflicts - and confirms explicitly. Conflicting proposals must be
+      resolved before a plan can be assembled at all. Default unattended work is analysis only:
+      nothing schedules or triggers an execution. This item builds the batch and its
+      confirmation gate in release 0.4, where there is still no executor to hand it to, so the
+      confirmed batch is persisted and left waiting.
+    acceptance:
+      - A batch can be assembled only from approved, non-conflicting proposals; an unresolved conflict blocks assembly and names the proposals involved.
+      - The batch review shows the estimated operation count by kind, the affected files, and the dependencies between operations.
+      - The batch is frozen at assembly - later approvals or revocations do not silently alter a batch already under review, and a test asserts this.
+      - Confirmation is an explicit user action, recorded with a timestamp, and is distinct from approving the underlying proposals.
+      - No scheduled job, recurring task or unattended path can confirm or start a batch. A test asserts the only route to a confirmed batch is an explicit request.
+      - A confirmed batch is persisted and survives a restart without executing anything, since no executor exists in this milestone.
+      - Nothing is written to the music library at any point.
+      - make verify passes, with tests for conflict blocking, batch freezing and restart persistence.
+    remaining: None.
+    dependencies: [WORK-008]
+    suggested_agents: [backend-developer, frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.5 PLAN-04, PLAN-05
+    done_in: ["v0.4.3"]
+
+  - id: WORK-049
+    source_request: null
+    source_release: v0.3.11
+    title: Stop the dev stack and the disposable test database sharing port 55432
+    type: maintenance
+    capability: Developer tooling
+    status: done
+    priority: medium
+    confidence: high
+    summary: >-
+      The development stack and the disposable test database both default to port 55432 - Makefile
+      line 16 and compose.dev.yaml line 104. WORK-040 improved the symptom, so wrong credentials
+      now fail with a clear message rather than 280 unexplained errors, but the collision itself
+      stands. It is the direct cause of the hazard WORK-029 had to write up in CONTRIBUTING.md: a
+      bare pytest run with the test URL unset resets the public schema of whatever is listening on
+      that port, which with the stack up is the development database.
+      Two separate items have now paid for this, which is why it is worth fixing at the root
+      rather than documenting again. Note that fixing it does not retire WORK-029's paragraph: the
+      fallback behaviour it describes stays, and only the collision that makes it dangerous goes.
+    acceptance:
+      - The development stack and the disposable test database no longer default to the same port, so a bare pytest run with the test URL unset cannot reach the development database.
+      - Both defaults are stated in one place rather than duplicated across the Makefile and compose.dev.yaml, or if they must stay in two, each points at the other and the ports are asserted different by the existing Compose safety test.
+      - CONTRIBUTING.md's paragraph from WORK-029 is updated to match the new ports, and still says what the fallback does and why the port is non-standard. The hazard is reduced, not removed, so the paragraph is corrected rather than deleted - this needs principal-architect, who owns that file.
+      - .env.example and any comment in backend/tests/database_probe.py that names a port are brought into step, per CONTRIBUTING.md's requirement that documentation and .env.example match the code.
+      - A test asserts the two ports differ. It earns its place under "What earns a test" because the plausible mistake - someone setting them back to the same value - is exactly what this item exists to prevent and nothing else would catch it.
+      - The standing exclusion from WORK-029 still holds: no test asserting the probe constant equals the URL the Makefile composes. That was proposed and declined with reasons during 0.3.5 and must not be added without reversing that decision explicitly.
+      - DEV_MUSIC_PATH, DEV_DB_DATA_PATH and DEV_ASSETS_PATH are removed from .env.example, because compose.dev.yaml fixes those paths and a settable music path would let someone point development at a real library. DEV_DB_PORT states one default. (Added at 0.4.2 closeout.)
+      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run.
+    remaining: None.
+    dependencies: []
+    suggested_agents: [devops-engineer, principal-architect, test-engineer]
+    evidence: >-
+      docs/work/active-release.md 0.3.11 deferred item on the shared port 55432; Makefile line 16;
+      compose.dev.yaml line 104; CONTRIBUTING.md (the WORK-029 paragraph);
+      backend/tests/database_probe.py
+    done_in: ["v0.4.3"]
+
+  - id: WORK-057
+    source_request: null
+    source_release: v0.4.2
+    title: Close scans and jobs left behind by a killed worker
+    type: bug
+    capability: Jobs
+    status: done
+    priority: medium
+    confidence: medium
+    summary: >-
+      Found by reading during WORK-044, not reproduced. Nothing closes a scan_run row left running
+      when its worker is killed, and OverviewPage disables both scan buttons while the latest scan
+      reads running, so the owner may be unable to scan although the API would accept it. Separately,
+      queue.reap_expired_leases handles only running jobs, so a worker killed while cancelling leaves
+      the job at cancel_requested for ever.
+    acceptance:
+      - The fault is reproduced by killing a worker mid-scan before it is fixed, and the finding is stated either way.
+      - After a killed worker's lease expires, its scan no longer reads as running and says that it was interrupted, and the owner can start another from the interface.
+      - A job left at cancel_requested by a killed worker reaches a terminal state once its lease expires.
+      - A scan or job whose worker is alive is never closed by this. The other run records - analysis and simulation - are checked for the same fault.
+      - Tests cover an orphaned scan, an orphaned cancellation, and a live one left alone. make verify passes.
+    remaining: None.
+    dependencies: []
+    suggested_agents: [backend-developer, frontend-developer, test-engineer]
+    evidence: 0.4.2 release finding; backend/trackledger/jobs/queue.py; frontend/src/pages/OverviewPage.tsx
+    done_in: ["v0.4.3"]

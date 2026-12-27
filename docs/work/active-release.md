@@ -1,8 +1,7 @@
 # Active Release
 
-Version: 0.4.3
-Branch: release/trackledger-0.4.3
-Status: ready-for-release
+Version: TBD
+Status: approved
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -60,61 +59,58 @@ Section skeleton for a proposed release:
 
 ## Release goal
 
-Close the gap between approving changes and being ready to act on them. The owner puts everything approved and ready
-into one frozen batch, reviews exactly what it would do and in what order, and confirms it. Nothing carries it out:
-there is no executor before 0.7. Alongside it, a scan or job left behind by a killed worker stops blocking the
-interface, and development tooling stops sharing a port with the development database.
+Tell the owner where the cleanup stands and what to do next. The Overview gains six counts, each opening the work
+behind it, a suggested next step with its reason, and what is left now beside what would be left once approved
+changes are made. Work can still be done in any order. Alongside it, a failed job says what it was doing and what went
+wrong, and a runaway database query is really stopped.
 
-Sequencing: principal-architect settles the batch first (done: ADR-0041 to 0045). The other two items are independent.
+Sequencing: principal-architect settled WORK-011 first (ADR-0046 to 0048). The other two items are independent.
 
 ## Selected work items
 
-### WORK-010 — Frozen execution batch review and explicit confirmation
+### WORK-011 — Cleanup workspace states and guided next-step recommendation
 Source: REQ-007
-Type: feature | Priority: high | Status: done
+Type: feature | Priority: medium | Status: ready
 Full acceptance criteria in `backlog.yml`.
 
-### WORK-057 — Close scans and jobs left behind by a killed worker
-Source: v0.4.2 (release finding, no request)
-Type: bug | Priority: medium | Status: done
+### WORK-050 — Make a failed job explain what it was doing and what went wrong
+Source: REQ-039
+Type: improvement | Priority: medium | Status: ready
 Full acceptance criteria in `backlog.yml`.
 
-### WORK-049 — Stop the dev stack and the disposable test database sharing port 55432
-Source: v0.3.11 (release finding, no request)
-Type: maintenance | Priority: medium | Status: done
-Includes removing the documented development path settings that do nothing. Full acceptance criteria in `backlog.yml`.
+### WORK-058 — Make the database statement timeout apply to every use of a connection
+Source: v0.4.3 (release finding, no request)
+Type: bug | Priority: medium | Status: ready
+Full acceptance criteria in `backlog.yml`.
 
 ## Decisions
 
-- A conflict blocks assembly only when it touches an approved proposal. One undecided track should not hold up
-  thousands of settled changes, and neither reading can put a contradicted change in a batch (ADR-0041).
-- Approvals can be withdrawn at any time, even from a confirmed batch, which then no longer matches (ADR-0043).
+- Verified progress reads "Not available yet", not zero, until something can be carried out (ADR-0048).
+- The next step only opens a page. It starts nothing and blocks nothing (ADR-0047).
 
 ## Decisions needed
 
-None.
+- Where WORK-050's gap sits: recorded under Verification bar before the fix, as its first criterion asks.
 
 ## Out of scope
 
-- Carrying anything out, choosing part of what is approved, and a list of past batches.
-- Moves and renames: naming templates are WORK-013.
+- Metadata lookup, enrichment and organisation as next steps: they do not exist yet, and the page says so.
 
 ## Required agents
 
-- **principal-architect** - batch design; CONTRIBUTING.md's port paragraph.
-- **backend-developer** - WORK-010, WORK-057.
-- **frontend-developer** - the Batch page.
-- **devops-engineer** - WORK-049.
+- **principal-architect** - WORK-011 design (done).
+- **backend-developer** - all three items.
+- **frontend-developer** - WORK-011, WORK-050.
 - **test-engineer** - all three items.
 
 ## Verification bar
 
 `CONTRIBUTING.md`'s Definition of done applies. Per item:
 
-- **WORK-010** - the whole flow runs as the restricted API role; a frozen batch is identical after later decisions and
-  a simulation; the worker role cannot confirm. Driven in a browser.
-- **WORK-057** - a worker is really killed mid-scan and the interface recovers without a database edit.
-- **WORK-049** - the test fails when the ports are made equal again.
+- **WORK-011** - every count equals the total of the page it opens; not analysed and zero read differently. Driven in
+  a browser.
+- **WORK-050** - a job is really made to fail, before and after partial progress, and what the page says is copied out.
+- **WORK-058** - a reused connection is shown to time out, and the long worker statements are listed.
 
 ## Blockers
 
@@ -122,7 +118,4 @@ None.
 
 ## Deferred items for PM
 
-- **Small development-tooling untruths.** The Makefile and `compose.dev.yaml` both read `DEV_DB_PORT`, so exporting it
-  moves both databases to one port. The Makefile help for `dev-db-stop`, `dev-db-shell`, `dev-db-reset` and `migrate`
-  says "development database" but acts on the test one. In `.env.example`, `TRACKLEDGER_MEDIA_CONCURRENCY` and
-  `TRACKLEDGER_PEAKS_*` sit under "Local development only" although they are ordinary settings.
+None yet.
