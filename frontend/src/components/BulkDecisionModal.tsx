@@ -4,7 +4,7 @@ import {
 } from '@mantine/core';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
-  api, type ActionType, type BulkVerb, type CodeCount, type DecisionPreview,
+  api, wasRefused, type ActionType, type BulkVerb, type CodeCount, type DecisionPreview,
   type PreviewSection, type PreviewView,
 } from '../api';
 import { ChangeSummary, EVIDENCE_LABEL, TYPE_LABEL } from './proposalText';
@@ -65,11 +65,22 @@ function Body({
   onRenew: () => void;
   renewing: boolean;
 }) {
+  // Refreshed after failures too: a lost answer may still have been recorded.
+  const check = useMutation({
+    mutationFn: () => api.decisionPreview(preview.id),
+    onSuccess: (stored) => {
+      if (stored.state === 'open') confirm.reset();
+      onDone();
+    },
+  });
   const confirm = useMutation({
     mutationFn: () => api.confirmDecisions(preview.id, preview.eligible),
-    onSuccess: onDone,
+    onMutate: () => check.reset(),
+    onSettled: onDone,
   });
-  const result = confirm.data;
+  const result = confirm.data ?? check.data?.result;
+  const refused = wasRefused(confirm.error);
+  const expired = check.data?.state === 'expired';
   const words = VERB[preview.verb];
   const excluded = preview.matched - preview.eligible;
 
@@ -127,14 +138,35 @@ function Body({
             type={preview.type}
             sections={preview.exceptions.length > 0 ? ['eligible', 'exceptions'] : ['eligible']}
           />
-          {confirm.error && (
+          {confirm.error && (refused || expired) && (
             <Alert color="red" title="Nothing was changed">
               <Stack gap="xs" align="flex-start">
-                <Text size="sm">{confirm.error.message}</Text>
+                <Text size="sm">
+                  {refused ? confirm.error.message : 'This preview expired before it was recorded.'}
+                </Text>
                 <Button size="compact-sm" loading={renewing} onClick={onRenew}>
                   Make a new preview
                 </Button>
               </Stack>
+            </Alert>
+          )}
+          {confirm.error && !refused && !expired && (
+            <Alert color="yellow" title="The outcome is unknown">
+              <Stack gap="xs" align="flex-start">
+                <Text size="sm">
+                  No answer arrived, so this may or may not have been recorded.{' '}
+                  {confirm.error.message}
+                </Text>
+                {check.error && <Text size="sm">Could not check: {check.error.message}</Text>}
+                <Button size="compact-sm" loading={check.isPending} onClick={() => check.mutate()}>
+                  Check the result
+                </Button>
+              </Stack>
+            </Alert>
+          )}
+          {check.data?.state === 'open' && !confirm.error && !confirm.isPending && (
+            <Alert color="blue" title="Not recorded yet">
+              You can confirm again.
             </Alert>
           )}
           <Group justify="flex-end">

@@ -3,7 +3,7 @@ import {
   Alert, Badge, Button, Card, Drawer, Group, List, Loader, SimpleGrid, Stack, Text, Title,
 } from '@mantine/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, type CompetingProposal, type ProposalDetail, type ProposalFile, type Verdict } from '../api';
+import { api, wasRefused, type CompetingProposal, type ProposalDetail, type ProposalFile, type Verdict } from '../api';
 import { FileControls } from './FileControls';
 import {
   ChangeSummary, CONFIDENCE_LABEL, DecisionBadge, describeDecision, EVIDENCE_LABEL, fieldLabel,
@@ -212,12 +212,20 @@ function Body({
               </Stack>
             </Alert>
           )}
-          {failure && (
-            <Alert color="red" title="Nothing was changed">
-              {failure.message}
-            </Alert>
-          )}
         </Stack>
+      )}
+
+      {/* Outside the block above: the reload may show a proposal that has no buttons. */}
+      {failure && wasRefused(failure) && (
+        <Alert color="red" title="Nothing was changed">
+          {failure.message}
+        </Alert>
+      )}
+      {failure && !wasRefused(failure) && (
+        <Alert color="yellow" title="The outcome is unknown">
+          No answer arrived, so your decision may or may not have been saved. The proposal is being
+          reloaded: check the decision it shows. {failure.message}
+        </Alert>
       )}
 
       <Section title="Why this is proposed">

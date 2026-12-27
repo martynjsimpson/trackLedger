@@ -779,6 +779,11 @@ export interface DecisionPreview {
 export type PreviewView = 'items' | 'groups' | 'files';
 export type PreviewSection = 'eligible' | 'exceptions' | 'skipped';
 
+export interface StoredPreview extends DecisionPreview {
+  state: 'open' | 'expired' | 'confirmed';
+  result: BulkResult | null;
+}
+
 export interface PreviewItem {
   action_id: string;
   target_path: string;
@@ -809,6 +814,14 @@ export const TERMINAL_JOB_STATES = ['succeeded', 'failed', 'cancelled'] as const
 
 export function isTerminal(state: string): boolean {
   return (TERMINAL_JOB_STATES as readonly string[]).includes(state);
+}
+
+/**
+ * Whether a failed write is known to have changed nothing. A 4xx is a refusal;
+ * a lost connection or a 5xx may come after the server has committed.
+ */
+export function wasRefused(error: unknown): boolean {
+  return error instanceof ApiError && error.status >= 400 && error.status < 500;
 }
 
 export class ApiError extends Error {
@@ -958,6 +971,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(selection),
     }),
+  decisionPreview: (id: string) => request<StoredPreview>(`/actions/decisions/previews/${id}`),
   previewItems: (id: string, view: PreviewView, section: PreviewSection, page: number) =>
     request<PreviewPage>(
       `/actions/decisions/previews/${id}/items${query({ view, section, page, page_size: 25 })}`,
