@@ -1,8 +1,7 @@
 # Active Release
 
-Version: 0.4.4
-Branch: release/trackledger-0.4.4
-Status: ready-for-release
+Version: TBD
+Status: approved
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -60,70 +59,59 @@ Section skeleton for a proposed release:
 
 ## Release goal
 
-Tell the owner where the cleanup stands and what to do next. The Overview gains six counts, each opening the work
-behind it, a suggested next step with its reason, and what is left now beside what would be left once approved
-changes are made. Work can still be done in any order. Alongside it, a failed job says what it was doing and what went
-wrong, and a runaway database query is really stopped.
+Let the owner see what an organised library would look like, and close the Planning milestone. They choose or write a
+folder and filename template, see examples as they type, and preview where every track would end up using the tags they
+have approved, with clashes named. Nothing is renamed or moved. The release also proves that the whole plan can be made
+and confirmed on a read-only library and survives a redeployment.
 
-Sequencing: principal-architect settled WORK-011 first (ADR-0046 to 0048). The other two items are independent.
+Sequencing: principal-architect settled the design first (ADR-0049 to 0052). WORK-013 and WORK-014 are built together.
+WORK-012 is an audit and runs last, over the finished code.
 
 ## Selected work items
 
-### WORK-011 — Cleanup workspace states and guided next-step recommendation
+### WORK-013 — Deterministic folder and filename template engine with presets and collision detection
+Source: REQ-008
+Type: feature | Priority: high | Status: ready
+Full acceptance criteria in `backlog.yml`.
+
+### WORK-014 — Template editor with live sample and full-library projected path preview
+Source: REQ-008
+Type: feature | Priority: high | Status: ready
+Planning and approving moves is split out as WORK-060. Full acceptance criteria in `backlog.yml`.
+
+### WORK-012 — Audit that the whole plan is completable and durable on a read-only mount
 Source: REQ-007
-Type: feature | Priority: medium | Status: done
-Full acceptance criteria in `backlog.yml`.
-
-### WORK-050 — Make a failed job explain what it was doing and what went wrong
-Source: REQ-039
-Type: improvement | Priority: medium | Status: done
-Full acceptance criteria in `backlog.yml`.
-
-### WORK-058 — Make the database statement timeout apply to every use of a connection
-Source: v0.4.3 (release finding, no request)
-Type: bug | Priority: medium | Status: done
+Type: audit | Priority: high | Status: ready
 Full acceptance criteria in `backlog.yml`.
 
 ## Decisions
 
-- Verified progress reads "Not available yet", not zero, until something can be carried out (ADR-0048).
-- The next step only opens a page. It starts nothing and blocks nothing (ADR-0047).
+- Planning and approving moves waits for WORK-060. Nothing can move before 0.7, and 0.5 will change the tags that
+  paths come from, so moves approved now would mostly lapse (ADR-0052).
+- Clashes are reported, never resolved by renaming (ADR-0050). A track with no title stays where it is.
 
 ## Decisions needed
 
-None left. Where WORK-050's gap sits is recorded under Verification bar.
+None.
 
 ## Out of scope
 
-- Metadata lookup, enrichment and organisation as next steps: they do not exist yet, and the page says so.
+- Proposing, approving or carrying out a move.
 
 ## Required agents
 
-- **principal-architect** - WORK-011 design (done).
-- **backend-developer** - all three items.
-- **frontend-developer** - WORK-011, WORK-050.
-- **test-engineer** - all three items.
+- **principal-architect** - design (done).
+- **backend-developer** - WORK-013, WORK-014.
+- **frontend-developer** - WORK-014.
+- **test-engineer** - all three items; owns WORK-012.
 
 ## Verification bar
 
 `CONTRIBUTING.md`'s Definition of done applies. Per item:
 
-- **WORK-011** - every count equals the total of the page it opens; not analysed and zero read differently. Driven in
-  a browser.
-- **WORK-050** - a job is really made to fail, before and after partial progress, and what the page says is copied out.
-- **WORK-058** - a reused connection is shown to time out, and the long worker statements are listed.
-
-### Where WORK-050's gap was
-
-Workers already stored enough: the error, the stage and the count. The job list query hid it. It gave a failed job
-either nothing or a success-shaped result such as "Found 0 · Added 0", and the page showed that in place of the error.
-The error itself was also sent raw, with host paths and connection strings.
-
-### Statement limits (WORK-058)
-
-Workers and migrations: no limit. API: 30 s. On 50,000 synthetic files on a Mac the slowest worker statement took
-0.59 s and the slowest measured API request under 1 s. Fingerprint pairing, the recording review, bulk decisions and
-batch creation were not timed.
+- **WORK-013** - the PRD's example path exactly; the same result from separate processes; one test per clash class.
+- **WORK-014** - driven in a browser; the time for a 50,000-track preview recorded here.
+- **WORK-012** - a real read-only mount and a real container restart and recreation, with source bytes compared.
 
 ## Blockers
 
@@ -131,9 +119,4 @@ None.
 
 ## Deferred items for PM
 
-- Stopping a worker (an upgrade or restart) during a scan or analysis records the job as succeeded although it stopped
-  early; a simulation stays "running" until its lease expires. The run itself is marked cancelled.
-- A failed or cancelled scan's counts include up to 49 files that were not saved.
-- Error text naming an unquoted path outside the library, with a space in its last part, still shows the words after
-  that space. The paths Python reports are quoted, so none is known to reach a page this way.
-- A completed scan that finds no files still reads "No scan has finished yet" on the Overview.
+None yet.

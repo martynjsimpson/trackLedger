@@ -42,39 +42,6 @@ items:
   # other item here: nothing can play until audio can be fetched.
   # -------------------------------------------------------------------------
 
-  - id: WORK-011
-    source_request: REQ-007
-    source_release: null
-    title: Cleanup workspace states and guided next-step recommendation
-    type: feature
-    capability: Planning
-    status: ready
-    priority: medium
-    confidence: medium
-    summary: >-
-      Make the state of the cleanup legible and recommend what to do next, without imposing an
-      order. The Overview and review workspaces distinguish work ready for automated analysis,
-      processing, ready for bulk approval, ambiguous or manual review, approved awaiting
-      execution, and unresolved exceptions, and show projected remaining issues separately from
-      actual verified progress. Guided cleanup recommends the next useful step from available
-      evidence and approved state - exact and recording deduplication, metadata identification
-      and consistency, artwork and audio enrichment, organisation, then execution - while
-      letting the user work in any order. There is no mandatory up-front wizard and no required
-      configuration before starting.
-    acceptance:
-      - Every one of the six workspace states is represented with its own count, and each count opens the corresponding filtered workspace.
-      - Projected remaining issues and actual verified progress are shown as separate figures, never combined into one number or a composite health score.
-      - A next-step recommendation is derived from available evidence and approved state and names the specific reason it is being recommended.
-      - The user can act on any stage regardless of the recommendation; no stage is gated behind completing an earlier one, verified by test.
-      - No wizard or mandatory configuration step blocks first use, and defaults are offered rather than demanded.
-      - States correctly distinguish not analysed, in progress, unavailable and zero, per PRD §5.1 CAT-08; a library scanned but never analysed reports not analysed rather than zero.
-      - make verify passes, with tests asserting the any-order property and the not-analysed-versus-zero distinction.
-    remaining: Whole item; nothing built.
-    dependencies: [WORK-007, WORK-008]
-    suggested_agents: [frontend-developer, backend-developer, test-engineer]
-    evidence: docs/PRD.md §5.5 PLAN-07, PLAN-08; §5.1 CAT-08
-    done_in: []
-
   - id: WORK-012
     source_request: REQ-007
     source_release: null
@@ -161,8 +128,7 @@ items:
       - Editing a template updates a live sample render without requiring a save, and a malformed template reports its error rather than rendering a broken path.
       - A full-library projected path preview is computed from approved metadata, is paginated and filterable, and states plainly which metadata state it used.
       - The preview shows current path and projected path side by side, and marks files whose projected path is unchanged.
-      - Detected collisions are listed as a distinct, blocking category with the competing files named; a plan cannot be approved while an unresolved collision remains, verified by test.
-      - Bulk planning over a filtered preview uses the frozen-scope and exact-count behaviour from WORK-008, and approval is an explicit separate action.
+      - Detected collisions are listed as a distinct, blocking category with the competing files named. (Planning and approving moves is WORK-060.)
       - The preview works with the library mounted read-only and writes nothing.
       - Performance is acceptable and bounded against a large-library fixture, with the measured figure recorded in the release's verification bar per CONTRIBUTING.md Definition of done.
       - make verify passes, with frontend tests for the live sample, the collision block and the unchanged-path marking.
@@ -879,55 +845,6 @@ items:
   # answer. REQ-040 waits on this shipping.
   # -------------------------------------------------------------------------
 
-  - id: WORK-050
-    source_request: REQ-039
-    source_release: null
-    title: Make a failed job explain what it was doing and what went wrong
-    type: improvement
-    capability: Jobs
-    status: ready
-    priority: medium
-    confidence: medium
-    summary: >-
-      When a job fails, the activity log shows that it failed and nothing more. PRD §5.7 JOB-01 is
-      P0 and asks for durable jobs carrying progress counts, stage, elapsed time and errors, so
-      this is an unmet requirement rather than a new ask.
-      The mechanism, from reading backend/trackledger/api/job_table.py: the _ROWS query builds its
-      `result` column from a CASE expression whose arms are all success-shaped - "Waveform
-      recorded", "Superseded", step and pair counts - so for a failed job none of them match and
-      `result` comes back null. The only failure-side field is `error`, coalesced from j.error and
-      s.error, which carries whatever a worker happened to record and nothing about progress or
-      subject.
-      Establish where the gap actually is before fixing it. It may be that workers record too
-      little, that the query exposes too little, or that the interface does not show what exists,
-      and the request is explicit that it should not be read as pre-judging that. Confidence is
-      medium for that reason - the outcome is certain, the route is not. The motivating case is
-      REQ-040, an intermittent peak_envelope failure that cannot be diagnosed because the failure
-      leaves nothing behind; that request waits on this one rather than being investigated
-      speculatively.
-    acceptance:
-      - Where the gap sits is established first and stated - whether failed jobs record too little, the query exposes too little, or the interface does not show what is already there - with the finding recorded in the release's verification bar before the fix is written. A fix that assumes the answer is not acceptable.
-      - A failed job shows what it was working on, how far it got, and what went wrong. For a per-file job that means naming the file; for a staged job it means naming the stage reached.
-      - The practical test the owner set is met and demonstrated against a deliberately failed job: a person can look at a failed job in the interface, copy what it says, and hand it to someone else as the starting point of a diagnosis, without going into PostgreSQL or the container logs.
-      - The `result` column, or whatever replaces it, is not null for a failed job. Whichever layer is at fault, a failed row no longer falls through every arm of a success-shaped CASE expression and renders as empty.
-      - What is shown is safe to copy. No absolute host paths outside the library root, no credentials and no connection strings reach the interface, and the existing log redaction is not bypassed by routing an exception's text to a new place.
-      - A cancelled job is still distinguishable from a failed one, and a job that failed after partial progress is distinguishable from one that failed before starting. PRD JOB-01 names queued, running, paused, completed, failed and cancelled as distinct states and this must not blur them.
-      - Tests cover a job that fails mid-run with partial progress and a job that fails before any progress, asserting what each surfaces. Both earn their place under CONTRIBUTING.md's "What earns a test" - the plausible mistake is a failure path that renders empty, which is exactly the defect being fixed and which no existing test catches.
-      - No test asserts the shape of the CASE expression or that a particular column exists. "What earns a test" excludes asserting the code is shaped the way it is shaped; assert what a reader of a failed job can see.
-      - If the fix changes what workers persist, an Alembic migration carries it and round-trips cleanly - upgrade head, downgrade base, upgrade head - with no model drift. If it does not, `alembic check` is run and reports no new upgrade operations, so the absence is confirmed rather than assumed.
-      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run, and documentation matches the code.
-    remaining: >-
-      Whole item; nothing built. The first criterion is an investigation inside the item rather
-      than a spike: it is bounded, it needs no document, and splitting it out would mean a release
-      that establishes something and fixes nothing.
-    dependencies: []
-    suggested_agents: [backend-developer, frontend-developer, test-engineer]
-    evidence: >-
-      docs/work/requests.md REQ-039 and REQ-040; docs/PRD.md §5.7 JOB-01;
-      backend/trackledger/api/job_table.py (the _ROWS query's success-shaped CASE and its
-      error coalesce); backend/trackledger/media/peaks.py; backend/trackledger/persistence/models.py
-    done_in: []
-
   # -------------------------------------------------------------------------
   # Found by 0.4.0
   # -------------------------------------------------------------------------
@@ -994,36 +911,6 @@ items:
   # Found by 0.4.3
   # -------------------------------------------------------------------------
 
-  - id: WORK-058
-    source_request: null
-    source_release: v0.4.3
-    title: Make the database statement timeout apply to every use of a connection
-    type: bug
-    capability: Persistence
-    status: ready
-    priority: medium
-    confidence: medium
-    summary: >-
-      Found while designing WORK-011. persistence/engine.py sets a 30 s statement timeout and the UTC
-      time zone when a connection opens, but inside a transaction that is then rolled back, so both
-      are lost after the first use. A runaway query can therefore hold a connection and its locks
-      indefinitely, which the timeout exists to prevent. Making it work will also start limiting
-      statements that have never been limited, so which of them legitimately run longer has to be
-      established first. Related and in the same area - the Duplicates candidate list can run for
-      minutes just after a first large analysis, because it does not use the planner limits of
-      ADR-0040.
-    acceptance:
-      - A reused connection keeps the statement timeout and the UTC setting, shown by a test that reuses one.
-      - Migrations, scans, analyses and simulations are checked for statements that could legitimately exceed the limit at 50,000 files, and what was decided for each is recorded. No long-running worker statement starts failing because of this.
-      - A request that exceeds the limit fails with a message the owner can understand, and leaves no lock held.
-      - The candidate list answers in seconds on a 50,000-file synthetic library with no table statistics.
-      - make verify passes.
-    remaining: Whole item; nothing built.
-    dependencies: []
-    suggested_agents: [backend-developer, test-engineer]
-    evidence: 0.4.3 release finding; backend/trackledger/persistence/engine.py
-    done_in: []
-
   - id: WORK-059
     source_request: null
     source_release: v0.4.3
@@ -1047,4 +934,65 @@ items:
     dependencies: []
     suggested_agents: [devops-engineer]
     evidence: 0.4.3 release finding
+    done_in: []
+
+  # -------------------------------------------------------------------------
+  # Split from WORK-014 when 0.4.5 was planned
+  # -------------------------------------------------------------------------
+
+  - id: WORK-060
+    source_request: REQ-008
+    source_release: v0.4.4
+    title: Plan and approve moves from a path preview
+    type: feature
+    capability: Organisation
+    status: ready
+    priority: medium
+    confidence: medium
+    summary: >-
+      The half of WORK-014 that turns a preview into proposals. Held back from 0.4.5 because moves added
+      naively break existing rules - in a prototype one simulation retired all 50,001 of them, and a
+      third contradicted a removal - and because nothing can move before 0.7 while 0.5 will change the
+      tags paths are built from, so moves approved now would mostly lapse. ADR-0052 records the design.
+      Best taken after the 0.5 metadata work and before 0.7.
+    acceptance:
+      - From a preview, optionally filtered, the owner plans moves for an exact stored count. It is refused if anything it rests on has changed. Planning approves nothing.
+      - Clashing files are named, and planning needs them settled or explicitly left where they are. A plan cannot be approved while an unresolved collision remains, including one that appeared after planning, verified by test.
+      - Approval is a separate explicit action using the existing bulk preview and exact count.
+      - A simulation neither creates nor retires moves. Planning, approving or withdrawing moves changes no tag, artwork or removal approval.
+      - A move stops counting, with its reason, when its tag approvals, its file, the saved template or its destination changes, or while its file may be removed. Planning again with the same result keeps the approval.
+      - In a batch, moves come after tag changes and removals, each waits for whatever empties its destination, and files that would swap places are a clash.
+      - Stage counts show moves separately, so thousands do not swamp other work.
+      - It works on a read-only mount and writes nothing to the library. make verify passes.
+    remaining: Whole item; nothing built.
+    dependencies: [WORK-013, WORK-014]
+    suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.6 EXEC-01; docs/adr/0052
+    done_in: []
+
+  - id: WORK-061
+    source_request: null
+    source_release: v0.4.4
+    title: Make job and scan records say only what happened
+    type: bug
+    capability: Job operations
+    status: ready
+    priority: medium
+    confidence: high
+    summary: >-
+      Small untruths found in 0.4.4. Stopping a worker during a scan or analysis, as every upgrade does,
+      records the job as succeeded although it stopped early; a simulation stays running until its lease
+      expires. A failed or cancelled scan's counts include up to 49 files that were rolled back. A
+      completed scan that finds no files still reads "No scan has finished yet". Error text with an
+      unquoted path outside the library keeps the words after a space in its last part.
+    acceptance:
+      - A job stopped by a worker shutdown is never recorded as succeeded, and says it was interrupted. Shown by a real SIGTERM for a scan, an analysis and a simulation.
+      - A scan's counts match what was saved, whatever way it ended.
+      - An empty library that has been scanned says so on the Overview.
+      - No part of a path outside the library survives in shown error text.
+      - make verify passes.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [backend-developer, test-engineer]
+    evidence: 0.4.4 release findings
     done_in: []
