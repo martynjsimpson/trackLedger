@@ -2,7 +2,7 @@
 
 Version: 0.4.1
 Branch: release/trackledger-0.4.1
-Status: in-progress
+Status: testing
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -72,12 +72,12 @@ then the interface. WORK-052 is independent.
 
 ### WORK-008 — Proposal review with bulk approve and reject against an exact selection preview
 Source: REQ-007
-Type: feature | Priority: high | Status: ready
+Type: feature | Priority: high | Status: done
 The review workspace, backend and interface. Full acceptance criteria in `backlog.yml`.
 
 ### WORK-051 — Stop reporting a conflict, or a reason, that is not true of a proposal
 Source: v0.4.0 (release finding, no request)
-Type: bug | Priority: high | Status: ready
+Type: bug | Priority: high | Status: done
 False `competing_values` conflicts on release tags, and a wrong reason on some quarantines. Full acceptance
 criteria in `backlog.yml`.
 
