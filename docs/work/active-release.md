@@ -107,7 +107,7 @@ eleven of them - in `backlog.yml`.
 
 ### WORK-042 — Make the catalogue table and the candidate pair card usable at 390 pixels
 Source: v0.3.11 (release finding, no request)
-Type: bug | Priority: medium | Status: ready
+Type: bug | Priority: medium | Status: done
 Two narrow-viewport defects that share a cause: a container that was never given anywhere to
 scroll. The catalogue files table sits in a Card with the table directly inside and no
 `Table.ScrollContainer`; measured at 390 pixels it is 584 pixels wide inside a Card of client
@@ -122,7 +122,7 @@ clipped by a non-scrolling ancestor. Full acceptance criteria in `backlog.yml`.
 
 ### WORK-048 — Tell the reader how many unreadable directories the Overview is not showing
 Source: v0.3.11 (release finding, no request)
-Type: bug | Priority: low | Status: ready
+Type: bug | Priority: low | Status: done
 The Overview truncates its unreadable-directory list to five and says nothing about the rest, so
 a reader with six cannot tell there are others - which matters because an unreadable directory is
 the reason coverage was incomplete. The truncation is reasonable; the silence is not. Established
