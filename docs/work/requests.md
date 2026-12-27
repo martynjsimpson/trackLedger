@@ -63,7 +63,7 @@ Notes: Raised by product-manager during the 0.3.10 planning session, from eviden
 Work items: none yet
 Source: product-manager, during the 0.3.10 planning session, from docs/TECHNICAL_ARCHITECTURE.md §11 and the 0.3.10 release verification record
 Parked since: 0.3.10
-Reviewed: 1 - last 0.3.11, still waiting on the decision asked at the end of the Summary. One thing changed in its favour and one against. In favour: 0.3.11's WORK-039 found a defect that only a browser could have caught - the catalogue table's state badge column is unreachable at 390 pixels, which a layout-blind test recorded as "0 of 52 clipped" - so the cost of not having this layer is now a concrete shipped defect rather than a projection. Against: nothing, except that 0.3.11 dropped the entries that needed it with this request cited, so the decision stayed visible exactly as intended and nothing is silently stuck. Note the adjacent request raised this session, REQ-045, on tests whose reach is narrower than their name; the layout half of that pattern is this question, and answering this one answers part of that.
+Reviewed: 2 - last 0.3.11, still waiting on the decision asked at the end of the Summary. One thing changed in its favour and one against. In favour: 0.3.11's WORK-039 found a defect that only a browser could have caught - the catalogue table's state badge column is unreachable at 390 pixels, which a layout-blind test recorded as "0 of 52 clipped" - so the cost of not having this layer is now a concrete shipped defect rather than a projection. Against: nothing, except that 0.3.11 dropped the entries that needed it with this request cited, so the decision stayed visible exactly as intended and nothing is silently stuck. Note the adjacent request raised this session, REQ-045, on tests whose reach is narrower than their name; the layout half of that pattern is this question, and answering this one answers part of that.
 
 ---
 
@@ -78,7 +78,7 @@ Notes: Mechanism, for whoever picks it up. backend/tests resets the public schem
 Work items: none yet
 Source: docs/work/active-release.md 0.3.5 deferred item "Integration tests share one development database and cannot be run concurrently"
 Parked since: 0.3.9
-Reviewed: 2 - last 0.3.11, still waiting on the choice between the three approaches asked at the end of the Summary, and still deliberately not refined on a recommendation: they differ by about an order of magnitude in both effort and effect, so picking one is a call about ambition rather than mechanism. Checked again and the repository is unchanged - backend/tests still resets the public schema in _reset_schema, nothing warns and nothing prevents a second concurrent run. One new data point, and it cuts against the cheapest option for the first time: 0.3.11 is the release where WORK-049 was raised to separate the dev stack's port from the disposable test database's, and that item and this request are two halves of the same hazard. If WORK-049 is built, the loud-failure option becomes less necessary and the per-run database option becomes easier to reach. Worth answering this before WORK-049 is scheduled rather than after, so the two are not solved twice.
+Reviewed: 3 - last 0.3.11, still waiting on the choice between the three approaches asked at the end of the Summary, and still deliberately not refined on a recommendation: they differ by about an order of magnitude in both effort and effect, so picking one is a call about ambition rather than mechanism. Checked again and the repository is unchanged - backend/tests still resets the public schema in _reset_schema, nothing warns and nothing prevents a second concurrent run. One new data point, and it cuts against the cheapest option for the first time: 0.3.11 is the release where WORK-049 was raised to separate the dev stack's port from the disposable test database's, and that item and this request are two halves of the same hazard. If WORK-049 is built, the loud-failure option becomes less necessary and the per-run database option becomes easier to reach. Worth answering this before WORK-049 is scheduled rather than after, so the two are not solved twice.
 
 ### REQ-035
 Request ID: REQ-035
@@ -91,7 +91,7 @@ Notes: Established by reading the roster in docs/work/project.yml rather than in
 Work items: none yet
 Source: product-manager, during the 0.3.9 planning session
 Parked since: 0.3.9
-Reviewed: 2 - last 0.3.11, unchanged: only the SECURITY.md and NOTICE question remains and nothing is waiting on it. The CONTRIBUTING.md half stayed answered and proved its worth this release - WORK-029 shipped in 0.3.11 precisely because principal-architect now owns that file, and WORK-049 will need the same ownership to correct the paragraph it added. Still housekeeping rather than a blockage. Note for whoever answers that there is now a second manifest decision waiting alongside this one, REQ-042 on whether the frontend lockfile is a version mirror; both need `/work-init --repair` and both are the owner's, so they are cheaper answered together than separately.
+Reviewed: 3 - last 0.3.11, unchanged: only the SECURITY.md and NOTICE question remains and nothing is waiting on it. The CONTRIBUTING.md half stayed answered and proved its worth this release - WORK-029 shipped in 0.3.11 precisely because principal-architect now owns that file, and WORK-049 will need the same ownership to correct the paragraph it added. Still housekeeping rather than a blockage. Note for whoever answers that there is now a second manifest decision waiting alongside this one, REQ-042 on whether the frontend lockfile is a version mirror; both need `/work-init --repair` and both are the owner's, so they are cheaper answered together than separately.
 
 ### REQ-036
 Request ID: REQ-036
@@ -104,7 +104,7 @@ Notes: Raised by the 0.3.5 release coordinator while reconciling the work files,
 Work items: none yet
 Source: docs/work/active-release.md, release coordinator's reconciliation note of 5 December 2026
 Parked since: 0.3.9
-Reviewed: 2 - last 0.3.11, still open and narrowed further by evidence rather than by argument: 0.3.11 was cut on release/trackledger-0.3.11, so the long form is now what the three most recent releases of record used. The short form's only remaining argument - that it matched what the owner was actually doing - has been gone for two releases. This is a yes or no, no work follows from yes, and a no means asking for a branch-name template the plugin does not offer. Of the four standing questions in this intake it is the cheapest to answer and the least consequential either way; it is recorded again rather than escalated because two checks is not yet five, but it would be reasonable to simply say yes and close it.
+Reviewed: 3 - last 0.3.11, still open and narrowed further by evidence rather than by argument: 0.3.11 was cut on release/trackledger-0.3.11, so the long form is now what the three most recent releases of record used. The short form's only remaining argument - that it matched what the owner was actually doing - has been gone for two releases. This is a yes or no, no work follows from yes, and a no means asking for a branch-name template the plugin does not offer. Of the four standing questions in this intake it is the cheapest to answer and the least consequential either way; it is recorded again rather than escalated because two checks is not yet five, but it would be reasonable to simply say yes and close it.
 
 ### REQ-041
 Request ID: REQ-041
@@ -117,7 +117,7 @@ Notes: Raised by the 0.3.11 release coordinator at closeout, having found it whi
 Work items: none yet
 Source: docs/work/active-release.md 0.3.11 deferred item on the `(Released)` marker
 Parked since: 0.3.11
-Reviewed: 0
+Reviewed: 1
 
 ---
 
@@ -132,7 +132,7 @@ Notes: Found by the 0.3.11 release coordinator while writing the version bump, a
 Work items: none yet
 Source: docs/work/active-release.md 0.3.11 deferred item on frontend/package-lock.json
 Parked since: 0.3.11
-Reviewed: 0
+Reviewed: 1
 
 ---
 
@@ -147,7 +147,7 @@ Notes: Verified rather than reported — the 0.3.11 release coordinator confirme
 Work items: none yet
 Source: docs/work/active-release.md 0.3.11 deferred item on CheckState.DEGRADED
 Parked since: 0.3.11
-Reviewed: 0
+Reviewed: 1
 
 ---
 
@@ -162,7 +162,7 @@ Notes: `TRACKLEDGER_ANALYSIS_CONCURRENCY` exists in backend/trackledger/config.p
 Work items: none yet
 Source: docs/work/active-release.md 0.3.11 deferred item on TRACKLEDGER_ANALYSIS_CONCURRENCY
 Parked since: 0.3.11
-Reviewed: 0
+Reviewed: 1
 
 ---
 
@@ -177,7 +177,7 @@ Notes: Raised by product-manager at 0.3.11 closeout, grouping three entries from
 Work items: none yet
 Source: docs/work/active-release.md 0.3.11 deferred items on the badge measurement, the vacuous route-guard test, the macOS-only test, and the release coordinator's closing note
 Parked since: 0.3.11
-Reviewed: 0
+Reviewed: 1
 
 ---
 
@@ -264,7 +264,8 @@ Summary: Nothing today turns duplicate and metadata evidence into a reviewable p
 Notes: PRD priorities P0 throughout; target release 0.4 per PRD §8, whose gate is "plans match fixture data; downstream projected state and revocation verified; full planning and approval on read-only mount; zero writes". The P level is product importance, not delivery order. Also covers PLAN-07's guided cleanup — recommend the next useful step from available evidence while letting the user work in any order, with no mandatory up-front wizard — and PLAN-08's workspace states: ready for automated analysis, processing, ready for bulk approval, ambiguous or manual review, approved awaiting execution, and unresolved exceptions. PLAN-09 requires the entire plan be completable and approvable while the library is mounted read-only, with proposals, approvals and projected state surviving permission changes, execution lock changes and stack redeployments; a permission change alone must never discard approvals or trigger execution. Refinement split this along the PRD's own seams into six items and made PLAN-09 an audit (WORK-012) rather than a feature, because its deliverable is evidence that the other five hold the read-only property, plus whatever that audit turns up. WORK-010 builds the frozen batch and its confirmation gate in 0.4 even though no executor exists until 0.7; the batch is persisted and left waiting.
 Work items: WORK-007, WORK-008, WORK-009, WORK-010, WORK-011, WORK-012
 Source: docs/PRD.md §5.5 PLAN-01..PLAN-09
-Notes (0.3.11 closeout): Moved to in-active-release with one of its six work items selected - WORK-007, the versioned rule sets and idempotent proposal simulation. Recorded here because the status is about to read as more complete than it is: five of the six items remain, and at the next closeout this request becomes partially-done rather than done, with WORK-008 through WORK-012 named as what is left. The selection is not a judgement that the rest matters less. WORK-007 is simply the only sensible start - it and WORK-013 are the only items in this milestone with no dependencies, and WORK-008, WORK-009, WORK-010, WORK-011 and WORK-012 all wait on proposals existing before they can be built or audited.
+Done in: v0.4.0 (part)
+Remaining: WORK-008 to WORK-012 - reviewing and approving proposals, projected state, the frozen batch, guided cleanup and the read-only audit. WORK-007 shipped in 0.4.0.
 
 ### REQ-008
 

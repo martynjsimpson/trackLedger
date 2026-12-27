@@ -782,3 +782,106 @@ items:
     suggested_agents: [principal-architect]
     evidence: docs/work/active-release.md 0.3.5 deferred item "The probe's default database URL is pinned to the Makefile only by two comments"; backend/tests/database_probe.py; Makefile
     done_in: ["v0.3.11"]
+
+  - id: WORK-007
+    source_request: REQ-007
+    source_release: null
+    title: Versioned policy rules and idempotent proposal simulation
+    type: feature
+    capability: Planning
+    status: done
+    priority: high
+    confidence: medium
+    summary: >-
+      Nothing today turns duplicate and metadata evidence into a reviewable plan. Define
+      versioned rules for duplicate eligibility, keeper ranking, metadata preference and path
+      naming, and simulate them against real catalogue data to generate persistent proposals.
+      A proposal carries its reasons, evidence class or score, dependencies and current status.
+      Rerunning the same policy version against unchanged evidence must be idempotent rather
+      than multiplying actions. Projections are derived from actions, never from mutating
+      observed records, and observed state and evidence stay untouched. Storage-savings
+      projections are explicitly not wanted - the goal is library quality and organisation.
+    acceptance:
+      - Rule sets for duplicate eligibility, keeper ranking, metadata preference and path naming are each persisted with a version, and a proposal records the rule-set version it was produced under.
+      - Running a simulation produces persistent proposals, each carrying its reasons, evidence class or score, dependencies on other proposals, and status.
+      - Rerunning the same policy version against unchanged evidence produces no additional proposals and no duplicates, verified against a fixture by comparing proposal counts and IDs across two runs.
+      - Simulation output on a known fixture matches documented expected results per PRD §5.5 Acceptance, including before and after values per affected field.
+      - Unresolved conflicts between proposals are surfaced as conflicts with the competing proposals named, not silently resolved by ordering.
+      - Observed catalogue records and evidence are unchanged by simulation; a test compares them before and after a run.
+      - No storage-savings figure is computed or displayed anywhere.
+      - Simulation holds no database transaction across filesystem or audio work, and its cost is bounded and configurable with conservative defaults.
+      - Nothing is written to the music library. A test asserts source bytes are unchanged and the mount stays read-only.
+      - Schema changes ship with a round-tripping Alembic migration - upgrade head, downgrade base, upgrade head - with no model drift.
+      - make verify passes, and tests cover the idempotency, conflict-detection and observed-state-unchanged paths.
+    remaining: None.
+    dependencies: []
+    suggested_agents: [principal-architect, backend-developer, test-engineer, devops-engineer]
+    evidence: docs/PRD.md §5.5 PLAN-01, PLAN-02, PLAN-03
+    done_in: ["v0.4.0"]
+
+  - id: WORK-042
+    source_request: null
+    source_release: v0.3.11
+    title: Make the catalogue table and the candidate pair card usable at 390 pixels
+    type: bug
+    capability: UI foundations
+    status: done
+    priority: medium
+    confidence: high
+    summary: >-
+      Two narrow-viewport defects found by WORK-039's manual check at 390 pixels and confirmed
+      against the source by the 0.3.11 release coordinator. They share a cause - a container that
+      was never given somewhere to scroll - and one owner, so they are one sitting of work.
+      First, the catalogue files table at frontend/src/pages/CataloguePage.tsx:357 sits in a Card
+      with <Table> directly inside and no Table.ScrollContainer. Measured at 390: the table is 584
+      pixels wide inside a Card of client width 348, which clips with overflow hidden and no way
+      to scroll, so every column past "Time" - the state badge column included - cannot be reached
+      at all. The jobs table at frontend/src/pages/JobsPage.tsx:147 already has one with
+      minWidth 760, which is what makes the absence here look like an oversight rather than a
+      choice. Second, the candidate pair card clips the "Choose a keeper" button, rendering it as
+      "Choose a keepe". That one is a button rather than a badge, so it fell outside WORK-039's
+      criteria and was left.
+      Worth knowing before starting: 0.3.10 recorded "0/52 clipped" for the catalogue at 390 and
+      that figure was correct by its own test, which compared each badge's scrollWidth against its
+      clientWidth and so could not see a badge clipped by a non-scrolling ancestor. WORK-039 added
+      exactly that check, which is how this surfaced.
+    acceptance:
+      - At 390 pixels every column of the catalogue files table can be reached, including the state badge column. The fix is a scroll container on the table rather than a change to any badge - the badges are intact and do not overflow their own boxes.
+      - The minimum width chosen for the catalogue table is stated in the commit message alongside the measured natural width, so the number is accountable rather than copied from the jobs table.
+      - The "Choose a keeper" button on the candidate pair card renders its full label at 390 pixels.
+      - The manual check is repeated at 1440, 1024, 768 and 390 pixels using the method WORK-039 recorded, and its numbers are recorded in the release's verification bar so they are comparable with 0.3.10's and 0.3.11's.
+      - A frontend test asserts that a badge clipped by a non-scrolling ancestor is detected, so the blind spot 0.3.10 shipped cannot return silently. This is the one test this item needs under CONTRIBUTING.md's "What earns a test" - a plausible mistake, removing the scroll container, makes it fail, and no existing test catches that.
+      - No test is added that merely asserts Table.ScrollContainer is present in the tree. That asserts the code is shaped the way it is shaped, which "What earns a test" excludes.
+      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run.
+    remaining: None.
+    dependencies: []
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: >-
+      docs/work/active-release.md 0.3.11 deferred items on the catalogue table's missing scroll
+      container and on the clipped "Choose a keeper" button;
+      frontend/src/pages/CataloguePage.tsx:357; frontend/src/pages/JobsPage.tsx:147
+    done_in: ["v0.4.0"]
+
+  - id: WORK-048
+    source_request: null
+    source_release: v0.3.11
+    title: Tell the reader how many unreadable directories the Overview is not showing
+    type: bug
+    capability: System status
+    status: done
+    priority: low
+    confidence: high
+    summary: >-
+      The Overview's unreadable-directory list stops at five and says nothing about the rest, so a
+      reader with six unreadable directories is told about five and cannot tell there are others.
+      The truncation is reasonable; the silence about it is not.
+    acceptance:
+      - When the list is truncated, the Overview states how many further unreadable directories there are. A reader can tell the difference between five and five-of-many without leaving the page.
+      - The count shown is the true total rather than the length of the truncated list, including when the backend itself caps what it returns - if it does, the total comes from the payload rather than being inferred from the array length.
+      - A frontend test covers the truncated case and the exactly-at-the-limit boundary. Both earn their place under CONTRIBUTING.md's "What earns a test" - an off-by-one here silently misreports, and no existing test asserts the count.
+      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run.
+    remaining: None.
+    dependencies: []
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: docs/work/active-release.md 0.3.11 deferred item on the Overview's unreadable-directory list
+    done_in: ["v0.4.0"]

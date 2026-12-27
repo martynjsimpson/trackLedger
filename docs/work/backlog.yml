@@ -42,42 +42,6 @@ items:
   # other item here: nothing can play until audio can be fetched.
   # -------------------------------------------------------------------------
 
-  - id: WORK-007
-    source_request: REQ-007
-    source_release: null
-    title: Versioned policy rules and idempotent proposal simulation
-    type: feature
-    capability: Planning
-    status: ready
-    priority: high
-    confidence: medium
-    summary: >-
-      Nothing today turns duplicate and metadata evidence into a reviewable plan. Define
-      versioned rules for duplicate eligibility, keeper ranking, metadata preference and path
-      naming, and simulate them against real catalogue data to generate persistent proposals.
-      A proposal carries its reasons, evidence class or score, dependencies and current status.
-      Rerunning the same policy version against unchanged evidence must be idempotent rather
-      than multiplying actions. Projections are derived from actions, never from mutating
-      observed records, and observed state and evidence stay untouched. Storage-savings
-      projections are explicitly not wanted - the goal is library quality and organisation.
-    acceptance:
-      - Rule sets for duplicate eligibility, keeper ranking, metadata preference and path naming are each persisted with a version, and a proposal records the rule-set version it was produced under.
-      - Running a simulation produces persistent proposals, each carrying its reasons, evidence class or score, dependencies on other proposals, and status.
-      - Rerunning the same policy version against unchanged evidence produces no additional proposals and no duplicates, verified against a fixture by comparing proposal counts and IDs across two runs.
-      - Simulation output on a known fixture matches documented expected results per PRD §5.5 Acceptance, including before and after values per affected field.
-      - Unresolved conflicts between proposals are surfaced as conflicts with the competing proposals named, not silently resolved by ordering.
-      - Observed catalogue records and evidence are unchanged by simulation; a test compares them before and after a run.
-      - No storage-savings figure is computed or displayed anywhere.
-      - Simulation holds no database transaction across filesystem or audio work, and its cost is bounded and configurable with conservative defaults.
-      - Nothing is written to the music library. A test asserts source bytes are unchanged and the mount stays read-only.
-      - Schema changes ship with a round-tripping Alembic migration - upgrade head, downgrade base, upgrade head - with no model drift.
-      - make verify passes, and tests cover the idempotency, conflict-detection and observed-state-unchanged paths.
-    remaining: Whole item; nothing built.
-    dependencies: []
-    suggested_agents: [principal-architect, backend-developer, test-engineer, devops-engineer]
-    evidence: docs/PRD.md §5.5 PLAN-01, PLAN-02, PLAN-03
-    done_in: []
-
   - id: WORK-008
     source_request: REQ-007
     source_release: null
@@ -875,49 +839,6 @@ items:
   # an omission.
   # -------------------------------------------------------------------------
 
-  - id: WORK-042
-    source_request: null
-    source_release: v0.3.11
-    title: Make the catalogue table and the candidate pair card usable at 390 pixels
-    type: bug
-    capability: UI foundations
-    status: ready
-    priority: medium
-    confidence: high
-    summary: >-
-      Two narrow-viewport defects found by WORK-039's manual check at 390 pixels and confirmed
-      against the source by the 0.3.11 release coordinator. They share a cause - a container that
-      was never given somewhere to scroll - and one owner, so they are one sitting of work.
-      First, the catalogue files table at frontend/src/pages/CataloguePage.tsx:357 sits in a Card
-      with <Table> directly inside and no Table.ScrollContainer. Measured at 390: the table is 584
-      pixels wide inside a Card of client width 348, which clips with overflow hidden and no way
-      to scroll, so every column past "Time" - the state badge column included - cannot be reached
-      at all. The jobs table at frontend/src/pages/JobsPage.tsx:147 already has one with
-      minWidth 760, which is what makes the absence here look like an oversight rather than a
-      choice. Second, the candidate pair card clips the "Choose a keeper" button, rendering it as
-      "Choose a keepe". That one is a button rather than a badge, so it fell outside WORK-039's
-      criteria and was left.
-      Worth knowing before starting: 0.3.10 recorded "0/52 clipped" for the catalogue at 390 and
-      that figure was correct by its own test, which compared each badge's scrollWidth against its
-      clientWidth and so could not see a badge clipped by a non-scrolling ancestor. WORK-039 added
-      exactly that check, which is how this surfaced.
-    acceptance:
-      - At 390 pixels every column of the catalogue files table can be reached, including the state badge column. The fix is a scroll container on the table rather than a change to any badge - the badges are intact and do not overflow their own boxes.
-      - The minimum width chosen for the catalogue table is stated in the commit message alongside the measured natural width, so the number is accountable rather than copied from the jobs table.
-      - The "Choose a keeper" button on the candidate pair card renders its full label at 390 pixels.
-      - The manual check is repeated at 1440, 1024, 768 and 390 pixels using the method WORK-039 recorded, and its numbers are recorded in the release's verification bar so they are comparable with 0.3.10's and 0.3.11's.
-      - A frontend test asserts that a badge clipped by a non-scrolling ancestor is detected, so the blind spot 0.3.10 shipped cannot return silently. This is the one test this item needs under CONTRIBUTING.md's "What earns a test" - a plausible mistake, removing the scroll container, makes it fail, and no existing test catches that.
-      - No test is added that merely asserts Table.ScrollContainer is present in the tree. That asserts the code is shaped the way it is shaped, which "What earns a test" excludes.
-      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run.
-    remaining: Whole item; nothing built.
-    dependencies: []
-    suggested_agents: [frontend-developer, test-engineer]
-    evidence: >-
-      docs/work/active-release.md 0.3.11 deferred items on the catalogue table's missing scroll
-      container and on the clipped "Choose a keeper" button;
-      frontend/src/pages/CataloguePage.tsx:357; frontend/src/pages/JobsPage.tsx:147
-    done_in: []
-
   - id: WORK-043
     source_request: null
     source_release: v0.3.11
@@ -1082,30 +1003,6 @@ items:
     evidence: docs/work/active-release.md 0.3.11 deferred item on the JSON log renderer's depth limit
     done_in: []
 
-  - id: WORK-048
-    source_request: null
-    source_release: v0.3.11
-    title: Tell the reader how many unreadable directories the Overview is not showing
-    type: bug
-    capability: System status
-    status: ready
-    priority: low
-    confidence: high
-    summary: >-
-      The Overview's unreadable-directory list stops at five and says nothing about the rest, so a
-      reader with six unreadable directories is told about five and cannot tell there are others.
-      The truncation is reasonable; the silence about it is not.
-    acceptance:
-      - When the list is truncated, the Overview states how many further unreadable directories there are. A reader can tell the difference between five and five-of-many without leaving the page.
-      - The count shown is the true total rather than the length of the truncated list, including when the backend itself caps what it returns - if it does, the total comes from the payload rather than being inferred from the array length.
-      - A frontend test covers the truncated case and the exactly-at-the-limit boundary. Both earn their place under CONTRIBUTING.md's "What earns a test" - an off-by-one here silently misreports, and no existing test asserts the count.
-      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run.
-    remaining: Whole item; nothing built.
-    dependencies: []
-    suggested_agents: [frontend-developer, test-engineer]
-    evidence: docs/work/active-release.md 0.3.11 deferred item on the Overview's unreadable-directory list
-    done_in: []
-
   - id: WORK-049
     source_request: null
     source_release: v0.3.11
@@ -1198,4 +1095,115 @@ items:
       docs/work/requests.md REQ-039 and REQ-040; docs/PRD.md §5.7 JOB-01;
       backend/trackledger/api/job_table.py (the _ROWS query's success-shaped CASE and its
       error coalesce); backend/trackledger/media/peaks.py; backend/trackledger/persistence/models.py
+    done_in: []
+
+  # -------------------------------------------------------------------------
+  # Found by 0.4.0
+  # -------------------------------------------------------------------------
+
+  - id: WORK-051
+    source_request: null
+    source_release: v0.4.0
+    title: Stop reporting a conflict, or a reason, that is not true of a proposal
+    type: bug
+    capability: Planning
+    status: ready
+    priority: high
+    confidence: high
+    summary: >-
+      Two places where a simulation tells the owner something untrue. First, when the kept copy lacks
+      year and track number, one donor has only year and another only track_number, _Metadata.release
+      in backend/trackledger/planning/evaluate.py emits two release proposals that show as
+      competing_values, although they do not contradict. Once proposals can be approved this asks the
+      owner to settle a disagreement that does not exist. Second, the reason
+      surviving_copy_not_recommendation in _quarantines says the rules could not choose the best copy,
+      but is also used when the owner's chosen keeper is not playable. The proposal is right and its
+      explanation is not.
+    acceptance:
+      - Release proposals for one file whose filled fields do not contradict each other are not reported as competing_values. principal-architect settles whether they merge into one proposal or stay separate, and records it with the design.
+      - Release proposals that fill the same field with different values are still reported as a conflict naming every competitor.
+      - Each quarantine reason states the condition that actually applied, with a distinct reason when the owner's keeper is not playable.
+      - EVALUATOR_VERSION changes if any conclusion changes, as ADR-0029 requires.
+      - Unit tests of the pure evaluator cover both release cases and the reason. make verify passes.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [principal-architect, backend-developer, test-engineer]
+    evidence: 0.4.0 release finding, reproduced with the evaluator; docs/adr/0029, docs/adr/0031
+    done_in: []
+
+  - id: WORK-052
+    source_request: null
+    source_release: v0.4.0
+    title: Keep the owner's answers to inheritance suggestions when a group is recomputed
+    type: bug
+    capability: Duplicate review
+    status: ready
+    priority: high
+    confidence: medium
+    summary: >-
+      inheritance._store deletes a group's answered suggestions when a recomputation yields none, so an
+      accept or a decline the owner recorded can disappear without a word. It matters more from 0.4
+      because simulation reads those answers - an owner's decline that vanishes lets the declined value
+      be proposed again. Found by reading the source and not reproduced, hence medium confidence.
+    acceptance:
+      - The loss is first reproduced by a failing test, or shown to be unreachable with the reason recorded.
+      - An accepted or declined suggestion survives a recomputation that yields no suggestions for its group.
+      - Unanswered suggestions that no longer apply are still removed.
+      - make verify passes.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [backend-developer, test-engineer]
+    evidence: 0.4.0 release finding; backend/trackledger/analysis/inheritance.py
+    done_in: []
+
+  - id: WORK-053
+    source_request: null
+    source_release: v0.4.0
+    title: Refuse a scan at request time when another library operation is running
+    type: bug
+    capability: Jobs
+    status: ready
+    priority: medium
+    confidence: medium
+    summary: >-
+      start_scan checks only for running scans and not the library reservation, so a scan requested
+      during an analysis or a simulation is accepted and then waits or fails in the worker, instead of
+      being refused with 409 as the other operations are under ADR-0019. Best taken with WORK-044,
+      which is in the same route file.
+    acceptance:
+      - Starting a scan while any library operation holds the reservation returns 409 naming the operation in progress, and queues nothing.
+      - An expired reservation does not block a scan.
+      - An integration test covers the refusal. make verify passes.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [backend-developer, test-engineer]
+    evidence: 0.4.0 release finding; docs/adr/0019; backend/trackledger/api/catalogue_routes.py
+    done_in: []
+
+  - id: WORK-054
+    source_request: null
+    source_release: v0.4.0
+    title: Make every documented setting reach the containers
+    type: bug
+    capability: Deployment
+    status: ready
+    priority: medium
+    confidence: high
+    summary: >-
+      Thirteen settings are documented in .env.example but passed through by neither Compose file, so
+      setting them in Portainer does nothing. All prefixed TRACKLEDGER_ - ANALYSIS_MAX_BLOCK_SIZE,
+      ANALYSIS_MAX_CANDIDATES_PER_FILE, ANALYSIS_MAX_PAIRS_PER_RUN, ANALYSIS_SUBPROCESS_TIMEOUT_SECONDS,
+      DECODED_COMPARISON_ENABLED, FFMPEG_PATH, FPCALC_PATH, FINGERPRINT_CANDIDATE_THRESHOLD,
+      FINGERPRINT_DURATION_TOLERANCE, FINGERPRINT_LENGTH_SECONDS, FINGERPRINT_MATCH_THRESHOLD,
+      FINGERPRINT_MIN_COVERAGE and TEXT_MATCH_THRESHOLD. 0.4.0 fixed the same fault for the keeper and
+      analysis batch-size settings. ANALYSIS_CONCURRENCY is REQ-044's question and is not in scope.
+    acceptance:
+      - Each of the thirteen reaches every backend service in docker-compose.yml and compose.dev.yaml, with the application's own default when unset.
+      - A test asserts that every TRACKLEDGER_ setting documented in .env.example reaches the backend services in both Compose files, with any exception listed by name and reason. It fails if a pass-through is removed.
+      - The changelog tells the owner that values already set will begin to take effect.
+      - make verify passes.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [devops-engineer, test-engineer]
+    evidence: 0.4.0 release finding, checked against both Compose files
     done_in: []
