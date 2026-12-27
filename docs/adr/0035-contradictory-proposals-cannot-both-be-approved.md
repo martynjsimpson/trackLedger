@@ -1,6 +1,6 @@
 # 0035. Two proposals that contradict each other can never both be approved
 
-**Status:** Accepted
+**Status:** Accepted — extended by [0041](0041-a-conflict-touching-an-approval-blocks-the-batch.md)
 **Date:** 2026-12-27
 **Deviates from specification:** No — stricter than PLAN-04, which requires resolution only before a plan runs
 

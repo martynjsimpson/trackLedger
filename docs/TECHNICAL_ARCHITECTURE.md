@@ -272,7 +272,7 @@ Expose one library in the 0.2 UI while retaining the library entity and library-
 | action_dependency | predecessor/successor IDs; validated acyclic. The predecessor must be decided, and if approved completed, first |
 | action_decision | the owner's approvals and rejections: one active per action, revoked with a timestamp, never deleted. Separate from `action.status`, which says only whether the proposal is current. See [ADR-0033](adr/0033-owner-decisions-are-a-log-beside-the-proposal.md) |
 | decision_preview / decision_preview_item | the frozen membership of one bulk decision, with each exception and skip reason; kept once confirmed. Not an execution batch. See [ADR-0034](adr/0034-bulk-decisions-act-on-a-stored-preview.md) |
-| batch / batch_action | frozen manifest, approval snapshot, confirmation, execution state, ordered actions |
+| batch / batch_action | one open batch per library: an ordered copy of each operation with its source hashes, dependencies and the approval relied on, sealed by a manifest hash; confirmation and closing times. Draft, confirmed, discarded and withdrawn are read from those times. No execution state exists until 0.7. See [ADR-0042](adr/0042-a-batch-is-a-frozen-copy-with-a-manifest-hash.md) |
 | operation_journal | operation ID, action ID, step, expected/actual hashes, temp/backup paths, result, timestamp; append-only |
 | backup / quarantine_entry | original file/path, hash, backup vault location or in-library quarantine relative path, verified state and restore status |
 | job / job_item | pool, kind, payload, state, lease token/expiry, attempts, priority, progress, not_before, error |
@@ -324,6 +324,8 @@ Projection is a pure read model applying selected actions in dependency order to
 
 Batch freeze captures immutable action IDs, parameters, policy and revisions plus manifest hash. Confirmation binds to manifest hash and authenticated session. Validate DAG and dependencies; coalesce compatible tag/art changes into one write per file at execution while retaining individual audit attribution. Move after tag write, quarantine only after retained-file and merge prerequisites verified. Track expected output revision through dependencies instead of mistakenly invalidating downstream actions after planned tag writes. Block dependent actions on failure; independent actions may continue only under explicit batch policy (default stop on unexpected error). No auto-execution from approval or analysis jobs.
 
+**From 0.4.3 a batch can be assembled and confirmed, and nothing carries it out.** Assembly takes every approved proposal that is valid and waits on nothing; a conflict touching an approval blocks it ([ADR-0041](adr/0041-a-conflict-touching-an-approval-blocks-the-batch.md)). Later decisions, scans and simulations never alter a batch: what no longer holds is worked out when read and prevents confirmation ([ADR-0043](adr/0043-a-batch-that-no-longer-matches-cannot-be-confirmed.md)). One batch is open at a time and can always be closed ([ADR-0044](adr/0044-one-open-batch-per-library.md)). Confirmation does not move an action to `queued`; that step, and starting a batch, arrive with the executor as a separate request ([ADR-0045](adr/0045-only-an-owner-request-can-confirm-a-batch.md)).
+
 ## 9. Filesystem executor and recovery protocol
 
 Threat model includes accidental stale files, malicious filenames/symlinks, collisions, NAS failures, abrupt container termination and concurrent external tagging. Require an exclusive maintenance window for actual writes; filesystem checks cannot completely eliminate races with uncontrolled external writers. Refuse unsupported symlink/hardlink cases by default (hardlinks may couple files unexpectedly). Use anchored directory descriptors/no-follow operations and path containment, not string-prefix validation. Validate both source and destination components; reject traversal, absolute paths, reserved names, overlong components, case/Unicode collisions. Do not use untrusted shell commands. Restrict executor to configured roots. No clobber on destination creation (atomic no-replace primitives where supported; validate platform capability; fail closed otherwise).
@@ -363,7 +365,7 @@ Versioned JSON REST under `/api/v1`; OpenAPI generated client; cursor pagination
 | `/artwork`, `/analysis` | assets, analysis status and requests |
 | `/policies`, `/simulations` | immutable policy versions, what-if jobs/results |
 | `/actions`, `/actions/decisions` | list and approve/reject exact selected actions |
-| `/batches`, `/batches/{id}/confirm` | freeze manifest and explicitly submit execution |
+| `/batches`, `/batches/{id}/confirm` | freeze a manifest, review it, confirm it by its hash, discard or withdraw it. Confirming starts nothing |
 | `/batches/{id}/rollback-plan`, `/history` | recovery and audit |
 | `/exports`, `/settings` | CSV/JSON and configuration |
 
