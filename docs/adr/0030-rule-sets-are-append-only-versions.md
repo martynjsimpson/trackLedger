@@ -1,6 +1,6 @@
 # 0030. Rule sets are append-only versions that neither runtime role can write
 
-**Status:** Accepted
+**Status:** Accepted — extended by [0049](0049-the-naming-template-is-an-owner-saved-rule-version.md)
 **Date:** 2026-12-27
 **Deviates from specification:** No — stricter than `TECHNICAL_ARCHITECTURE.md` §4's "immutable once used"
 
