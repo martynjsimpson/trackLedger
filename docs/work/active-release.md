@@ -2,7 +2,7 @@
 
 Version: 0.4.4
 Branch: release/trackledger-0.4.4
-Status: in-progress
+Status: testing
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -71,17 +71,17 @@ Sequencing: principal-architect settled WORK-011 first (ADR-0046 to 0048). The o
 
 ### WORK-011 — Cleanup workspace states and guided next-step recommendation
 Source: REQ-007
-Type: feature | Priority: medium | Status: ready
+Type: feature | Priority: medium | Status: done
 Full acceptance criteria in `backlog.yml`.
 
 ### WORK-050 — Make a failed job explain what it was doing and what went wrong
 Source: REQ-039
-Type: improvement | Priority: medium | Status: ready
+Type: improvement | Priority: medium | Status: done
 Full acceptance criteria in `backlog.yml`.
 
 ### WORK-058 — Make the database statement timeout apply to every use of a connection
 Source: v0.4.3 (release finding, no request)
-Type: bug | Priority: medium | Status: ready
+Type: bug | Priority: medium | Status: done
 Full acceptance criteria in `backlog.yml`.
 
 ## Decisions
