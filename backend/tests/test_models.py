@@ -72,6 +72,9 @@ EXPECTED_TABLES = {
     "action_decision",
     "decision_preview",
     "decision_preview_item",
+    # release 0.4.3 — the frozen execution batch
+    "batch",
+    "batch_action",
 }
 
 
@@ -93,12 +96,9 @@ class TestReleaseScope:
         tables are no longer forbidden — they are in ``EXPECTED_TABLES`` above,
         which is the deliberate act this tripwire exists to require.
 
-        0.4 added rules and proposals. A batch or a journal is still later work.
+        0.4 added rules, proposals and the batch. A journal is still later work.
         """
         forbidden = {
-            # execution batches
-            "batch",
-            "batch_action",
             # 0.5 metadata
             "metadata_candidate",
             "field_decision",

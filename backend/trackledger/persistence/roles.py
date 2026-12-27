@@ -76,6 +76,13 @@ _API_WRITE_GRANTS: dict[str, str] = {
     "action_decision": "INSERT, UPDATE",
     "decision_preview": "INSERT, UPDATE",
     "decision_preview_item": "INSERT, UPDATE",
+    # Execution batches (ADR-0045). By column, so a batch cannot be inserted
+    # already confirmed and its hash cannot be changed.
+    "batch": (
+        "INSERT (id, library_id, operation_count, manifest_hash), "
+        "UPDATE (confirmed_at, confirmed_by, closed_at)"
+    ),
+    "batch_action": "INSERT",
 }
 
 
@@ -189,6 +196,13 @@ def ensure_roles(engine: Engine, settings: Settings) -> dict[str, str]:
         # default privileges below grant it again.
         if _table_exists(connection, "policy"):
             connection.execute(text(f"REVOKE INSERT, UPDATE, DELETE ON policy FROM {worker_ident}"))
+        # Only the owner's request confirms a batch (ADR-0045). The worker keeps
+        # DELETE on batch to prune discarded drafts.
+        if _table_exists(connection, "batch"):
+            connection.execute(text(f"REVOKE INSERT, UPDATE ON batch FROM {worker_ident}"))
+            connection.execute(
+                text(f"REVOKE INSERT, UPDATE, DELETE ON batch_action FROM {worker_ident}")
+            )
 
         # --- Future tables --------------------------------------------------
         # Without default privileges, the next migration's tables would be

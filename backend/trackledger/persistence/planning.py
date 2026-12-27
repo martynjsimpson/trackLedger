@@ -36,6 +36,8 @@ __all__ = [
     "ActionPolicy",
     "ActionStatus",
     "ActionType",
+    "Batch",
+    "BatchAction",
     "DecisionPreview",
     "DecisionPreviewItem",
     "DecisionSource",
@@ -411,3 +413,59 @@ class DecisionPreviewItem(Base):
     exception_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
     #: Set at confirmation: the item was eligible and no longer qualified.
     skip_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+
+class Batch(Base):
+    """A frozen execution batch (ADR-0042). State is derived from the two timestamps."""
+
+    __tablename__ = "batch"
+    __table_args__ = (
+        CheckConstraint("operation_count > 0", name="has_operations"),
+        CheckConstraint(
+            "(confirmed_at IS NULL) = (confirmed_by IS NULL)", name="confirmation_names_owner"
+        ),
+        Index(
+            "uq_batch_open",
+            "library_id",
+            unique=True,
+            postgresql_where=text("closed_at IS NULL"),
+        ),
+        {"comment": "Operations the owner reviews and confirms. Nothing carries them out."},
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    library_id: Mapped[UUID] = mapped_column(
+        ForeignKey("library.id", ondelete="CASCADE"), nullable=False
+    )
+    operation_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    manifest_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(nullable=False, server_default=utcnow_column())
+    confirmed_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    confirmed_by: Mapped[str | None] = mapped_column(Text, nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+
+class BatchAction(Base):
+    """One operation as it was when the batch was assembled."""
+
+    __tablename__ = "batch_action"
+    __table_args__ = (
+        UniqueConstraint("batch_id", "action_id", name="uq_batch_action_batch_id_action_id"),
+        Index("ix_batch_action_action_id", "action_id"),
+    )
+
+    batch_id: Mapped[UUID] = mapped_column(
+        ForeignKey("batch.id", ondelete="CASCADE"), primary_key=True
+    )
+    position: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    # Deferred, not ondelete: a proposal named here cannot be deleted, yet deleting
+    # the library still can cascade through both sides.
+    action_id: Mapped[UUID] = mapped_column(
+        ForeignKey("action.id", deferrable=True, initially="DEFERRED"), nullable=False
+    )
+    decision_id: Mapped[UUID] = mapped_column(
+        ForeignKey("action_decision.id", deferrable=True, initially="DEFERRED"), nullable=False
+    )
+    #: Sorted positions in this batch.
+    depends_on: Mapped[list[Any]] = mapped_column(JsonDict, nullable=False)
+    operation: Mapped[dict[str, Any]] = mapped_column(JsonDict, nullable=False)
