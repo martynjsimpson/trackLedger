@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Select, and_, case, func, literal, or_, select, true
+from sqlalchemy.dialects.postgresql import distinct_on
 
 from trackledger.api.admission import refuse_if_busy
 from trackledger.api.deps import OwnerDep, SessionDep
@@ -505,7 +506,7 @@ def _first_artwork(session: Session, revision_ids: list[uuid.UUID]) -> dict[uuid
         session.execute(
             select(FileArtwork.revision_id, FileArtwork.asset_sha256)
             .where(FileArtwork.revision_id.in_(revision_ids))
-            .distinct(FileArtwork.revision_id)
+            .ext(distinct_on(FileArtwork.revision_id))
             .order_by(FileArtwork.revision_id, FileArtwork.position)
         ).all()
     )

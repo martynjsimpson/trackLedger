@@ -57,7 +57,8 @@ class Blocked(StrEnum):
 BLOCKED_MEANING: Final[dict[Blocked, str]] = {
     Blocked.NO_LONGER_CURRENT: "This proposal is no longer current.",
     Blocked.SOURCE_CHANGED: (
-        "A file this rests on has changed or gone since the last simulation. Simulate again."
+        "A file this rests on is new, has changed or has gone since the last simulation. "
+        "Simulate again."
     ),
     Blocked.RULES_CHANGED: "The rules have changed since this was proposed. Simulate again.",
     Blocked.COPIES_CHANGED: (
