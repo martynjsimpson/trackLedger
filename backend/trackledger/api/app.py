@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from trackledger.__about__ import __version__
+from trackledger.api.admission import LIBRARY_OPERATIONS, refuse_if_busy
 from trackledger.api.analysis_routes import analysis_router
 from trackledger.api.auth import (
     SESSION_COOKIE,
@@ -525,6 +526,11 @@ def _install_routes(
                 raise HTTPException(409, "Waveform job superseded.")
             session.commit()
             return {"job_id": result["job_id"], "retry_of": str(job_id), "state": "queued"}
+
+        # The same rule as Start. It also serialises two Retries of one job: the
+        # second waits for the first to commit, then sees its queued replacement.
+        if job.kind in LIBRARY_OPERATIONS:
+            refuse_if_busy(session, uuid.UUID(job.payload["library_id"]), job.kind)
 
         batch = None
         if job.kind == "accept_keepers":

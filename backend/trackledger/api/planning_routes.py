@@ -14,7 +14,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import aliased
 
-from trackledger.analysis import reservations
+from trackledger.api.admission import refuse_if_busy
 from trackledger.api.deps import OwnerDep, SessionDep
 from trackledger.jobs import queue
 from trackledger.logging import get_logger
@@ -210,28 +210,7 @@ def _run_summary(session: Session, run: SimulationRun) -> dict[str, Any]:
 def start_simulation(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
     """Enqueue a simulation of the current rule sets."""
     library = current_library(session)
-    held = reservations.blocking_operation(session, library.id)
-    if held is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"A {held.kind} is already running on this library. Wait for it to "
-                "finish, or cancel it on the Jobs page."
-            ),
-        )
-    pending = session.scalar(
-        select(Job.id)
-        .where(
-            Job.kind == JobKind.POLICY_SIMULATION.value,
-            Job.state.not_in([s.value for s in JobState.terminal()]),
-        )
-        .limit(1)
-    )
-    if pending is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="A simulation is already queued or running.",
-        )
+    refuse_if_busy(session, library.id, JobKind.POLICY_SIMULATION.value)
     job = queue.enqueue(
         session,
         kind=JobKind.POLICY_SIMULATION.value,

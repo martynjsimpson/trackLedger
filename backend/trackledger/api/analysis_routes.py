@@ -29,6 +29,7 @@ from sqlalchemy import func, select
 from trackledger.analysis.capabilities import Capability, capability_report
 from trackledger.analysis.engine import DEFAULT_MECHANISMS
 from trackledger.analysis.payload import PAYLOAD_ALGORITHMS
+from trackledger.api.admission import refuse_if_busy
 from trackledger.api.deps import OwnerDep, SessionDep, SettingsDep
 from trackledger.logging import get_logger
 from trackledger.persistence.analysis import (
@@ -293,7 +294,6 @@ def start_analysis(body: AnalysisRequest, session: SessionDep, _owner: OwnerDep)
     reservation is the authority; this check exists so the owner gets a clear
     message instead of a job that fails a second later.
     """
-    from trackledger.analysis import reservations
     from trackledger.jobs import queue
     from trackledger.persistence.models import JobKind
 
@@ -317,19 +317,7 @@ def start_analysis(body: AnalysisRequest, session: SessionDep, _owner: OwnerDep)
                 ),
             ) from exc
 
-    # Evaluated, not repaired: the API cannot write to `library_operation`, so
-    # a reservation left behind by a killed container is reported as not
-    # blocking and the worker reclaims it when it next acquires. See
-    # `reservations.blocking_operation`.
-    held = reservations.blocking_operation(session, library.id)
-    if held is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"A {held.kind} is already running on this library. Wait for it to "
-                "finish, or cancel it on the Jobs page."
-            ),
-        )
+    refuse_if_busy(session, library.id, JobKind.DUPLICATE_ANALYSIS.value)
 
     job = queue.enqueue(
         session,

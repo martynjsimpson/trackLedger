@@ -30,6 +30,7 @@ from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import Select, and_, func, or_, select
 
+from trackledger.api.admission import refuse_if_busy
 from trackledger.api.deps import OwnerDep, SessionDep
 from trackledger.catalogue.formats import SUPPORTED_FORMATS, AudioCodec, Container
 from trackledger.logging import get_logger
@@ -1132,14 +1133,7 @@ def start_scan(body: ScanRequest, session: SessionDep, _owner: OwnerDep) -> dict
             detail="No library is configured. Set one in Settings first.",
         )
 
-    running = session.execute(
-        select(func.count()).select_from(ScanRun).where(ScanRun.status == "running")
-    ).scalar_one()
-    if running:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="A scan is already running. Wait for it to finish, or cancel it.",
-        )
+    refuse_if_busy(session, library.id, JobKind.LIBRARY_SCAN.value)
 
     # No `with session.begin()` here: SQLAlchemy 2 autobegins on first use, and
     # the checks above have already queried, so opening an explicit transaction

@@ -137,3 +137,7 @@ None.
   between the two files (5432 and 55432). Same files and sitting as WORK-049.
 - **Two settings cannot be set under Compose and are not documented:** `TRACKLEDGER_DB_POOL_SIZE` and
   `TRACKLEDGER_DB_CONNECT_TIMEOUT_SECONDS`. Decide whether to expose or leave them internal. Low value.
+- **A scan row left `running` by a killed worker is never closed.** `OverviewPage` disables both scan buttons while the
+  latest scan reads `running`, so the interface can stay stuck although the API now accepts a new scan. Likewise
+  `queue.reap_expired_leases` handles only `running` jobs, so a worker killed mid-cancel leaves `cancel_requested` for
+  ever on the Jobs page. Found by reading during WORK-044, not reproduced.
