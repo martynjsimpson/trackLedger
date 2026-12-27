@@ -121,9 +121,8 @@ items:
     summary: >-
       The interface over WORK-013 - edit a template and see a sample render immediately, then
       see where every file in the library would actually end up, computed from approved
-      metadata rather than observed tags. Supports bulk planning over that preview and an
-      explicit approval step, and surfaces collisions as blocking problems to resolve rather
-      than as warnings to scroll past.
+      metadata rather than observed tags, with collisions shown as blocking problems to resolve
+      rather than as warnings to scroll past. Planning and approving moves is WORK-060.
     acceptance:
       - Editing a template updates a live sample render without requiring a save, and a malformed template reports its error rather than rendering a broken path.
       - A full-library projected path preview is computed from approved metadata, is paginated and filterable, and states plainly which metadata state it used.
