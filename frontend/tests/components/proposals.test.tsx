@@ -129,6 +129,50 @@ describe('deciding many at once', () => {
       [`${preview}/pv1/confirm`, { expected_count: 9 }],
     ]);
   });
+
+  async function confirmWithNoAnswer(stored: Record<string, unknown>) {
+    const preview = `${API}/actions/decisions/previews`;
+    const shown = {
+      id: 'pv1', verb: 'approve', type: 'set_tag_fields', evidence_classes: ['bytes'],
+      expires_at: '2026-12-27T12:00:00Z', matched: 9, eligible: 9, files_affected: 7, groups_affected: 5,
+      exceptions: [], notices: [],
+    };
+    const net = routes({
+      [preview]: () => json(shown, 201),
+      [`${preview}/pv1`]: () => json({ ...shown, ...stored }),
+      [`${preview}/pv1/items`]: () => json({ total: 0, page: 1, pages: 0, items: [] }),
+      [`${preview}/pv1/confirm`]: () => json({ message: 'Server error.' }, 500),
+    });
+    renderWithProviders(<ProposalsPage />);
+    await screen.findByText('Decide many at once');
+    choose('Kind of change', 'set_tag_fields');
+    tick('Identical files');
+    fireEvent.click(button('Approve…'));
+    const inside = within(await screen.findByRole('dialog'));
+    fireEvent.click(inside.getByRole('button', { name: 'Approve 9 proposals' }));
+    expect(await inside.findByText('The outcome is unknown')).toBeTruthy();
+    expect(inside.queryByText('Nothing was changed')).toBeNull();
+    fireEvent.click(inside.getByRole('button', { name: 'Check the result' }));
+    return { net, inside };
+  }
+
+  it('shows the recorded result when checking finds an unanswered confirm was saved', async () => {
+    const { inside } = await confirmWithNoAnswer({
+      state: 'confirmed',
+      result: { applied: 8, skipped: 1, skips: [], confirmed_at: '2026-12-27T11:00:00Z' },
+    });
+    expect(await inside.findByText(/Approved 8 proposals\. Skipped 1\./)).toBeTruthy();
+    expect(inside.queryByRole('button', { name: 'Approve 9 proposals' })).toBeNull();
+  });
+
+  it('lets the owner confirm again when checking finds nothing was recorded', async () => {
+    const { net, inside } = await confirmWithNoAnswer({ state: 'open', result: null });
+    expect(await inside.findByText('Not recorded yet')).toBeTruthy();
+    fireEvent.click(inside.getByRole('button', { name: 'Approve 9 proposals' }));
+    await waitFor(() =>
+      expect(posts(net.requests).filter(([url]) => String(url).endsWith('/confirm'))).toHaveLength(2),
+    );
+  });
 });
 
 describe('deciding one proposal', () => {
@@ -197,6 +241,19 @@ describe('deciding one proposal', () => {
     });
     expect(button('Approve').disabled).toBe(true);
     expect(within(screen.getByRole('dialog')).getByText('The rules changed since this was proposed.')).toBeTruthy();
+  });
+
+  it('does not claim nothing changed when no answer arrives, and reloads the proposal', async () => {
+    const net = await open({
+      [`${API}/actions/a1`]: () => json(detail()),
+      [`${API}/actions/a1/decision`]: () => json({ message: 'Server error.' }, 500),
+    });
+    const reads = () => net.requests.filter((r) => r.url === `${API}/actions/a1`).length;
+    const before = reads();
+    fireEvent.click(button('Approve'));
+    expect(await screen.findByText('The outcome is unknown')).toBeTruthy();
+    expect(screen.queryByText('Nothing was changed')).toBeNull();
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
   });
 
   it('revokes an approval and keeps the revoked row in the history', async () => {
