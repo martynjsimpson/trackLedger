@@ -128,3 +128,12 @@ Full acceptance criteria in `backlog.yml`.
 ## Blockers
 
 None.
+
+## Deferred items for PM
+
+- **The documented development paths do nothing.** `DEV_MUSIC_PATH`, `DEV_DB_DATA_PATH` and `DEV_ASSETS_PATH` are in
+  `.env.example`, but `compose.dev.yaml` fixes those paths. Remove them rather than wire them up: a settable music path
+  would let someone point development at a real library, which the file's header forbids. `DEV_DB_PORT` also disagrees
+  between the two files (5432 and 55432). Same files and sitting as WORK-049.
+- **Two settings cannot be set under Compose and are not documented:** `TRACKLEDGER_DB_POOL_SIZE` and
+  `TRACKLEDGER_DB_CONNECT_TIMEOUT_SECONDS`. Decide whether to expose or leave them internal. Low value.
