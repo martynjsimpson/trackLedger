@@ -15,6 +15,49 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+## 0.4.2 — What your approvals add up to
+
+You can now see the library as it is, as it would be with what you have approved, and with every
+proposal applied. Still nothing carries a plan out, and no music file is changed. Your approvals
+from 0.4.1 are kept.
+
+### Check before upgrading
+
+- **Settings you have already set may start to work.** Thirteen documented analysis settings never
+  reached the containers. If you set any of them, they now take effect. A value outside the allowed
+  range was ignored before and now stops the service starting, with a message naming it. Changing a
+  fingerprint or text threshold means earlier results are worked out again. If you never set them,
+  nothing changes.
+- Some approvals may show **Needs revalidation** straight away, where copies have changed since your
+  last simulation. Simulate again to clear it.
+
+### Added
+
+- **Three views of the catalogue:** as it is now, with approved changes, and with every proposal.
+  Search, filters, sorting and "Select all matching" follow the view you are in. Projected views say
+  so, and mark what would differ.
+- **A comparison on the Proposals page** of files set aside and details still missing in each view.
+  Each number opens the files behind it.
+- **Planned changes for one file**, side by side, including any proposal left out and why.
+- **Approvals lapse when their basis changes.** If a file, the rules or the set of copies has changed,
+  the approval stops counting at once and is listed for you. Simulating again restores it if the same
+  change is still proposed. If not, the approval ends and the new proposal waits for you.
+- Withdrawing an approval lists the approved changes that depended on it.
+
+### Fixed
+
+- Pressing Retry twice on a cancelled scan no longer queues two scans. The second is refused.
+- A scan requested while an analysis or simulation is running is refused with the reason, rather than
+  accepted and then failing.
+- A refused analysis on the Duplicates page now says why.
+- Reviewing in bulk with filters, and opening a proposal's details, could take from 16 seconds to over
+  30 on a library of about 50,000 files. Both now take a few seconds.
+
+### Measured
+
+- On a development Mac with 50,000 synthetic files and 100,000 proposals, a page of a projected view
+  takes about 4 s and the ordinary catalogue 0.1 s. Not measured on a NAS, where it will be slower.
+
 ## 0.4.1 — Reviewing proposals
 
 The plan now has a screen. **Simulate once after upgrading**: proposals made by 0.4.0 cannot be
