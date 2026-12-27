@@ -971,3 +971,126 @@ items:
     suggested_agents: [backend-developer, test-engineer]
     evidence: 0.4.0 release finding; backend/trackledger/analysis/inheritance.py
     done_in: ["v0.4.1"]
+
+  - id: WORK-009
+    source_request: REQ-007
+    source_release: null
+    title: Approved projected state feeding downstream workflows, with invalidation and revalidation
+    type: feature
+    capability: Planning
+    status: done
+    priority: high
+    confidence: medium
+    summary: >-
+      Three library states must be previewable and kept distinct - observed, approved projected,
+      and all-proposed projected - and the approved projection must then inform everything
+      downstream rather than sitting inert. Approved quarantine candidates are excluded from
+      routine enrichment; approved tag changes are used by later metadata analysis and path
+      previews. Any change to input revision, policy version or relevant evidence invalidates
+      affected approvals, and revocation or staleness recomputes affected projections and flags
+      dependent proposals for revalidation. Observed state and evidence remain unchanged
+      throughout.
+    acceptance:
+      - Each of the three states - observed, approved projected, all-proposed projected - is separately viewable, and every view that mixes them labels which it is showing.
+      - Approved quarantine candidates are excluded from routine enrichment selection, verified by a fixture test.
+      - Approved tag changes are visible to later metadata analysis and to path previews, verified by a fixture test asserting an approved artist value appears in a projected path.
+      - A change to a source file revision, to the policy version, or to the evidence a proposal rests on invalidates the affected approvals and marks them for revalidation. Each of the three triggers has its own test.
+      - Revoking an approval recomputes the affected projections and flags dependent proposals, rather than leaving a stale projection in place.
+      - Observed records and evidence are never mutated by projection. A test compares them before and after.
+      - Projections are derived from actions on demand or from a derived store that is rebuildable, never by writing projected values over observed ones.
+      - make verify passes, with tests for each invalidation trigger and for downstream exclusion.
+    remaining: None.
+    dependencies: [WORK-007, WORK-008]
+    suggested_agents: [principal-architect, backend-developer, test-engineer]
+    evidence: docs/PRD.md §5.5 PLAN-01, PLAN-04, PLAN-06
+    done_in: ["v0.4.2"]
+
+  - id: WORK-044
+    source_request: null
+    source_release: v0.3.11
+    title: A second Retry of a cancelled scan returns 200 and leaves two queued scans
+    type: bug
+    capability: Jobs
+    status: done
+    priority: medium
+    confidence: high
+    summary: >-
+      Found by WORK-040 and shipped in 0.3.11 as a known defect rather than fixed, pinned by a
+      strict xfail at
+      backend/tests/test_catalogue_api.py::TestJobControl::test_retrying_a_cancelled_scan_twice_never_leaves_two_scans_live.
+      Retrying a cancelled scan twice returns 200 both times and leaves two scans queued for one
+      library. Strict means the test fails the moment the endpoint refuses the second Retry or
+      returns the existing job, so the marker cannot outlive the defect - but until then the suite
+      records a bug it is not fixing. The owner was told during the release rather than finding it
+      in the suite afterwards.
+      Note the adjacent decision this must not re-break: ADR-0019 is one library operation at a
+      time, and 0.3.11 fixed a concurrency defect in acquire() with a begin_nested() savepoint so
+      a losing caller gets LibraryBusyError and keeps a usable transaction. The second Retry
+      should be refused or should return the job that already exists; it should not reach a second
+      reservation and depend on that path to stop it.
+    acceptance:
+      - A second Retry of a cancelled scan cannot leave two scans live for one library. Whether it refuses with a documented status or returns the existing job is the implementer's call, stated in the commit message either way.
+      - The strict xfail named above is removed, not relaxed. A strict xfail that starts passing already fails the build, so the item is not done while the marker is still in the file.
+      - The behaviour holds when the two Retry calls race, not only when they are sequential, and the fix does not rely on the acquire() reservation path to catch it. ADR-0019's one-operation-at-a-time rule and 0.3.11's begin_nested() savepoint both still hold.
+      - A test covers the sequential case and the concurrent case. Both earn their place under CONTRIBUTING.md's "What earns a test" - this is a transaction and commit boundary, which that section names as the case where an integration test is the behaviour rather than a second opinion on it.
+      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run, and `alembic check` reports no new upgrade operations if the fix touches no schema.
+    remaining: None.
+    dependencies: []
+    suggested_agents: [backend-developer, test-engineer]
+    evidence: >-
+      docs/work/active-release.md 0.3.11 deferred item on the double Retry;
+      backend/tests/test_catalogue_api.py TestJobControl; docs/adr/0019;
+      backend/trackledger/analysis/reservations.py
+    done_in: ["v0.4.2"]
+
+  - id: WORK-053
+    source_request: null
+    source_release: v0.4.0
+    title: Refuse a scan at request time when another library operation is running
+    type: bug
+    capability: Jobs
+    status: done
+    priority: medium
+    confidence: medium
+    summary: >-
+      start_scan checks only for running scans and not the library reservation, so a scan requested
+      during an analysis or a simulation is accepted and then waits or fails in the worker, instead of
+      being refused with 409 as the other operations are under ADR-0019. Best taken with WORK-044,
+      which is in the same route file.
+    acceptance:
+      - Starting a scan while any library operation holds the reservation returns 409 naming the operation in progress, and queues nothing.
+      - An expired reservation does not block a scan.
+      - An integration test covers the refusal. make verify passes.
+    remaining: None.
+    dependencies: []
+    suggested_agents: [backend-developer, test-engineer]
+    evidence: 0.4.0 release finding; docs/adr/0019; backend/trackledger/api/catalogue_routes.py
+    done_in: ["v0.4.2"]
+
+  - id: WORK-054
+    source_request: null
+    source_release: v0.4.0
+    title: Make every documented setting reach the containers
+    type: bug
+    capability: Deployment
+    status: done
+    priority: medium
+    confidence: high
+    summary: >-
+      Thirteen settings are documented in .env.example but passed through by neither Compose file, so
+      setting them in Portainer does nothing. All prefixed TRACKLEDGER_ - ANALYSIS_MAX_BLOCK_SIZE,
+      ANALYSIS_MAX_CANDIDATES_PER_FILE, ANALYSIS_MAX_PAIRS_PER_RUN, ANALYSIS_SUBPROCESS_TIMEOUT_SECONDS,
+      DECODED_COMPARISON_ENABLED, FFMPEG_PATH, FPCALC_PATH, FINGERPRINT_CANDIDATE_THRESHOLD,
+      FINGERPRINT_DURATION_TOLERANCE, FINGERPRINT_LENGTH_SECONDS, FINGERPRINT_MATCH_THRESHOLD,
+      FINGERPRINT_MIN_COVERAGE and TEXT_MATCH_THRESHOLD. 0.4.0 fixed the same fault for the keeper and
+      analysis batch-size settings. ANALYSIS_CONCURRENCY is REQ-044's question and is not in scope.
+    acceptance:
+      - Each of the thirteen reaches every backend service in docker-compose.yml and compose.dev.yaml, with the application's own default when unset.
+      - A test asserts that every TRACKLEDGER_ setting documented in .env.example reaches the backend services in both Compose files, with any exception listed by name and reason. It fails if a pass-through is removed.
+      - The changelog tells the owner that values already set will begin to take effect.
+      - make verify passes.
+    remaining: None.
+    dependencies: []
+    suggested_agents: [devops-engineer, test-engineer]
+    evidence: 0.4.0 release finding, checked against both Compose files
+    done_in: ["v0.4.2"]

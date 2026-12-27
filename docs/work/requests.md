@@ -294,8 +294,8 @@ Summary: Nothing today turns duplicate and metadata evidence into a reviewable p
 Notes: PRD priorities P0 throughout; target release 0.4 per PRD §8, whose gate is "plans match fixture data; downstream projected state and revocation verified; full planning and approval on read-only mount; zero writes". The P level is product importance, not delivery order. Also covers PLAN-07's guided cleanup — recommend the next useful step from available evidence while letting the user work in any order, with no mandatory up-front wizard — and PLAN-08's workspace states: ready for automated analysis, processing, ready for bulk approval, ambiguous or manual review, approved awaiting execution, and unresolved exceptions. PLAN-09 requires the entire plan be completable and approvable while the library is mounted read-only, with proposals, approvals and projected state surviving permission changes, execution lock changes and stack redeployments; a permission change alone must never discard approvals or trigger execution. Refinement split this along the PRD's own seams into six items and made PLAN-09 an audit (WORK-012) rather than a feature, because its deliverable is evidence that the other five hold the read-only property, plus whatever that audit turns up. WORK-010 builds the frozen batch and its confirmation gate in 0.4 even though no executor exists until 0.7; the batch is persisted and left waiting.
 Work items: WORK-007, WORK-008, WORK-009, WORK-010, WORK-011, WORK-012
 Source: docs/PRD.md §5.5 PLAN-01..PLAN-09
-Done in: v0.4.0, v0.4.1 (part)
-Remaining: WORK-009 to WORK-012 - projected state, the frozen batch, guided cleanup and the read-only audit. WORK-007 shipped in 0.4.0 and WORK-008 in 0.4.1.
+Done in: v0.4.0, v0.4.1, v0.4.2 (part)
+Remaining: WORK-010 to WORK-012 - the frozen batch, guided cleanup and the read-only audit. WORK-007 shipped in 0.4.0, WORK-008 in 0.4.1 and WORK-009 in 0.4.2.
 
 ### REQ-008
 
