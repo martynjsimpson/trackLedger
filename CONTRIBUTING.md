@@ -146,7 +146,7 @@ Integration tests need a real PostgreSQL. `make dev-db` starts a disposable one 
 explanatory message, rather than failing silently, when none is reachable — except in CI, which sets
 `TRACKLEDGER_REQUIRE_TEST_DATABASE` so that an unreachable database fails the run instead of skipping.
 
-**A direct `pytest` run resets whichever database is listening on the development port.** With
+**A direct `pytest` run resets whichever database is listening on the test database port.** With
 `TRACKLEDGER_TEST_DATABASE_URL` unset or empty, the tests do not skip: they fall back to the same URL the
 `Makefile` composes — `postgresql+psycopg://trackledger:devpass@127.0.0.1:55432/trackledger_test` — and the
 fixtures that need an empty schema run `DROP SCHEMA public CASCADE` against it. The fallback is deliberate:
@@ -156,9 +156,10 @@ whether one exists.
 So anything listening on port **55432** that accepts the user `trackledger` with the password `devpass` and
 has a database named `trackledger_test` is at risk from a direct `pytest` run. That port is deliberately
 non-standard — 55432 rather than PostgreSQL's 5432 — precisely so it cannot collide with a PostgreSQL you
-already run, and the development container publishes it on `127.0.0.1` only. If you do keep your own
-database there under those credentials, set `TRACKLEDGER_TEST_DATABASE_URL` to the database you want used
-before running pytest.
+already run, and `make dev-db` publishes it on `127.0.0.1` only. The development stack in `compose.dev.yaml`
+publishes its database on **55433** by default, so the fallback does not reach it; setting `DEV_DB_PORT` to
+55432, in `.env` or the shell, puts it back in range. If you do keep your own database on 55432 under those
+credentials, set `TRACKLEDGER_TEST_DATABASE_URL` to the database you want used before running pytest.
 
 ## What earns a test
 

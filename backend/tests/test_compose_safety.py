@@ -18,7 +18,9 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
+from sqlalchemy.engine import make_url
 
+from tests.database_probe import DEFAULT_TEST_DATABASE_URL
 from trackledger.config import Settings, load_settings
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -191,6 +193,19 @@ class TestDevelopmentComposeSafety:
         """Development must never be pointed at a real collection."""
         text = DEV_COMPOSE.read_text()
         assert "./fixtures/music:/music:ro" in text
+
+    def test_database_port_is_not_the_one_pytest_resets(self) -> None:
+        """A bare pytest run drops the schema of whatever answers on the test port."""
+        (mapping,) = _services(DEV_COMPOSE)["db"]["ports"]
+        published = re.search(r"\$\{DEV_DB_PORT:-(\d+)\}", mapping)
+        documented = re.search(r"^DEV_DB_PORT=(\d+)$", ENV_EXAMPLE.read_text(), re.MULTILINE)
+        disposable = re.search(
+            r"^DEV_DB_PORT\s*\?=\s*(\d+)$", (REPO_ROOT / "Makefile").read_text(), re.MULTILINE
+        )
+        assert published and documented and disposable
+
+        test_ports = {int(disposable[1]), make_url(DEFAULT_TEST_DATABASE_URL).port}
+        assert not {int(published[1]), int(documented[1])} & test_ports
 
 
 ENV_EXAMPLE = REPO_ROOT / ".env.example"
