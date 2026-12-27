@@ -768,7 +768,9 @@ function PairCard({
   return (
     <Card withBorder radius="md" padding="sm">
       <Stack gap="xs">
-        <Group justify="space-between" wrap="nowrap">
+        {/* Both groups may wrap: held on one line, the buttons are clipped by
+            the card on a narrow screen. */}
+        <Group justify="space-between">
           <Group gap="xs">
             <Tooltip multiline w={300} withArrow label={pair.meaning.caution ?? ''}>
               <Badge
@@ -798,7 +800,7 @@ function PairCard({
               </Badge>
             )}
           </Group>
-          <Group gap={4} wrap="nowrap">
+          <Group gap={4}>
             {pair.decision?.verdict === 'equivalent' && (
               <Button
                 size="compact-xs"

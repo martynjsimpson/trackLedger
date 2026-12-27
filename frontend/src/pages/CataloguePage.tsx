@@ -78,6 +78,11 @@ const VIEWS = [
   { value: 'album', label: 'Albums' },
 ];
 
+// Without a scroll container the Card clips the columns that do not fit. Sized
+// to the default columns, above their min-content width, so cells are not
+// crushed; a wider column choice grows past it and still scrolls.
+const FILES_TABLE_MIN_WIDTH = 700;
+
 export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) {
   const [view, setView] = useState('files');
   const [search, setSearch] = useState('');
@@ -355,29 +360,31 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
           </Group>
 
           <Card withBorder radius="md" padding={0}>
-            <Table highlightOnHover stickyHeader>
-              <Table.Thead>
-                <Table.Tr>
-                  {columns.map((id) => {
-                    const spec = COLUMNS[id];
-                    return (
-                      <SortableHeader
-                        key={id}
-                        label={spec.label}
-                        column={spec.sortKey}
-                        w={spec.width}
-                        sorting={sorting}
-                      />
-                    );
-                  })}
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {data.files.map((file) => (
-                  <Row key={file.id} file={file} columns={columns} onOpen={() => setSelected(file.id)} />
-                ))}
-              </Table.Tbody>
-            </Table>
+            <Table.ScrollContainer minWidth={FILES_TABLE_MIN_WIDTH}>
+              <Table highlightOnHover stickyHeader>
+                <Table.Thead>
+                  <Table.Tr>
+                    {columns.map((id) => {
+                      const spec = COLUMNS[id];
+                      return (
+                        <SortableHeader
+                          key={id}
+                          label={spec.label}
+                          column={spec.sortKey}
+                          w={spec.width}
+                          sorting={sorting}
+                        />
+                      );
+                    })}
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {data.files.map((file) => (
+                    <Row key={file.id} file={file} columns={columns} onOpen={() => setSelected(file.id)} />
+                  ))}
+                </Table.Tbody>
+              </Table>
+            </Table.ScrollContainer>
             {data.files.length === 0 && (
               <Text p="lg" c="dimmed" ta="center" size="sm">
                 No files match. If nothing has been scanned yet, start a scan from the Overview.
