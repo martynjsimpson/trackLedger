@@ -15,6 +15,40 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+## 0.4.5 — See how your library would be named
+
+Choose a folder and filename pattern and see where every track would end up, using the tags you have
+approved. **Nothing is renamed or moved**, and TrackLedger cannot do that yet. This completes the
+Planning milestone: the whole plan can be made and confirmed on a read-only library.
+
+### Check before upgrading
+
+- **Back up the database first, as you always should. Going back needs that backup this time.** 0.4.4
+  refuses to start on a database 0.4.5 has upgraded. Reversing the upgrade by hand is not enough once
+  you have saved a template: every simulation would then fail.
+- The database gains three tables. Your approvals, proposals and batch are kept.
+
+### Added
+
+- **A Naming page.** Pick from ready-made folder shapes and filename styles, or write your own pattern.
+  Sample names update as you type, and a pattern with a mistake says what is wrong.
+- **A preview of the whole library**: each track's place now, where it would be, and which would not
+  change. It says which approved changes it used and what has changed since.
+- **Clashes are named, never settled for you.** Tracks that would get the same name, or names differing
+  only in capitals or accents, are listed with the files involved. Nothing is numbered or overwritten.
+- Saving a pattern ends no approval, and no simulation is needed afterwards.
+
+### Good to know
+
+- A track with no title is left where it is, because its filename may be all that names it.
+- Folders that differ only in capitals, such as "DJ Shadow" and "Dj Shadow", count as a clash.
+- Turning a preview into moves you can approve comes later, once missing tags can be filled in.
+
+### Changed
+
+- A slow request now has three minutes, not one, before the page gives up on it.
+- Settings no longer lists features that have already arrived as still to come.
+
 ## 0.4.4 — Where the cleanup stands
 
 The Overview now says how far the cleanup has got and suggests what to do next. A failed job tells you
