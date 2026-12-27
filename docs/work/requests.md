@@ -12,7 +12,37 @@ Status here tracks the ask, not delivery — detailed progress lives in `backlog
 | `needs-refinement` | Needs clarification, scoping, or splitting before work items exist. |
 | `refined` | Work items exist; none are yet selected for delivery. |
 | `in-active-release` | A derived work item is selected in `active-release.md`. |
-| `partially-done` | Some outcome shipped; meaningful scope remains. Reviewed every planning session — file under `## Refined requests`, and record what's left in `Notes:`. |
+| `partially-done` | Some outcome shipped; meaningful scope remains. Reviewed every planning session — file under `### REQ-046
+Request ID: REQ-046
+Title: Should saying no to a tag value apply to every copy that offers it?
+Type: improvement
+Status: needs-refinement
+Priority: medium
+Summary: When you decline a suggested value, such as the genre "House" from one copy, TrackLedger remembers it for that copy only. If a different copy offers "House" for the same file, or the first copy changes, you are asked again and a simulation may propose it again. Remembering the value would mean fewer repeat questions, but would also hide it if a better source later suggested the same thing. Should a decline apply to the value wherever it comes from, or only to the copy it came from?
+Notes: Found while fixing WORK-052 in 0.4.1. The decline is matched on target and source revision in backend/trackledger/analysis/inheritance.py and planning/evaluate.py. A rejected proposal behaves differently: it stays rejected only while its evidence is unchanged (ADR-0033).
+Work items: none yet
+Source: 0.4.1 release finding
+Parked since: 0.4.1
+Reviewed: 0
+
+---
+
+### REQ-047
+Request ID: REQ-047
+Title: The security check blocks publishing over a flaw that has no fix yet
+Type: maintenance
+Status: needs-refinement
+Priority: high
+Summary: The automated security check now fails on every branch because of a newly published flaw in Pillow, the library that makes cover-art thumbnails. We are on the newest version and no fix has been released. The flaw is in a feature TrackLedger never uses, so it looks unreachable, but a tagged release cannot be published until the check passes. Should we wait for a fixed Pillow, or accept this one flaw by name until there is one?
+Notes: CVE-2026-137940, GHSA-rr9w-vmjp-9cg9, Pillow 13.0.0. It needs an ImageMath divide or modulo by -1. TrackLedger uses Pillow only in backend/trackledger/catalogue/artwork.py, to open and thumbnail. Accepting it means adding --ignore-vuln GHSA-rr9w-vmjp-9cg9, with the reason, to the pip-audit step in .github/workflows/ci.yml (devops-engineer), and removing it once a fix ships. Left alone by the 0.4 crunch because loosening a security gate is the owner's decision.
+Work items: none yet
+Source: 0.4.0 pull request, CI
+Parked since: 0.4.1
+Reviewed: 0
+
+---
+
+## Refined requests`, and record what's left in `Notes:`. |
 | `done` | The ask is satisfied. |
 | `blocked` | Needs a `Blocked on:` field naming the dependency. Reviewed every planning session. |
 | `deferred` | Parked, no specific dependency. Reviewed only via `/work-review-deferred`. |
@@ -264,8 +294,8 @@ Summary: Nothing today turns duplicate and metadata evidence into a reviewable p
 Notes: PRD priorities P0 throughout; target release 0.4 per PRD §8, whose gate is "plans match fixture data; downstream projected state and revocation verified; full planning and approval on read-only mount; zero writes". The P level is product importance, not delivery order. Also covers PLAN-07's guided cleanup — recommend the next useful step from available evidence while letting the user work in any order, with no mandatory up-front wizard — and PLAN-08's workspace states: ready for automated analysis, processing, ready for bulk approval, ambiguous or manual review, approved awaiting execution, and unresolved exceptions. PLAN-09 requires the entire plan be completable and approvable while the library is mounted read-only, with proposals, approvals and projected state surviving permission changes, execution lock changes and stack redeployments; a permission change alone must never discard approvals or trigger execution. Refinement split this along the PRD's own seams into six items and made PLAN-09 an audit (WORK-012) rather than a feature, because its deliverable is evidence that the other five hold the read-only property, plus whatever that audit turns up. WORK-010 builds the frozen batch and its confirmation gate in 0.4 even though no executor exists until 0.7; the batch is persisted and left waiting.
 Work items: WORK-007, WORK-008, WORK-009, WORK-010, WORK-011, WORK-012
 Source: docs/PRD.md §5.5 PLAN-01..PLAN-09
-Done in: v0.4.0 (part)
-Remaining: WORK-008 to WORK-012 - reviewing and approving proposals, projected state, the frozen batch, guided cleanup and the read-only audit. WORK-007 shipped in 0.4.0.
+Done in: v0.4.0, v0.4.1 (part)
+Remaining: WORK-009 to WORK-012 - projected state, the frozen batch, guided cleanup and the read-only audit. WORK-007 shipped in 0.4.0 and WORK-008 in 0.4.1.
 
 ### REQ-008
 

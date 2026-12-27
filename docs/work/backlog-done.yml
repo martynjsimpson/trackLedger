@@ -885,3 +885,89 @@ items:
     suggested_agents: [frontend-developer, test-engineer]
     evidence: docs/work/active-release.md 0.3.11 deferred item on the Overview's unreadable-directory list
     done_in: ["v0.4.0"]
+
+  - id: WORK-008
+    source_request: REQ-007
+    source_release: null
+    title: Proposal review with bulk approve and reject against an exact selection preview
+    type: feature
+    capability: Planning
+    status: done
+    priority: high
+    confidence: medium
+    summary: >-
+      A workspace for acting on proposals at the scale a 50,000-file library produces, without
+      requiring individual approval of each one. Support manual and bulk approve or reject,
+      scoped to a chosen action and evidence type, always against an exact selection preview
+      showing the frozen scope and count before anything is approved. Approval is separate from
+      execution and can be revoked at any time before it. The bulk scope is frozen when
+      previewed and revalidated at approval so a newly matching item cannot slip in.
+    acceptance:
+      - Proposals can be filtered and grouped by action type, evidence class, confidence and status, and reviewed individually.
+      - A bulk approve or reject presents a preview with an exact count, the affected groups and files enumerated, and any exceptions listed, before the action is confirmed.
+      - The previewed scope is frozen - items that start matching between preview and confirmation are not included, and a test asserts this by mutating evidence mid-flow.
+      - Bulk rules are scoped to the chosen action and evidence types, and cannot be applied across unrelated proposal kinds.
+      - An approval can be revoked while the plan has not executed, and revocation is recorded rather than deleted.
+      - Approving changes nothing on disk. A test asserts source bytes unchanged and no write attempt is made.
+      - The workspace functions with the library mounted read-only.
+      - make verify passes, with tests for the frozen-scope, revocation and exact-count behaviours.
+    remaining: None.
+    dependencies: [WORK-007]
+    suggested_agents: [backend-developer, frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.5 PLAN-03, PLAN-04, PLAN-08
+    done_in: ["v0.4.1"]
+
+  - id: WORK-051
+    source_request: null
+    source_release: v0.4.0
+    title: Stop reporting a conflict, or a reason, that is not true of a proposal
+    type: bug
+    capability: Planning
+    status: done
+    priority: high
+    confidence: high
+    summary: >-
+      Two places where a simulation tells the owner something untrue. First, when the kept copy lacks
+      year and track number, one donor has only year and another only track_number, _Metadata.release
+      in backend/trackledger/planning/evaluate.py emits two release proposals that show as
+      competing_values, although they do not contradict. Once proposals can be approved this asks the
+      owner to settle a disagreement that does not exist. Second, the reason
+      surviving_copy_not_recommendation in _quarantines says the rules could not choose the best copy,
+      but is also used when the owner's chosen keeper is not playable. The proposal is right and its
+      explanation is not.
+    acceptance:
+      - Release proposals for one file whose filled fields do not contradict each other are not reported as competing_values. principal-architect settles whether they merge into one proposal or stay separate, and records it with the design.
+      - Release proposals that fill the same field with different values are still reported as a conflict naming every competitor.
+      - Each quarantine reason states the condition that actually applied, with a distinct reason when the owner's keeper is not playable.
+      - EVALUATOR_VERSION changes if any conclusion changes, as ADR-0029 requires.
+      - Unit tests of the pure evaluator cover both release cases and the reason. make verify passes.
+    remaining: None.
+    dependencies: []
+    suggested_agents: [principal-architect, backend-developer, test-engineer]
+    evidence: 0.4.0 release finding, reproduced with the evaluator; docs/adr/0029, docs/adr/0031
+    done_in: ["v0.4.1"]
+
+  - id: WORK-052
+    source_request: null
+    source_release: v0.4.0
+    title: Keep the owner's answers to inheritance suggestions when a group is recomputed
+    type: bug
+    capability: Duplicate review
+    status: done
+    priority: high
+    confidence: medium
+    summary: >-
+      inheritance._store deletes a group's answered suggestions when a recomputation yields none, so an
+      accept or a decline the owner recorded can disappear without a word. It matters more from 0.4
+      because simulation reads those answers - an owner's decline that vanishes lets the declined value
+      be proposed again. Found by reading the source and not reproduced, hence medium confidence.
+    acceptance:
+      - The loss is first reproduced by a failing test, or shown to be unreachable with the reason recorded.
+      - An accepted or declined suggestion survives a recomputation that yields no suggestions for its group.
+      - Unanswered suggestions that no longer apply are still removed.
+      - make verify passes.
+    remaining: None.
+    dependencies: []
+    suggested_agents: [backend-developer, test-engineer]
+    evidence: 0.4.0 release finding; backend/trackledger/analysis/inheritance.py
+    done_in: ["v0.4.1"]

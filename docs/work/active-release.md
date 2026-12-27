@@ -1,8 +1,7 @@
 # Active Release
 
-Version: 0.4.1
-Branch: release/trackledger-0.4.1
-Status: ready-for-release
+Version: TBD
+Status: approved
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -60,87 +59,71 @@ Section skeleton for a proposed release:
 
 ## Release goal
 
-Let the owner act on a plan. 0.4.0 produces proposals nobody can see or answer; this release gives them a
-screen, individual and bulk approval or rejection against an exact, frozen preview, and revocation. It also
-corrects two untruths a reviewer would otherwise meet there, and stops an owner's earlier answers being lost.
-Nothing is written to the music library, and approving starts nothing.
+Make an approval mean something. Today it is a record nothing reads. After this release the library can be
+viewed as it is, as approved, and as everything proposed would leave it; approved changes inform later
+analysis; and an approval whose basis has changed stops counting, straight away rather than at the next
+simulation. Alongside it, starting work twice by accident is refused, and documented settings take effect.
 
-Sequencing: principal-architect settles how decisions and frozen selections are stored, then the backend,
-then the interface. WORK-052 is independent.
+Sequencing: principal-architect settles projection and invalidation first. The other three items are independent.
 
 ## Selected work items
 
-### WORK-008 — Proposal review with bulk approve and reject against an exact selection preview
+### WORK-009 — Approved projected state feeding downstream workflows, with invalidation and revalidation
 Source: REQ-007
-Type: feature | Priority: high | Status: done
-The review workspace, backend and interface. Full acceptance criteria in `backlog.yml`.
-
-### WORK-051 — Stop reporting a conflict, or a reason, that is not true of a proposal
-Source: v0.4.0 (release finding, no request)
-Type: bug | Priority: high | Status: done
-False `competing_values` conflicts on release tags, and a wrong reason on some quarantines. Full acceptance
+Type: feature | Priority: high | Status: ready
+Three viewable states, downstream use, and invalidation on revision, policy or evidence change. Full acceptance
 criteria in `backlog.yml`.
 
-### WORK-052 — Keep the owner's answers to inheritance suggestions when a group is recomputed
+### WORK-044 — A second Retry of a cancelled scan returns 200 and leaves two queued scans
+Source: v0.3.11 (release finding, no request)
+Type: bug | Priority: medium | Status: ready
+Full acceptance criteria in `backlog.yml`.
+
+### WORK-053 — Refuse a scan at request time when another library operation is running
 Source: v0.4.0 (release finding, no request)
-Type: bug | Priority: high | Status: done
-Reproduce first. Full acceptance criteria in `backlog.yml`.
+Type: bug | Priority: medium | Status: ready
+Same files as WORK-044. Full acceptance criteria in `backlog.yml`.
+
+### WORK-054 — Make every documented setting reach the containers
+Source: v0.4.0 (release finding, no request)
+Type: bug | Priority: medium | Status: ready
+Full acceptance criteria in `backlog.yml`.
 
 ## Decisions
 
-- Approval is recorded separately from the proposal, and a revocation is a record rather than a deletion.
-- Approving a proposal that conflicts with another approved one is not silently resolved. Conflicts block a
-  batch later (PLAN-04); this release must show them at the moment of approval.
-- No storage-savings figure appears anywhere (PLAN-02).
+- Projection is a pure read of approved actions. No projected value is ever stored over an observed one.
+- Enrichment and the template engine do not exist yet. "Routine enrichment selection" is therefore the one
+  function those features will call, tested directly; the same holds for the projected path preview, which uses
+  the current path-naming rule. Neither is a stand-in feature in the interface.
+- The three states are visible in the interface, since "separately viewable" is a criterion.
 
 ## Decisions needed
 
-- How decisions and frozen previews are persisted, and what revalidation at approval checks -
-  principal-architect, before the migration is written.
+- How projection and invalidation are computed and bounded at 50,000 files - principal-architect, first.
 
 ## Out of scope
 
-- Approvals do not yet change any projection, and are not yet invalidated by later evidence beyond what a new
-  simulation already replaces. That is WORK-009.
-- An approved proposal cannot be assembled into a batch or executed.
+- Assembling or confirming an execution batch (WORK-010).
+- Any path other than the file's current one: the naming templates are 0.5's.
 
 ## Required agents
 
-- **principal-architect** - decision and preview storage, and the release-merge question in WORK-051.
-- **backend-developer** - schema, API, evaluator corrections, inheritance fix.
-- **frontend-developer** - the proposals workspace.
-- **test-engineer** - backend and frontend tests.
+- **principal-architect** - projection and invalidation.
+- **backend-developer** - WORK-009, WORK-044, WORK-053.
+- **frontend-developer** - the three views.
+- **devops-engineer** - WORK-054.
+- **test-engineer** - all four items.
 
 ## Verification bar
 
 `CONTRIBUTING.md`'s Definition of done applies. Per item:
 
-- **WORK-008** - the frozen scope is proved by changing evidence between preview and confirmation; the count is
-  exact; revocation keeps history; source bytes unchanged. The workspace is driven in a browser.
-- **WORK-051** - pure evaluator tests for both release cases and the reason.
-- **WORK-052** - a test that fails against the unfixed code.
+- **WORK-009** - one test per invalidation trigger; observed records compared before and after; an approved artist
+  value shown to reach a projected path. The three views are driven in a browser.
+- **WORK-044** - the strict expected-failure marker is gone, and sequential and racing retries are both tested.
+- **WORK-053** - a refused scan queues nothing.
+- **WORK-054** - the test fails when a pass-through is removed.
 
 ## Blockers
 
 None.
-
-## Deferred items for PM
-
-- **A decline is remembered for a copy, not for a value.** If the owner declines "House" from one copy and a different
-  copy, or a new version of the same one, later offers "House", they are asked again and the rules may propose it.
-  Whether a decline should follow the value is a product decision, so this is a question for the owner.
-- **An accepted answer can go unused without being counted.** `_count_unused_acceptances` in
-  `backend/trackledger/planning/evaluate.py` skips one whose target revision is in no settlement set, though its
-  docstring says unused acceptances are reported. Nothing wrong is proposed. Small, specified work.
-- **The CI security job is red on every branch, for a flaw with no fix released yet.** pip-audit reports
-  CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9) in Pillow 13.0.0, the newest version. It needs an ImageMath divide or modulo
-  by -1; TrackLedger uses Pillow only in `backend/trackledger/catalogue/artwork.py`, to open and thumbnail, and never
-  ImageMath. The job gates publishing, so the owner must choose: wait for a fixed Pillow, or accept this one ID with
-  `--ignore-vuln GHSA-rr9w-vmjp-9cg9` in `.github/workflows/ci.yml` and a reason. Not changed by the crunch, because
-  loosening a security gate is the owner's decision.
-- **The interface bundle is 705 kB, over the 700 kB warning limit in `frontend/vite.config.ts`.** The build passes. Later
-  screens will add more. Loading pages on demand is the likely answer and is a new pattern, so principal-architect
-  should agree it.
-- **Planning queries turn off one kind of join** (`SET LOCAL enable_nestloop = off`, `favour_hash_joins`), because stale
-  statistics after a bulk write made a query take over 40 seconds at 12,000 proposals. It works and is local to the
-  transaction, but it is a new pattern with no decision record. For principal-architect.
