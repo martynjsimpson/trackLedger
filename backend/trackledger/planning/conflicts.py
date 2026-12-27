@@ -37,6 +37,7 @@ from trackledger.persistence.planning import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
     from uuid import UUID
 
     from sqlalchemy import Select
@@ -85,11 +86,15 @@ def _rejected(action_id: Any) -> Any:
     )
 
 
-def conflict_members(library_id: UUID, *, with_rejected: bool = False) -> Subquery:
+def conflict_members(
+    library_id: UUID, *, with_rejected: bool = False, file_ids: Collection[UUID] | None = None
+) -> Subquery:
     """``(kind, key, action_id, side)``: one row per proposal per conflict it is in.
 
     Two rows with one ``key`` and different ``side`` oppose each other.
     ``with_rejected`` answers what a rejected proposal would contradict.
+    ``file_ids`` narrows it to proposals touching those files, which answers
+    exactly only for a proposal whose two files are both among them.
 
     Window functions rather than joins: straight after a run the planner has no
     statistics for the new rows, and a join chosen on that basis is quadratic.
@@ -107,6 +112,14 @@ def conflict_members(library_id: UUID, *, with_rejected: bool = False) -> Subque
         # NOT EXISTS, not a left join filtered on NULL: the planner reads the latter
         # as leaving one row, and nests loops over the whole library.
         statement = statement.where(~_rejected(Action.id))
+    if file_ids is not None:
+        touched = list(file_ids)
+        statement = statement.where(
+            or_(
+                is_one_of(Action.target_file_id, touched),
+                is_one_of(Action.counterpart_file_id, touched),
+            )
+        )
     current = statement.cte()
     removal = current.c.type == ActionType.QUARANTINE_FILE.value
 
@@ -213,23 +226,32 @@ def conflict_members(library_id: UUID, *, with_rejected: bool = False) -> Subque
 
 
 def favour_hash_joins(session: Session, *, on: bool = True) -> None:
-    """Turn off nested loops until this transaction ends, or turn them back on.
+    """Turn off nested loops and JIT until this transaction ends, or turn them back on.
 
     Off for the queries over every proposal; on again for lookups of a few ids,
     where a nested loop is right. Straight after a run or a bulk decision
     the planner believes the new rows number about one, and loops over them
-    accordingly: minutes instead of seconds on a large library.
+    accordingly: minutes instead of seconds on a large library. JIT goes with
+    them (ADR-0040).
     """
-    session.execute(select(func.set_config("enable_nestloop", "off" if on else "on", True)))
+    value = "off" if on else "on"
+    session.execute(
+        select(
+            func.set_config("enable_nestloop", value, True),
+            func.set_config("jit", value, True),
+        )
+    )
 
 
-def conflicted_ids(session: Session, library_id: UUID) -> list[UUID]:
+def conflicted_ids(
+    session: Session, library_id: UUID, *, file_ids: Collection[UUID] | None = None
+) -> list[UUID]:
     """Every proposal that is in a conflict.
 
     Fetched rather than joined: the planner guesses badly at the size of the
     conflict query, and a join chosen on that guess is quadratic.
     """
-    members = conflict_members(library_id)
+    members = conflict_members(library_id, file_ids=file_ids)
     return list(session.scalars(select(members.c.action_id).distinct()))
 
 

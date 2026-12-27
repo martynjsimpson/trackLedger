@@ -71,6 +71,9 @@ class PreviewRequest(BaseModel):
     file_id: uuid.UUID | None = None
     policy_id: uuid.UUID | None = None
     has_conflict: bool | None = None
+    needs_revalidation: bool | None = None
+    approval_ended: bool | None = None
+    waiting: bool | None = None
 
     @model_validator(mode="after")
     def _decision_names_what_to_revoke(self) -> PreviewRequest:
@@ -153,6 +156,11 @@ def revoke_action_decision(
         "action_id": str(action_id),
         "revoked_at": decision.revoked_at.isoformat() if decision.revoked_at else None,
         "revoke_reason": decision.revoke_reason,
+    }
+    flagged = decisions.dependents_flagged(session, library.id, [action_id])
+    result["dependents_flagged"] = {
+        "count": len(flagged),
+        "action_ids": [str(i) for i in flagged[:20]],
     }
     session.commit()
     _logger.info("proposal_decision_revoked", action_id=str(action_id))
@@ -238,13 +246,19 @@ def _preview_body(session: Session, preview: DecisionPreview) -> dict[str, Any]:
     }
 
 
-def _result_body(session: Session, preview: DecisionPreview) -> dict[str, Any]:
-    return {
+def _result_body(
+    session: Session, preview: DecisionPreview, *, flagged: int | None = None
+) -> dict[str, Any]:
+    """``flagged`` is counted at confirmation only; a bulk revoke re-read gives ``null``."""
+    body = {
         "applied": preview.applied,
         "skipped": preview.skipped,
         "skips": _code_counts(session, preview.id, DecisionPreviewItem.skip_reason),
         "confirmed_at": preview.confirmed_at.isoformat() if preview.confirmed_at else None,
     }
+    if preview.verb == DecisionVerb.REVOKE.value:
+        body["dependents_flagged"] = flagged
+    return body
 
 
 def _preview(session: Session, preview_id: uuid.UUID) -> DecisionPreview:
@@ -269,6 +283,9 @@ def create_preview(body: PreviewRequest, session: SessionDep, _owner: OwnerDep) 
         file_id=body.file_id,
         policy_id=body.policy_id,
         has_conflict=body.has_conflict,
+        needs_revalidation=body.needs_revalidation,
+        approval_ended=body.approval_ended,
+        waiting=body.waiting,
     )
     result = _preview_body(session, preview)
     session.commit()
@@ -398,13 +415,22 @@ def confirm_preview(
     _owner: OwnerDep,
 ) -> dict[str, Any] | JSONResponse:
     library = current_library(session)
+    already = session.scalar(
+        select(DecisionPreview.confirmed_at).where(DecisionPreview.id == preview_id)
+    )
     try:
         preview = decisions.confirm_preview(session, library.id, preview_id, body.expected_count)
     except LookupError as exc:
         raise _not_found(exc) from exc
     except decisions.DecisionRefusedError as refusal:
         return _refused(request, session, refusal, preview_id)
-    result = _result_body(session, preview)
+    flagged = None
+    if preview.verb == DecisionVerb.REVOKE.value and already is None:
+        revoked = select(ActionDecision.action_id).where(
+            ActionDecision.revoked_preview_id == preview.id
+        )
+        flagged = len(decisions.dependents_flagged(session, library.id, revoked))
+    result = _result_body(session, preview, flagged=flagged)
     session.commit()
     _logger.info(
         "decision_preview_confirmed",

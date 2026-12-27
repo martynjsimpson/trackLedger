@@ -5,7 +5,8 @@
 **Deviates from specification:** No
 
 **Decision:** A query that reads every proposal disables nested-loop joins and JIT compilation for its own
-transaction. A query that looks up a few named proposals does not.
+transaction. A query that looks up a few named proposals does not, provided it is given them as a list of ids: scoped
+by a subquery, the same check ran past 30 s at 100,000 proposals.
 
 **Forced-by:** Straight after a simulation or a bulk decision PostgreSQL has no statistics for the new rows,
 assumes there is about one, and loops over all of them. That took over 40 s at 12,000 proposals.

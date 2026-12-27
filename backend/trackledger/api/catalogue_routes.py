@@ -24,11 +24,12 @@ dashboard can do (CAT-08).
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
-from pydantic import BaseModel, Field
-from sqlalchemy import Select, and_, func, or_, select
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import Select, and_, case, func, literal, or_, select, true
 
 from trackledger.api.admission import refuse_if_busy
 from trackledger.api.deps import OwnerDep, SessionDep
@@ -47,6 +48,15 @@ from trackledger.persistence.catalogue import (
     ScanRun,
 )
 from trackledger.persistence.library import resolve_library
+from trackledger.persistence.planning import (
+    Action,
+    SimulationRun,
+    SimulationStatus,
+)
+from trackledger.planning import projection
+from trackledger.planning.conflicts import conflicted_ids, favour_hash_joins
+from trackledger.planning.projection import TAG_FIELDS, View
+from trackledger.planning.validity import BLOCKED_MEANING, Blocked
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -56,19 +66,6 @@ __all__ = ["MetricState", "catalogue_router"]
 _logger = get_logger(__name__)
 
 catalogue_router = APIRouter(tags=["catalogue"])
-
-#: Columns a client may sort by. The key is the public name; the value is the
-#: column. Anything not here is refused.
-SORTABLE: dict[str, Any] = {
-    "path": File.relative_path,
-    "artist": FileTags.artist_normalised,
-    "title": FileTags.title_normalised,
-    "album": FileTags.album_normalised,
-    "size": FileRevision.size_bytes,
-    "duration": FileRevision.duration_seconds,
-    "bitrate": FileRevision.bitrate_bps,
-    "added": File.first_seen_at,
-}
 
 #: Files this release can say anything about. CAT-02 requires the traversal to
 #: inventory everything it finds, so the catalogue holds the artwork, playlists,
@@ -106,33 +103,108 @@ def _audio_only(predicate: Any) -> Any:
     return and_(IS_AUDIO, predicate)
 
 
-#: Issue filters, each a predicate over the joined catalogue rows. Named so the
-#: Overview's counts and the Catalogue's filters are the same definition — a
-#: count that opens a view showing a different number is worse than no count.
-ISSUE_FILTERS: dict[str, Any] = {
-    "missing_artist": _audio_only(or_(FileTags.artist.is_(None), FileTags.artist == "")),
-    "missing_title": _audio_only(or_(FileTags.title.is_(None), FileTags.title == "")),
-    "missing_album": _audio_only(or_(FileTags.album.is_(None), FileTags.album == "")),
-    "no_tags": _audio_only(FileTags.has_tags.is_(False)),
-    "unreadable": _audio_only(FileRevision.parse_status != ParseStatus.OK.value),
-    "no_bitrate": _audio_only(FileRevision.bitrate_bps.is_(None)),
-    # Scoped to MP3, and to a bitrate that was actually measured. See IS_MP3.
-    "low_bitrate": _audio_only(and_(IS_MP3, FileRevision.bitrate_bps < 192_000)),
-    # Embedded artwork only. Whether artwork *should* be retrieved from
-    # elsewhere is release 0.6; whether the file carries any is something this
-    # release genuinely reads, for all three formats, so it is measured rather
-    # than deferred.
-    "no_artwork": _audio_only(
-        ~select(FileArtwork.id).where(FileArtwork.revision_id == FileRevision.id).exists()
-    ),
-    # Not issues: destinations. The Overview links here so these files have
-    # somewhere to live other than everyone else's totals.
-    "unsupported": IS_NOT_AUDIO,
-    "unsupported_audio": and_(IS_NOT_AUDIO, File.kind == FileKind.AUDIO_UNSUPPORTED.value),
-    "ancillary": and_(IS_NOT_AUDIO, File.kind == FileKind.ANCILLARY.value),
-    "other_files": and_(IS_NOT_AUDIO, File.kind == FileKind.OTHER.value),
-    "awaiting_analysis": AWAITING_ANALYSIS,
-}
+@dataclass(frozen=True)
+class Columns:
+    """What filters, sorts and search read, in one state of the catalogue."""
+
+    state: Any
+    artist: Any
+    title: Any
+    album: Any
+    artist_normalised: Any
+    title_normalised: Any
+    album_normalised: Any
+    no_tags: Any
+    no_artwork: Any
+
+
+OBSERVED = Columns(
+    state=File.state,
+    artist=FileTags.artist,
+    title=FileTags.title,
+    album=FileTags.album,
+    artist_normalised=FileTags.artist_normalised,
+    title_normalised=FileTags.title_normalised,
+    album_normalised=FileTags.album_normalised,
+    no_tags=FileTags.has_tags.is_(False),
+    no_artwork=~select(FileArtwork.id).where(FileArtwork.revision_id == FileRevision.id).exists(),
+)
+
+
+def _projected(changed: Any, *, normalised: bool) -> Columns:
+    """:data:`OBSERVED` with an overlay, outer-joined on the file id, laid over it."""
+
+    def effective(name: str, observed: Any) -> Any:
+        return func.coalesce(changed.c[name], observed)
+
+    def form(name: str) -> Any:
+        observed = getattr(FileTags, name)
+        return effective(name, observed) if normalised else observed
+
+    return Columns(
+        state=case(
+            (changed.c.removed.is_(True), literal(FileState.QUARANTINED.value)), else_=File.state
+        ),
+        artist=effective("artist", FileTags.artist),
+        title=effective("title", FileTags.title),
+        album=effective("album", FileTags.album),
+        artist_normalised=form("artist_normalised"),
+        title_normalised=form("title_normalised"),
+        album_normalised=form("album_normalised"),
+        no_tags=and_(OBSERVED.no_tags, *(changed.c[name].is_(None) for name in TAG_FIELDS)),
+        no_artwork=and_(OBSERVED.no_artwork, changed.c.artwork.is_(None)),
+    )
+
+
+def _sortable(columns: Columns) -> dict[str, Any]:
+    """Columns a client may sort by, keyed by public name. Anything else is refused."""
+    return {
+        "path": File.relative_path,
+        "artist": columns.artist_normalised,
+        "title": columns.title_normalised,
+        "album": columns.album_normalised,
+        "size": FileRevision.size_bytes,
+        "duration": FileRevision.duration_seconds,
+        "bitrate": FileRevision.bitrate_bps,
+        "added": File.first_seen_at,
+    }
+
+
+SORTABLE: dict[str, Any] = _sortable(OBSERVED)
+
+
+def _issue_filters(columns: Columns) -> dict[str, Any]:
+    """Issue filters, each a predicate over the joined catalogue rows.
+
+    Named so the Overview's counts and the Catalogue's filters are the same
+    definition: a count that opens a view showing a different number is worse
+    than no count.
+    """
+    return {
+        "missing_artist": _audio_only(or_(columns.artist.is_(None), columns.artist == "")),
+        "missing_title": _audio_only(or_(columns.title.is_(None), columns.title == "")),
+        "missing_album": _audio_only(or_(columns.album.is_(None), columns.album == "")),
+        "no_tags": _audio_only(columns.no_tags),
+        "unreadable": _audio_only(FileRevision.parse_status != ParseStatus.OK.value),
+        "no_bitrate": _audio_only(FileRevision.bitrate_bps.is_(None)),
+        # Scoped to MP3, and to a bitrate that was actually measured. See IS_MP3.
+        "low_bitrate": _audio_only(and_(IS_MP3, FileRevision.bitrate_bps < 192_000)),
+        # Embedded artwork only. Whether artwork *should* be retrieved from
+        # elsewhere is release 0.6; whether the file carries any is something this
+        # release genuinely reads, for all three formats, so it is measured rather
+        # than deferred.
+        "no_artwork": _audio_only(columns.no_artwork),
+        # Not issues: destinations. The Overview links here so these files have
+        # somewhere to live other than everyone else's totals.
+        "unsupported": IS_NOT_AUDIO,
+        "unsupported_audio": and_(IS_NOT_AUDIO, File.kind == FileKind.AUDIO_UNSUPPORTED.value),
+        "ancillary": and_(IS_NOT_AUDIO, File.kind == FileKind.ANCILLARY.value),
+        "other_files": and_(IS_NOT_AUDIO, File.kind == FileKind.OTHER.value),
+        "awaiting_analysis": AWAITING_ANALYSIS,
+    }
+
+
+ISSUE_FILTERS: dict[str, Any] = _issue_filters(OBSERVED)
 
 #: Containers and codecs a client may filter by. Allowlisted for the same
 #: reason sorting is: a format never arrives as a string and reaches SQL.
@@ -140,6 +212,8 @@ FILTERABLE_CONTAINERS = {container.value for container in Container}
 FILTERABLE_CODECS = {codec.value for codec in AudioCodec}
 
 MAX_PAGE_SIZE = 200
+#: What a listing shows when no state is asked for.
+DEFAULT_STATES = [FileState.PRESENT.value, FileState.UNSUPPORTED.value]
 MAX_SELECTION = 100_000
 
 #: The file's extension, lowercased, or NULL when it has none. Anchored so a
@@ -189,7 +263,12 @@ class MetricState(BaseModel):
 
 
 class SelectionRequest(BaseModel):
-    """Freeze the current filter into an explicit set of ids."""
+    """Freeze the current filter into an explicit set of ids.
+
+    Unknown fields are refused: an ignored filter would widen the selection.
+    """
+
+    model_config = ConfigDict(extra="forbid")
 
     # Same 256-character limit as the ``search`` query parameter.
     search: str | None = Field(default=None, max_length=256)
@@ -199,6 +278,7 @@ class SelectionRequest(BaseModel):
     album: str | None = None
     format: str | None = None
     codec: str | None = None
+    view: View = View.OBSERVED
 
 
 def _base_query() -> Select[File, FileRevision, FileTags]:
@@ -274,6 +354,7 @@ def _apply_filters(
     album: str | None = None,
     file_format: str | None = None,
     codec: str | None = None,
+    columns: Columns = OBSERVED,
 ) -> Any:
     """Apply the shared filters to any catalogue query.
 
@@ -292,14 +373,14 @@ def _apply_filters(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"Unknown state '{state}'.",
             )
-        query = query.where(File.state == state)
+        query = query.where(columns.state == state)
     else:
         # Quarantined files are excluded from the active catalogue by default
         # (CAT-11), and missing ones are not present to act on.
-        query = query.where(File.state.in_([FileState.PRESENT.value, FileState.UNSUPPORTED.value]))
+        query = query.where(columns.state.in_(DEFAULT_STATES))
 
     if issue:
-        predicate = ISSUE_FILTERS.get(issue)
+        predicate = _issue_filters(columns).get(issue)
         if predicate is None:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -338,9 +419,9 @@ def _apply_filters(
     # view groups by, so the count on a browse row and the number of files its
     # drill-down shows are necessarily the same.
     if artist is not None:
-        query = query.where(FileTags.artist_normalised == artist.strip().casefold())
+        query = query.where(columns.artist_normalised == artist.strip().casefold())
     if album is not None:
-        query = query.where(FileTags.album_normalised == album.strip().casefold())
+        query = query.where(columns.album_normalised == album.strip().casefold())
 
     if search:
         try:
@@ -356,9 +437,9 @@ def _apply_filters(
             pattern = like_contains_pattern(term)
             query = query.where(
                 or_(
-                    FileTags.artist_normalised.like(pattern, escape=LIKE_ESCAPE),
-                    FileTags.title_normalised.like(pattern, escape=LIKE_ESCAPE),
-                    FileTags.album_normalised.like(pattern, escape=LIKE_ESCAPE),
+                    columns.artist_normalised.like(pattern, escape=LIKE_ESCAPE),
+                    columns.title_normalised.like(pattern, escape=LIKE_ESCAPE),
+                    columns.album_normalised.like(pattern, escape=LIKE_ESCAPE),
                     File.normalised_path.like(pattern, escape=LIKE_ESCAPE),
                 )
             )
@@ -401,6 +482,80 @@ def _row(file: File, revision: FileRevision | None, tags: FileTags | None) -> di
     }
 
 
+@dataclass(frozen=True)
+class _Projected:
+    view: View
+    applied: Any
+    changed: Any
+    columns: Columns
+
+
+def _project(session: Session, view: View, *, normalised: bool) -> _Projected | None:
+    """The overlay for ``view``, or ``None`` when observed rows are the answer."""
+    library = resolve_library(session)
+    if view is View.OBSERVED or library is None:
+        return None
+    applied = projection.applying_once(session, library.id)
+    changed = projection.overlay(applied, view, normalised=normalised)
+    return _Projected(view, applied, changed, _projected(changed, normalised=normalised))
+
+
+def _first_artwork(session: Session, revision_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
+    return dict(
+        session.execute(
+            select(FileArtwork.revision_id, FileArtwork.asset_sha256)
+            .where(FileArtwork.revision_id.in_(revision_ids))
+            .distinct(FileArtwork.revision_id)
+            .order_by(FileArtwork.revision_id, FileArtwork.position)
+        ).all()
+    )
+
+
+_CHANGE_ORDER = ("state", "artwork", *TAG_FIELDS)
+
+
+def _project_rows(session: Session, projected: _Projected, found: Any, rows: list[Any]) -> None:
+    """Lay what applies over each listed row, recording the observed value beside it."""
+    if not found:
+        return
+    applied = projected.applied
+    statement = select(applied).where(
+        applied.c.target_file_id.in_([file.id for file, _revision, _tags in found])
+    )
+    if projected.view is View.APPROVED:
+        statement = statement.where(applied.c.approved)
+    by_file: dict[uuid.UUID, list[Any]] = {}
+    for action in session.execute(statement):
+        by_file.setdefault(action.target_file_id, []).append(action)
+    artwork = _first_artwork(session, [r.id for f, r, _t in found if f.id in by_file and r])
+
+    for (file, revision, tags), row in zip(found, rows, strict=True):
+        changes = []
+        for action in by_file.get(file.id, []):
+            for change in action.changes:
+                name, after = change["field"], change["after"]
+                if name == "state":
+                    observed = file.state
+                    row["state"] = after
+                elif name == "artwork":
+                    observed = artwork.get(revision.id) if revision else None
+                else:
+                    observed = getattr(tags, name) if tags else None
+                    row["has_tags"] = True
+                    if name in row:
+                        row[name] = after
+                changes.append(
+                    {
+                        "field": name,
+                        "observed": observed,
+                        "projected": after,
+                        "action_id": str(action.action_id),
+                        "approved": action.approved,
+                    }
+                )
+        row["projected_changes"] = sorted(changes, key=lambda c: _CHANGE_ORDER.index(c["field"]))
+
+
 @catalogue_router.get("/catalogue/files")
 def list_files(
     session: SessionDep,
@@ -416,17 +571,32 @@ def list_files(
     direction: Annotated[str, Query(pattern="^(asc|desc)$")] = "asc",
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = 50,
+    view: View = View.OBSERVED,
 ) -> dict[str, Any]:
     """A page of the catalogue, with server-side filtering and sorting."""
-    column = SORTABLE.get(sort)
-    if column is None:
+    if sort not in SORTABLE:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Cannot sort by '{sort}'. Expected one of: {', '.join(sorted(SORTABLE))}.",
         )
 
+    projected = _project(
+        session,
+        view,
+        normalised=bool(search)
+        or artist is not None
+        or album is not None
+        or sort in projection.NORMALISED_FIELDS,
+    )
+    columns, base = OBSERVED, _base_query()
+    if projected is not None:
+        columns = projected.columns
+        base = base.outerjoin(projected.changed, projected.changed.c.file_id == File.id)
+    column = _sortable(columns)[sort]
+
     query = _apply_filters(
-        _base_query(),
+        base,
+        columns=columns,
         search=search,
         state=state,
         issue=issue,
@@ -444,15 +614,23 @@ def list_files(
     ).all()
 
     library = resolve_library(session)
+    listed = [
+        dict(
+            _row(file, revision, tags),
+            playable=playable(file, revision, library),
+            projected_changes=[],
+        )
+        for file, revision, tags in rows
+    ]
+    if projected is not None:
+        _project_rows(session, projected, rows, listed)
     return {
+        "view": view.value,
         "total": total,
         "page": page,
         "page_size": page_size,
         "pages": (total + page_size - 1) // page_size if total else 0,
-        "files": [
-            dict(_row(file, revision, tags), playable=playable(file, revision, library))
-            for file, revision, tags in rows
-        ],
+        "files": listed,
     }
 
 
@@ -466,9 +644,15 @@ def create_selection(
     with a known count, not on a filter re-evaluated later. Returning the ids
     makes what will be acted on inspectable before anything happens.
     """
+    projected = _project(
+        session,
+        body.view,
+        normalised=bool(body.search) or body.artist is not None or body.album is not None,
+    )
     query = (
         _apply_filters(
             select(File.id),
+            columns=OBSERVED if projected is None else projected.columns,
             search=body.search,
             state=body.state,
             issue=body.issue,
@@ -480,6 +664,8 @@ def create_selection(
         .join(FileRevision, File.current_revision_id == FileRevision.id, isouter=True)
         .join(FileTags, FileTags.revision_id == FileRevision.id, isouter=True)
     )
+    if projected is not None:
+        query = query.outerjoin(projected.changed, projected.changed.c.file_id == File.id)
 
     ids = [str(row) for row in session.execute(query.limit(MAX_SELECTION + 1)).scalars()]
     truncated = len(ids) > MAX_SELECTION
@@ -487,10 +673,12 @@ def create_selection(
         ids = ids[:MAX_SELECTION]
 
     return {
+        "view": body.view.value,
         "count": len(ids),
         "truncated": truncated,
         "file_ids": ids,
-        "filter": body.model_dump(exclude_none=True),
+        # `view` appears here only when it is not the default.
+        "filter": body.model_dump(mode="json", exclude_none=True, exclude_defaults=True),
     }
 
 
@@ -511,6 +699,207 @@ def get_file(file_id: uuid.UUID, session: SessionDep, _owner: OwnerDep) -> dict[
     detail["artwork"] = _artwork_for(session, revision)
     detail["revisions"] = _revision_history(session, file)
     return detail
+
+
+_METRICS = (
+    ("audio_files", "Audio files"),
+    ("set_aside", "Set aside"),
+    ("missing_artist", "Missing artist"),
+    ("missing_title", "Missing title"),
+    ("missing_album", "Missing album"),
+    ("no_tags", "No tags at all"),
+    ("no_artwork", "No embedded artwork"),
+)
+
+
+def _metric_predicate(key: str, columns: Columns) -> Any:
+    """Exactly what the file list counts for the same view and filter."""
+    if key == "set_aside":
+        return columns.state == FileState.QUARANTINED.value
+    predicate = IS_AUDIO if key == "audio_files" else _issue_filters(columns)[key]
+    return and_(columns.state.in_(DEFAULT_STATES), predicate)
+
+
+@catalogue_router.get("/catalogue/projection")
+def compare_states(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
+    """The observed, approved and all-proposed states counted side by side."""
+    library = resolve_library(session)
+    if library is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="No library is configured. Set one in Settings first.",
+        )
+    favour_hash_joins(session)
+    last = session.scalar(
+        select(SimulationRun)
+        .where(
+            SimulationRun.library_id == library.id,
+            SimulationRun.status == SimulationStatus.COMPLETED.value,
+        )
+        .order_by(SimulationRun.started_at.desc())
+        .limit(1)
+    )
+    source = projection.judged(library.id, conflicted_ids(session, library.id))
+    every = projection.applies(source, View.ALL_PROPOSED)
+    approved = projection.applies(source, View.APPROVED)
+    applied = (
+        select(
+            source.c.action_id,
+            source.c.type,
+            source.c.target_file_id,
+            source.c.changes,
+            source.c.approved,
+        )
+        .where(every)
+        .cte()
+        .prefix_with("MATERIALIZED")
+    )
+
+    states = {View.OBSERVED: OBSERVED}
+    overlays = []
+    for view in (View.APPROVED, View.ALL_PROPOSED):
+        changed = projection.overlay(applied, view)
+        overlays.append(changed)
+        states[view] = _projected(changed, normalised=False)
+    counted = (
+        select(
+            *(
+                func.count().filter(_metric_predicate(key, columns)).label(f"{key}__{view.value}")
+                for key, _label in _METRICS
+                for view, columns in states.items()
+            )
+        )
+        .select_from(File)
+        .join(FileRevision, File.current_revision_id == FileRevision.id, isouter=True)
+        .join(FileTags, FileTags.revision_id == FileRevision.id, isouter=True)
+    )
+    for changed in overlays:
+        counted = counted.outerjoin(changed, changed.c.file_id == File.id)
+    metrics = counted.subquery()
+
+    waits = projection.waiting_counts(source)
+    stale = source.c.code.is_not(None)
+    wanted = ~source.c.rejected
+    targets = func.count(func.distinct(source.c.target_file_id))
+    totals = (
+        select(
+            func.count().filter(approved).label("approved_applied"),
+            targets.filter(approved).label("approved_files"),
+            func.count().filter(source.c.approved, stale).label("needs_revalidation"),
+            func.count().filter(source.c.approved, ~stale, source.c.conflicting).label("contested"),
+            func.count().filter(approved, waits.c.count.is_not(None)).label("waiting"),
+            func.count().filter(every).label("all_applied"),
+            targets.filter(every).label("all_files"),
+            func.count().filter(wanted, stale).label("out_of_date"),
+            func.count().filter(wanted, ~stale, source.c.conflicting).label("conflicting"),
+            func.count().filter(source.c.rejected).label("rejected"),
+        )
+        .select_from(source)
+        .outerjoin(waits, waits.c.action_id == source.c.action_id)
+        .subquery()
+    )
+    row = session.execute(select(metrics, totals).join_from(metrics, totals, true())).one()
+    found = row._mapping
+
+    return {
+        "simulated": last is not None,
+        "last_run_finished_at": (
+            last.finished_at.isoformat() if last and last.finished_at else None
+        ),
+        "metrics": [
+            {
+                "key": key,
+                "label": label,
+                **{view.value: found[f"{key}__{view.value}"] for view in states},
+                "filter": key if key in ISSUE_FILTERS else None,
+            }
+            for key, label in _METRICS
+        ],
+        "approved": {
+            "applied": row.approved_applied,
+            "files_affected": row.approved_files,
+            "needs_revalidation": row.needs_revalidation,
+            "contested": row.contested,
+            "waiting": row.waiting,
+        },
+        "all_proposed": {
+            "applied": row.all_applied,
+            "files_affected": row.all_files,
+            "out_of_date": row.out_of_date,
+            "conflicting": row.conflicting,
+        },
+        "rejected": row.rejected,
+    }
+
+
+@catalogue_router.get("/catalogue/files/{file_id}/projection")
+def project_file(file_id: uuid.UUID, session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
+    """One file's tags, artwork and state in all three states, and what was left out."""
+    row = session.execute(_base_query().where(File.id == file_id)).first()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such file.")
+    file, revision, tags = row
+    source = projection.judged_for_files(session, file.library_id, [file.id])
+    waits = projection.waiting_counts(source)
+    proposals = session.execute(
+        select(source, Action.target_file_id, waits.c.count.label("waiting"))
+        .join(Action, Action.id == source.c.action_id)
+        .outerjoin(waits, waits.c.action_id == source.c.action_id)
+        .where(source.c.target_file_id == file.id)
+        .order_by(source.c.type, source.c.facet, source.c.action_id)
+    ).all()
+
+    observed: dict[str, Any] = {name: getattr(tags, name) if tags else None for name in TAG_FIELDS}
+    observed["artwork"] = (
+        _first_artwork(session, [revision.id]).get(revision.id) if revision else None
+    )
+    observed["state"] = file.state
+    changes: dict[str, dict[str, tuple[str, str]]] = {"approved": {}, "proposed": {}}
+    not_applied, held = [], []
+    for proposal in proposals:
+        if proposal.rejected:
+            continue
+        if proposal.code is not None or proposal.conflicting:
+            reason = Blocked(proposal.code or Blocked.CONFLICTING.value)
+            not_applied.append(
+                {
+                    "action_id": str(proposal.action_id),
+                    "type": proposal.type,
+                    "facet": proposal.facet,
+                    "changes": proposal.changes,
+                    "decision": "approved" if proposal.approved else None,
+                    "reason": reason.value,
+                    "message": BLOCKED_MEANING[reason],
+                }
+            )
+            continue
+        for change in proposal.changes:
+            entry = (change["after"], str(proposal.action_id))
+            changes["proposed"][change["field"]] = entry
+            if proposal.approved:
+                changes["approved"][change["field"]] = entry
+        if proposal.approved and proposal.waiting:
+            held.append({"action_id": str(proposal.action_id), "count": proposal.waiting})
+
+    def in_states(name: str) -> dict[str, Any]:
+        approved = changes["approved"].get(name, (observed[name], None))
+        proposed = changes["proposed"].get(name, (observed[name], None))
+        return {
+            "observed": observed[name],
+            "approved": approved[0],
+            "all_proposed": proposed[0],
+            "approved_action_id": approved[1],
+            "proposed_action_id": proposed[1],
+        }
+
+    return {
+        "file_id": str(file.id),
+        "path": file.relative_path,
+        "state": in_states("state"),
+        "fields": [{"field": name, **in_states(name)} for name in (*TAG_FIELDS, "artwork")],
+        "not_applied": not_applied,
+        "waiting": held,
+    }
 
 
 def _artwork_for(session: Session, revision: FileRevision | None) -> list[dict[str, Any]]:
@@ -721,6 +1110,7 @@ def overview(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
         )
 
     return {
+        "view": View.OBSERVED.value,
         "library": (
             {
                 "id": str(library.id),
@@ -919,6 +1309,7 @@ def browse(
     ).all()
 
     return {
+        "view": View.OBSERVED.value,
         "by": by,
         "total": total,
         "page": page,
@@ -1007,6 +1398,7 @@ def distribution(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
     ]
 
     return {
+        "view": View.OBSERVED.value,
         "formats": [
             {
                 "extension": row.extension or "(no extension)",

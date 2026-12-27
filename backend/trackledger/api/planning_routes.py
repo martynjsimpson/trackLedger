@@ -42,6 +42,7 @@ from trackledger.persistence.planning import (
     SimulationStatus,
     Verdict,
 )
+from trackledger.planning import projection
 from trackledger.planning.conflicts import (
     CONFLICT_MEANING,
     ConflictKind,
@@ -55,6 +56,7 @@ from trackledger.planning.conflicts import (
 from trackledger.planning.decisions import (
     CONFIDENCE_LABEL,
     Confidence,
+    approval_ended_ids,
     confidence_of,
     evidence_classes_for,
     filter_conditions,
@@ -329,15 +331,29 @@ def _rows(
     ids = [a.id for a in actions]
     if not ids:
         return []
+    predecessor_ids = set(
+        session.scalars(
+            select(ActionDependency.predecessor_id).where(ActionDependency.successor_id.in_(ids))
+        )
+    )
     favour_hash_joins(session)
     members = conflict_members(library_id)
     conflicts: dict[uuid.UUID, int] = dict(
         session.execute(
             select(members.c.action_id, func.count())
-            .where(members.c.action_id.in_(ids))
+            .where(members.c.action_id.in_([*ids, *predecessor_ids]))
             .group_by(members.c.action_id)
         ).all()
     )
+    conflicted_predecessors = [i for i in predecessor_ids if i in conflicts]
+    conflicts = {i: n for i, n in conflicts.items() if i in set(ids)}
+    waiting: dict[uuid.UUID, int] = {}
+    if predecessor_ids:
+        # Scoped by a list: a subquery here plans as nested loops over everything.
+        waits = projection.waiting_counts(
+            projection.judged(library_id, conflicted_predecessors, list(predecessor_ids)), ids
+        )
+        waiting = dict(session.execute(select(waits.c.action_id, waits.c.count)).all())
     dependencies = dict(
         session.execute(
             select(ActionDependency.successor_id, func.count())
@@ -373,6 +389,13 @@ def _rows(
     blocked: dict[uuid.UUID, str | None] = dict(
         session.execute(select(checked.c.action_id, checked.c.code)).all()
     )
+    stale_approvals = {
+        a.id
+        for a in actions
+        if a.status == ActionStatus.PROPOSED.value
+        and verdicts.get(a.id) == Verdict.APPROVED.value
+        and blocked.get(a.id) is not None
+    }
     for action_id in opposed:
         blocked[action_id] = blocked.get(action_id) or Blocked.CONFLICTING.value
 
@@ -428,6 +451,10 @@ def _rows(
             "conflict_count": conflicts.get(a.id, 0),
             "dependency_count": dependencies.get(a.id, 0),
             "undecided_dependency_count": undecided.get(a.id, 0),
+            "needs_revalidation": a.id in stale_approvals,
+            "waiting_count": (
+                waiting.get(a.id, 0) if a.status == ActionStatus.PROPOSED.value else 0
+            ),
             "decision": decision_body(decisions[a.id]) if a.id in decisions else None,
             "confidence": confidence_of(a.evidence_class).value,
             "blocked": blocked.get(a.id),
@@ -458,6 +485,9 @@ def list_actions(
     file_id: uuid.UUID | None = None,
     policy_id: uuid.UUID | None = None,
     has_conflict: bool | None = None,
+    needs_revalidation: bool | None = None,
+    approval_ended: bool | None = None,
+    waiting: bool | None = None,
     decision: _DecisionFilter = None,
     confidence: Confidence | None = None,
     page: _Page = 1,
@@ -471,6 +501,7 @@ def list_actions(
     ordering = _ordering(_ACTION_SORTS, sort, direction)
     where = [
         *filter_conditions(
+            session,
             library.id,
             action_type=action_type,
             facet=facet,
@@ -479,6 +510,9 @@ def list_actions(
             file_id=file_id,
             policy_id=policy_id,
             has_conflict=has_conflict,
+            needs_revalidation=needs_revalidation,
+            approval_ended=approval_ended,
+            waiting=waiting,
         ),
         Action.status == state,
     ]
@@ -539,6 +573,9 @@ def group_actions(
     file_id: uuid.UUID | None = None,
     policy_id: uuid.UUID | None = None,
     has_conflict: bool | None = None,
+    needs_revalidation: bool | None = None,
+    approval_ended: bool | None = None,
+    waiting: bool | None = None,
     decision: _DecisionFilter = None,
     confidence: Confidence | None = None,
 ) -> dict[str, Any]:
@@ -546,6 +583,7 @@ def group_actions(
     library = current_library(session)
     favour_hash_joins(session)
     where = filter_conditions(
+        session,
         library.id,
         action_type=action_type,
         facet=facet,
@@ -554,6 +592,9 @@ def group_actions(
         file_id=file_id,
         policy_id=policy_id,
         has_conflict=has_conflict,
+        needs_revalidation=needs_revalidation,
+        approval_ended=approval_ended,
+        waiting=waiting,
     )
     if confidence is not None:
         where.append(Action.evidence_class.in_(evidence_classes_for(confidence)))
@@ -716,7 +757,20 @@ def action_summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
             ActionDecision.verdict == Verdict.APPROVED.value,
         )
     )
+    source = projection.judged(library.id, conflicted)
+    waits = projection.waiting_counts(source)
+    needs_revalidation, waiting = session.execute(
+        select(
+            func.count().filter(source.c.approved, source.c.code.is_not(None)),
+            func.count().filter(source.c.approved, waits.c.count.is_not(None)),
+        )
+        .select_from(source)
+        .outerjoin(waits, waits.c.action_id == source.c.action_id)
+    ).one()
     return {
+        "needs_revalidation": needs_revalidation,
+        "approval_ended": len(approval_ended_ids(session, library.id)),
+        "waiting": waiting,
         "by_decision": {
             "undecided": by_status.get(proposed, 0) - sum(by_verdict.values()),
             **{v.value: by_verdict.get(v.value, 0) for v in Verdict},
@@ -743,7 +797,10 @@ def action_summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
 def _related(
     session: Session, library_id: uuid.UUID, action_id: uuid.UUID
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """``(predecessors, successors)``, each with its current status."""
+    """``(predecessors, successors)``, each with its status, decision and whether it applies.
+
+    ``applies`` is about the approved state.
+    """
     found = []
     for mine, theirs in (
         (ActionDependency.successor_id, ActionDependency.predecessor_id),
@@ -783,6 +840,24 @@ def _related(
                 )
             ]
         )
+    ids = [uuid.UUID(entry["id"]) for entries in found for entry in entries]
+    if ids:
+        verdicts = {i: d.verdict for i, d in _active_decisions(session, ids).items()}
+        members = conflict_members(library_id)
+        conflicted = set(
+            session.scalars(select(members.c.action_id).where(members.c.action_id.in_(ids)))
+        )
+        checked = validity(library_id, ids)
+        valid = set(session.scalars(select(checked.c.action_id).where(checked.c.code.is_(None))))
+        for entries in found:
+            for entry in entries:
+                other_id = uuid.UUID(entry["id"])
+                entry["decision"] = verdicts.get(other_id)
+                entry["applies"] = (
+                    verdicts.get(other_id) == Verdict.APPROVED.value
+                    and other_id in valid
+                    and other_id not in conflicted
+                )
     return found[0], found[1]
 
 
@@ -889,8 +964,11 @@ def get_action(action_id: uuid.UUID, session: SessionDep, _owner: OwnerDep) -> d
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such proposal.")
     predecessors, successors = _related(session, library.id, action.id)
     history, previous = _history(session, action)
+    row = _rows(session, library.id, [action])[0]
+    # `_rows` leaves nested loops on, and the conflict listing reads every proposal.
+    favour_hash_joins(session)
     return {
-        **_rows(session, library.id, [action])[0],
+        **row,
         "parameters": action.parameters,
         "evidence": action.evidence,
         "predecessors": predecessors,

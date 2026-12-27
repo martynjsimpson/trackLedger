@@ -13,6 +13,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Final
 
 from sqlalchemy import and_, case, delete, exists, func, insert, literal, or_, select, update
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import aliased
 
 from trackledger.analysis.review import lock_review
@@ -20,6 +21,7 @@ from trackledger.persistence.catalogue import File
 from trackledger.persistence.planning import (
     Action,
     ActionDecision,
+    ActionDependency,
     ActionPolicy,
     ActionStatus,
     DecisionPreview,
@@ -37,6 +39,7 @@ from trackledger.planning.conflicts import (
     is_one_of,
     opposing_pairs,
 )
+from trackledger.planning.projection import waiting as waiting_on
 from trackledger.planning.validity import BLOCKED_MEANING, Blocked, validity
 
 if TYPE_CHECKING:
@@ -51,15 +54,19 @@ __all__ = [
     "PREVIEW_LIFETIME",
     "Confidence",
     "DecisionRefusedError",
+    "approval_ended_ids",
     "confidence_of",
     "confirm_preview",
     "create_preview",
     "decide",
+    "dependents_flagged",
     "evidence_classes_for",
     "filter_conditions",
     "has_verdict",
+    "needs_revalidation_ids",
     "prune_previews",
     "revoke",
+    "waiting_ids",
 ]
 
 PREVIEW_LIFETIME: Final = timedelta(minutes=30)
@@ -129,7 +136,110 @@ def has_verdict(decision: str) -> Any:
     return _active(Action.id, Verdict(decision))
 
 
+def needs_revalidation_ids(session: Session, library_id: UUID) -> list[UUID]:
+    """Current approvals that no longer hold (ADR-0038)."""
+    approved = select(ActionDecision.action_id).where(
+        ActionDecision.library_id == library_id,
+        ActionDecision.revoked_at.is_(None),
+        ActionDecision.verdict == Verdict.APPROVED.value,
+    )
+    checked = validity(library_id, approved)
+    return list(
+        session.scalars(
+            select(Action.id)
+            .join(checked, checked.c.action_id == Action.id)
+            .where(Action.status == ActionStatus.PROPOSED.value, checked.c.code.is_not(None))
+        )
+    )
+
+
+def approval_ended_ids(session: Session, library_id: UUID) -> list[UUID]:
+    """Undecided proposals whose question last had an approval ended by a simulation.
+
+    The question is the target file, type and facet.
+    """
+    latest = (
+        select(
+            Action.target_file_id,
+            Action.type,
+            Action.facet,
+            ActionDecision.verdict,
+            ActionDecision.revoke_reason,
+        )
+        .join(Action, Action.id == ActionDecision.action_id)
+        .where(Action.library_id == library_id)
+        .ext(distinct_on(Action.target_file_id, Action.type, Action.facet))
+        .order_by(
+            Action.target_file_id,
+            Action.type,
+            Action.facet,
+            ActionDecision.decided_at.desc(),
+            ActionDecision.id,
+        )
+        .subquery()
+    )
+    ended = (RevokeReason.SUPERSEDED.value, RevokeReason.NO_LONGER_PROPOSED.value)
+    return list(
+        session.scalars(
+            select(Action.id)
+            .join(
+                latest,
+                and_(
+                    latest.c.target_file_id == Action.target_file_id,
+                    latest.c.type == Action.type,
+                    latest.c.facet == Action.facet,
+                ),
+            )
+            .where(
+                Action.library_id == library_id,
+                Action.status == ActionStatus.PROPOSED.value,
+                ~_active(Action.id),
+                latest.c.verdict == Verdict.APPROVED.value,
+                latest.c.revoke_reason.in_(ended),
+            )
+        )
+    )
+
+
+def waiting_ids(session: Session, library_id: UUID) -> list[UUID]:
+    """Current approvals that wait on another decision."""
+    waits = waiting_on(library_id, conflicted_ids(session, library_id))
+    return list(
+        session.scalars(
+            select(Action.id)
+            .join(waits, waits.c.action_id == Action.id)
+            .where(
+                Action.status == ActionStatus.PROPOSED.value,
+                _active(Action.id, Verdict.APPROVED),
+            )
+        )
+    )
+
+
+def dependents_flagged(session: Session, library_id: UUID, predecessors: Any) -> list[UUID]:
+    """Current approvals now waiting on a proposal in ``predecessors``."""
+    successor, predecessor = aliased(Action), aliased(Action)
+    return list(
+        session.scalars(
+            select(successor.id)
+            .join(ActionDependency, ActionDependency.successor_id == successor.id)
+            .join(predecessor, predecessor.id == ActionDependency.predecessor_id)
+            .where(
+                predecessor.id.in_(predecessors),
+                predecessor.status == ActionStatus.PROPOSED.value,
+                successor.library_id == library_id,
+                successor.status == ActionStatus.PROPOSED.value,
+                _active(successor.id, Verdict.APPROVED),
+                ~_active(predecessor.id, Verdict.REJECTED),
+            )
+            .distinct()
+            .order_by(successor.id)
+        )
+    )
+
+
 def filter_conditions(
+    session: Session,
     library_id: UUID,
     *,
     action_type: str | None = None,
@@ -139,6 +249,9 @@ def filter_conditions(
     file_id: UUID | None = None,
     policy_id: UUID | None = None,
     has_conflict: bool | None = None,
+    needs_revalidation: bool | None = None,
+    approval_ended: bool | None = None,
+    waiting: bool | None = None,
 ) -> list[Any]:
     """The filters the list, the groups and a bulk preview share."""
     where: list[Any] = [Action.library_id == library_id]
@@ -159,6 +272,14 @@ def filter_conditions(
     if has_conflict is not None:
         conflicted = select(conflict_members(library_id).c.action_id)
         where.append(Action.id.in_(conflicted) if has_conflict else Action.id.not_in(conflicted))
+    for wanted, find in (
+        (needs_revalidation, needs_revalidation_ids),
+        (approval_ended, approval_ended_ids),
+        (waiting, waiting_ids),
+    ):
+        if wanted is not None:
+            matched = is_one_of(Action.id, find(session, library_id))
+            where.append(matched if wanted else ~matched)
     return where
 
 
@@ -401,6 +522,9 @@ def create_preview(
     file_id: UUID | None = None,
     policy_id: UUID | None = None,
     has_conflict: bool | None = None,
+    needs_revalidation: bool | None = None,
+    approval_ended: bool | None = None,
+    waiting: bool | None = None,
 ) -> DecisionPreview:
     """Store every proposal the filter matches now, eligible or not (ADR-0034)."""
     if not evidence_classes:
@@ -417,6 +541,9 @@ def create_preview(
         "file_id": str(file_id) if file_id else None,
         "policy_id": str(policy_id) if policy_id else None,
         "has_conflict": has_conflict,
+        "needs_revalidation": needs_revalidation,
+        "approval_ended": approval_ended,
+        "waiting": waiting,
     }
     created = session.execute(select(func.clock_timestamp())).scalar_one()
     preview = DecisionPreview(
@@ -434,6 +561,7 @@ def create_preview(
     session.flush()
 
     where = filter_conditions(
+        session,
         library_id,
         action_type=action_type,
         facet=facet,
@@ -442,6 +570,9 @@ def create_preview(
         file_id=file_id,
         policy_id=policy_id,
         has_conflict=has_conflict,
+        needs_revalidation=needs_revalidation,
+        approval_ended=approval_ended,
+        waiting=waiting,
     )
     if decision is not None:
         where += [
