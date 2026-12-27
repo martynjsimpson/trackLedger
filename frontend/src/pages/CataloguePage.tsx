@@ -374,8 +374,8 @@ export function CataloguePage({
               <Text size="sm">Selected from the projected view: {VIEW_LABEL[showing]}.</Text>
             )}
             <Text size="xs" c="dimmed" mt={4}>
-              This is a fixed list of file ids, not a filter re-run later. Bulk operations arrive
-              in release 0.4; this proves the selection is exact.
+              This is a fixed list of file ids, not a filter re-run later. To approve or reject
+              changes in bulk, use Proposals.
             </Text>
           </Alert>
         )}

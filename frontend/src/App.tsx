@@ -11,6 +11,8 @@ import { CataloguePage, type CatalogueTarget } from './pages/CataloguePage';
 import { DuplicatesPage } from './pages/DuplicatesPage';
 import { ProposalsPage } from './pages/ProposalsPage';
 import { BatchPage } from './pages/BatchPage';
+import { NamingPage } from './pages/NamingPage';
+import type { NamingDraft } from './components/namingText';
 import { JobsPage } from './pages/JobsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { DockedPlayer, PLAYER_FOOTER_HEIGHT } from './components/DockedPlayer';
@@ -24,7 +26,7 @@ import { PlaybackProvider, usePlayback } from './playback/PlaybackProvider';
  * does, rather than sitting there disabled. Release 0.3 adds Duplicates.
  */
 
-type Page = 'overview' | 'catalogue' | 'duplicates' | 'proposals' | 'batch' | 'jobs' | 'settings';
+type Page = 'overview' | 'catalogue' | 'duplicates' | 'proposals' | 'batch' | 'naming' | 'jobs' | 'settings';
 
 const PAGES: { key: Page; label: string; description: string }[] = [
   { key: 'overview', label: 'Overview', description: 'Issues and scan status' },
@@ -34,6 +36,7 @@ const PAGES: { key: Page; label: string; description: string }[] = [
   { key: 'duplicates', label: 'Duplicates', description: 'Review copies and keepers' },
   { key: 'proposals', label: 'Proposals', description: 'Approve or reject suggested changes' },
   { key: 'batch', label: 'Batch', description: 'Review and confirm approved changes' },
+  { key: 'naming', label: 'Naming', description: 'Preview how files would be named' },
   { key: 'jobs', label: 'Jobs', description: 'Background work and scan history' },
   { key: 'settings', label: 'Settings', description: 'Library and system status' },
 ];
@@ -70,6 +73,8 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
   });
   const { page, filters } = target;
   const playback = usePlayback();
+  // Held here so unsaved naming edits survive a visit to another page.
+  const [namingDraft, setNamingDraft] = useState<NamingDraft | null>(null);
 
   // The one place a session ends. Clearing the query cache and clearing
   // playback are different things, so both happen here. Entry points: the
@@ -188,6 +193,7 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
           <ProposalsPage
             onOpenCatalogue={openCatalogue}
             onOpenBatch={() => open('batch')}
+            onOpenNaming={() => open('naming')}
             initialFilters={filters}
           />
         )}
@@ -196,6 +202,14 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
             onOpenProposals={(conflictsOnly) =>
               open('proposals', conflictsOnly ? { decision: 'approved', has_conflict: 'true' } : {})
             }
+          />
+        )}
+        {page === 'naming' && (
+          <NamingPage
+            draft={namingDraft}
+            onDraft={setNamingDraft}
+            onOpenProposals={() => open('proposals')}
+            onOpenDuplicates={() => open('duplicates')}
           />
         )}
         {page === 'jobs' && <JobsPage />}

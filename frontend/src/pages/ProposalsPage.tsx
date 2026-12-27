@@ -152,10 +152,12 @@ const DATA_KEYS = [
 export function ProposalsPage({
   onOpenCatalogue,
   onOpenBatch,
+  onOpenNaming,
   initialFilters = {},
 }: {
   onOpenCatalogue?: (target: CatalogueTarget) => void;
   onOpenBatch?: () => void;
+  onOpenNaming?: () => void;
   initialFilters?: WorkspaceTarget['filters'];
 }) {
   const client = useQueryClient();
@@ -272,6 +274,7 @@ export function ProposalsPage({
           onSimulate={simulate}
           onChanged={refresh}
           onOpenCatalogue={onOpenCatalogue}
+          onOpenNaming={onOpenNaming}
           initialFilters={initialFilters}
           inputsChanged={running ? [] : data.inputs_changed}
           starting={start.isPending}
@@ -326,9 +329,11 @@ function Running({
 function RunSummary({
   summary,
   onShowConflicts,
+  onOpenNaming,
 }: {
   summary: ProposalSummary;
   onShowConflicts: () => void;
+  onOpenNaming?: () => void;
 }) {
   const run = summary.last_run;
   if (!run) return null;
@@ -348,6 +353,11 @@ function RunSummary({
         <Text size="sm" c="dimmed">
           No moves or renames are proposed yet: every file stays where it is.
         </Text>
+        {onOpenNaming && (
+          <Button size="compact-sm" variant="subtle" onClick={onOpenNaming}>
+            See how files would be named in Naming
+          </Button>
+        )}
         {ended > 0 && (
           <Text size="sm">
             {ended.toLocaleString()} earlier approvals ended because their proposals changed.
@@ -399,6 +409,7 @@ function Review({
   onSimulate,
   onChanged,
   onOpenCatalogue,
+  onOpenNaming,
   initialFilters,
   inputsChanged,
   starting,
@@ -408,6 +419,7 @@ function Review({
   onSimulate: () => void;
   onChanged: () => void;
   onOpenCatalogue?: (target: CatalogueTarget) => void;
+  onOpenNaming?: () => void;
   initialFilters: WorkspaceTarget['filters'];
   /** What has changed since the simulation; empty while another is running. */
   inputsChanged: string[];
@@ -554,6 +566,7 @@ function Review({
 
       <RunSummary
         summary={summary}
+        onOpenNaming={onOpenNaming}
         onShowConflicts={() => {
           change({ ...UNFILTERED, conflict: 'true' });
           setGroupBy('');

@@ -969,6 +969,100 @@ export function wasRefused(error: unknown): boolean {
   return error instanceof ApiError && error.status >= 400 && error.status < 500;
 }
 
+/** A naming template as the server stores and accepts it (ADR-0049). */
+export interface PathTemplate {
+  schema: 1;
+  mode: 'template';
+  engine: 1;
+  folder: { preset: string; pattern: string };
+  filename: { preset: string; pattern: string };
+  track_digits: number;
+  replacement: string;
+  articles: string[];
+  article_style: 'keep' | 'move_to_end';
+  max_name_bytes: number;
+  fallbacks: { artist: string; album: string; year: string; genre: string };
+}
+
+export interface NamingPreset {
+  key: string;
+  label: string;
+  pattern: string;
+}
+
+export interface SavedNaming {
+  version: number;
+  /** Null when the owner has never saved one; `template` is then the default. */
+  saved_at: string | null;
+  template: PathTemplate;
+  folder_presets: NamingPreset[];
+  filename_presets: NamingPreset[];
+  fields: { name: string; label: string; needs_brackets: boolean }[];
+  reserved_places: string[];
+}
+
+export interface TemplateProblem {
+  where: string;
+  code: string;
+  message: string;
+  position: number | null;
+}
+
+export type PathStatus = 'moves' | 'unchanged' | 'clash' | 'no_title' | 'reserved';
+
+export interface PathNotes {
+  fallbacks: string[];
+  left_out: string[];
+  shortened: boolean;
+}
+
+export interface TemplateCheck {
+  valid: boolean;
+  problems: TemplateProblem[];
+  examples: {
+    tags: Record<string, string | null>;
+    current_path: string;
+    projected_path: string | null;
+    status: PathStatus;
+    notes: PathNotes;
+  }[];
+}
+
+export interface PathPreview {
+  id: string;
+  created_at: string;
+  template: PathTemplate;
+  saved_version: number | null;
+  counts: Record<PathStatus | 'tracks', number>;
+  clash_groups: number;
+  other_files_staying: number;
+  used: {
+    state: 'approved';
+    files_with_approved_changes: number;
+    set_aside: number;
+    approvals_not_counted: number;
+  };
+  changed_since: { code: string; message: string }[];
+}
+
+export interface PreviewFile {
+  file_id: string;
+  current_path: string;
+  projected_path: string | null;
+  status: PathStatus;
+  notes: PathNotes;
+}
+
+export interface PathClash {
+  position: number;
+  kind: 'same_destination' | 'occupied' | 'folder_spelling' | 'file_and_folder';
+  differs_by: 'nothing' | 'case' | 'unicode';
+  place: string;
+  message: string;
+  member_count: number;
+  members: { file_id: string; current_path: string; projected_path: string | null; moves: boolean }[];
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -1048,6 +1142,26 @@ function query(filter: Record<string, unknown>): string {
 }
 
 export const api = {
+  namingTemplate: () => request<SavedNaming>('/naming/template'),
+  checkTemplate: (template: PathTemplate) =>
+    request<TemplateCheck>('/naming/check', { method: 'POST', body: JSON.stringify({ template }) }),
+  saveTemplate: (template: PathTemplate, expectedVersion: number) =>
+    request<SavedNaming>('/naming/template', {
+      method: 'PUT',
+      body: JSON.stringify({ template, expected_version: expectedVersion }),
+    }),
+  createPreview: (template: PathTemplate) =>
+    request<PathPreview>('/naming/previews', { method: 'POST', body: JSON.stringify({ template }) }),
+  latestPreview: () => request<PathPreview | null>('/naming/previews/latest'),
+  previewFiles: (id: string, filter: { status: string; search: string; page: number; page_size: number }) =>
+    request<{ files: PreviewFile[]; total: number; page: number; pages: number }>(
+      `/naming/previews/${id}/files${query(filter)}`,
+    ),
+  previewClashes: (id: string, filter: { page: number; page_size: number }) =>
+    request<{ clashes: PathClash[]; total: number; page: number; pages: number }>(
+      `/naming/previews/${id}/clashes${query(filter)}`,
+    ),
+
   session: () => request<{ authenticated: boolean; username?: string }>('/auth/session'),
   login: (username: string, password: string) =>
     request<{ authenticated: boolean; username: string }>('/auth/login', {
