@@ -132,3 +132,9 @@ None.
 - **An accepted answer can go unused without being counted.** `_count_unused_acceptances` in
   `backend/trackledger/planning/evaluate.py` skips one whose target revision is in no settlement set, though its
   docstring says unused acceptances are reported. Nothing wrong is proposed. Small, specified work.
+- **The CI security job is red on every branch, for a flaw with no fix released yet.** pip-audit reports
+  CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9) in Pillow 13.0.0, the newest version. It needs an ImageMath divide or modulo
+  by -1; TrackLedger uses Pillow only in `backend/trackledger/catalogue/artwork.py`, to open and thumbnail, and never
+  ImageMath. The job gates publishing, so the owner must choose: wait for a fixed Pillow, or accept this one ID with
+  `--ignore-vuln GHSA-rr9w-vmjp-9cg9` in `.github/workflows/ci.yml` and a reason. Not changed by the crunch, because
+  loosening a security gate is the owner's decision.
