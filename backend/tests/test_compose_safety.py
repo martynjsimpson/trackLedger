@@ -19,6 +19,8 @@ from typing import Any, ClassVar
 
 import pytest
 
+from trackledger.config import Settings, load_settings
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PRODUCTION_COMPOSE = REPO_ROOT / "docker-compose.yml"
 DEV_COMPOSE = REPO_ROOT / "compose.dev.yaml"
@@ -189,6 +191,96 @@ class TestDevelopmentComposeSafety:
         """Development must never be pointed at a real collection."""
         text = DEV_COMPOSE.read_text()
         assert "./fixtures/music:/music:ro" in text
+
+
+ENV_EXAMPLE = REPO_ROOT / ".env.example"
+
+BACKEND_SERVICES = ("migrate", "api", "analysis", "metadata", "media")
+
+#: Documented settings that deliberately reach no backend container.
+NOT_PASSED = {
+    "TRACKLEDGER_VERSION": "Compose consumes it for the image tag",
+    "TRACKLEDGER_ANALYSIS_CONCURRENCY": "owner's decision pending (REQ-044)",
+}
+
+#: Settings a file fixes rather than taking from the owner.
+_CONTAINER_PATHS = {
+    "TRACKLEDGER_MUSIC_DIR": "container path, the target of the mount",
+    "TRACKLEDGER_ASSETS_DIR": "container path, the target of the mount",
+}
+FIXED_BY_DESIGN = {
+    PRODUCTION_COMPOSE: _CONTAINER_PATHS,
+    DEV_COMPOSE: {
+        **_CONTAINER_PATHS,
+        "TRACKLEDGER_ALLOW_INSECURE_COOKIES": "the dev stack serves plain HTTP",
+    },
+}
+
+#: Fallbacks that intentionally differ from the application's own default.
+OWN_FALLBACK = {
+    PRODUCTION_COMPOSE: set(),
+    DEV_COMPOSE: {
+        "TRACKLEDGER_LIBRARY_NAME",
+        "TRACKLEDGER_LOG_FORMAT",
+        "TRACKLEDGER_OWNER_PASSWORD",
+    },
+}
+
+
+def _documented_settings() -> set[str]:
+    return set(re.findall(r"^#?(TRACKLEDGER_\w+)=", ENV_EXAMPLE.read_text(), re.MULTILINE))
+
+
+def _pass_through(name: str, value: object) -> re.Match[str] | None:
+    """``${name}``, ``${name:-fallback}`` or ``${name:?error}``."""
+    return re.fullmatch(rf"\$\{{{name}(?:(:?[-?])(.*))?\}}", str(value))
+
+
+@pytest.mark.parametrize("compose", [PRODUCTION_COMPOSE, DEV_COMPOSE], ids=lambda p: p.name)
+class TestDocumentedSettingsReachTheBackend:
+    """A setting the owner can put in ``.env`` but no container receives does nothing."""
+
+    def test_every_documented_setting_is_passed_through(self, compose: Path) -> None:
+        documented = _documented_settings()
+        fixed = FIXED_BY_DESIGN[compose]
+        assert set(NOT_PASSED) | set(fixed) <= documented, "exception for an undocumented name"
+
+        services = _services(compose)
+        problems: list[str] = []
+        for service in BACKEND_SERVICES:
+            environment = services[service]["environment"]
+            for name in sorted(documented):
+                if name in NOT_PASSED:
+                    if name in environment:
+                        problems.append(f"{service}: stale exception, {name} is passed")
+                elif name not in environment:
+                    problems.append(f"{service}: {name} is missing")
+                elif bool(_pass_through(name, environment[name])) == (name in fixed):
+                    problems.append(f"{service}: {name} is {environment[name]!r}")
+        assert not problems, "\n".join(problems)
+
+    def test_an_unset_setting_takes_the_application_default(
+        self, compose: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        passed: set[str] = set()
+        services = _services(compose)
+        for name in _documented_settings() - OWN_FALLBACK[compose]:
+            match = _pass_through(name, services["api"]["environment"].get(name))
+            # ``:?`` makes the owner supply a value, so there is no fallback.
+            if match and match[1] != ":?":
+                monkeypatch.setenv(name, match[2] or "")
+                passed.add(name)
+
+        rendered = load_settings(_env_file=None, DB_PASSWORD="unused-test-value")
+
+        differing = {
+            field: getattr(rendered, field)
+            for field, info in Settings.model_fields.items()
+            if info.validation_alias in passed
+            and getattr(rendered, field) != info.get_default(call_default_factory=True)
+        }
+        assert passed
+        assert not differing
 
 
 class TestContainerUser:
