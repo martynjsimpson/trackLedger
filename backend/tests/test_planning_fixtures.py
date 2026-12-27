@@ -251,7 +251,9 @@ def test_the_source_files_are_not_touched(simulated: dict[str, Any]) -> None:
     assert simulated["files_after"] == simulated["files_before"]
 
 
-def test_approving_touches_no_file_on_a_read_only_library(simulated: dict[str, Any]) -> None:
+def test_approving_and_batching_touch_no_file_on_a_read_only_library(
+    simulated: dict[str, Any],
+) -> None:
     from trackledger.api.app import create_app
 
     music: Path = simulated["music"]
@@ -278,6 +280,12 @@ def test_approving_touches_no_file_on_a_read_only_library(simulated: dict[str, A
                 f"/api/v1/actions/{year['id']}/decision", json={"verdict": "approved"}
             )
             revoked = client.post(f"/api/v1/actions/{year['id']}/decision/revoke")
+            batch = client.post("/api/v1/batches").json()
+            url = f"/api/v1/batches/{batch['id']}"
+            client.get(f"{url}/operations")
+            client.get(f"{url}/changes")
+            done = client.post(f"{url}/confirm", json={"manifest_hash": batch["manifest_hash"]})
+            withdrawn = client.post(f"{url}/withdraw")
         # A control, so that an empty record above means something.
         with _file_access(music) as control:
             files_after = _source_files(music)
@@ -288,6 +296,9 @@ def test_approving_touches_no_file_on_a_read_only_library(simulated: dict[str, A
     assert (confirmed["applied"], confirmed["skipped"]) == (10, 0)
     assert {n["code"]: n["count"] for n in preview["notices"]} == {"dependency_undecided": 2}
     assert (single.status_code, revoked.status_code) == (200, 200)
+    # Two of the ten removals wait for tag edits nobody has approved.
+    assert batch["operation_count"] == 8
+    assert (done.json()["state"], withdrawn.json()["state"]) == ("confirmed", "withdrawn")
     assert control and touched == []
     assert files_after == simulated["files_before"]
 

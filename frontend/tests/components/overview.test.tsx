@@ -167,6 +167,25 @@ describe('the last scan when it did not go cleanly', () => {
     expect(alert?.textContent).not.toMatch(/not shown here/);
   });
 
+  it('shows why an interrupted scan stopped, claims nothing it did not record, and offers another', async () => {
+    const interrupted = {
+      ...scan, status: 'failed', error: 'Interrupted: the worker stopped.', inaccessible_paths: [],
+      files_seen: 0, files_added: 0, files_unsupported: 0, files_failed: 0, errors: 0,
+    };
+    mockFetch({
+      [`${API}/catalogue/overview`]: () => json({ library, last_scan: interrupted, metrics: [] }),
+      [`${API}/jobs`]: () => json({ total: 0, jobs: [] }),
+    });
+    renderWithProviders(<OverviewPage onOpenFilter={() => undefined} />);
+
+    expect(await screen.findByText('Interrupted: the worker stopped.')).toBeTruthy();
+    expect(screen.queryByText('Coverage was incomplete')).toBeNull();
+    for (const label of ['Seen', 'Added', 'Missing']) expect(screen.queryByText(label)).toBeNull();
+    for (const name of ['Scan for changes', 'Full verification scan']) {
+      expect(screen.getByRole<HTMLButtonElement>('button', { name }).disabled).toBe(false);
+    }
+  });
+
   it('shows a clean scan with no alert', async () => {
     mockFetch({
       [`${API}/catalogue/overview`]: () =>

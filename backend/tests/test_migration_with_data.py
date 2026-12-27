@@ -31,9 +31,10 @@ from trackledger.persistence.analysis import (
 )
 from trackledger.persistence.catalogue import File, FileRevision, Library, ScanMode
 from trackledger.persistence.library import ensure_library
-from trackledger.persistence.planning import ActionDecision, DecisionVerb
+from trackledger.persistence.planning import ActionDecision, Batch, DecisionVerb, Verdict
 from trackledger.persistence.schema import alembic_config, current_revision, expected_head
-from trackledger.planning.decisions import confirm_preview, create_preview
+from trackledger.planning.batches import assemble
+from trackledger.planning.decisions import confirm_preview, create_preview, decide
 
 if TYPE_CHECKING:
     from alembic.config import Config
@@ -191,6 +192,27 @@ class TestDowngradeAfterDecisions:
         assert catalogue.published() == before
         with catalogue.factory() as session:
             assert session.scalars(select(ActionDecision)).all() == []
+
+
+class TestDowngradeAfterABatch:
+    def test_the_batch_goes_and_the_approvals_stay(
+        self, catalogue: Catalogue, test_database_url: str
+    ) -> None:
+        pair_of_copies(catalogue)
+        catalogue.run()
+        (action_id,) = catalogue.current().values()
+        with catalogue.factory.begin() as session:
+            decide(session, catalogue.library_id, action_id, Verdict.APPROVED)
+            assemble(session, catalogue.library_id)
+        config = alembic_config(test_database_url)
+
+        alembic_command.downgrade(config, "0010")
+        alembic_command.upgrade(config, "head")
+
+        assert current_revision(catalogue.engine) == expected_head()
+        with catalogue.factory() as session:
+            assert session.scalars(select(Batch)).all() == []
+            assert session.scalars(select(ActionDecision.action_id)).all() == [action_id]
 
 
 class TestLibraryFromAnEarlierSchema:

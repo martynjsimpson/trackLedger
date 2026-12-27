@@ -259,7 +259,7 @@ def _stored_hash(session: Session, batch: Batch) -> str:
         .order_by(BatchAction.position)
         .execution_options(yield_per=5000)
     )
-    return _manifest_hash(batch.id, batch.library_id, (row._tuple() for row in rows))
+    return _manifest_hash(batch.id, batch.library_id, (tuple(row) for row in rows))
 
 
 def _operations(session: Session, ids: list[UUID]) -> list[tuple[UUID, dict[str, Any]]]:

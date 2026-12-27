@@ -12,10 +12,10 @@ import {
   Table,
   Text,
   Title,
-} from "@mantine/core";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, isTerminal, type Distribution, type ScanSummary } from "../api";
-import { MetricCard } from "../components/MetricCard";
+} from '@mantine/core';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, isTerminal, type Distribution, type ScanSummary } from '../api';
+import { MetricCard } from '../components/MetricCard';
 
 /**
  * The default landing page after a scan (CAT-08).
@@ -38,43 +38,38 @@ import { MetricCard } from "../components/MetricCard";
  * than a filtered file list, because "identical copies" is not a property of a
  * single file.
  */
-const DUPLICATE_METRICS = ["duplicate_groups", "duplicate_candidates"];
+const DUPLICATE_METRICS = ['duplicate_groups', 'duplicate_candidates'];
 
 const COMPOSITION_METRICS = [
-  "total_files",
-  "audio_files",
-  "unsupported",
+  'total_files',
+  'audio_files',
+  'unsupported',
   // The breakdown of "not analysed", added in 0.2.5. Before it, a WAV master
   // and a cover image were both simply "unsupported", so "you have 132 WAVs"
   // was a fact the catalogue held and could not report. These four partition
   // the figure above exactly.
-  "awaiting_analysis",
-  "unsupported_audio",
-  "ancillary",
-  "other_files",
+  'awaiting_analysis',
+  'unsupported_audio',
+  'ancillary',
+  'other_files',
 ];
 
-export function OverviewPage({
-  onOpenFilter,
-}: {
-  onOpenFilter: (issue: string) => void;
-}) {
+export function OverviewPage({ onOpenFilter }: { onOpenFilter: (issue: string) => void }) {
   const client = useQueryClient();
   const { data, isPending, error } = useQuery({
-    queryKey: ["overview"],
+    queryKey: ['overview'],
     queryFn: api.overview,
-    refetchInterval: (query) =>
-      query.state.data?.last_scan?.status === "running" ? 2000 : 30000,
+    refetchInterval: (query) => (query.state.data?.last_scan?.status === 'running' ? 2000 : 30000),
   });
 
   const refresh = () => {
-    void client.invalidateQueries({ queryKey: ["overview"] });
-    void client.invalidateQueries({ queryKey: ["jobs"] });
-    void client.invalidateQueries({ queryKey: ["scans"] });
+    void client.invalidateQueries({ queryKey: ['overview'] });
+    void client.invalidateQueries({ queryKey: ['jobs'] });
+    void client.invalidateQueries({ queryKey: ['scans'] });
   };
 
   const scan = useMutation({
-    mutationFn: (mode: "incremental" | "full") => api.startScan(mode),
+    mutationFn: (mode: 'incremental' | 'full') => api.startScan(mode),
     onSuccess: refresh,
   });
 
@@ -82,13 +77,11 @@ export function OverviewPage({
   // on another page to stop something you began on this one is the kind of
   // detour that makes people reach for the container instead.
   const runningJob = useQuery({
-    queryKey: ["jobs"],
+    queryKey: ['jobs'],
     queryFn: api.jobs,
     refetchInterval: 5000,
     select: (data) =>
-      data.jobs.find(
-        (job) => job.kind === "library_scan" && !isTerminal(job.state),
-      ),
+      data.jobs.find((job) => job.kind === 'library_scan' && !isTerminal(job.state)),
   });
 
   const cancel = useMutation({
@@ -97,7 +90,7 @@ export function OverviewPage({
   });
 
   const distribution = useQuery({
-    queryKey: ["distribution"],
+    queryKey: ['distribution'],
     queryFn: api.distribution,
   });
 
@@ -105,12 +98,12 @@ export function OverviewPage({
   if (error || !data) {
     return (
       <Alert color="red" variant="light" title="Could not load the overview">
-        {error instanceof Error ? error.message : "Unknown error"}
+        {error instanceof Error ? error.message : 'Unknown error'}
       </Alert>
     );
   }
 
-  const running = data.last_scan?.status === "running";
+  const running = data.last_scan?.status === 'running';
   const stoppable = runningJob.data;
 
   return (
@@ -121,7 +114,7 @@ export function OverviewPage({
           <Text c="dimmed" size="sm">
             {data.library
               ? `${data.library.name} · ${data.library.root_path}`
-              : "No library configured yet"}
+              : 'No library configured yet'}
           </Text>
         </Stack>
         <Group gap="sm">
@@ -129,14 +122,14 @@ export function OverviewPage({
             variant="default"
             loading={scan.isPending}
             disabled={running || !data.library}
-            onClick={() => scan.mutate("incremental")}
+            onClick={() => scan.mutate('incremental')}
           >
             Scan for changes
           </Button>
           <Button
             loading={scan.isPending}
             disabled={running || !data.library}
-            onClick={() => scan.mutate("full")}
+            onClick={() => scan.mutate('full')}
           >
             Full verification scan
           </Button>
@@ -145,12 +138,10 @@ export function OverviewPage({
               color="red"
               variant="light"
               loading={cancel.isPending}
-              disabled={stoppable.state === "cancel_requested"}
+              disabled={stoppable.state === 'cancel_requested'}
               onClick={() => cancel.mutate(stoppable.job_id)}
             >
-              {stoppable.state === "cancel_requested"
-                ? "Stopping…"
-                : "Stop scan"}
+              {stoppable.state === 'cancel_requested' ? 'Stopping…' : 'Stop scan'}
             </Button>
           )}
         </Group>
@@ -158,53 +149,44 @@ export function OverviewPage({
 
       {!data.library && (
         <Alert color="yellow" variant="light" title="No library configured">
-          The library is created by the migration task from the
-          deployment&apos;s environment, so this should not happen. Check that{" "}
-          <Code>migrate</Code> completed successfully, then redeploy the stack
-          to run it again. Its log line is <Code>library_provisioned</Code>.
+          The library is created by the migration task from the deployment&apos;s environment, so
+          this should not happen. Check that <Code>migrate</Code> completed successfully, then
+          redeploy the stack to run it again. Its log line is <Code>library_provisioned</Code>.
         </Alert>
       )}
 
       {scan.isError && (
         <Alert color="red" variant="light" title="Could not start the scan">
-          {scan.error instanceof Error ? scan.error.message : "Unknown error"}
+          {scan.error instanceof Error ? scan.error.message : 'Unknown error'}
         </Alert>
       )}
 
       {cancel.isError && (
         <Alert color="red" variant="light" title="Could not stop the scan">
-          {cancel.error instanceof Error
-            ? cancel.error.message
-            : "Unknown error"}
+          {cancel.error instanceof Error ? cancel.error.message : 'Unknown error'}
         </Alert>
       )}
 
-      {runningJob.data?.state === "cancel_requested" && (
+      {runningJob.data?.state === 'cancel_requested' && (
         <Alert color="orange" variant="light" title="Stopping the scan">
-          The worker finishes the file it is on and then stops. Everything
-          catalogued so far is kept, and nothing will be marked missing from an
-          incomplete scan.
+          The worker finishes the file it is on and then stops. Everything catalogued so far is
+          kept, and nothing will be marked missing from an incomplete scan.
         </Alert>
       )}
 
       {data.last_scan && <LastScan scan={data.last_scan} />}
 
       {(() => {
-        const waiting = data.metrics.find((m) => m.key === "awaiting_analysis");
+        const waiting = data.metrics.find((m) => m.key === 'awaiting_analysis');
         if (!waiting?.count) return null;
         return (
-          <Alert
-            color="blue"
-            variant="light"
-            title="Newly supported files are waiting"
-          >
+          <Alert color="blue" variant="light" title="Newly supported files are waiting">
             <Text size="sm">
               {waiting.count.toLocaleString()} file
-              {waiting.count === 1 ? "" : "s"} in a format this release reads
-              were inventoried before it could read them. Their size and
-              modification time have not changed, so run{" "}
-              <strong>Scan for changes</strong> to have them analysed. This
-              figure reaches zero when they have been.
+              {waiting.count === 1 ? '' : 's'} in a format this release reads were inventoried
+              before it could read them. Their size and modification time have not changed, so run{' '}
+              <strong>Scan for changes</strong> to have them analysed. This figure reaches zero when
+              they have been.
             </Text>
           </Alert>
         );
@@ -233,7 +215,7 @@ export function OverviewPage({
               (m) =>
                 !COMPOSITION_METRICS.includes(m.key) &&
                 !DUPLICATE_METRICS.includes(m.key) &&
-                m.state !== "unavailable",
+                m.state !== 'unavailable',
             )
             .map((m) => (
               <MetricCard key={m.key} metric={m} onOpen={onOpenFilter} />
@@ -255,7 +237,7 @@ export function OverviewPage({
               // file list that cannot express "identical copies".
               <MetricCard
                 key={m.key}
-                metric={{ ...m, filter: m.state === "ok" ? m.key : null }}
+                metric={{ ...m, filter: m.state === 'ok' ? m.key : null }}
                 onOpen={onOpenFilter}
               />
             ))}
@@ -270,7 +252,7 @@ export function OverviewPage({
         </Text>
         <SimpleGrid cols={{ base: 2, sm: 3, lg: 4 }} spacing="md">
           {data.metrics
-            .filter((m) => m.state === "unavailable")
+            .filter((m) => m.state === 'unavailable')
             .map((m) => (
               <MetricCard key={m.key} metric={m} />
             ))}
@@ -315,11 +297,7 @@ function Distributions({ data }: { data: Distribution }) {
               // Supported but not yet read is a real and temporary state after
               // an upgrade, and it needs a different answer from "cannot be
               // read": one means run a scan, the other means nothing to do.
-              note={
-                row.supported && !row.analysed
-                  ? "supported — not yet scanned"
-                  : undefined
-              }
+              note={row.supported && !row.analysed ? 'supported — not yet scanned' : undefined}
             />
           ))}
         </Stack>
@@ -330,17 +308,16 @@ function Distributions({ data }: { data: Distribution }) {
           Codecs
         </Text>
         <Text size="xs" c="dimmed" mb="sm">
-          An extension is not a codec. M4A splits into AAC and ALAC, which are
-          not comparable.
+          An extension is not a codec. M4A splits into AAC and ALAC, which are not comparable.
         </Text>
         <Stack gap={6}>
           {data.codecs.map((row) => (
             <Bar
-              key={`${row.container ?? "?"}-${row.codec ?? "?"}`}
+              key={`${row.container ?? '?'}-${row.codec ?? '?'}`}
               label={codecLabel(row.container, row.codec)}
               value={row.files}
               total={codecTotal}
-              badge={row.lossless ? "lossless" : undefined}
+              badge={row.lossless ? 'lossless' : undefined}
               note={
                 row.bit_depth_range
                   ? `${String(row.bit_depth_range[0])}–${String(row.bit_depth_range[1])}-bit`
@@ -362,9 +339,9 @@ function Distributions({ data }: { data: Distribution }) {
             Bitrate — {group.label}
           </Text>
           <Text size="xs" c="dimmed" mb="sm">
-            {group.codec === "mp3"
-              ? "Measured from the audio frames, not read from a tag. The 192 kbps threshold on the cards above is this distribution."
-              : "Within this codec only. A bitrate from one codec does not compare with another."}
+            {group.codec === 'mp3'
+              ? 'Measured from the audio frames, not read from a tag. The 192 kbps threshold on the cards above is this distribution.'
+              : 'Within this codec only. A bitrate from one codec does not compare with another.'}
           </Text>
           <Stack gap={6}>
             {group.bands.map((row) => (
@@ -384,8 +361,8 @@ function Distributions({ data }: { data: Distribution }) {
 
 /** "MP3", "FLAC", "M4A / AAC". The container alone is not enough for MP4. */
 function codecLabel(container: string | null, codec: string | null): string {
-  if (container === null) return codec ?? "unknown";
-  const shown = container === "mp4" ? "M4A" : container.toUpperCase();
+  if (container === null) return codec ?? 'unknown';
+  const shown = container === 'mp4' ? 'M4A' : container.toUpperCase();
   if (codec === null || codec === container) return shown;
   return `${shown} / ${codec.toUpperCase()}`;
 }
@@ -409,12 +386,7 @@ function Bar({
   return (
     <Group gap="sm" wrap="nowrap">
       <Group gap={4} w={170} wrap="nowrap">
-        <Text
-          size="xs"
-          c={muted ? "dimmed" : undefined}
-          truncate="end"
-          ff="monospace"
-        >
+        <Text size="xs" c={muted ? 'dimmed' : undefined} truncate="end" ff="monospace">
           {label}
         </Text>
         {badge && (
@@ -431,7 +403,7 @@ function Bar({
       <Progress
         value={percent}
         size="sm"
-        color={muted ? "gray" : "indigo"}
+        color={muted ? 'gray' : 'indigo'}
         style={{ flex: 1 }}
         aria-label={`${label}: ${String(value)} files`}
       />
@@ -449,21 +421,17 @@ function LastScan({ scan }: { scan: ScanSummary }) {
   const unreadable = scan.inaccessible_paths?.length ?? 0;
   const incomplete = !scan.coverage_complete && unreadable > 0;
   // An interrupted scan never recorded its counts, so its zeros mean nothing.
-  const uncounted = scan.status === "failed" && scan.files_seen === 0;
+  const uncounted = scan.status === 'failed' && scan.files_seen === 0;
   const hidden = Math.max(0, unreadable - UNREADABLE_SHOWN);
   return (
     <Card withBorder radius="md" padding="md">
-      <Group justify="space-between" mb={incomplete ? "sm" : 0} wrap="nowrap">
+      <Group justify="space-between" mb={incomplete ? 'sm' : 0} wrap="nowrap">
         <Group gap="sm">
           <Text fw={600}>Last scan</Text>
           <Badge
             variant="light"
             color={
-              scan.status === "completed"
-                ? "teal"
-                : scan.status === "running"
-                  ? "blue"
-                  : "red"
+              scan.status === 'completed' ? 'teal' : scan.status === 'running' ? 'blue' : 'red'
             }
           >
             {scan.status}
@@ -475,13 +443,8 @@ function LastScan({ scan }: { scan: ScanSummary }) {
         </Text>
       </Group>
 
-      {scan.status === "failed" && scan.error && (
-        <Alert
-          color="red"
-          variant="light"
-          title="This scan did not finish"
-          mt="sm"
-        >
+      {scan.status === 'failed' && scan.error && (
+        <Alert color="red" variant="light" title="This scan did not finish" mt="sm">
           <Text size="sm">{scan.error}</Text>
         </Alert>
       )}
@@ -489,28 +452,25 @@ function LastScan({ scan }: { scan: ScanSummary }) {
       {incomplete && (
         <Alert color="yellow" variant="light" title="Coverage was incomplete">
           <Text size="sm">
-            Some directories could not be read, so no file has been marked
-            missing. An unreadable directory is not an absent one.
+            Some directories could not be read, so no file has been marked missing. An unreadable
+            directory is not an absent one.
           </Text>
           {scan.inaccessible_paths && scan.inaccessible_paths.length > 0 && (
             <Table mt="xs" fz="xs" verticalSpacing={2}>
               <Table.Tbody>
-                {scan.inaccessible_paths
-                  .slice(0, UNREADABLE_SHOWN)
-                  .map((entry) => (
-                    <Table.Tr key={entry.path}>
-                      <Table.Td ff="monospace">{entry.path}</Table.Td>
-                      <Table.Td c="dimmed">{entry.error}</Table.Td>
-                    </Table.Tr>
-                  ))}
+                {scan.inaccessible_paths.slice(0, UNREADABLE_SHOWN).map((entry) => (
+                  <Table.Tr key={entry.path}>
+                    <Table.Td ff="monospace">{entry.path}</Table.Td>
+                    <Table.Td c="dimmed">{entry.error}</Table.Td>
+                  </Table.Tr>
+                ))}
               </Table.Tbody>
             </Table>
           )}
           {hidden > 0 && (
             <Text size="xs" mt={4}>
-              Showing {UNREADABLE_SHOWN} of {unreadable.toLocaleString()}{" "}
-              unreadable directories; {hidden.toLocaleString()} more{" "}
-              {hidden === 1 ? "is" : "are"} not shown here.
+              Showing {UNREADABLE_SHOWN} of {unreadable.toLocaleString()} unreadable directories;{' '}
+              {hidden.toLocaleString()} more {hidden === 1 ? 'is' : 'are'} not shown here.
             </Text>
           )}
         </Alert>
@@ -525,14 +485,14 @@ function LastScan({ scan }: { scan: ScanSummary }) {
               // reported 43,464 added and 38 unchanged and looked as though
               // 6,638 files had gone missing. Nothing was lost; the breakdown
               // had nowhere to put them.
-              ["Seen", scan.files_seen],
-              ["Added", scan.files_added],
-              ["Updated", scan.files_updated],
-              ["Unchanged", scan.files_unchanged],
-              ["Newly readable", scan.files_promoted],
-              ["Not analysed", scan.files_unsupported],
-              ["Failed", scan.files_failed],
-              ["Missing", scan.files_missing],
+              ['Seen', scan.files_seen],
+              ['Added', scan.files_added],
+              ['Updated', scan.files_updated],
+              ['Unchanged', scan.files_unchanged],
+              ['Newly readable', scan.files_promoted],
+              ['Not analysed', scan.files_unsupported],
+              ['Failed', scan.files_failed],
+              ['Missing', scan.files_missing],
             ] as const
           ).map(([label, value]) => (
             <Stack key={label} gap={0}>
