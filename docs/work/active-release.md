@@ -91,7 +91,7 @@ Full acceptance criteria in `backlog.yml`.
 
 ## Decisions needed
 
-- Where WORK-050's gap sits: recorded under Verification bar before the fix, as its first criterion asks.
+None left. Where WORK-050's gap sits is recorded under Verification bar.
 
 ## Out of scope
 
@@ -113,10 +113,27 @@ Full acceptance criteria in `backlog.yml`.
 - **WORK-050** - a job is really made to fail, before and after partial progress, and what the page says is copied out.
 - **WORK-058** - a reused connection is shown to time out, and the long worker statements are listed.
 
+### Where WORK-050's gap was
+
+Workers already stored enough: the error, the stage and the count. The job list query hid it. It gave a failed job
+either nothing or a success-shaped result such as "Found 0 · Added 0", and the page showed that in place of the error.
+The error itself was also sent raw, with host paths and connection strings.
+
+### Statement limits (WORK-058)
+
+Workers and migrations: no limit. API: 30 s. On 50,000 synthetic files on a Mac the slowest worker statement took
+0.59 s and the slowest measured API request under 1 s. Fingerprint pairing, the recording review, bulk decisions and
+batch creation were not timed.
+
 ## Blockers
 
 None.
 
 ## Deferred items for PM
 
-None yet.
+- Stopping a worker (an upgrade or restart) during a scan or analysis records the job as succeeded although it stopped
+  early; a simulation stays "running" until its lease expires. The run itself is marked cancelled.
+- A failed or cancelled scan's counts include up to 49 files that were not saved.
+- Error text naming an unquoted path outside the library, with a space in its last part, still shows the words after
+  that space. The paths Python reports are quoted, so none is known to reach a page this way.
+- A completed scan that finds no files still reads "No scan has finished yet" on the Overview.
