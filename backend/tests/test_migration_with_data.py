@@ -9,6 +9,7 @@ earlier schema version being reconciled by the current code.
 from __future__ import annotations
 
 import shutil
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -51,6 +52,22 @@ def _mp3() -> Path:
         if "_quarantine" not in candidate.parts and "malformed" not in candidate.name:
             return candidate
     pytest.skip("no usable fixture MP3")
+
+
+def _wait_for_older_snapshots(engine: Engine) -> None:
+    """CREATE INDEX includes a deleted row while an older snapshot, such as autovacuum's, is open."""
+    deadline = time.monotonic() + 30
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+        deleted_by = connection.execute(text("SELECT pg_current_xact_id()::xid")).scalar_one()
+        while connection.execute(
+            text(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                "AND pid <> pg_backend_pid() AND age(backend_xmin) > age(CAST(:x AS xid))"
+            ),
+            {"x": str(deleted_by)},
+        ).scalar_one():
+            assert time.monotonic() < deadline, "another session held the test database open"
+            time.sleep(0.1)
 
 
 class TestDowngradeRefusesWhileFingerprintsExist:
@@ -112,6 +129,7 @@ class TestDowngradeRefusesWhileFingerprintsExist:
         config, factory = populated
         with factory() as session, session.begin():
             session.execute(text("DELETE FROM file_evidence WHERE mechanism = 'fingerprint'"))
+        _wait_for_older_snapshots(migrated_engine)
         alembic_command.downgrade(config, "0004")
         assert current_revision(migrated_engine) == "0004"
         alembic_command.upgrade(config, "head")
