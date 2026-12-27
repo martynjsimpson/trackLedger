@@ -92,7 +92,8 @@ def make_analysis_handler(settings: Settings, factory: sessionmaker[Session]) ->
             # same call.
             context.checkpoint(
                 current=progress.current,
-                total=progress.total,
+                # 0, not None, so a stage with no total drops the previous one.
+                total=progress.total or 0,
                 stage=describe_progress(progress),
             )
 
@@ -119,7 +120,11 @@ def make_analysis_handler(settings: Settings, factory: sessionmaker[Session]) ->
 
         with factory.begin() as session:
             policy = session.get(RecordingPolicy, UUID(str(library_id)))
-            if policy and (policy.rules.get("tags") or policy.rules.get("audio")):
+            if (
+                result.status is not AnalysisStatus.CANCELLED
+                and policy
+                and (policy.rules.get("tags") or policy.rules.get("audio"))
+            ):
                 enqueue(
                     session,
                     kind="recording_review",

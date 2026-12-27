@@ -34,6 +34,7 @@ from sqlalchemy.dialects.postgresql import distinct_on
 
 from trackledger.api.admission import refuse_if_busy
 from trackledger.api.deps import OwnerDep, SessionDep
+from trackledger.api.job_table import shown_error
 from trackledger.catalogue.formats import SUPPORTED_FORMATS, AudioCodec, Container
 from trackledger.logging import get_logger
 from trackledger.media.resolution import playable
@@ -1195,7 +1196,7 @@ def overview(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
                 "files_failed": last_scan.files_failed,
                 "files_missing": last_scan.files_missing,
                 "errors": last_scan.errors,
-                "error": last_scan.error,
+                "error": shown_error(session, last_scan.error),
                 "inaccessible_paths": list(last_scan.inaccessible_paths),
                 "started_at": last_scan.started_at.isoformat(),
                 "finished_at": last_scan.finished_at.isoformat() if last_scan.finished_at else None,
@@ -1642,7 +1643,7 @@ def list_scans(session: SessionDep, _owner: OwnerDep, limit: int = 10) -> dict[s
                 # `errors` is a count; `error` is what actually went wrong, and
                 # `inaccessible_paths` says which parts of the tree could not
                 # be read. Both were recorded but unreachable before 0.2.3.
-                "error": run.error,
+                "error": shown_error(session, run.error),
                 "inaccessible_paths": list(run.inaccessible_paths),
                 "started_at": run.started_at.isoformat(),
                 "finished_at": run.finished_at.isoformat() if run.finished_at else None,

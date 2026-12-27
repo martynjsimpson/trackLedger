@@ -16,6 +16,7 @@ from sqlalchemy.orm import aliased
 
 from trackledger.api.admission import refuse_if_busy
 from trackledger.api.deps import OwnerDep, SessionDep
+from trackledger.api.job_table import shown_error
 from trackledger.jobs import queue
 from trackledger.logging import get_logger
 from trackledger.persistence.analysis import (
@@ -178,7 +179,7 @@ def _run_summary(session: Session, run: SimulationRun) -> dict[str, Any]:
         "id": str(run.id),
         "job_id": str(run.job_id) if run.job_id else None,
         "status": state,
-        "error": error,
+        "error": shown_error(session, error),
         "started_at": _iso(run.started_at),
         "finished_at": _iso(run.finished_at),
         "evaluator_version": run.evaluator_version,

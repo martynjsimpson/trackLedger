@@ -21,7 +21,9 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
+from psycopg.errors import QueryCanceled
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from trackledger.__about__ import __version__
@@ -38,14 +40,17 @@ from trackledger.api.catalogue_routes import catalogue_router
 from trackledger.api.decision_routes import decision_router
 from trackledger.api.deps import OwnerDep, SessionDep
 from trackledger.api.duplicate_routes import duplicate_router
+from trackledger.api.job_table import describe_failure, library_root
 from trackledger.api.job_table import router as job_table_router
 from trackledger.api.media_routes import media_router
 from trackledger.api.planning_routes import planning_router
 from trackledger.api.status import assemble_status
+from trackledger.api.workspace_routes import workspace_router
 from trackledger.jobs import queue
 from trackledger.logging import bind_context, clear_context, get_logger
-from trackledger.persistence.engine import create_database_engine, ping
+from trackledger.persistence.engine import STATEMENT_TIMEOUT_MS, create_database_engine, ping
 from trackledger.persistence.models import WORKER_POOLS, Job, JobEvent, JobKind
+from trackledger.redaction import public_error
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -160,6 +165,7 @@ def create_app(settings: Settings, *, engine: Engine | None = None) -> FastAPI:
     app.include_router(planning_router, prefix=API_PREFIX)
     app.include_router(decision_router, prefix=API_PREFIX)
     app.include_router(batch_router, prefix=API_PREFIX)
+    app.include_router(workspace_router, prefix=API_PREFIX)
     app.include_router(job_table_router, prefix=API_PREFIX)
     return app
 
@@ -259,6 +265,30 @@ def _install_exception_handlers(app: FastAPI) -> None:
             ).model_dump(),
         )
 
+    @app.exception_handler(OperationalError)
+    async def database_error(request: Request, exc: OperationalError) -> JSONResponse:
+        """Explain a statement stopped by the timeout; leave the rest as unexpected.
+
+        The request's session has already been closed, which rolled it back.
+        """
+        if not isinstance(exc.orig, QueryCanceled):
+            raise exc
+        correlation = getattr(request.state, "correlation_id", None)
+        _logger.warning("api_statement_timeout", path=request.url.path)
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content=ErrorBody(
+                code="database_timeout",
+                message=(
+                    f"The database took longer than {STATEMENT_TIMEOUT_MS // 1000} seconds, "
+                    "so this request was stopped and its changes were discarded. A running "
+                    "scan, analysis or simulation can cause this: check the Jobs page, "
+                    "then try again."
+                ),
+                correlation_id=correlation,
+            ).model_dump(),
+        )
+
     @app.exception_handler(Exception)
     async def unhandled_error(request: Request, exc: Exception) -> JSONResponse:  # noqa: ARG001
         """Return a generic message, and log the detail.
@@ -280,6 +310,22 @@ def _install_exception_handlers(app: FastAPI) -> None:
                 correlation_id=correlation,
             ).model_dump(),
         )
+
+
+def _failure_of(job: Job, error: str | None, path: str | None) -> dict[str, Any] | None:
+    if job.state != "failed":
+        return None
+    return describe_failure(
+        job_id=job.id,
+        kind=job.kind,
+        error=error,
+        failed_at=job.finished_at,
+        stage=job.progress_stage,
+        current=job.progress_current,
+        total=job.progress_total,
+        path=path,
+        mode=job.payload.get("mode"),
+    )
 
 
 def _install_routes(
@@ -444,6 +490,9 @@ def _install_routes(
             .all()
         )
 
+        root = library_root(session)
+        error = public_error(job.error, root) if job.error else None
+
         return {
             "job_id": str(job.id),
             "kind": job.kind,
@@ -456,7 +505,8 @@ def _install_routes(
                 "total": job.progress_total,
                 "stage": job.progress_stage,
             },
-            "error": job.error,
+            "error": error,
+            "failure": _failure_of(job, error, job.payload.get("relative_path")),
             "created_at": job.created_at.isoformat(),
             "started_at": job.started_at.isoformat() if job.started_at else None,
             "finished_at": job.finished_at.isoformat() if job.finished_at else None,
@@ -587,6 +637,8 @@ def _install_routes(
             if legacy_ids
             else {}
         )
+        root = library_root(session)
+        errors = {job.id: public_error(job.error, root) for job in jobs if job.error}
         return {
             "jobs": [
                 {
@@ -613,7 +665,13 @@ def _install_routes(
                     # since 0.2.3: without it a red FAILED badge sent the owner
                     # to the container logs to find out what happened, which is
                     # not a reasonable thing to ask of an operator.
-                    "error": job.error,
+                    "error": errors.get(job.id),
+                    "failure": _failure_of(
+                        job,
+                        errors.get(job.id),
+                        job.payload.get("relative_path")
+                        or paths.get(job.payload.get("file_id", "")),
+                    ),
                     "created_at": job.created_at.isoformat(),
                     # JOB-01 requires elapsed time. It is derived in the client
                     # from these two, because a server-computed "elapsed" is

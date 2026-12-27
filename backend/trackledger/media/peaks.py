@@ -316,7 +316,8 @@ def make_peak_handler(
             values = {"status": "failed", "detail": unavailable(reason)}
             if reason == "too_long":
                 values.update(truncated=True, analysed_seconds=settings.peaks_max_decoded_seconds)
-        context.checkpoint(stage="Recording waveform")
+        # A failure keeps the stage it reached.
+        context.checkpoint(stage="Recording waveform" if values["status"] == "ok" else None)
         with factory.begin() as session:
             # Checkpoint validated our lease. Lock the job so a reaper cannot
             # transfer it between this token check and the result commit.

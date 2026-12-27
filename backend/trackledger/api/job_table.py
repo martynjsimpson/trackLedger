@@ -1,12 +1,16 @@
 """Paged job activity, including historical scans without a queue row."""
 
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 
+from trackledger import __version__
 from trackledger.api.deps import OwnerDep, SessionDep
+from trackledger.persistence.library import resolve_library
+from trackledger.redaction import public_error
 
 router = APIRouter()
 
@@ -25,9 +29,9 @@ _ROWS = """
                 when a.id is not null then format('Examined %s pairs · Recorded %s · Built %s groups',
                 a.candidate_pairs_examined,a.pairs_recorded,a.groups_built)
                 when j.kind='accept_keepers' then j.progress_stage
-                when j.kind='policy_simulation' then format('%s proposals · %s conflicts',
+                when j.kind='policy_simulation' and event.job_id is not null then format('%s proposals · %s conflicts',
                 event.detail->>'proposals_current',event.detail->>'conflicts')
-                when j.kind='recording_review' then format('Checked %s pairs', event.detail->>'checked')
+                when j.kind='recording_review' and event.job_id is not null then format('Checked %s pairs', event.detail->>'checked')
                 when j.kind='peak_envelope' and event.detail->>'status'='superseded' then 'Superseded'
                 when p.status='ok' or (j.kind='peak_envelope' and event.detail->>'status'='ok') then 'Waveform recorded'
                 when event.detail ? 'steps_completed' then format('%s steps completed',event.detail->>'steps_completed') end AS result,
@@ -35,7 +39,7 @@ _ROWS = """
               'file_id',j.payload->>'file_id','revision_id',j.payload->>'revision_id',
               'path',coalesce(j.payload->>'relative_path',f.relative_path),
               'current_path',j.payload->>'relative_path' is null) end AS subject,
-           j.id is not null AS controllable
+           j.id is not null AS controllable, s.files_seen
     FROM job j
     FULL JOIN (SELECT DISTINCT ON (coalesce(job_id,id)) * FROM scan_run
                ORDER BY coalesce(job_id,id), started_at DESC,id DESC) s ON s.job_id=j.id
@@ -45,6 +49,73 @@ _ROWS = """
     LEFT JOIN file_peaks p ON p.job_id=j.id
     LEFT JOIN file f ON j.kind='peak_envelope' AND f.id=cast(j.payload->>'file_id' as uuid)
 """
+
+
+#: Job kind to (name, what a job of that kind works on).
+_TASKS = {
+    "library_scan": ("Library scan", "the whole library"),
+    "duplicate_analysis": ("Duplicate analysis", "the whole library"),
+    "policy_simulation": ("Policy simulation", "the whole library"),
+    "recording_review": ("Recording review", "candidate pairs"),
+    "accept_keepers": ("Accept suggested keepers", "the previewed duplicate groups"),
+    "peak_envelope": ("Waveform", "one file"),
+    "synthetic_noop": ("Test job", "no files"),
+}
+
+
+def library_root(session: Session) -> str:
+    library = resolve_library(session)
+    return library.root_path if library is not None else "/music"
+
+
+def shown_error(session: Session, error: str | None) -> str | None:
+    """A stored error as the API may return it: no secrets, no paths outside the library."""
+    return public_error(error, library_root(session)) if error else None
+
+
+def describe_failure(
+    *,
+    job_id: object,
+    kind: str,
+    error: str | None,
+    failed_at: datetime | None,
+    stage: str | None,
+    current: int | None,
+    total: int | None,
+    path: str | None = None,
+    mode: str | None = None,
+    files_read: int | None = None,
+) -> dict[str, Any]:
+    """What the owner is shown, and copies, for a failed job.
+
+    ``error`` must already have been through :func:`public_error`.
+    """
+    name, working_on = _TASKS.get(kind, (kind, "not recorded"))
+    working_on = path or (f"{working_on} ({mode} run)" if mode else working_on)
+    reached = stage
+    # An analysis's stage line carries its own counts.
+    if reached and total and current is not None and kind != "duplicate_analysis":
+        reached = f"{reached} ({current:,} of {total:,})"
+    if not reached and files_read:
+        reached = f"{files_read:,} files read"
+    message = error or "No error message was recorded."
+    when = failed_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC") if failed_at else None
+    lines = (
+        "TrackLedger job failed",
+        f"Task: {name} ({kind})",
+        f"Working on: {working_on}",
+        f"Reached: {reached or 'nothing; it failed before reporting any progress'}",
+        f"Error: {message}",
+        f"Failed at: {when or 'not recorded'}",
+        f"Job ID: {job_id}",
+        f"TrackLedger version: {__version__}",
+    )
+    return {
+        "working_on": working_on,
+        "reached": reached,
+        "error": message,
+        "text": "\n".join(lines),
+    }
 
 
 @router.get("/job-activity")
@@ -89,4 +160,28 @@ def activity(
         ),
         params,
     )
-    return {"total": total, "jobs": [dict(row) for row in rows.mappings()]}
+    root = library_root(session)
+    jobs = []
+    for row in rows.mappings():
+        job = dict(row)
+        files_read = job.pop("files_seen")
+        if job["error"]:
+            job["error"] = public_error(job["error"], root)
+        job["failure"] = None
+        if job["state"] == "failed":
+            subject = job["subject"] or {}
+            job["failure"] = describe_failure(
+                job_id=job["job_id"],
+                kind=job["kind"],
+                error=job["error"],
+                failed_at=job["finished_at"],
+                stage=job["progress_stage"],
+                current=job["progress_current"],
+                total=job["progress_total"],
+                path=subject.get("path"),
+                mode=job["mode"],
+                files_read=files_read,
+            )
+            job["result"] = f"Failed: {job['failure']['error']}"
+        jobs.append(job)
+    return {"total": total, "jobs": jobs}

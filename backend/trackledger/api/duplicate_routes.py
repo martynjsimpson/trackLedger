@@ -53,6 +53,7 @@ from trackledger.analysis.review import (
 )
 from trackledger.analysis.review import revoke_decision as revoke
 from trackledger.api.deps import OwnerDep, SessionDep, SettingsDep
+from trackledger.api.job_table import shown_error
 from trackledger.jobs.queue import enqueue
 from trackledger.jobs.recording_review import pair_rows, rule_for, rule_preview
 from trackledger.logging import get_logger
@@ -1428,7 +1429,7 @@ def keeper_status(
     return {
         "job_id": str(job.id) if job else None,
         "state": job.state if job else "preview",
-        "error": job.error if job else None,
+        "error": shown_error(session, job.error) if job else None,
         "total": batch.total,
         "saved": batch.saved,
         "processed": batch.processed,

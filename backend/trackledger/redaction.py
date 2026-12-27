@@ -22,6 +22,7 @@ in ``SecretStr`` and out of messages in the first place.
 
 from __future__ import annotations
 
+import posixpath
 import re
 from threading import RLock
 from urllib.parse import quote
@@ -29,6 +30,7 @@ from urllib.parse import quote
 __all__ = [
     "PLACEHOLDER",
     "clear_secrets",
+    "public_error",
     "redact",
     "redact_url",
     "register_secret",
@@ -112,3 +114,43 @@ def redact(text: str) -> str:
         if secret in redacted:
             redacted = redacted.replace(secret, PLACEHOLDER)
     return redacted
+
+
+_MAX_PUBLIC_ERROR = 2000
+# Everything SQLAlchemy appends: the statement, its parameters and a help link.
+_SQL_TAIL = re.compile(r"\s*(\[SQL: |\[parameters: |\(Background on this error at: ).*", re.DOTALL)
+_DATABASE_CONNECTION = re.compile(
+    r"connection to server|connection failed:|password authentication failed"
+    r"|\b(host|hostaddr|dbname)=\S",
+)
+_URL = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s'\"]+")
+_QUOTED_PATH = re.compile(r"""(?P<quote>['"])(?P<path>/.*?)(?P=quote)""")
+# Unquoted: carries on over a space only while the next word still has a "/".
+_BARE_PATH = re.compile(
+    r"""(?<![^\s=(\[,;:])(?P<path>/[^\s'":,;)\]]+(?: [^\s'":,;/]*/[^\s'":,;)\]]*)*)"""
+)
+
+
+def public_error(message: str, library_root: str) -> str:
+    """Make an exception's text safe for the owner to read and pass on.
+
+    Redacts secrets, drops SQL and connection details, and shows paths relative
+    to the library root, hiding any that lie outside it.
+    """
+    text = _SQL_TAIL.sub("", redact(message))
+    if _DATABASE_CONNECTION.search(text):
+        return f"{text.split(':', 1)[0]}: the database connection failed."
+    text = _URL.sub("<address>", text)
+    root = posixpath.normpath(library_root)
+
+    def relative(path: str) -> str:
+        path = posixpath.normpath(path)
+        if path == root:
+            return "the library folder"
+        if path.startswith(f"{root}/"):
+            return path[len(root) + 1 :]
+        return "<path outside the library>"
+
+    text = _QUOTED_PATH.sub(lambda m: f"{m['quote']}{relative(m['path'])}{m['quote']}", text)
+    text = _BARE_PATH.sub(lambda m: relative(m["path"]), text)
+    return text[:_MAX_PUBLIC_ERROR]

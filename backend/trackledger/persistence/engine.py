@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from functools import lru_cache
 from typing import TYPE_CHECKING
 
-from sqlalchemy import create_engine, event, text
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from trackledger.config import Settings, get_settings
@@ -40,14 +40,19 @@ __all__ = [
 
 _logger = get_logger(__name__)
 
-#: Statement timeout applied to every connection. A runaway query on a NAS is
+#: Default statement timeout, meant for requests. A runaway query on a NAS is
 #: worse than a failed one: it holds a pool slot and a lock while the status page
-#: reports the stack healthy. Generous enough never to fire in normal operation.
-_STATEMENT_TIMEOUT_MS = 30_000
+#: reports the stack healthy.
+STATEMENT_TIMEOUT_MS = 30_000
 
 
-def create_database_engine(settings: Settings | None = None) -> Engine:
-    """Create a new engine. Callers normally want :func:`get_engine` instead."""
+def create_database_engine(
+    settings: Settings | None = None, *, statement_timeout_ms: int = STATEMENT_TIMEOUT_MS
+) -> Engine:
+    """Create a new engine. Callers normally want :func:`get_engine` instead.
+
+    ``statement_timeout_ms`` of 0 means no limit.
+    """
     resolved = settings if settings is not None else get_settings()
 
     engine = create_engine(
@@ -62,23 +67,15 @@ def create_database_engine(settings: Settings | None = None) -> Engine:
         connect_args={
             "connect_timeout": resolved.db_connect_timeout_seconds,
             "application_name": f"trackledger/{resolved.version}",
+            # Startup options, not SET on connect: a SET belongs to the driver's
+            # open transaction and is undone by the first rollback.
+            "options": f"-c statement_timeout={statement_timeout_ms} -c timezone=UTC",
         },
         # SQLAlchemy would otherwise log the DSN at engine creation.
         echo=False,
         echo_pool=False,
         future=True,
     )
-
-    @event.listens_for(engine, "connect")
-    def _configure_connection(dbapi_connection: object, _record: object) -> None:
-        """Apply per-connection settings every new connection must carry."""
-        cursor = dbapi_connection.cursor()  # type: ignore[attr-defined]
-        try:
-            cursor.execute(f"SET statement_timeout = {_STATEMENT_TIMEOUT_MS}")
-            # Store and compare in UTC regardless of container timezone.
-            cursor.execute("SET TIME ZONE 'UTC'")
-        finally:
-            cursor.close()
 
     return engine
 

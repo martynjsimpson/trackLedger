@@ -26,7 +26,8 @@ def make_simulation_handler(settings: Settings, factory: sessionmaker[Session]) 
         job_id = context.payload.get("job_id")
 
         def report(done: int, total: int) -> None:
-            context.checkpoint(current=done, total=total, stage="Simulating rules")
+            stage = "Publishing proposals" if done == total else "Simulating rules"
+            context.checkpoint(current=done, total=total, stage=stage)
 
         result = run_simulation(
             factory,

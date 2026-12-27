@@ -132,7 +132,13 @@ class Worker:
         self.pid = os.getpid()
         self.shutting_down = False
 
-        self._engine = engine if engine is not None else create_database_engine(settings)
+        # No statement limit: a job's set-wide statements grow with the library
+        # and have no caller waiting. The job can still be cancelled between them.
+        self._engine = (
+            engine
+            if engine is not None
+            else create_database_engine(settings, statement_timeout_ms=0)
+        )
         self._owns_engine = engine is None
 
         from sqlalchemy.orm import sessionmaker
@@ -317,23 +323,28 @@ class Worker:
             summary = f"{type(exc).__name__}: {exc}"
             _logger.exception("job_handler_raised", kind=job.kind)
             with self._factory() as session, session.begin():
-                queue.fail(session, job, worker_id=self.worker_id, error=summary)
+                failed = queue.fail(session, job, worker_id=self.worker_id, error=summary)
+            if not failed:
+                self._finalise_aborted(job, "handler raised")
             return
 
         elapsed = time.monotonic() - started
         with self._factory() as session, session.begin():
             if job.kind == JobKind.PEAK_ENVELOPE and result.get("status") == "failed":
-                queue.fail(
+                committed = queue.fail(
                     session,
                     job,
                     worker_id=self.worker_id,
                     error=f"Waveform unavailable ({result.get('reason')})",
                     retryable=False,
                 )
-                return
-            committed = queue.complete(session, job, worker_id=self.worker_id, result=result)
+            else:
+                committed = queue.complete(session, job, worker_id=self.worker_id, result=result)
         if committed:
             _logger.info("job_finished", duration_seconds=round(elapsed, 3), result=result)
+        else:
+            # A handler that stopped for cancellation can also just return.
+            self._finalise_aborted(job, "handler returned")
 
     def _finalise_aborted(self, job: ClaimedJob, reason: str) -> None:
         """Finalise a job the handler stopped at a safe boundary.

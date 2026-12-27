@@ -16,6 +16,7 @@ import pytest
 from trackledger.redaction import (
     PLACEHOLDER,
     clear_secrets,
+    public_error,
     redact,
     redact_url,
     register_secret,
@@ -134,3 +135,55 @@ class TestRedact:
 
     def test_leaves_innocent_text_unchanged(self) -> None:
         assert redact("migration 0001 applied in 12ms") == "migration 0001 applied in 12ms"
+
+
+OUTSIDE = "<path outside the library>"
+
+
+@pytest.mark.parametrize(
+    ("message", "shown"),
+    [
+        (
+            "[Errno 5] Input/output error: '/music/A B/01 (mix).flac'",
+            "[Errno 5] Input/output error: 'A B/01 (mix).flac'",
+        ),
+        ("cannot open '/srv/private/my notes.txt'", f"cannot open '{OUTSIDE}'"),
+        ("/music/A B/01.flac: Invalid data", "A B/01.flac: Invalid data"),
+        ("could not write /var/tmp/secret dir/x.pcm", f"could not write {OUTSIDE}"),
+        ("path:/srv/private/a.wav", f"path:{OUTSIDE}"),
+        ("read '/music/../etc/shadow' failed", f"read '{OUTSIDE}' failed"),
+        ("/music/../musicbox/a.flac is gone", f"{OUTSIDE} is gone"),
+        ("'/music' is not mounted", "'the library folder' is not mounted"),
+        (
+            'connection failed: connection to server at "10.0.0.2", port 5432 failed: '
+            'FATAL: password authentication failed for user "trackledger_worker"',
+            "connection failed: the database connection failed.",
+        ),
+        (
+            "(psycopg.errors.QueryCanceled) canceling statement due to statement timeout\n"
+            "[SQL: SELECT * FROM file WHERE relative_path = %(p)s]\n"
+            "[parameters: {'p': 'private.flac'}]\n"
+            "(Background on this error at: https://sqlalche.me/e/20/e3q8)",
+            "(psycopg.errors.QueryCanceled) canceling statement due to statement timeout",
+        ),
+        (
+            "could not reach postgresql://u:hunter22@db:5432/t today",
+            "could not reach <address> today",
+        ),
+    ],
+    ids=[
+        "quoted_inside",
+        "quoted_outside",
+        "bare_inside",
+        "bare_outside",
+        "after_a_colon",
+        "dots_escaping",
+        "dots_to_a_sibling",
+        "the_root",
+        "database_connection",
+        "sql_tail",
+        "url_with_password",
+    ],
+)
+def test_public_error_is_safe_to_hand_to_someone_else(message: str, shown: str) -> None:
+    assert public_error(message, "/music") == shown
