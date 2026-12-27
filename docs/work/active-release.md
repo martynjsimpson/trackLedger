@@ -284,3 +284,11 @@ this release or outside it.
 - **Two more tables sit in a clipping Card with no scroll container** - the Artists and Albums browse table and
   the Settings tables. They fit at 390 pixels with the data measured in 0.4.0; a long unbroken value could be
   cut. Not measured with such a value. Note-only unless reproduced.
+- **Thirteen documented settings have no effect in the deployed stack.** They are in `.env.example` but in neither
+  Compose file's backend environment, so setting them in Portainer does nothing. All prefixed `TRACKLEDGER_`:
+  `ANALYSIS_MAX_BLOCK_SIZE`, `ANALYSIS_MAX_CANDIDATES_PER_FILE`, `ANALYSIS_MAX_PAIRS_PER_RUN`,
+  `ANALYSIS_SUBPROCESS_TIMEOUT_SECONDS`, `DECODED_COMPARISON_ENABLED`, `FFMPEG_PATH`, `FPCALC_PATH`,
+  `FINGERPRINT_CANDIDATE_THRESHOLD`, `FINGERPRINT_DURATION_TOLERANCE`, `FINGERPRINT_LENGTH_SECONDS`,
+  `FINGERPRINT_MATCH_THRESHOLD`, `FINGERPRINT_MIN_COVERAGE`, `TEXT_MATCH_THRESHOLD`. 0.4.0 fixed this for the keeper
+  and batch-size settings it depends on. `ANALYSIS_CONCURRENCY` is REQ-044's and separate. Specified work:
+  pass them through, and add a test that every documented setting reaches Compose.
