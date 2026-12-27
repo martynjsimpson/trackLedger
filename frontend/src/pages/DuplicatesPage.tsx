@@ -295,6 +295,10 @@ export function DuplicatesPage({ initial = {} }: { initial?: DuplicatesTarget })
         </Alert>
       )}
 
+      {(summary.error ?? status.error) && (
+        <Alert color="red">{(summary.error ?? status.error)?.message}</Alert>
+      )}
+
       {status.data && <Coverage status={status.data} />}
 
       {summary.data && <Counts summary={summary.data} />}
@@ -443,6 +447,7 @@ export function DuplicatesPage({ initial = {} }: { initial?: DuplicatesTarget })
 
           {generateWaveforms.error && <Alert color="red">{generateWaveforms.error.message}</Alert>}
           {pairs.isPending && <Loader size="sm" />}
+          {pairs.error && <Alert color="red">{pairs.error.message}</Alert>}
           {pairs.data && pairs.data.total === 0 && (
             <Alert color="gray" title="No candidates here">
               Nothing matches this filter.

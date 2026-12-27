@@ -41,7 +41,13 @@ export function SettingsPage() {
         <Text fw={600} mb="sm">
           Library
         </Text>
-        {overview.data?.library ? (
+        {overview.error ? (
+          // Said once: the status card below already shows a failure both requests share.
+          <Text size="sm" c="red">
+            Could not load the library.
+            {overview.error.message !== status.error?.message && ` ${overview.error.message}`}
+          </Text>
+        ) : overview.data?.library ? (
           <Table fz="sm">
             <Table.Tbody>
               <Row label="Name" value={overview.data.library.name} />

@@ -241,6 +241,11 @@ export function OverviewPage({
         </SimpleGrid>
       </Stack>
 
+      {distribution.error && (
+        <Alert color="red" variant="light" title="Could not load formats and bitrates">
+          {distribution.error.message}
+        </Alert>
+      )}
       {distribution.data && <Distributions data={distribution.data} />}
 
       <Stack gap="xs">

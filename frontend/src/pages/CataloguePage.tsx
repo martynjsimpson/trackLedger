@@ -357,6 +357,12 @@ export function CataloguePage({
           </Button>
         </Group>
 
+        {selection.error && (
+          <Alert mt="sm" color="red" variant="light" title="Could not select the files">
+            {selection.error.message}
+          </Alert>
+        )}
+
         {selection.data && (
           <Alert mt="sm" color="indigo" variant="light" title="Selection frozen">
             <Text size="sm">

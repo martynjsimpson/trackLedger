@@ -267,7 +267,17 @@ export interface FileProjection {
   waiting: { action_id: string; count: number }[];
 }
 
-export interface JobActivity extends Pick<Job,'job_id'|'kind'|'state'|'started_at'|'finished_at'|'subject'|'error'> {
+/** Why a job failed. Sent for failed jobs only. */
+export interface JobFailure {
+  working_on: string;
+  /** Null when it failed before reporting any progress. */
+  reached: string | null;
+  error: string;
+  /** Several lines, meant to be copied word for word. */
+  text: string;
+}
+
+export interface JobActivity extends Pick<Job,'job_id'|'kind'|'state'|'started_at'|'finished_at'|'subject'|'error'|'failure'> {
   mode: string | null;
   coverage: boolean | null;
   result: string | null;
@@ -288,6 +298,7 @@ export interface Job {
   progress: { current: number | null; total: number | null; stage: string | null };
   /** Why the job failed, when it did. Null on every other state. */
   error: string | null;
+  failure?: JobFailure | null;
   created_at: string;
   /** When the worker picked it up. Null while queued. */
   started_at: string | null;

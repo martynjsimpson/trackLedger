@@ -15,7 +15,8 @@ import {
 } from '@mantine/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { api, type JobActivity } from '../api';
+import { api, type JobActivity, type JobFailure } from '../api';
+import { JobFailureReport } from '../components/JobFailureReport';
 import { ResetFiltersButton } from '../components/ResetFiltersButton';
 import { SortableHeader, useTableSort } from '../components/SortableHeader';
 
@@ -36,6 +37,8 @@ function Activity({ pane }: { pane: Pane }) {
   const client = useQueryClient();
   const [page, setPage] = useState(1);
   const [filters, setFilters] = useState<Record<string, string>>({});
+  // Held apart from the rows, which refresh and reorder underneath an open report.
+  const [report, setReport] = useState<JobFailure | null>(null);
   const sorting = useTableSort({
     initial: history ? 'finished_at' : 'started_at',
     initialDescending: true,
@@ -201,8 +204,29 @@ function Activity({ pane }: { pane: Pane }) {
                   <Table.Td>
                     {job.coverage === null ? '—' : job.coverage ? 'Complete' : 'Partial'}
                   </Table.Td>
-                  <Table.Td>
-                    {history ? (
+                  <Table.Td miw={job.failure ? 240 : undefined}>
+                    {job.failure ? (
+                      <Stack gap={4} align="flex-start" style={{ overflowWrap: 'anywhere' }}>
+                        <Text size="sm" lineClamp={3}>
+                          {job.result ?? `Failed: ${job.failure.error}`}
+                        </Text>
+                        <Text size="xs" c="dimmed" lineClamp={2}>
+                          Working on: {job.failure.working_on}
+                        </Text>
+                        <Text size="xs" c="dimmed" lineClamp={2}>
+                          {job.failure.reached
+                            ? `Got to: ${job.failure.reached}`
+                            : 'Failed before reporting any progress'}
+                        </Text>
+                        <Button
+                          variant="light"
+                          size="compact-xs"
+                          onClick={() => setReport(job.failure ?? null)}
+                        >
+                          Show details to copy
+                        </Button>
+                      </Stack>
+                    ) : history ? (
                       (job.result ?? job.error ?? '—')
                     ) : (
                       <>
@@ -218,10 +242,10 @@ function Activity({ pane }: { pane: Pane }) {
                         {job.progress_total ? ` / ${job.progress_total}` : ''}
                       </>
                     )}
-                    {(job.error || !!job.errors) && (
+                    {((job.error && !job.failure) || !!job.errors) && (
                       <details>
                         <summary>Details{job.errors ? ` (${job.errors} errors)` : ''}</summary>
-                        {job.error}
+                        {!job.failure && job.error}
                         {job.inaccessible_paths?.map((p, i) => (
                           <div key={i}>
                             {p.path}: {p.error}
@@ -258,6 +282,7 @@ function Activity({ pane }: { pane: Pane }) {
           </Text>
         )}
       </Card>
+      <JobFailureReport failure={report} onClose={() => setReport(null)} />
       {pages > 1 && (
         <Group justify="center">
           <Pagination

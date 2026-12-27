@@ -194,7 +194,7 @@ export function ProposalsPage({
   const lastRun = latest.data?.simulations[0];
   const simulated = !!data?.last_run;
   const busy = start.isPending || running !== undefined;
-  const failure = summary.error ?? start.error ?? cancel.error;
+  const failure = summary.error ?? latest.error ?? start.error ?? cancel.error;
 
   return (
     <Stack gap="lg">
