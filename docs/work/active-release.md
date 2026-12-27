@@ -2,7 +2,7 @@
 
 Version: 0.4.0
 Branch: release/trackledger-0.4.0
-Status: in-progress
+Status: testing
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -93,7 +93,7 @@ mostly schema. WORK-042 and WORK-048 are independent of each other and of everyt
 
 ### WORK-007 — Versioned policy rules and idempotent proposal simulation
 Source: REQ-007
-Type: feature | Priority: high | Status: ready
+Type: feature | Priority: high | Status: done
 Define versioned rule sets for duplicate eligibility, keeper ranking, metadata preference and
 path naming, persist them with their versions, and simulate them against real catalogue data to
 produce persistent proposals. Each proposal records the rule-set version it was produced under,
@@ -292,3 +292,12 @@ this release or outside it.
   `FINGERPRINT_MATCH_THRESHOLD`, `FINGERPRINT_MIN_COVERAGE`, `TEXT_MATCH_THRESHOLD`. 0.4.0 fixed this for the keeper
   and batch-size settings it depends on. `ANALYSIS_CONCURRENCY` is REQ-044's and separate. Specified work:
   pass them through, and add a test that every documented setting reaches Compose.
+- **Release tags from two donors that do not contradict each other are reported as a conflict.** When the kept copy
+  lacks year and track number, one donor has only `year` and another only `track_number`, `_Metadata.release` in
+  `backend/trackledger/planning/evaluate.py` emits two `release` proposals and they show as `competing_values`.
+  Reproduced with the evaluator. Once proposals can be approved, this asks the owner to settle a disagreement that does
+  not exist. The design is ambiguous here, so principal-architect should say whether they merge or merely stop
+  conflicting. Specified work once that is settled.
+- **A proposal can give the wrong reason.** `surviving_copy_not_recommendation` in `_quarantines` says the rules could
+  not choose the best copy, but is also used when the owner's chosen keeper is not playable. The proposal is right and
+  its explanation is not. Specified work, same file as the entry above.
