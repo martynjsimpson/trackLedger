@@ -249,8 +249,23 @@ class TestOwnerDecisions:
         (action,) = result.actions
         assert (action.target_file_id, action.counterpart_file_id) == (fid(unwanted), fid(good))
         assert action.basis == "owner"
-        assert "surviving_copy_not_recommendation" in {r["code"] for r in action.reasons}
+        messages = {r["code"]: r["message"] for r in action.reasons}
+        assert "a.mp3, is not playable" in messages["surviving_copy_keeper_not_playable"]
         assert "keeper_not_playable" in held(result)
+
+    def test_a_survivor_kept_in_another_group_is_named_as_that(self, rules: Rules) -> None:
+        kept, other = member("a.mp3"), member("b.mp3")
+        # The keeper choice was made in a group this set is not.
+        decisions = (
+            decided(kept, "unwanted"),
+            decided(other, "unwanted"),
+            decided(kept, "keeper", "elsewhere"),
+        )
+
+        result = evaluate_unit(unit(kept, other, decisions=decisions), rules)
+
+        removal = next(a for a in result.actions if a.target_file_id == fid(other))
+        assert "surviving_copy_kept_elsewhere" in {r["code"] for r in removal.reasons}
 
     def test_an_unplayable_file_is_never_what_survives(self, rules: Rules) -> None:
         broken = member("a.mp3", parse_status="error")
@@ -332,6 +347,54 @@ class TestMetadata:
             ["1999", "3"],
             ["2004"],
         ]
+
+    @pytest.mark.parametrize(
+        ("first", "second", "proposals"),
+        [
+            (
+                {"album": "L", "year": "1999"},
+                {"album": "L", "track_number": "3"},
+                [["1999", "3"]],
+            ),
+            ({"year": "1999"}, {"track_number": "3"}, [["1999"], ["3"]]),
+            (
+                {"album": "L", "year": "1999", "track_number": "3"},
+                {"album": "L", "year": "2004"},
+                [["1999", "3"], ["2004"]],
+            ),
+        ],
+    )
+    def test_release_details_merge_only_for_agreeing_copies_of_one_album(
+        self,
+        rules: Rules,
+        first: dict[str, Any],
+        second: dict[str, Any],
+        proposals: list[list[str]],
+    ) -> None:
+        keeper = best()
+        result = evaluate_unit(
+            unit(keeper, member("b.mp3", **first), member("c.mp3", **second)), rules
+        )
+
+        releases = [a.changes for a in result.actions if a.facet == "release"]
+        assert sorted(sorted(c["after"] for c in one) for one in releases) == proposals
+
+    def test_a_merged_release_records_every_copy_it_drew_from(self, rules: Rules) -> None:
+        keeper = best()
+        one = member("b.mp3", album="L", year="1999")
+        two = member("c.mp3", album="L", track_number="3")
+
+        result = evaluate_unit(unit(keeper, one, two), rules)
+
+        (merged,) = [a for a in result.actions if a.facet == "release"]
+        assert merged.evidence["field_sources"] == {
+            "year": [str(fid(one))],
+            "track_number": [str(fid(two))],
+        }
+        assert set(merged.evidence["source_revisions"]) == {str(fid(one)), str(fid(two))}
+        # Neither copy may be removed before what it lends has been taken.
+        removals = [a for a in result.actions if a.type == QUARANTINE]
+        assert [a.depends_on for a in removals] == [(merged.id,), (merged.id,)]
 
     def test_a_possibly_truncated_value_is_not_copied(self, rules: Rules) -> None:
         keeper = member("a.mp3", artist="A", title="T", album="L", comment="c")

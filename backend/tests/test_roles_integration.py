@@ -16,13 +16,18 @@ from typing import TYPE_CHECKING
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import ProgrammingError
+from sqlalchemy.orm import sessionmaker
 
+from tests.planning_catalogue import pair_of_copies
 from trackledger.config import ConfigurationError
+from trackledger.persistence.planning import DecisionVerb, Verdict
 from trackledger.persistence.roles import ensure_roles
+from trackledger.planning.decisions import confirm_preview, create_preview, decide, revoke
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Engine
 
+    from tests.planning_catalogue import Catalogue
     from trackledger.config import Settings
 
 pytestmark = pytest.mark.integration
@@ -98,6 +103,34 @@ class TestPrivilegesAreEnforced:
                 pytest.raises(Exception, match="permission denied"),
             ):
                 connection.execute(text("CREATE TABLE should_not_exist (id int)"))
+        finally:
+            engine.dispose()
+
+    def test_api_role_can_decide_about_a_proposal_but_not_change_it(
+        self, catalogue: Catalogue, role_settings: Settings
+    ) -> None:
+        pair_of_copies(catalogue)
+        catalogue.run()
+        ensure_roles(catalogue.engine, role_settings)
+        engine = _connect_as(catalogue.engine, "trackledger_api", API_PASSWORD)
+        try:
+            (action_id,) = catalogue.current().values()
+            with sessionmaker(engine).begin() as session:
+                decide(session, catalogue.library_id, action_id, Verdict.REJECTED)
+                revoke(session, catalogue.library_id, action_id)
+                preview = create_preview(
+                    session,
+                    catalogue.library_id,
+                    verb=DecisionVerb.APPROVE,
+                    action_type="quarantine_file",
+                    evidence_classes=["payload"],
+                )
+                confirm_preview(session, catalogue.library_id, preview.id, 1)
+            with (
+                engine.connect() as connection,
+                pytest.raises(ProgrammingError, match="permission denied"),
+            ):
+                connection.execute(text("UPDATE action SET status = 'stale'"))
         finally:
             engine.dispose()
 

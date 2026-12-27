@@ -22,12 +22,16 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from alembic import command as alembic_command
 from sqlalchemy import text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from tests import database_probe
+from tests.planning_catalogue import PASSWORD as PLANNING_PASSWORD
+from tests.planning_catalogue import Catalogue
 from trackledger.config import Settings, get_settings, load_settings
+from trackledger.persistence.catalogue import Library
 from trackledger.persistence.engine import create_database_engine
 from trackledger.persistence.schema import alembic_config
+from trackledger.planning.policies import ensure_policies
 from trackledger.redaction import clear_secrets
 
 if TYPE_CHECKING:
@@ -161,3 +165,22 @@ def _reset_schema(engine: Engine) -> None:
     with engine.begin() as connection:
         connection.execute(text("DROP SCHEMA public CASCADE"))
         connection.execute(text("CREATE SCHEMA public"))
+
+
+@pytest.fixture
+def catalogue(migrated_engine: Engine, test_database_url: str) -> Catalogue:
+    settings = load_settings(
+        _env_file=None,
+        DATABASE_URL=test_database_url,
+        TRACKLEDGER_OWNER_USERNAME="owner",
+        TRACKLEDGER_OWNER_PASSWORD=PLANNING_PASSWORD,
+        TRACKLEDGER_ALLOW_INSECURE_COOKIES="true",
+    )
+    factory = sessionmaker(migrated_engine, expire_on_commit=False)
+    with factory.begin() as session:
+        library = Library(name="Planning", root_path="/music")
+        session.add(library)
+        session.flush()
+        ensure_policies(session, library, settings)
+        library_id = library.id
+    return Catalogue(migrated_engine, settings, factory, library_id)

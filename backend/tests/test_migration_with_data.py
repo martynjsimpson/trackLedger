@@ -18,6 +18,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import sessionmaker
 
+from tests.planning_catalogue import pair_of_copies
 from trackledger.analysis.reservations import acquire, release
 from trackledger.catalogue.scanner import Scanner
 from trackledger.config import load_settings
@@ -29,12 +30,16 @@ from trackledger.persistence.analysis import (
 )
 from trackledger.persistence.catalogue import File, FileRevision, Library, ScanMode
 from trackledger.persistence.library import ensure_library
+from trackledger.persistence.planning import ActionDecision, DecisionVerb
 from trackledger.persistence.schema import alembic_config, current_revision, expected_head
+from trackledger.planning.decisions import confirm_preview, create_preview
 
 if TYPE_CHECKING:
     from alembic.config import Config
     from sqlalchemy.engine import Engine
     from sqlalchemy.orm import Session
+
+    from tests.planning_catalogue import Catalogue
 
 pytestmark = pytest.mark.integration
 
@@ -134,6 +139,33 @@ class TestDowngradeAfterASimulation:
         alembic_command.upgrade(config, "head")
 
         assert current_revision(migrated_engine) == expected_head()
+
+
+class TestDowngradeAfterDecisions:
+    def test_the_decisions_go_and_the_proposals_stay(
+        self, catalogue: Catalogue, test_database_url: str
+    ) -> None:
+        pair_of_copies(catalogue)
+        catalogue.run()
+        config = alembic_config(test_database_url)
+        with catalogue.factory.begin() as session:
+            preview = create_preview(
+                session,
+                catalogue.library_id,
+                verb=DecisionVerb.APPROVE,
+                action_type="quarantine_file",
+                evidence_classes=["payload"],
+            )
+            confirm_preview(session, catalogue.library_id, preview.id, 1)
+        before = catalogue.published()
+
+        alembic_command.downgrade(config, "0009")
+        alembic_command.upgrade(config, "head")
+
+        assert current_revision(catalogue.engine) == expected_head()
+        assert catalogue.published() == before
+        with catalogue.factory() as session:
+            assert session.scalars(select(ActionDecision)).all() == []
 
 
 class TestLibraryFromAnEarlierSchema:

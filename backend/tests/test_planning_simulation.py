@@ -7,150 +7,31 @@ database in ``test_planning_evaluate.py`` (ADR-0029, ADR-0031, ADR-0032).
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
-from sqlalchemy.orm import sessionmaker
 
+from tests.planning_catalogue import PASSWORD, pair_of_copies
 from trackledger.analysis import reservations
 from trackledger.analysis.review import lock_review, pair_group_key
-from trackledger.config import load_settings
 from trackledger.persistence.analysis import (
-    DuplicateGroup,
-    DuplicateGroupMember,
     OperationKind,
     PairDecision,
     ReviewDecision,
 )
 from trackledger.persistence.base import utc_now
-from trackledger.persistence.catalogue import File, FileRevision, FileTags, Library
+from trackledger.persistence.catalogue import Library
 from trackledger.persistence.planning import Action, Policy, PolicyKind, SimulationRun
 from trackledger.planning import simulate
 from trackledger.planning.conflicts import conflict_counts, conflict_members
 from trackledger.planning.policies import PolicyError, current_policies, ensure_policies
 
 if TYPE_CHECKING:
-    from sqlalchemy.engine import Engine
-
-    from trackledger.config import Settings
+    from tests.planning_catalogue import Catalogue
 
 pytestmark = pytest.mark.integration
-
-PASSWORD = "planning-password"
-
-
-@dataclass
-class Catalogue:
-    engine: Engine
-    settings: Settings
-    factory: sessionmaker[Any]
-    library_id: uuid.UUID
-
-    def file(self, path: str, **tags: str) -> tuple[uuid.UUID, uuid.UUID]:
-        with self.factory.begin() as session:
-            record = File(
-                library_id=self.library_id,
-                relative_path=path,
-                normalised_path=path,
-                state="present",
-                kind="audio_supported",
-            )
-            session.add(record)
-            session.flush()
-            revision = FileRevision(
-                file_id=record.id,
-                size_bytes=1000,
-                mtime_ns=1,
-                sha256=uuid.uuid4().hex * 2,
-                parse_status="ok",
-                container="mp3",
-                audio_codec="mp3",
-                bitrate_bps=320_000,
-                bitrate_source="frame_header",
-                observer_version="test",
-            )
-            session.add(revision)
-            session.flush()
-            record.current_revision_id = revision.id
-            session.add(FileTags(revision_id=revision.id, has_tags=True, **tags))
-            return record.id, revision.id
-
-    def group(self, *members: tuple[uuid.UUID, uuid.UUID]) -> str:
-        key = f"payload:{uuid.uuid4().hex}"
-        with self.factory.begin() as session:
-            row = DuplicateGroup(
-                library_id=self.library_id,
-                group_key=key,
-                relation="payload",
-                relation_version="v1",
-                comparison_domain="test",
-                shared_value=uuid.uuid4().hex,
-                member_count=len(members),
-                total_bytes=1,
-            )
-            session.add(row)
-            session.flush()
-            for file_id, revision_id in members:
-                session.add(
-                    DuplicateGroupMember(group_id=row.id, file_id=file_id, revision_id=revision_id)
-                )
-        return key
-
-    def retag(self, revision_id: uuid.UUID, **tags: str | None) -> None:
-        with self.factory.begin() as session:
-            session.execute(
-                update(FileTags).where(FileTags.revision_id == revision_id).values(**tags)
-            )
-
-    def run(self, **kwargs: Any) -> simulate.SimulationResult:
-        settings = kwargs.pop("settings", self.settings)
-        return simulate.run_simulation(self.factory, settings, self.library_id, **kwargs)
-
-    def published(self) -> dict[uuid.UUID, tuple[str, str | None, str]]:
-        """``{id: (status, stale reason, facet)}`` for everything ever published."""
-        with self.factory() as session:
-            return {
-                a.id: (a.status, a.stale_reason, a.facet)
-                for a in session.scalars(select(Action).where(Action.status != "draft"))
-            }
-
-    def current(self) -> dict[str, uuid.UUID]:
-        """``{facet: id}`` of the current proposals."""
-        return {
-            facet: ident
-            for ident, (status, _reason, facet) in self.published().items()
-            if status == "proposed"
-        }
-
-
-@pytest.fixture
-def catalogue(migrated_engine: Engine, test_database_url: str) -> Catalogue:
-    settings = load_settings(
-        _env_file=None,
-        DATABASE_URL=test_database_url,
-        TRACKLEDGER_OWNER_USERNAME="owner",
-        TRACKLEDGER_OWNER_PASSWORD=PASSWORD,
-        TRACKLEDGER_ALLOW_INSECURE_COOKIES="true",
-    )
-    factory = sessionmaker(migrated_engine, expire_on_commit=False)
-    with factory.begin() as session:
-        library = Library(name="Planning", root_path="/music")
-        session.add(library)
-        session.flush()
-        ensure_policies(session, library, settings)
-        library_id = library.id
-    return Catalogue(migrated_engine, settings, factory, library_id)
-
-
-def pair_of_copies(catalogue: Catalogue, folder: str = "a") -> tuple[uuid.UUID, uuid.UUID]:
-    """A better-tagged keeper and a bare copy. Returns their revision ids."""
-    keeper = catalogue.file(f"{folder}/keeper.mp3", artist="A", title="T", album="L")
-    copy = catalogue.file(f"{folder}/copy.mp3", artist="A", title="T")
-    catalogue.group(keeper, copy)
-    return keeper[1], copy[1]
 
 
 class TestLifecycle:
@@ -394,7 +275,7 @@ class TestConflicts:
         with catalogue.factory() as session:
             members = conflict_members(catalogue.library_id)
             found: dict[tuple[str, str], set[uuid.UUID]] = {}
-            for kind, key, ident in session.execute(select(members)):
+            for kind, key, ident, _side in session.execute(select(members)):
                 found.setdefault((kind, key), set()).add(ident)
             counts = conflict_counts(session, catalogue.library_id)
 
@@ -407,6 +288,34 @@ class TestConflicts:
             )
         )
         assert counts["competing_values"] == 0
+
+
+@pytest.mark.parametrize(
+    ("donors", "kind"),
+    [
+        ([{"year": "1999"}, {"track_number": "3"}], "unrelated_release_details"),
+        (
+            [{"year": "1999", "track_number": "3"}, {"year": "2004"}, {"disc_number": "1"}],
+            "competing_values",
+        ),
+    ],
+)
+def test_release_proposals_conflict_under_the_kind_that_says_why(
+    catalogue: Catalogue, donors: list[dict[str, str]], kind: str
+) -> None:
+    """Either way every competitor is named; only a contradiction is competing values."""
+    keeper = catalogue.file("keeper.mp3", artist="A", title="T", album="L")
+    copies = [catalogue.file(f"{n}.mp3", artist="A", **tags) for n, tags in enumerate(donors)]
+    catalogue.group(keeper, *copies)
+
+    catalogue.run()
+
+    members = conflict_members(catalogue.library_id)
+    with catalogue.factory() as session:
+        releases = set(session.scalars(select(Action.id).where(Action.facet == "release")))
+        found = session.execute(select(members.c.kind, members.c.action_id)).all()
+    assert len(releases) == len(donors)
+    assert sorted(found) == sorted((kind, ident) for ident in releases)
 
 
 @pytest.mark.parametrize("busy", ["reserved", "queued"])

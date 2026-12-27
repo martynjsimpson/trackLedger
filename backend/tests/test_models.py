@@ -68,6 +68,10 @@ EXPECTED_TABLES = {
     "action",
     "action_policy",
     "action_dependency",
+    # the owner's decisions about them
+    "action_decision",
+    "decision_preview",
+    "decision_preview_item",
 }
 
 

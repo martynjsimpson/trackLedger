@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import hashlib
 import shutil
+import sys
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -96,6 +98,35 @@ def _source_files(music: Path) -> dict[str, tuple[str, int]]:
         for path in sorted(music.rglob("*"))
         if path.is_file()
     }
+
+
+#: Audit events, process-wide, recorded only while ``_file_access`` is active.
+_WATCHED: list[tuple[str, list[str]]] = []
+
+
+def _audit(event: str, args: tuple[Any, ...]) -> None:
+    if not _WATCHED or not (event == "open" or event.startswith(("os.", "shutil."))):
+        return
+    root, seen = _WATCHED[0]
+    if any(str(arg).startswith(root) for arg in args):
+        seen.append(f"{event} {args[0]}")
+
+
+@contextmanager
+def _file_access(root: Path) -> Iterator[list[str]]:
+    """Every open, rename, removal or metadata change attempted under ``root``.
+
+    Catches the attempt itself, which unchanged bytes and a read-only mode do not.
+    """
+    seen: list[str] = []
+    _WATCHED.append((str(root), seen))
+    try:
+        yield seen
+    finally:
+        _WATCHED.clear()
+
+
+sys.addaudithook(_audit)
 
 
 def _observed(engine: Engine) -> dict[str, list[str]]:
@@ -218,6 +249,47 @@ def test_observed_state_and_evidence_are_unchanged(simulated: dict[str, Any]) ->
 
 def test_the_source_files_are_not_touched(simulated: dict[str, Any]) -> None:
     assert simulated["files_after"] == simulated["files_before"]
+
+
+def test_approving_touches_no_file_on_a_read_only_library(simulated: dict[str, Any]) -> None:
+    from trackledger.api.app import create_app
+
+    music: Path = simulated["music"]
+    paths = [music, *music.rglob("*")]
+    modes = {path: path.stat().st_mode for path in paths}
+    app = create_app(simulated["settings"], engine=simulated["engine"])
+    for path, mode in modes.items():
+        path.chmod(mode & ~0o222)
+    try:
+        with TestClient(app) as client, _file_access(music) as touched:
+            client.post("/api/v1/auth/login", json={"username": "owner", "password": PASSWORD})
+            request = {
+                "verb": "approve",
+                "type": "quarantine_file",
+                "evidence_classes": ["bytes", "payload", "decoded"],
+            }
+            preview = client.post("/api/v1/actions/decisions/previews", json=request).json()
+            confirmed = client.post(
+                f"/api/v1/actions/decisions/previews/{preview['id']}/confirm",
+                json={"expected_count": preview["eligible"]},
+            ).json()
+            (year,) = client.get("/api/v1/actions", params={"facet": "release"}).json()["actions"]
+            single = client.post(
+                f"/api/v1/actions/{year['id']}/decision", json={"verdict": "approved"}
+            )
+            revoked = client.post(f"/api/v1/actions/{year['id']}/decision/revoke")
+        # A control, so that an empty record above means something.
+        with _file_access(music) as control:
+            files_after = _source_files(music)
+    finally:
+        for path, mode in modes.items():
+            path.chmod(mode)
+
+    assert (confirmed["applied"], confirmed["skipped"]) == (10, 0)
+    assert {n["code"]: n["count"] for n in preview["notices"]} == {"dependency_undecided": 2}
+    assert (single.status_code, revoked.status_code) == (200, 200)
+    assert control and touched == []
+    assert files_after == simulated["files_before"]
 
 
 def test_a_removal_waits_for_what_is_taken_from_that_copy(simulated: dict[str, Any]) -> None:
