@@ -3,7 +3,7 @@
 // Two things on the Duplicates page that carry meaning rather than layout, and
 // that were verified in a browser once and never guarded: a score is labelled by
 // the method that produced it (a tag match is not "audio similarity"), and a
-// refusal names the groups that caused it.
+// refusal says what caused it.
 import { fireEvent, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { DuplicatesPage } from '../../src/pages/DuplicatesPage';
@@ -112,5 +112,18 @@ describe('a refused decision', () => {
     expect(alert.textContent).toContain('every copy would be unwanted');
     expect(alert.textContent).toContain('text:other');
     expect(alert.textContent).toContain('shares a file with bytes:g');
+  });
+});
+
+describe('starting an analysis', () => {
+  it('shows why the server refused to start one', async () => {
+    duplicatesRoutes({
+      [`${API}/duplicates/groups`]: () => json({ total: 0, page: 1, page_size: 25, pages: 1, groups: [] }),
+      [`${API}/analysis/runs`]: () => json({ detail: 'A scan is already running on this library.' }, 409),
+    });
+    renderPage(<DuplicatesPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Analyse' }));
+
+    expect(await screen.findByText('A scan is already running on this library.')).toBeTruthy();
   });
 });
