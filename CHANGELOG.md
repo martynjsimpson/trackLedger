@@ -15,6 +15,45 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+## 0.4.1 — Reviewing proposals
+
+The plan now has a screen. **Simulate once after upgrading**: proposals made by 0.4.0 cannot be
+approved until you do, and the page prompts you. Approving records your decision and nothing
+else. Nothing can carry a plan out yet, and no music file is changed.
+
+### Added
+
+- **A Proposals page.** Start a simulation, follow its progress, and see what it suggests, what
+  it held back and why, and what conflicts. Filter or group by kind of change, evidence,
+  confidence and status.
+- **Review one proposal** with its before and after values, reasons, both files (playable), what
+  it depends on, and every earlier decision about it.
+- **Approve, reject or revoke in bulk.** Choose one kind of change and the evidence you trust,
+  then see the exact list, with its files, groups and exceptions, before confirming. Only what
+  was on that list can be affected. Anything that changed in the meantime is skipped and
+  reported.
+- **Settle a conflict** by choosing one proposal. The ones it would reject are listed first. Two
+  contradictory proposals can never both be approved.
+- Revoking keeps the history. Re-running a simulation keeps your decisions wherever the evidence
+  has not changed, and an approval ends when it has.
+
+### Changed
+
+- Missing album details can now come from several copies when they share the same album title.
+  Details from unrelated releases are never combined, and you are asked to choose.
+- A removal's reason now names the condition that applied, for example that the copy you chose
+  to keep cannot be played.
+
+### Fixed
+
+- Your accepted and declined answers to metadata suggestions are no longer lost when a duplicate
+  group is analysed again. An answer that no longer applies is kept and marked as such.
+
+### Measured
+
+- On a development Mac, with synthetic proposals: approving 12,000 in bulk takes about 1.8 s to
+  preview and 1.8 s to confirm, and 70,000 about 4 s for each. Not measured on a NAS.
+
 ## 0.4.0 — Proposal simulation
 
 The first release of the Planning milestone. TrackLedger can now turn the evidence it holds into
