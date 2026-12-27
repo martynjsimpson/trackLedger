@@ -98,6 +98,9 @@ class JobKind(StrEnum):
     DUPLICATE_ANALYSIS = "duplicate_analysis"
     PEAK_ENVELOPE = "peak_envelope"
 
+    #: Release 0.4. Turns evidence and decisions into proposals.
+    POLICY_SIMULATION = "policy_simulation"
+
 
 class JobEventKind(StrEnum):
     """Lifecycle events recorded against a job."""

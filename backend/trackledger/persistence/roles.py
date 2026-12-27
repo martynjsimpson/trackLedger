@@ -179,6 +179,11 @@ def ensure_roles(engine: Engine, settings: Settings) -> dict[str, str]:
         connection.execute(
             text(f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {worker_ident}")
         )
+        # Rule-set versions are append-only and only this task appends them
+        # (ADR-0030). After the blanket grant, and on every run, because the
+        # default privileges below grant it again.
+        if _table_exists(connection, "policy"):
+            connection.execute(text(f"REVOKE INSERT, UPDATE, DELETE ON policy FROM {worker_ident}"))
 
         # --- Future tables --------------------------------------------------
         # Without default privileges, the next migration's tables would be

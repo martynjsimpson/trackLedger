@@ -325,6 +325,20 @@ class Settings(BaseSettings):
         default="", validation_alias="TRACKLEDGER_KEEPER_PATH_PREFERENCES"
     )
 
+    # -- Policy simulation (release 0.4) -------------------------------------
+
+    #: Evaluation units handled per transaction.
+    simulation_batch_size: int = Field(
+        default=50, ge=1, le=1000, validation_alias="TRACKLEDGER_SIMULATION_BATCH_SIZE"
+    )
+    #: A run producing more proposals than this fails and publishes nothing.
+    simulation_max_proposals: int = Field(
+        default=100_000,
+        ge=1,
+        le=1_000_000,
+        validation_alias="TRACKLEDGER_SIMULATION_MAX_PROPOSALS",
+    )
+
     # -- Single-owner authentication (release 0.2) ---------------------------
     # PRD.md §8.2: deployment-configured credentials, no account setup UI, no
     # defaults. A default password on a NAS application is a vulnerability, not
@@ -574,6 +588,10 @@ class Settings(BaseSettings):
                 "poll_interval_seconds": self.job_poll_interval_seconds,
                 "max_attempts": self.job_max_attempts,
             },
+            "simulation": {
+                "batch_size": self.simulation_batch_size,
+                "max_proposals": self.simulation_max_proposals,
+            },
             "analysis": {
                 "ffmpeg_path": self.ffmpeg_path,
                 "fpcalc_path": self.fpcalc_path,
@@ -686,6 +704,8 @@ _ENV_VARIABLE_BY_FIELD: dict[str, str] = {
     "owner_password": "TRACKLEDGER_OWNER_PASSWORD",
     "session_lifetime_seconds": "TRACKLEDGER_SESSION_LIFETIME_SECONDS",
     "allow_insecure_cookies": "TRACKLEDGER_ALLOW_INSECURE_COOKIES",
+    "simulation_batch_size": "TRACKLEDGER_SIMULATION_BATCH_SIZE",
+    "simulation_max_proposals": "TRACKLEDGER_SIMULATION_MAX_PROPOSALS",
     "api_host": "TRACKLEDGER_API_HOST",
     "api_port": "TRACKLEDGER_API_PORT",
     "build_sha": "TRACKLEDGER_BUILD_SHA",

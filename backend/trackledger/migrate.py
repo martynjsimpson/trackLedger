@@ -38,6 +38,7 @@ from trackledger.persistence.schema import (
     expected_head,
     migration_status,
 )
+from trackledger.planning.policies import ensure_policies
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Engine
@@ -184,6 +185,7 @@ def apply_migrations(settings: Settings, *, wait_seconds: float = _DEFAULT_WAIT_
                 session, version=settings.version, build_sha=settings.build_sha
             )
             library = ensure_library(session, settings)
+            ensure_policies(session, library, settings)
             library_id = library.id
             library_root = library.root_path
 

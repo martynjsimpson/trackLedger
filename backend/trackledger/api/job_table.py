@@ -25,6 +25,8 @@ _ROWS = """
                 when a.id is not null then format('Examined %s pairs · Recorded %s · Built %s groups',
                 a.candidate_pairs_examined,a.pairs_recorded,a.groups_built)
                 when j.kind='accept_keepers' then j.progress_stage
+                when j.kind='policy_simulation' then format('%s proposals · %s conflicts',
+                event.detail->>'proposals_current',event.detail->>'conflicts')
                 when j.kind='recording_review' then format('Checked %s pairs', event.detail->>'checked')
                 when j.kind='peak_envelope' and event.detail->>'status'='superseded' then 'Superseded'
                 when p.status='ok' or (j.kind='peak_envelope' and event.detail->>'status'='ok') then 'Waveform recorded'

@@ -147,8 +147,12 @@ class Worker:
         self._handlers = dict(HANDLERS)
         from trackledger.jobs.keeper_batch import make_keeper_handler
         from trackledger.jobs.recording_review import make_review_handler
+        from trackledger.jobs.simulation_handler import make_simulation_handler
         from trackledger.media.peaks import make_peak_handler
 
+        self._handlers[JobKind.POLICY_SIMULATION.value] = make_simulation_handler(
+            settings, self._factory
+        )
         self._handlers["recording_review"] = make_review_handler(settings, self._factory)
         self._handlers["accept_keepers"] = make_keeper_handler(self._factory)
         self._handlers[JobKind.PEAK_ENVELOPE.value] = make_peak_handler(settings, self._factory)
