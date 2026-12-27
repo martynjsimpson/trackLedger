@@ -114,10 +114,27 @@ None.
 - **WORK-014** - driven in a browser; the time for a 50,000-track preview recorded here.
 - **WORK-012** - a real read-only mount and a real container restart and recreation, with source bytes compared.
 
+### Measured (WORK-014)
+
+50,001 synthetic tracks and 5,000 other files on an Apple M1 Pro, no table statistics: 7.8 to 8.6 s for a preview, 274 MB
+peak, 33 MB stored; slowest statement 1.7 s; pages under 0.04 s, search 0.15 s. Nothing was measured on the NAS.
+
+### Audit result (WORK-012)
+
+- Going from read-only to read-write and back changes no approval, confirmed batch or template, and queues nothing.
+- A batch resting on a changed revision is refused and says so.
+- Two gaps, recorded below: confirming does not check that the library mount is still the same one, and it compares
+  with the last scan rather than the disk.
+
 ## Blockers
 
 None.
 
 ## Deferred items for PM
 
-None yet.
+- (WORK-010) Confirming a batch does not check the library's mount identity, as analysis does. A swapped mount is not
+  noticed until the next scan or analysis.
+- (WORK-010) Confirming compares with the last scan. A file changed since then is not noticed; the 0.7 pre-flight must
+  check the disk.
+- A clash is found in one pass, so a track whose destination is held by a clashing file still reads "would change".
+  WORK-060 must handle it.
