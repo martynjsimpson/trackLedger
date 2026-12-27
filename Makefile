@@ -98,7 +98,7 @@ stack-logs: ## Follow the development stack's logs
 	docker compose -f compose.dev.yaml logs -f
 
 .PHONY: smoke
-smoke: ## Run the smoke test against the running development stack
+smoke: ## Run the smoke test on the development stack; clears its approvals
 	./scripts/smoke-test.sh http://127.0.0.1:$${WEB_PORT:-8080} fixtures/music
 
 .PHONY: verify-backend
