@@ -33,9 +33,16 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from trackledger.logging import get_logger
-from trackledger.persistence.analysis import LibraryOperation, OperationKind
+from trackledger.persistence.analysis import (
+    AnalysisRun,
+    AnalysisStatus,
+    LibraryOperation,
+    OperationKind,
+)
 from trackledger.persistence.base import utc_now
+from trackledger.persistence.catalogue import ScanRun, ScanStatus
 from trackledger.persistence.models import Job, JobState
+from trackledger.persistence.planning import SimulationRun, SimulationStatus
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -48,12 +55,15 @@ __all__ = [
     "acquire",
     "active_operation",
     "blocking_operation",
+    "close_interrupted_runs",
     "reclaim_stale",
     "release",
     "renew",
 ]
 
 _logger = get_logger(__name__)
+
+_INTERRUPTED = "Interrupted: the worker stopped before this finished."
 
 
 class LibraryBusyError(Exception):
@@ -131,6 +141,40 @@ def reclaim_stale(session: Session) -> int:
             detail="their owning jobs are finished or their leases expired",
         )
     return reclaimed
+
+
+def close_interrupted_runs(session: Session, *, library_id: UUID | None = None) -> int:
+    """Mark as failed the run records that no worker is left to finish.
+
+    With ``library_id``, the caller must have just taken that library's
+    reservation: every other run still ``running`` there is then dead. Without
+    it, only runs whose job has stopped being worked on are closed, so reap
+    expired leases first. A jobless run is left for the first form, because
+    nothing here can tell whether it is alive.
+    """
+    held = select(Job.id).where(
+        Job.state.in_([JobState.RUNNING.value, JobState.CANCEL_REQUESTED.value])
+    )
+    closed = 0
+    for model, running, failed in (
+        (ScanRun, ScanStatus.RUNNING, ScanStatus.FAILED),
+        (AnalysisRun, AnalysisStatus.RUNNING, AnalysisStatus.FAILED),
+        (SimulationRun, SimulationStatus.RUNNING, SimulationStatus.FAILED),
+    ):
+        abandoned = (
+            and_(model.job_id.is_not(None), model.job_id.not_in(held))
+            if library_id is None
+            else model.library_id == library_id
+        )
+        result = session.execute(
+            update(model)
+            .where(model.status == running.value, abandoned)
+            .values(status=failed.value, error=_INTERRUPTED, finished_at=func.now())
+        )
+        closed += int(getattr(result, "rowcount", 0) or 0)
+    if closed:
+        _logger.warning("interrupted_runs_closed", count=closed)
+    return closed
 
 
 def active_operation(session: Session, library_id: UUID) -> LibraryOperation | None:
@@ -241,6 +285,10 @@ def acquire(
             raise LibraryBusyError(holder_row.kind, holder_row.job_id) from exc
         # The winner released between the violation and the query.
         raise LibraryBusyError(kind.value, job_id) from exc
+
+    # A retried job makes a new run record, so its predecessor's would otherwise
+    # read as running beside it. Callers add their own record after this.
+    close_interrupted_runs(session, library_id=library_id)
 
     _logger.info(
         "library_reserved",

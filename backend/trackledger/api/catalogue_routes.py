@@ -975,6 +975,12 @@ def overview(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
 
     scanned = last_scan is not None and last_scan.files_seen > 0
     running = last_scan is not None and last_scan.status == "running"
+    # An interrupted scan records no counts, which says nothing about whether
+    # an earlier one measured the library.
+    if not scanned and not running:
+        scanned = (
+            session.scalar(select(ScanRun.id).where(ScanRun.files_seen > 0).limit(1)) is not None
+        )
 
     metrics: list[MetricState] = []
 
@@ -1138,6 +1144,7 @@ def overview(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
                 "files_failed": last_scan.files_failed,
                 "files_missing": last_scan.files_missing,
                 "errors": last_scan.errors,
+                "error": last_scan.error,
                 "inaccessible_paths": list(last_scan.inaccessible_paths),
                 "started_at": last_scan.started_at.isoformat(),
                 "finished_at": last_scan.finished_at.isoformat() if last_scan.finished_at else None,

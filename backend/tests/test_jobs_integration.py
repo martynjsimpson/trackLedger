@@ -239,6 +239,19 @@ class TestLeaseReaping:
         queue.reap_expired_leases(db_session)
         assert _job(db_session, job.id).state == JobState.FAILED.value
 
+    def test_cancels_an_expired_job_whose_cancellation_was_never_honoured(
+        self, db_session: Session
+    ) -> None:
+        job = queue.enqueue(db_session, kind="synthetic_noop", pool="analysis")
+        db_session.flush()
+        queue.claim(db_session, pool="analysis", worker_id=uuid4(), lease_seconds=-1)
+        queue.cancel(db_session, job.id)
+
+        assert queue.reap_expired_leases(db_session) == 1
+        row = _job(db_session, job.id)
+        assert row.state == JobState.CANCELLED.value
+        assert row.finished_at is not None
+
     def test_leaves_live_leases_alone(self, db_session: Session) -> None:
         queue.enqueue(db_session, kind="synthetic_noop", pool="analysis")
         db_session.flush()

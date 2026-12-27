@@ -740,6 +740,28 @@ def _overview_metrics(client: Any) -> dict[str, Any]:
     return {m["key"]: m for m in client.get(f"{API_PREFIX}/catalogue/overview").json()["metrics"]}
 
 
+class TestInterruptedScan:
+    def test_a_scan_that_recorded_no_counts_does_not_unmeasure_the_library(
+        self, client: Any, catalogue: Session
+    ) -> None:
+        library_id = catalogue.scalars(select(Library.id)).one()
+        catalogue.add(
+            ScanRun(
+                library_id=library_id,
+                mode="incremental",
+                status="failed",
+                error="Interrupted: the worker stopped before this finished.",
+            )
+        )
+        catalogue.commit()
+
+        overview = client.get(f"{API_PREFIX}/catalogue/overview").json()
+        metrics = {metric["key"]: metric for metric in overview["metrics"]}
+
+        assert metrics["missing_artist"]["state"] == "ok"
+        assert overview["last_scan"]["error"].startswith("Interrupted")
+
+
 class TestCompositionReconciles:
     """ADR-0013's rule, extended to the breakdown 0.2.5 adds.
 

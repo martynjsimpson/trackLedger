@@ -676,8 +676,9 @@ class Scanner:
                 {"path": path, "error": reason} for path, reason in traversal.inaccessible
             ]
             run.finished_at = utc_now()
-            if errors:
-                run.error = "; ".join(errors[:5])
+            # Cleared too: a stalled worker may finish a run already closed as
+            # interrupted.
+            run.error = "; ".join(errors[:5]) if errors else None
 
 
 def run_scan(

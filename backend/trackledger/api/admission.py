@@ -53,7 +53,7 @@ def refuse_if_busy(session: Session, library_id: UUID, kind: str) -> None:
         )
 
     # A queued job holds no reservation yet. An expired lease does not count:
-    # nothing renews or reaps a cancel_requested job whose worker was killed.
+    # its worker is gone, and maintenance will release the job.
     pending = session.scalar(
         select(Job.id)
         .where(
