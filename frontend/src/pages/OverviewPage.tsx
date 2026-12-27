@@ -399,8 +399,13 @@ function Bar({
   );
 }
 
+const UNREADABLE_SHOWN = 5;
+
 function LastScan({ scan }: { scan: ScanSummary }) {
   const incomplete = !scan.coverage_complete;
+  // The API sends every unreadable directory, so the array length is the total.
+  const unreadable = scan.inaccessible_paths?.length ?? 0;
+  const hidden = Math.max(0, unreadable - UNREADABLE_SHOWN);
   return (
     <Card withBorder radius="md" padding="md">
       <Group justify="space-between" mb={incomplete ? 'sm' : 0} wrap="nowrap">
@@ -430,7 +435,7 @@ function LastScan({ scan }: { scan: ScanSummary }) {
           {scan.inaccessible_paths && scan.inaccessible_paths.length > 0 && (
             <Table mt="xs" fz="xs" verticalSpacing={2}>
               <Table.Tbody>
-                {scan.inaccessible_paths.slice(0, 5).map((entry) => (
+                {scan.inaccessible_paths.slice(0, UNREADABLE_SHOWN).map((entry) => (
                   <Table.Tr key={entry.path}>
                     <Table.Td ff="monospace">{entry.path}</Table.Td>
                     <Table.Td c="dimmed">{entry.error}</Table.Td>
@@ -438,6 +443,12 @@ function LastScan({ scan }: { scan: ScanSummary }) {
                 ))}
               </Table.Tbody>
             </Table>
+          )}
+          {hidden > 0 && (
+            <Text size="xs" mt={4}>
+              Showing {UNREADABLE_SHOWN} of {unreadable.toLocaleString()} unreadable directories;{' '}
+              {hidden.toLocaleString()} more {hidden === 1 ? 'is' : 'are'} not shown here.
+            </Text>
           )}
         </Alert>
       )}

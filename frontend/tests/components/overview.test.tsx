@@ -136,17 +136,35 @@ describe('the last scan when it did not go cleanly', () => {
     expect(screen.getByText('Missing').nextSibling?.textContent).toBe('0');
   });
 
-  it('lists the unreadable directories it names, and stops at five of eight', async () => {
+  async function alertFor(unreadable: number) {
+    const inaccessible_paths = Array.from({ length: unreadable }, (_, n) => ({
+      path: `Unreadable/${n}`, error: 'Permission denied',
+    }));
     mockFetch({
-      [`${API}/catalogue/overview`]: () => json({ library, last_scan: scan, metrics: [] }),
+      [`${API}/catalogue/overview`]: () =>
+        json({ library, last_scan: { ...scan, inaccessible_paths }, metrics: [] }),
       [`${API}/jobs`]: () => json({ total: 0, jobs: [] }),
     });
     renderWithProviders(<OverviewPage onOpenFilter={() => undefined} />);
+    return (await screen.findByText('Coverage was incomplete')).closest('[role="alert"]');
+  }
 
-    await screen.findByText('Coverage was incomplete');
+  it.each([
+    [6, 'Showing 5 of 6 unreadable directories; 1 more is not shown here.'],
+    [12, 'Showing 5 of 12 unreadable directories; 7 more are not shown here.'],
+  ])('names five of %i unreadable directories and says how many it left out', async (count, line) => {
+    const alert = await alertFor(count);
     expect(screen.getAllByText('Permission denied')).toHaveLength(5);
     expect(screen.getByText('Unreadable/0')).toBeTruthy();
     expect(screen.queryByText('Unreadable/5')).toBeNull();
+    expect(alert?.textContent).toContain(line);
+  });
+
+  it('names all of exactly five unreadable directories and claims nothing was left out', async () => {
+    const alert = await alertFor(5);
+    expect(screen.getAllByText('Permission denied')).toHaveLength(5);
+    expect(screen.getByText('Unreadable/4')).toBeTruthy();
+    expect(alert?.textContent).not.toMatch(/not shown here/);
   });
 
   it('shows a clean scan with no alert', async () => {
