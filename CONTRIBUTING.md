@@ -12,6 +12,7 @@ writing code.
 - [Project layout](#project-layout)
 - [Work management](#work-management)
 - [Verification](#verification)
+- [What earns a test](#what-earns-a-test)
 - [Branches and commits](#branches-and-commits)
 - [Pull requests](#pull-requests)
 - [Architecture decision records](#architecture-decision-records)
@@ -159,6 +160,75 @@ already run, and the development container publishes it on `127.0.0.1` only. If 
 database there under those credentials, set `TRACKLEDGER_TEST_DATABASE_URL` to the database you want used
 before running pytest.
 
+## What earns a test
+
+The suite is an asset and a liability at once. Every test is read on every failure, updated on every
+refactor, and run on every release — so a test that cannot fail for a reason that matters is not
+neutral. It is a standing cost with no return.
+
+**The admission test, which settles most cases:** a plausible mistake in the behaviour this test
+asserts would make it fail, and would not already make another test fail first.
+
+If no such mistake exists, the test is asserting that the code is shaped the way it is shaped. Write
+nothing. If such a mistake exists but another test already catches it, the behaviour is covered — a
+second assertion of it buys nothing and bills you twice.
+
+### Do not write a test for
+
+- **Declarations.** A SQLAlchemy column, relationship or constraint, a Pydantic field type, a FastAPI
+  dependency wired into a route. The declaration *is* the behaviour, and a test restating it fails only
+  when someone edits it deliberately.
+- **Library behaviour.** `mutagen` parsing a tag, SQLAlchemy emitting SQL, Pydantic rejecting a wrong
+  type, FastAPI returning 422. Those are their maintainers' tests. Ours start where our logic starts.
+- **Pure delegation.** A function whose whole body forwards to another, already-tested function. Test
+  the destination.
+- **Mistakes we do not make.** The suite earns its keep against the errors this codebase actually
+  produces — transaction boundaries, stale decisions, scans that stop part way, identity across
+  revisions. It does not need to prove that Python can add.
+
+### One behaviour, one tier
+
+An integration test is the expensive tier: it needs a real PostgreSQL and it is the slowest thing in
+`make verify`. It earns its place when **the interaction is the behaviour** — a transaction boundary, a
+commit boundary, a migration, a query's result shape, a concurrency outcome, a route's contract with
+its client.
+
+It does not earn its place as a second opinion on a domain rule that a unit test already holds. Where a
+rule is reachable without a database, that is where it is asserted; the API test above it asserts only
+what the API adds — the status code, the serialised shape, the authorisation.
+
+Four rules in the duplicate-review code are currently asserted twice, once below and once through HTTP:
+that a group cannot be emptied, that a decision is recorded, that a decision can be revoked, and that a
+later decision supersedes an earlier one. Neither test in any of those pairs is badly written. There are
+simply two of each, and the second one costs a database. `test_an_unknown_group_is_a_404` is the
+counter-example that belongs exactly where it is: nothing below the API can assert it.
+
+### Removing a test
+
+Tests that fail the admission test are removed, by whoever owns the test tree, as ordinary work. The
+suite is maintained, not accumulated.
+
+Remove without asking:
+
+- a test that duplicates another's coverage — the lower tier is the one kept,
+- a test that asserts implementation shape rather than behaviour; the tell is that it fails under a
+  refactoring that changes no behaviour,
+- a test for behaviour that no longer exists.
+
+**Never delete a failing test.** A failing test is a finding: either the code is wrong or the test's
+premise is, and both of those are reported, not resolved by deletion. The same holds for a test whose
+purpose cannot be determined — that is a question for whoever wrote it, and an unexplained test is
+removed only once someone has established what it was protecting.
+
+Every removal is reported with the path, what the test asserted, and which clause above it failed. A
+deletion that goes unreported is indistinguishable from a regression in the safety net, which is the one
+thing the suite exists to prevent.
+
+### What is not a target
+
+There is no coverage percentage to reach and no test count to hit. A work item whose tests substantially
+exceed its implementation is a signal to re-read this section, not a bar cleared.
+
 ## Branches and commits
 
 `main` is the default branch and is always expected to be deployable. Work happens on a branch, never directly
@@ -257,7 +327,9 @@ A change is done when:
 
 - [ ] Its acceptance criteria are met.
 - [ ] `make verify` passes, and you ran it.
-- [ ] Tests cover the new behaviour, including its failure paths.
+- [ ] The new behaviour and its failure paths are covered by tests that meet
+      [What earns a test](#what-earns-a-test), and any test that no longer does has been removed and
+      the removal reported.
 - [ ] Migrations are reproducible: `upgrade head`, `downgrade base`, `upgrade head` again, with no model drift.
 - [ ] Documentation and `.env.example` match the code.
 - [ ] [`CHANGELOG.md`](CHANGELOG.md) records what shipped, and the verification bar in
