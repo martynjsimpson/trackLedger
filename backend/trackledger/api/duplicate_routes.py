@@ -44,6 +44,7 @@ from trackledger.analysis.review import (
     candidates_for_group,
     current_candidate_pair,
     decide_pair,
+    group_members,
     group_state,
     lock_review,
     pair_group_key,
@@ -734,6 +735,19 @@ def get_group(
         .scalars()
         .all()
     )
+    revisions = dict(group_members(session, library.id, key))
+    kept_revision = (
+        revisions.get(recommendation.recommended_file_id)
+        if recommendation is not None
+        and recommendation.outcome == KeeperOutcome.RECOMMENDED.value
+        and recommendation.recommended_file_id is not None
+        else None
+    )
+    applies = {
+        row.id: row.target_revision_id == kept_revision
+        and row.source_revision_id in revisions.values()
+        for row in suggestions
+    }
     decisions = (
         session.execute(
             select(ReviewDecision)
@@ -790,8 +804,17 @@ def get_group(
                 "proposed_asset_sha256": row.proposed_asset_sha256,
                 "conflict": row.conflict,
                 "conflicting_values": list(row.conflicting_values),
-                "rationale": row.rationale,
+                "rationale": (
+                    row.rationale
+                    if applies[row.id] or row.intent == InheritanceIntent.PROPOSED.value
+                    else (
+                        f"You {row.intent} this, and your answer is kept. It no longer "
+                        "matches this group: the recommended keeper or the copy it came "
+                        "from has changed."
+                    )
+                ),
                 "intent": row.intent,
+                "applies": applies[row.id],
             }
             for row in suggestions
         ],
