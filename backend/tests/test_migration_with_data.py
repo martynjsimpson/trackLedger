@@ -55,18 +55,25 @@ def _mp3() -> Path:
 
 
 def _wait_for_older_snapshots(engine: Engine) -> None:
-    """CREATE INDEX includes a deleted row while an older snapshot, such as autovacuum's, is open."""
-    deadline = time.monotonic() + 30
+    """CREATE INDEX includes a deleted row that an older snapshot might still see.
+
+    That is any snapshot taken in this database before the delete, such as
+    autovacuum's, and any new one while a transaction older than the delete is
+    open anywhere on the server.
+    """
+    deadline = time.monotonic() + 60
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
-        deleted_by = connection.execute(text("SELECT pg_current_xact_id()::xid")).scalar_one()
-        while connection.execute(
+        after = connection.execute(text("SELECT pg_current_xact_id()::text")).scalar_one()
+        while not connection.execute(
             text(
-                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
-                "AND pid <> pg_backend_pid() AND age(backend_xmin) > age(CAST(:x AS xid))"
+                "SELECT pg_snapshot_xmin(pg_current_snapshot()) > CAST(:after AS xid8) "
+                "AND NOT EXISTS (SELECT FROM pg_stat_activity "
+                "WHERE datname = current_database() AND pid <> pg_backend_pid() "
+                "AND age(backend_xmin) >= age(CAST(CAST(:after AS xid8) AS xid)))"
             ),
-            {"x": str(deleted_by)},
+            {"after": after},
         ).scalar_one():
-            assert time.monotonic() < deadline, "another session held the test database open"
+            assert time.monotonic() < deadline, "an older transaction stayed open on the server"
             time.sleep(0.1)
 
 

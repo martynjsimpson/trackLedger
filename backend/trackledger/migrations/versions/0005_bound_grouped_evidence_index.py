@@ -22,7 +22,7 @@ that data. That is the whole finding. Deleting derived evidence to get past
 the failure was considered and rejected: a migration that destroys data to
 make itself succeed is worse than one that stops and explains. The deliberate
 remedy, for a runbook, is to run `DELETE FROM file_evidence WHERE mechanism =
-'fingerprint'` and then downgrade, with nothing else using the database: an
+'fingerprint'` and then downgrade, with nothing else using the server: an
 open transaction older than the DELETE keeps the rows visible to CREATE INDEX,
 and it fails the same way. Against an empty schema, as in the
 upgrade/downgrade/upgrade round trip, it succeeds.
