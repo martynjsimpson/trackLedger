@@ -157,8 +157,9 @@ So anything listening on port **55432** that accepts the user `trackledger` with
 has a database named `trackledger_test` is at risk from a direct `pytest` run. That port is deliberately
 non-standard — 55432 rather than PostgreSQL's 5432 — precisely so it cannot collide with a PostgreSQL you
 already run, and `make dev-db` publishes it on `127.0.0.1` only. The development stack in `compose.dev.yaml`
-publishes its database on **55433** by default, so the fallback does not reach it; setting `DEV_DB_PORT` to
-55432, in `.env` or the shell, puts it back in range. If you do keep your own database on 55432 under those
+publishes its database on **55433** by default, so the fallback does not reach it. To move that port, set
+`DEV_DB_PORT` in `.env`, and never to 55432. Do not export it in the shell: `make` reads the same variable
+for the test database, so an export moves both. If you do keep your own database on 55432 under those
 credentials, set `TRACKLEDGER_TEST_DATABASE_URL` to the database you want used before running pytest.
 
 ## What earns a test
