@@ -64,7 +64,11 @@ function Body({
     onChanged();
   };
   // One mutation for all three, so only the latest refusal is ever on screen.
-  const act = useMutation<unknown, Error, Act>({
+  const act = useMutation<
+    { id: string; dependents_flagged?: { count: number; action_ids: string[] } },
+    Error,
+    Act
+  >({
     mutationFn: (step) =>
       step === 'revoke'
         ? api.revokeProposalDecision(id)
@@ -91,6 +95,14 @@ function Body({
   const conflicting = data.blocked === 'conflicting' && verdict === undefined;
   const busy = act.isPending;
   const failure = act.error;
+  const flagged = act.variables === 'revoke' ? act.data?.dependents_flagged : undefined;
+  const awaited = data.predecessors.filter(
+    (row) =>
+      row.status === 'proposed' &&
+      row.decision !== 'rejected' &&
+      !(row.decision === 'approved' && row.applies),
+  );
+  const waiting = verdict === 'approved' && data.waiting_count > 0;
 
   return (
     <Stack gap="lg">
@@ -115,11 +127,51 @@ function Body({
           Another proposal disagrees with this approval. Revoke it or reject the other one.
         </Alert>
       )}
-      {data.blocked && data.status === 'proposed' && (
+      {data.needs_revalidation && (
+        <Alert color="yellow" title="Needs revalidation">
+          <Stack gap="xs" align="flex-start">
+            <Text size="sm">{data.blocked_message}</Text>
+            <Text size="sm">
+              Your approval is kept, but it is left out of the approved view. Simulate again: if the
+              same change is still proposed the approval counts again. If not, it ends and you
+              decide on the new proposal.
+            </Text>
+            <Button size="compact-sm" onClick={onSimulate}>
+              Simulate again
+            </Button>
+          </Stack>
+        </Alert>
+      )}
+      {waiting && (
+        <Alert color="blue" title="Waiting on another decision">
+          <Stack gap="xs">
+            <Text size="sm">
+              This approval waits on {data.waiting_count} other{' '}
+              {data.waiting_count === 1 ? 'decision' : 'decisions'}.
+              {!data.needs_revalidation &&
+                !data.contested &&
+                ' It is still included in the approved view.'}
+            </Text>
+            {awaited.map((row) => (
+              <Group key={row.id} gap="xs" wrap="nowrap" align="flex-start">
+                <Text size="xs" style={{ minWidth: 0, flex: 1, overflowWrap: 'anywhere' }}>
+                  {TYPE_LABEL[row.type]}: {row.target_path}
+                </Text>
+                <Button size="compact-xs" variant="light" onClick={() => onOpen(row.id)}>
+                  Open
+                </Button>
+              </Group>
+            ))}
+          </Stack>
+        </Alert>
+      )}
+      {data.blocked && data.status === 'proposed' && !data.needs_revalidation && (
         <Alert color="yellow" title="Cannot be approved as it stands">
           <Stack gap="xs" align="flex-start">
             <Text size="sm">{data.blocked_message}</Text>
-            {['rules_changed', 'source_changed', 'decision_changed'].includes(data.blocked) && (
+            {['rules_changed', 'source_changed', 'copies_changed', 'decision_changed'].includes(
+              data.blocked,
+            ) && (
               <Button size="compact-sm" onClick={onSimulate}>
                 Simulate again
               </Button>
@@ -127,7 +179,7 @@ function Body({
           </Stack>
         </Alert>
       )}
-      {data.type === 'quarantine_file' && data.undecided_dependency_count > 0 && (
+      {data.type === 'quarantine_file' && data.undecided_dependency_count > 0 && !waiting && (
         <Alert color="blue">
           Something is still to be copied from this file, and that proposal is undecided. See
           &ldquo;Waits for&rdquo; below.
@@ -213,6 +265,32 @@ function Body({
             </Alert>
           )}
         </Stack>
+      )}
+
+      {flagged && flagged.count > 0 && (
+        <Alert color="yellow" title="Approval revoked. Other approvals depend on it">
+          <Stack gap="xs">
+            <Text size="sm">
+              {flagged.count === 1
+                ? '1 approved change now waits on a decision here.'
+                : `${flagged.count.toLocaleString()} approved changes now wait on a decision here.`}{' '}
+              Nothing was revoked for you.
+              {flagged.count > flagged.action_ids.length &&
+                ` The first ${flagged.action_ids.length} are listed.`}
+            </Text>
+            {flagged.action_ids.map((dependent, index) => (
+              <Group key={dependent} gap="xs" wrap="nowrap" align="flex-start">
+                <Text size="xs" style={{ minWidth: 0, flex: 1, overflowWrap: 'anywhere' }}>
+                  {data.successors.find((row) => row.id === dependent)?.target_path ??
+                    `Dependent proposal ${index + 1}`}
+                </Text>
+                <Button size="compact-xs" variant="light" onClick={() => onOpen(dependent)}>
+                  Open
+                </Button>
+              </Group>
+            ))}
+          </Stack>
+        </Alert>
       )}
 
       {/* Outside the block above: the reload may show a proposal that has no buttons. */}

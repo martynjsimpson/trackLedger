@@ -128,6 +128,17 @@ export function groupRow(key: string) {
   };
 }
 
+export function fileProjection(id: string) {
+  return {
+    file_id: id, path: `/music/${id}.flac`,
+    state: {
+      observed: 'present', approved: 'present', all_proposed: 'present',
+      approved_action_id: null, proposed_action_id: null,
+    },
+    fields: [], not_applied: [], waiting: [],
+  };
+}
+
 /** The routes every mounted-app test needs; a test overrides what it cares about. */
 export function appRoutes(overrides: Record<string, RouteHandler> = {}): Record<string, RouteHandler> {
   return {
@@ -135,6 +146,7 @@ export function appRoutes(overrides: Record<string, RouteHandler> = {}): Record<
     [`${API}/auth/logout`]: () => json({ authenticated: false }),
     [`${API}/catalogue/files`]: (r) => {
       if (r.url.split('?')[0]?.endsWith('/audio')) return new Response(new Uint8Array(1), { status: 206 });
+      if (r.url.endsWith('/projection')) return json(fileProjection('f1'));
       if (r.url.split('?')[0] !== `${API}/catalogue/files`) return json(fileDetail('f1'));
       const page = Number(new URL(r.url, 'http://x').searchParams.get('page') ?? '1');
       return json({ total: 150, page, page_size: 50, pages: 3, files: [catalogueFile('f1'), catalogueFile('f2')] });

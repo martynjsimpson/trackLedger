@@ -16,7 +16,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { CataloguePage } from '../../src/pages/CataloguePage';
 import { DuplicatesPage } from '../../src/pages/DuplicatesPage';
-import { API, fileDetail, groupRow, installDomPolyfills, json, mockFetch } from '../support/app';
+import { API, fileDetail, fileProjection, groupRow, installDomPolyfills, json, mockFetch } from '../support/app';
 import { mockCatalogue, playableFile, renderPage } from '../support/catalogue';
 import { withMediaFake } from '../support/media';
 
@@ -33,7 +33,9 @@ function mountCatalogue(files: ReturnType<typeof playableFile>[]) {
   const net = mockCatalogue(files, {
     pages: 1,
     extra: {
-      [`${API}/catalogue/files/`]: () => json({ ...fileDetail('f1'), playable: true, revision_id: 'f1-rev' }),
+      [`${API}/catalogue/files/`]: (r) => r.url.endsWith('/projection')
+        ? json(fileProjection('f1'))
+        : json({ ...fileDetail('f1'), playable: true, revision_id: 'f1-rev' }),
     },
   });
   renderPage(<CataloguePage />);

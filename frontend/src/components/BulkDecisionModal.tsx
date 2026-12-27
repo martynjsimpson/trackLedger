@@ -100,6 +100,21 @@ function Body({
             </Text>
             <Counts rows={result.skips} />
           </Alert>
+          {!!result.dependents_flagged && (
+            <Alert color="yellow" title="Other approvals depend on these">
+              <Text size="sm">
+                Approved changes now waiting on another decision:{' '}
+                {result.dependents_flagged.toLocaleString()}. Nothing else was revoked. Find them
+                with the “Waiting on another decision” filter.
+              </Text>
+            </Alert>
+          )}
+          {preview.verb === 'revoke' && result.dependents_flagged === null && (
+            <Text size="sm">
+              To see whether other approvals now wait on these, use the “Waiting on another
+              decision” filter.
+            </Text>
+          )}
           {result.skipped > 0 && (
             <Rows previewId={preview.id} type={preview.type} sections={['skipped']} />
           )}

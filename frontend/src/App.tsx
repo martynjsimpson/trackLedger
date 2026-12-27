@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api } from './api';
 import { LoginPage } from './pages/LoginPage';
 import { OverviewPage } from './pages/OverviewPage';
-import { CataloguePage } from './pages/CataloguePage';
+import { CataloguePage, type CatalogueTarget } from './pages/CataloguePage';
 import { DuplicatesPage } from './pages/DuplicatesPage';
 import { ProposalsPage } from './pages/ProposalsPage';
 import { JobsPage } from './pages/JobsPage';
@@ -62,7 +62,7 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
   const client = useQueryClient();
   const [opened, { toggle }] = useDisclosure();
   const [page, setPage] = useState<Page>('overview');
-  const [catalogueIssue, setCatalogueIssue] = useState('');
+  const [catalogueTarget, setCatalogueTarget] = useState<CatalogueTarget>({});
   const playback = usePlayback();
 
   // The one place a session ends. Clearing the query cache and clearing
@@ -101,7 +101,11 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
       setPage('duplicates');
       return;
     }
-    setCatalogueIssue(issue);
+    openCatalogue({ issue });
+  };
+
+  const openCatalogue = (target: CatalogueTarget) => {
+    setCatalogueTarget(target);
     setPage('catalogue');
   };
 
@@ -149,7 +153,7 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
                 label={item.label}
                 description={item.description}
                 onClick={() => {
-                  if (item.key !== 'catalogue') setCatalogueIssue('');
+                  if (item.key !== 'catalogue') setCatalogueTarget({});
                   setPage(item.key);
                 }}
               />
@@ -160,9 +164,16 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
 
       <AppShell.Main>
         {page === 'overview' && <OverviewPage onOpenFilter={openIssue} />}
-        {page === 'catalogue' && <CataloguePage key={catalogueIssue} initialIssue={catalogueIssue} />}
+        {page === 'catalogue' && (
+          <CataloguePage
+            key={JSON.stringify(catalogueTarget)}
+            initialIssue={catalogueTarget.issue}
+            initialView={catalogueTarget.view}
+            initialState={catalogueTarget.state}
+          />
+        )}
         {page === 'duplicates' && <DuplicatesPage />}
-        {page === 'proposals' && <ProposalsPage />}
+        {page === 'proposals' && <ProposalsPage onOpenCatalogue={openCatalogue} />}
         {page === 'jobs' && <JobsPage />}
         {page === 'settings' && <SettingsPage />}
       </AppShell.Main>

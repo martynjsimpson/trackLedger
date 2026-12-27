@@ -148,12 +148,87 @@ export interface FileDetail extends CatalogueFile {
   }[];
 }
 
+/** Which state of the catalogue is shown: what is on disk, or a projection. */
+export type CatalogueView = 'observed' | 'approved' | 'all_proposed';
+
+export interface ProjectedChange {
+  field: string;
+  observed: string | null;
+  projected: string | null;
+  action_id: string;
+  approved: boolean;
+}
+
+export interface ListedFile extends CatalogueFile {
+  projected_changes?: ProjectedChange[];
+}
+
 export interface FilePage {
   total: number;
   page: number;
   page_size: number;
   pages: number;
-  files: CatalogueFile[];
+  view?: CatalogueView;
+  files: ListedFile[];
+}
+
+export interface ProjectionMetric {
+  key: string;
+  label: string;
+  observed: number;
+  approved: number;
+  all_proposed: number;
+  filter: string | null;
+}
+
+export interface LibraryProjection {
+  simulated: boolean;
+  last_run_finished_at: string | null;
+  metrics: ProjectionMetric[];
+  approved: {
+    applied: number;
+    files_affected: number;
+    needs_revalidation: number;
+    contested: number;
+    waiting: number;
+  };
+  all_proposed: {
+    applied: number;
+    files_affected: number;
+    out_of_date: number;
+    conflicting: number;
+  };
+  rejected: number;
+}
+
+export interface FileProjection {
+  file_id: string;
+  path: string;
+  state: {
+    observed: string;
+    approved: string;
+    all_proposed: string;
+    approved_action_id: string | null;
+    proposed_action_id: string | null;
+  };
+  fields: {
+    field: string;
+    observed: string | null;
+    approved: string | null;
+    all_proposed: string | null;
+    approved_action_id: string | null;
+    proposed_action_id: string | null;
+  }[];
+  not_applied: {
+    action_id: string;
+    type: ActionType;
+    facet: string;
+    changes: ProposalChange[];
+    decision: Verdict | null;
+    reason: string;
+    message: string;
+  }[];
+  waiting: { action_id: string; count: number }[];
 }
 
 export interface JobActivity extends Pick<Job,'job_id'|'kind'|'state'|'started_at'|'finished_at'|'subject'|'error'> {
@@ -258,6 +333,8 @@ export interface CatalogueFilter {
   format?: string;
   /** Codec family: mp3, flac, aac or alac. Allowlisted server-side. */
   codec?: string;
+  /** Omitted means observed. */
+  view?: CatalogueView;
   sort?: string;
   direction?: 'asc' | 'desc';
   page?: number;
@@ -641,6 +718,9 @@ export interface ProposalSummary {
   files_affected: number;
   last_run: SimulationRun | null;
   inputs_changed: string[];
+  needs_revalidation: number;
+  approval_ended: number;
+  waiting: number;
 }
 
 export interface ProposalDecision {
@@ -685,6 +765,9 @@ export interface Proposal {
   blocked: string | null;
   blocked_message: string | null;
   contested: boolean;
+  /** Approved, but something it rests on has changed. */
+  needs_revalidation: boolean;
+  waiting_count: number;
 }
 
 export interface RelatedProposal {
@@ -695,6 +778,8 @@ export interface RelatedProposal {
   reason: string;
   changes: ProposalChange[];
   target_path: string;
+  decision: Verdict | null;
+  applies: boolean;
 }
 
 export interface CompetingProposal {
@@ -733,6 +818,9 @@ export interface ProposalFilter {
   confidence?: string;
   facet?: string;
   has_conflict?: boolean;
+  needs_revalidation?: boolean;
+  approval_ended?: boolean;
+  waiting?: boolean;
   sort?: string;
   direction?: 'asc' | 'desc';
   page?: number;
@@ -754,6 +842,9 @@ export interface BulkSelection {
   decision?: Verdict;
   facet?: string;
   has_conflict?: boolean;
+  needs_revalidation?: boolean;
+  approval_ended?: boolean;
+  waiting?: boolean;
 }
 
 export interface CodeCount {
@@ -808,6 +899,8 @@ export interface BulkResult {
   skipped: number;
   skips: CodeCount[];
   confirmed_at: string;
+  /** Null when the result is re-read rather than returned by the confirm. */
+  dependents_flagged?: number | null;
 }
 
 export const TERMINAL_JOB_STATES = ['succeeded', 'failed', 'cancelled'] as const;
@@ -915,10 +1008,12 @@ export const api = {
     request<BrowsePage>(`/catalogue/browse${query({ by, ...params })}`),
   distribution: () => request<Distribution>('/catalogue/distribution'),
   file: (id: string) => request<FileDetail>(`/catalogue/files/${id}`),
+  fileProjection: (id: string) => request<FileProjection>(`/catalogue/files/${id}/projection`),
+  libraryProjection: () => request<LibraryProjection>('/catalogue/projection'),
   selection: (
     filter: Pick<
       CatalogueFilter,
-      'search' | 'state' | 'issue' | 'artist' | 'album' | 'format' | 'codec'
+      'search' | 'state' | 'issue' | 'artist' | 'album' | 'format' | 'codec' | 'view'
     >,
   ) =>
     request<{ count: number; truncated: boolean; file_ids: string[] }>('/catalogue/selection', {
@@ -965,7 +1060,10 @@ export const api = {
       { method: 'POST', body: JSON.stringify({ verdict, reject_competing: rejectCompeting }) },
     ),
   revokeProposalDecision: (id: string) =>
-    request<ProposalDecision>(`/actions/${id}/decision/revoke`, { method: 'POST' }),
+    request<ProposalDecision & { dependents_flagged?: { count: number; action_ids: string[] } }>(
+      `/actions/${id}/decision/revoke`,
+      { method: 'POST' },
+    ),
   previewDecisions: (selection: BulkSelection) =>
     request<DecisionPreview>('/actions/decisions/previews', {
       method: 'POST',

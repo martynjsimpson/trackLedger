@@ -9,8 +9,10 @@ import {
   type DecisionPreview, type EvidenceClass, type Job, type ProposalFilter, type ProposalGroupBy,
   type ProposalSummary, type Verdict,
 } from '../api';
+import type { CatalogueTarget } from './CataloguePage';
 import { BulkDecisionModal } from '../components/BulkDecisionModal';
 import { ProposalDrawer } from '../components/ProposalDrawer';
+import { VIEW_LABEL } from '../components/projection';
 import { ResetFiltersButton } from '../components/ResetFiltersButton';
 import { SortableHeader, useTableSort } from '../components/SortableHeader';
 import {
@@ -27,6 +29,7 @@ interface Filters {
   confidence: Confidence | '';
   facet: string;
   conflict: '' | 'true' | 'false';
+  attention: Attention | '';
 }
 
 const UNFILTERED: Filters = {
@@ -36,6 +39,7 @@ const UNFILTERED: Filters = {
   confidence: '',
   facet: '',
   conflict: '',
+  attention: '',
 };
 
 const STATUS_LABEL: Record<Status, string> = {
@@ -44,6 +48,25 @@ const STATUS_LABEL: Record<Status, string> = {
   rejected: 'Rejected',
   stale: 'Out of date',
 };
+
+type Attention = 'needs_revalidation' | 'approval_ended' | 'waiting';
+
+const ATTENTION_LABEL: Record<Attention, string> = {
+  needs_revalidation: 'Needs revalidation',
+  approval_ended: 'Approval ended',
+  waiting: 'Waiting on another decision',
+};
+
+/** The only status each of these can match. */
+const ATTENTION_STATUS: Record<Attention, Status> = {
+  needs_revalidation: 'approved',
+  approval_ended: 'undecided',
+  waiting: 'approved',
+};
+
+/** The part of a list or bulk request that narrows to one of the above. */
+const attentionQuery = (attention: Attention | '') =>
+  attention === '' ? {} : { [attention]: true };
 
 const FACETS = [
   'state', 'release', 'artwork', 'artist', 'title', 'genre', 'bpm', 'musical_key', 'comment',
@@ -82,12 +105,20 @@ function toQuery(filters: Filters): ProposalFilter {
     confidence: filters.confidence,
     facet: filters.facet,
     has_conflict: filters.conflict === '' ? undefined : filters.conflict === 'true',
+    ...attentionQuery(filters.attention),
   };
 }
 
-const DATA_KEYS = ['proposals', 'proposal-groups', 'proposal-summary', 'simulation'];
+const DATA_KEYS = [
+  'proposals', 'proposal-groups', 'proposal-summary', 'simulation', 'proposal',
+  'projection', 'file-projection', 'files', 'file',
+];
 
-export function ProposalsPage() {
+export function ProposalsPage({
+  onOpenCatalogue,
+}: {
+  onOpenCatalogue?: (target: CatalogueTarget) => void;
+}) {
   const client = useQueryClient();
   const jobs = useQuery({
     queryKey: ['jobs'],
@@ -200,7 +231,15 @@ export function ProposalsPage() {
         </Alert>
       )}
 
-      {data && simulated && <Review summary={data} onSimulate={simulate} onChanged={refresh} />}
+      {data && simulated && (
+        <Review
+          summary={data}
+          busy={busy}
+          onSimulate={simulate}
+          onChanged={refresh}
+          onOpenCatalogue={onOpenCatalogue}
+        />
+      )}
     </Stack>
   );
 }
@@ -319,12 +358,16 @@ function RunSummary({
 
 function Review({
   summary,
+  busy,
   onSimulate,
   onChanged,
+  onOpenCatalogue,
 }: {
   summary: ProposalSummary;
+  busy: boolean;
   onSimulate: () => void;
   onChanged: () => void;
+  onOpenCatalogue?: (target: CatalogueTarget) => void;
 }) {
   const [filters, setFilters] = useState(UNFILTERED);
   const [groupBy, setGroupBy] = useState<ProposalGroupBy | ''>('');
@@ -333,8 +376,17 @@ function Review({
   const sorting = useTableSort({ initial: 'path', onSortChange: () => setPage(1) });
 
   const change = (next: Partial<Filters>) => {
-    setFilters((current) => ({ ...current, ...next }));
+    setFilters((current) => {
+      const merged = { ...current, ...next };
+      if (next.attention) merged.status = ATTENTION_STATUS[next.attention];
+      else if (next.status && next.attention === undefined) merged.attention = '';
+      return merged;
+    });
     setPage(1);
+  };
+  const showOnly = (attention: Attention) => {
+    change({ ...UNFILTERED, attention });
+    setGroupBy('');
   };
   const filtered = JSON.stringify(filters) !== JSON.stringify(UNFILTERED);
 
@@ -387,6 +439,50 @@ function Review({
 
   return (
     <>
+      {summary.needs_revalidation > 0 && (
+        <Alert
+          color="yellow"
+          title={
+            summary.needs_revalidation === 1
+              ? '1 approval needs revalidation'
+              : `${summary.needs_revalidation.toLocaleString()} approvals need revalidation`
+          }
+        >
+          <Stack gap="xs" align="flex-start">
+            <Text size="sm">
+              Something these approvals rest on has changed, so they are left out of the approved
+              view. Simulate again: an approval counts again if the same change is still proposed.
+            </Text>
+            <Group gap="xs">
+              <Button size="compact-sm" disabled={busy} onClick={onSimulate}>
+                Simulate again
+              </Button>
+              <Button
+                size="compact-sm"
+                variant="default"
+                onClick={() => showOnly('needs_revalidation')}
+              >
+                Show which need revalidation
+              </Button>
+            </Group>
+          </Stack>
+        </Alert>
+      )}
+      {summary.approval_ended > 0 && (
+        <Alert color="yellow" title="Some earlier approvals ended">
+          <Stack gap="xs" align="flex-start">
+            <Text size="sm">
+              {summary.approval_ended === 1
+                ? '1 proposal replaces one you had approved. It waits for your decision.'
+                : `${summary.approval_ended.toLocaleString()} proposals replace ones you had approved. They wait for your decision.`}
+            </Text>
+            <Button size="compact-sm" variant="default" onClick={() => showOnly('approval_ended')}>
+              Show them
+            </Button>
+          </Stack>
+        </Alert>
+      )}
+
       <RunSummary
         summary={summary}
         onShowConflicts={() => {
@@ -394,6 +490,8 @@ function Review({
           setGroupBy('');
         }}
       />
+
+      <WhatWouldChange onOpenCatalogue={onOpenCatalogue} />
 
       <Group gap="sm" align="flex-end">
         <NativeSelect
@@ -438,6 +536,12 @@ function Review({
             { value: 'true', label: 'Conflicting only' },
             { value: 'false', label: 'Without conflicts' },
           ]}
+        />
+        <NativeSelect
+          label="Needing attention"
+          value={filters.attention}
+          onChange={(e) => change({ attention: e.currentTarget.value as Attention | '' })}
+          data={options(ATTENTION_LABEL, 'Everything')}
         />
         <NativeSelect
           label="Group by"
@@ -561,15 +665,27 @@ function Review({
                                   {row.contested ? 'Now contradicted' : 'Conflicts'}
                                 </Badge>
                               )}
+                              {row.needs_revalidation && (
+                                <Badge size="sm" variant="light" color="yellow">
+                                  Needs revalidation
+                                </Badge>
+                              )}
                               {row.blocked && row.status === 'proposed' && (
                                 <Text size="xs" c="yellow">
                                   {row.blocked_message}
                                 </Text>
                               )}
-                              {row.undecided_dependency_count > 0 && (
-                                <Text size="xs" c="dimmed">
-                                  Waits on {row.undecided_dependency_count} undecided
+                              {row.decision?.verdict === 'approved' && row.waiting_count > 0 ? (
+                                <Text size="xs">
+                                  Waiting on {row.waiting_count} other{' '}
+                                  {row.waiting_count === 1 ? 'decision' : 'decisions'}
                                 </Text>
+                              ) : (
+                                row.undecided_dependency_count > 0 && (
+                                  <Text size="xs" c="dimmed">
+                                    Waits on {row.undecided_dependency_count} undecided
+                                  </Text>
+                                )
                               )}
                             </Stack>
                           </Table.Td>
@@ -622,6 +738,88 @@ function Review({
   );
 }
 
+/** The library as it is beside both projections, with what each one leaves out. */
+function WhatWouldChange({
+  onOpenCatalogue,
+}: {
+  onOpenCatalogue?: (target: CatalogueTarget) => void;
+}) {
+  const { data, error } = useQuery({ queryKey: ['projection'], queryFn: api.libraryProjection });
+  const views = ['observed', 'approved', 'all_proposed'] as const;
+  const n = (value: number) => value.toLocaleString();
+  return (
+    <Card withBorder radius="md" padding="md">
+      <Stack gap="xs">
+        <Title order={5}>What this would change</Title>
+        {error && <Alert color="red">{error.message}</Alert>}
+        {data && (
+          <>
+            <Text size="sm">
+              The last two columns are projected. Your files have not changed.
+            </Text>
+            <Table.ScrollContainer minWidth={300}>
+              <Table verticalSpacing={4} horizontalSpacing={6}>
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th>Files</Table.Th>
+                    {views.map((view) => (
+                      <Table.Th key={view}>{VIEW_LABEL[view]}</Table.Th>
+                    ))}
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {data.metrics.map((metric) => {
+                    // Only where the catalogue can list exactly the files counted.
+                    const target: CatalogueTarget | null =
+                      metric.key === 'set_aside'
+                        ? { state: 'quarantined' }
+                        : metric.filter
+                          ? { issue: metric.filter }
+                          : null;
+                    return (
+                      <Table.Tr key={metric.key}>
+                        <Table.Td>{metric.label}</Table.Td>
+                        {views.map((view) => (
+                          <Table.Td key={view}>
+                            {target && onOpenCatalogue ? (
+                              <Button
+                                variant="subtle"
+                                size="compact-sm"
+                                aria-label={`${metric.label}, ${VIEW_LABEL[view].toLowerCase()}: ${n(metric[view])}`}
+                                onClick={() => onOpenCatalogue({ ...target, view })}
+                              >
+                                {n(metric[view])}
+                              </Button>
+                            ) : (
+                              n(metric[view])
+                            )}
+                          </Table.Td>
+                        ))}
+                      </Table.Tr>
+                    );
+                  })}
+                </Table.Tbody>
+              </Table>
+            </Table.ScrollContainer>
+            <Text size="sm">
+              <b>{VIEW_LABEL.approved}:</b> {n(data.approved.applied)} included, covering{' '}
+              {n(data.approved.files_affected)} files. Left out: {n(data.approved.needs_revalidation)}{' '}
+              needing revalidation, {n(data.approved.contested)} contradicted by another proposal.
+              Included but waiting on another decision: {n(data.approved.waiting)}.
+            </Text>
+            <Text size="sm">
+              <b>{VIEW_LABEL.all_proposed}:</b> {n(data.all_proposed.applied)} included, covering{' '}
+              {n(data.all_proposed.files_affected)} files. Left out:{' '}
+              {n(data.all_proposed.out_of_date)} out of date, {n(data.all_proposed.conflicting)}{' '}
+              conflicting, {n(data.rejected)} rejected.
+            </Text>
+          </>
+        )}
+      </Stack>
+    </Card>
+  );
+}
+
 /** Chooses a scope and asks the server for the exact list it covers. */
 function Bulk({ filters, onChanged }: { filters: Filters; onChanged: () => void }) {
   const every = Object.keys(EVIDENCE_LABEL) as EvidenceClass[];
@@ -648,6 +846,7 @@ function Bulk({ filters, onChanged }: { filters: Filters; onChanged: () => void 
       decision,
       facet: filters.facet || undefined,
       has_conflict: filters.conflict === '' ? undefined : filters.conflict === 'true',
+      ...attentionQuery(filters.attention),
     };
     make.mutate(selection);
   };

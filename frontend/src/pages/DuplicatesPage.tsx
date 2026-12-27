@@ -138,7 +138,8 @@ export function DuplicatesPage() {
 
   const start = useMutation({
     mutationFn: (mode: 'incremental' | 'full') => api.startAnalysis(mode),
-    onSuccess: refresh,
+    // A refusal usually means a job this page has not seen yet.
+    onSettled: refresh,
   });
 
   const groups = useQuery({
@@ -275,6 +276,8 @@ export function DuplicatesPage() {
           </Tooltip>
         </Group>
       </Group>
+
+      {start.error && <Alert color="red">{start.error.message}</Alert>}
 
       {job && (
         <Alert color="blue" title="Analysis is running">
