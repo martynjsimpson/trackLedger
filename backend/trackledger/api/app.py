@@ -33,6 +33,7 @@ from trackledger.api.auth import (
     owner_password_hash,
 )
 from trackledger.api.catalogue_routes import catalogue_router
+from trackledger.api.decision_routes import decision_router
 from trackledger.api.deps import OwnerDep, SessionDep
 from trackledger.api.duplicate_routes import duplicate_router
 from trackledger.api.job_table import router as job_table_router
@@ -155,6 +156,7 @@ def create_app(settings: Settings, *, engine: Engine | None = None) -> FastAPI:
     app.include_router(duplicate_router, prefix=API_PREFIX)
     app.include_router(media_router, prefix=API_PREFIX)
     app.include_router(planning_router, prefix=API_PREFIX)
+    app.include_router(decision_router, prefix=API_PREFIX)
     app.include_router(job_table_router, prefix=API_PREFIX)
     return app
 

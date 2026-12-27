@@ -41,6 +41,7 @@ from trackledger.persistence.catalogue import (
 )
 from trackledger.persistence.planning import (
     Action,
+    ActionDecision,
     ActionDependency,
     ActionPolicy,
     ActionStatus,
@@ -48,9 +49,10 @@ from trackledger.persistence.planning import (
     SimulationRun,
     SimulationStatus,
     StaleReason,
+    Verdict,
 )
 from trackledger.planning import evaluate
-from trackledger.planning.conflicts import conflict_counts
+from trackledger.planning.conflicts import conflict_counts, favour_hash_joins
 from trackledger.planning.policies import load_current
 
 if TYPE_CHECKING:
@@ -421,6 +423,7 @@ def _write_drafts(
 
 def _publish(session: Session, library_id: UUID, run_id: UUID) -> dict[str, int]:
     """Make this run's proposals the current ones, all at once."""
+    favour_hash_joins(session)
     proposed, stale = ActionStatus.PROPOSED.value, ActionStatus.STALE.value
     now = utc_now()
     session.execute(
@@ -459,6 +462,20 @@ def _publish(session: Session, library_id: UUID, run_id: UUID) -> dict[str, int]
             .execution_options(synchronize_session=False)
         )
         counts[name] = int(getattr(result, "rowcount", 0) or 0)
+    # An approval ends with its proposal's currency; a rejection does not (ADR-0033).
+    ended = session.execute(
+        update(ActionDecision)
+        .where(
+            ActionDecision.action_id == Action.id,
+            ActionDecision.library_id == library_id,
+            ActionDecision.verdict == Verdict.APPROVED.value,
+            ActionDecision.revoked_at.is_(None),
+            Action.status == stale,
+        )
+        .values(revoked_at=now, revoke_reason=Action.stale_reason)
+        .execution_options(synchronize_session=False)
+    )
+    counts["approvals_ended"] = int(getattr(ended, "rowcount", 0) or 0)
     counts["proposals_current"] = (
         session.scalar(
             select(func.count())

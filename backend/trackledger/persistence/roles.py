@@ -71,6 +71,11 @@ _API_WRITE_GRANTS: dict[str, str] = {
     "pair_decision": "INSERT, UPDATE",
     "inheritance_suggestion": "UPDATE",
     "keeper_recommendation": "INSERT, UPDATE",
+    # Release 0.4.1 — decisions about proposals. ``action`` itself stays
+    # read-only here (ADR-0033).
+    "action_decision": "INSERT, UPDATE",
+    "decision_preview": "INSERT, UPDATE",
+    "decision_preview_item": "INSERT, UPDATE",
 }
 
 

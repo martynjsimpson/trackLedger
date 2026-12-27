@@ -50,6 +50,7 @@ from trackledger.logging import bind_context, clear_context, get_logger
 from trackledger.persistence.engine import create_database_engine
 from trackledger.persistence.models import JobKind
 from trackledger.persistence.schema import migration_status
+from trackledger.planning.decisions import prune_previews
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Engine
@@ -420,8 +421,14 @@ class Worker:
                     older_than_seconds=self.settings.worker_heartbeat_stale_seconds
                     * _HEARTBEAT_RETENTION_MULTIPLE,
                 )
-            if reaped or pruned:
-                _logger.info("worker_maintenance", leases_reaped=reaped, heartbeats_pruned=pruned)
+                previews = prune_previews(session)
+            if reaped or pruned or previews:
+                _logger.info(
+                    "worker_maintenance",
+                    leases_reaped=reaped,
+                    heartbeats_pruned=pruned,
+                    previews_pruned=previews,
+                )
         except Exception as exc:
             _logger.warning("worker_maintenance_failed", error=str(exc))
 

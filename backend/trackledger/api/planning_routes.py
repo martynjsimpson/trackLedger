@@ -11,7 +11,7 @@ import uuid
 from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import aliased
 
 from trackledger.analysis import reservations
@@ -30,6 +30,7 @@ from trackledger.persistence.models import Job, JobKind, JobState
 from trackledger.persistence.planning import (
     Action,
     ActionBasis,
+    ActionDecision,
     ActionDependency,
     ActionPolicy,
     ActionStatus,
@@ -39,14 +40,29 @@ from trackledger.persistence.planning import (
     PolicyKind,
     SimulationRun,
     SimulationStatus,
+    Verdict,
 )
 from trackledger.planning.conflicts import (
     CONFLICT_MEANING,
     ConflictKind,
     conflict_counts,
     conflict_members,
+    conflicted_ids,
+    favour_hash_joins,
+    is_one_of,
+    opposing_pairs,
 )
+from trackledger.planning.decisions import (
+    CONFIDENCE_LABEL,
+    Confidence,
+    confidence_of,
+    evidence_classes_for,
+    filter_conditions,
+    has_verdict,
+)
+from trackledger.planning.evaluate import EVALUATOR_VERSION
 from trackledger.planning.policies import current_policies
+from trackledger.planning.validity import BLOCKED_MEANING, Blocked, validity
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -55,7 +71,7 @@ if TYPE_CHECKING:
 
     from trackledger.persistence.catalogue import Library
 
-__all__ = ["planning_router"]
+__all__ = ["competing_entries", "current_library", "decision_body", "planning_router"]
 
 _logger = get_logger(__name__)
 
@@ -109,7 +125,7 @@ _PageSize = Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)]
 _Direction = Annotated[str, Query(pattern="^(asc|desc)$")]
 
 
-def _library(session: Session) -> Library:
+def current_library(session: Session) -> Library:
     library = resolve_library(session)
     if library is None:
         raise HTTPException(
@@ -173,6 +189,7 @@ def _run_summary(session: Session, run: SimulationRun) -> dict[str, Any]:
                 "proposals_reused",
                 "proposals_superseded",
                 "proposals_withdrawn",
+                "approvals_ended",
                 "conflicts",
             )
         },
@@ -192,7 +209,7 @@ def _run_summary(session: Session, run: SimulationRun) -> dict[str, Any]:
 @planning_router.post("/simulations", status_code=status.HTTP_202_ACCEPTED)
 def start_simulation(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
     """Enqueue a simulation of the current rule sets."""
-    library = _library(session)
+    library = current_library(session)
     held = reservations.blocking_operation(session, library.id)
     if held is not None:
         raise HTTPException(
@@ -237,7 +254,7 @@ def list_simulations(
     sort: Annotated[str, Query(max_length=32)] = "started_at",
     direction: _Direction = "desc",
 ) -> dict[str, Any]:
-    library = _library(session)
+    library = current_library(session)
     ordering = _ordering(_RUN_SORTS, sort, direction)
     where = SimulationRun.library_id == library.id
     total = session.scalar(select(func.count()).select_from(SimulationRun).where(where)) or 0
@@ -256,7 +273,7 @@ def list_simulations(
 
 def _run(session: Session, run_id: uuid.UUID) -> SimulationRun:
     run = session.get(SimulationRun, run_id)
-    if run is None or run.library_id != _library(session).id:
+    if run is None or run.library_id != current_library(session).id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such simulation.")
     return run
 
@@ -303,6 +320,29 @@ def _file_refs(session: Session, ids: set[uuid.UUID]) -> dict[uuid.UUID, Any]:
     }
 
 
+def decision_body(decision: ActionDecision) -> dict[str, Any]:
+    return {
+        "id": str(decision.id),
+        "verdict": decision.verdict,
+        "source": decision.source,
+        "note": decision.note,
+        "decided_at": _iso(decision.decided_at),
+    }
+
+
+def _active_decisions(
+    session: Session, ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, ActionDecision]:
+    return {
+        d.action_id: d
+        for d in session.scalars(
+            select(ActionDecision).where(
+                ActionDecision.action_id.in_(ids), ActionDecision.revoked_at.is_(None)
+            )
+        )
+    }
+
+
 def _rows(
     session: Session, library_id: uuid.UUID, actions: Sequence[Action]
 ) -> list[dict[str, Any]]:
@@ -310,9 +350,7 @@ def _rows(
     ids = [a.id for a in actions]
     if not ids:
         return []
-    files = _file_refs(
-        session, {f for a in actions for f in (a.target_file_id, a.counterpart_file_id)}
-    )
+    favour_hash_joins(session)
     members = conflict_members(library_id)
     conflicts: dict[uuid.UUID, int] = dict(
         session.execute(
@@ -338,6 +376,48 @@ def _rows(
         policies.setdefault(action_id, []).append(
             {"kind": kind, "policy_id": str(policy_id), "version": version}
         )
+
+    decisions = _active_decisions(session, ids)
+    verdicts = {action_id: d.verdict for action_id, d in decisions.items()}
+    # A rejected proposal is in no conflict, yet approving it may still be refused.
+    rejected = [i for i in ids if verdicts.get(i) == Verdict.REJECTED.value]
+    opposed: set[uuid.UUID] = set(conflicts)
+    if rejected:
+        pairs = opposing_pairs(library_id, rejected, with_rejected=True).subquery()
+        opposed.update(session.scalars(select(pairs.c.action_id)))
+    # Everything from here looks up this page's ids only.
+    favour_hash_joins(session, on=False)
+    files = _file_refs(
+        session, {f for a in actions for f in (a.target_file_id, a.counterpart_file_id)}
+    )
+    checked = validity(library_id, ids)
+    blocked: dict[uuid.UUID, str | None] = dict(
+        session.execute(select(checked.c.action_id, checked.c.code)).all()
+    )
+    for action_id in opposed:
+        blocked[action_id] = blocked.get(action_id) or Blocked.CONFLICTING.value
+
+    predecessor = aliased(Action)
+    undecided: dict[uuid.UUID, int] = dict(
+        session.execute(
+            select(ActionDependency.successor_id, func.count())
+            .join(predecessor, predecessor.id == ActionDependency.predecessor_id)
+            .where(
+                ActionDependency.successor_id.in_(ids),
+                predecessor.status == ActionStatus.PROPOSED.value,
+                ~select(ActionDecision.id)
+                .where(
+                    ActionDecision.action_id == predecessor.id,
+                    ActionDecision.revoked_at.is_(None),
+                )
+                .exists(),
+            )
+            .group_by(ActionDependency.successor_id)
+        ).all()
+    )
+
+    def why(code: str | None) -> str | None:
+        return None if code is None else BLOCKED_MEANING[Blocked(code)]
 
     def ref(file_id: uuid.UUID, revision_id: uuid.UUID) -> dict[str, Any]:
         return {
@@ -368,6 +448,12 @@ def _rows(
             "policies": policies.get(a.id, []),
             "conflict_count": conflicts.get(a.id, 0),
             "dependency_count": dependencies.get(a.id, 0),
+            "undecided_dependency_count": undecided.get(a.id, 0),
+            "decision": decision_body(decisions[a.id]) if a.id in decisions else None,
+            "confidence": confidence_of(a.evidence_class).value,
+            "blocked": blocked.get(a.id),
+            "blocked_message": why(blocked.get(a.id)),
+            "contested": verdicts.get(a.id) == Verdict.APPROVED.value and a.id in conflicts,
             "source_changed": changed(a.target_file_id, a.target_revision_id)
             or changed(a.counterpart_file_id, a.counterpart_revision_id),
             "created_at": _iso(a.created_at),
@@ -377,11 +463,15 @@ def _rows(
     ]
 
 
+_DecisionFilter = Annotated[str | None, Query(pattern="^(undecided|approved|rejected)$")]
+_State = Annotated[str, Query(alias="status", pattern="^(proposed|stale)$")]
+
+
 @planning_router.get("/actions")
 def list_actions(
     session: SessionDep,
     _owner: OwnerDep,
-    state: Annotated[str, Query(alias="status", pattern="^(proposed|stale)$")] = "proposed",
+    state: _State = "proposed",
     action_type: Annotated[ActionType | None, Query(alias="type")] = None,
     facet: Annotated[str | None, Query(max_length=32)] = None,
     basis: ActionBasis | None = None,
@@ -389,32 +479,34 @@ def list_actions(
     file_id: uuid.UUID | None = None,
     policy_id: uuid.UUID | None = None,
     has_conflict: bool | None = None,
+    decision: _DecisionFilter = None,
+    confidence: Confidence | None = None,
     page: _Page = 1,
     page_size: _PageSize = 50,
     sort: Annotated[str, Query(max_length=32)] = "path",
     direction: _Direction = "asc",
 ) -> dict[str, Any]:
     """Published proposals. ``file_id`` matches either side of a proposal."""
-    library = _library(session)
+    library = current_library(session)
+    favour_hash_joins(session)
     ordering = _ordering(_ACTION_SORTS, sort, direction)
-    where = [Action.library_id == library.id, Action.status == state]
-    for column, value in (
-        (Action.type, action_type),
-        (Action.facet, facet),
-        (Action.basis, basis),
-        (Action.evidence_class, evidence_class),
-    ):
-        if value is not None:
-            where.append(column == str(value))
-    if file_id is not None:
-        where.append(or_(Action.target_file_id == file_id, Action.counterpart_file_id == file_id))
-    if policy_id is not None:
-        where.append(
-            Action.id.in_(select(ActionPolicy.action_id).where(ActionPolicy.policy_id == policy_id))
-        )
-    if has_conflict is not None:
-        conflicted = select(conflict_members(library.id).c.action_id)
-        where.append(Action.id.in_(conflicted) if has_conflict else Action.id.not_in(conflicted))
+    where = [
+        *filter_conditions(
+            library.id,
+            action_type=action_type,
+            facet=facet,
+            basis=basis,
+            evidence_classes=None if evidence_class is None else [evidence_class.value],
+            file_id=file_id,
+            policy_id=policy_id,
+            has_conflict=has_conflict,
+        ),
+        Action.status == state,
+    ]
+    if decision is not None:
+        where.append(has_verdict(decision))
+    if confidence is not None:
+        where.append(Action.evidence_class.in_(evidence_classes_for(confidence)))
 
     total = session.scalar(select(func.count()).select_from(Action).where(*where)) or 0
     actions = session.scalars(
@@ -426,6 +518,132 @@ def list_actions(
         .limit(page_size)
     ).all()
     return {"actions": _rows(session, library.id, actions), **_paged(page, page_size, total)}
+
+
+_TYPE_LABEL = {
+    ActionType.QUARANTINE_FILE.value: "Quarantine",
+    ActionType.SET_TAG_FIELDS.value: "Fill tags",
+    ActionType.SET_ARTWORK.value: "Add artwork",
+}
+_EVIDENCE_LABEL = {
+    EvidenceClass.BYTES.value: "Identical bytes",
+    EvidenceClass.PAYLOAD.value: "Identical encoded audio",
+    EvidenceClass.DECODED.value: "Identical decoded audio",
+    EvidenceClass.OWNER_CONFIRMED.value: "Confirmed by you",
+    EvidenceClass.RULE_ACCEPTED.value: "Accepted by your rules",
+}
+_STATUS_LABEL = {
+    "undecided": "Undecided",
+    "approved": "Approved",
+    "rejected": "Rejected",
+    "stale": "Out of date",
+}
+_GROUP_LABELS: dict[str, dict[str, str]] = {
+    "type": _TYPE_LABEL,
+    "evidence_class": _EVIDENCE_LABEL,
+    "confidence": {c.value: label for c, label in CONFIDENCE_LABEL.items()},
+    "status": _STATUS_LABEL,
+    "facet": {"state": "File state", "artwork": "Artwork", "release": "Release details"},
+}
+
+
+@planning_router.get("/actions/groups")
+def group_actions(
+    session: SessionDep,
+    _owner: OwnerDep,
+    group_by: Annotated[str, Query(pattern="^(type|evidence_class|confidence|status|facet)$")],
+    state: _State = "proposed",
+    action_type: Annotated[ActionType | None, Query(alias="type")] = None,
+    facet: Annotated[str | None, Query(max_length=32)] = None,
+    basis: ActionBasis | None = None,
+    evidence_class: EvidenceClass | None = None,
+    file_id: uuid.UUID | None = None,
+    policy_id: uuid.UUID | None = None,
+    has_conflict: bool | None = None,
+    decision: _DecisionFilter = None,
+    confidence: Confidence | None = None,
+) -> dict[str, Any]:
+    """Counts under the list's filters. Grouping by status ignores status and decision."""
+    library = current_library(session)
+    favour_hash_joins(session)
+    where = filter_conditions(
+        library.id,
+        action_type=action_type,
+        facet=facet,
+        basis=basis,
+        evidence_classes=None if evidence_class is None else [evidence_class.value],
+        file_id=file_id,
+        policy_id=policy_id,
+        has_conflict=has_conflict,
+    )
+    if confidence is not None:
+        where.append(Action.evidence_class.in_(evidence_classes_for(confidence)))
+    if group_by == "status":
+        where.append(Action.status.in_([ActionStatus.PROPOSED.value, ActionStatus.STALE.value]))
+    else:
+        where.append(Action.status == state)
+        if decision is not None:
+            where.append(has_verdict(decision))
+
+    conflicted = is_one_of(Action.id, conflicted_ids(session, library.id))
+    active = aliased(ActionDecision)
+    key: Any
+    if group_by == "status":
+        key = case(
+            (Action.status == ActionStatus.STALE.value, "stale"),
+            else_=func.coalesce(active.verdict, "undecided"),
+        )
+    elif group_by == "confidence":
+        key = case(
+            *((Action.evidence_class.in_(evidence_classes_for(c)), c.value) for c in Confidence)
+        )
+    else:
+        key = {
+            "type": Action.type,
+            "evidence_class": Action.evidence_class,
+            "facet": Action.facet,
+        }[group_by]
+    keyed = (
+        select(
+            key.label("key"),
+            Action.target_file_id.label("target"),
+            case((conflicted, 1)).label("conflicting"),
+        )
+        .select_from(Action)
+        .outerjoin(active, (active.action_id == Action.id) & active.revoked_at.is_(None))
+        .where(*where)
+        .subquery()
+    )
+    found = {
+        row.key: row
+        for row in session.execute(
+            select(
+                keyed.c.key,
+                func.count().label("count"),
+                func.count(func.distinct(keyed.c.target)).label("files"),
+                func.count(keyed.c.conflicting).label("conflicting"),
+            ).group_by(keyed.c.key)
+        )
+    }
+    labels = _GROUP_LABELS[group_by]
+    if group_by == "status":
+        keys = list(labels)
+    else:
+        order = list(labels)
+        keys = sorted(found, key=lambda k: (order.index(k) if k in order else len(order), k))
+    groups = []
+    for name in keys:
+        row = found.get(name)
+        groups.append(
+            {
+                "key": name,
+                "label": labels.get(name, name.replace("_", " ").capitalize()),
+                "count": row.count if row else 0,
+                "files_affected": row.files if row else 0,
+                "conflicting": row.conflicting if row else 0,
+            }
+        )
+    return {"group_by": group_by, "groups": groups}
 
 
 def _inputs_changed(session: Session, library_id: uuid.UUID, run: SimulationRun) -> list[str]:
@@ -460,6 +678,8 @@ def _inputs_changed(session: Session, library_id: uuid.UUID, run: SimulationRun)
         )
     ):
         changed.append("decisions")
+    if run.evaluator_version != EVALUATOR_VERSION:
+        changed.append("evaluator")
     used = {kind: entry["policy_id"] for kind, entry in run.policies.items()}
     now = {kind.value: str(p.id) for kind, p in current_policies(session, library_id).items()}
     if used != now:
@@ -469,7 +689,8 @@ def _inputs_changed(session: Session, library_id: uuid.UUID, run: SimulationRun)
 
 @planning_router.get("/actions/summary")
 def action_summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
-    library = _library(session)
+    library = current_library(session)
+    favour_hash_joins(session)
     proposed = ActionStatus.PROPOSED.value
     by_status = dict(
         session.execute(
@@ -485,7 +706,6 @@ def action_summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
             .group_by(Action.type)
         ).all()
     )
-    members = conflict_members(library.id)
     last = session.scalar(
         select(SimulationRun)
         .where(
@@ -495,16 +715,40 @@ def action_summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
         .order_by(SimulationRun.started_at.desc())
         .limit(1)
     )
+    by_verdict = dict(
+        session.execute(
+            select(ActionDecision.verdict, func.count())
+            .join(Action, Action.id == ActionDecision.action_id)
+            .where(
+                Action.library_id == library.id,
+                Action.status == proposed,
+                ActionDecision.revoked_at.is_(None),
+            )
+            .group_by(ActionDecision.verdict)
+        ).all()
+    )
+    conflicted = conflicted_ids(session, library.id)
+    contested = session.scalar(
+        select(func.count())
+        .select_from(ActionDecision)
+        .where(
+            is_one_of(ActionDecision.action_id, conflicted),
+            ActionDecision.revoked_at.is_(None),
+            ActionDecision.verdict == Verdict.APPROVED.value,
+        )
+    )
     return {
+        "by_decision": {
+            "undecided": by_status.get(proposed, 0) - sum(by_verdict.values()),
+            **{v.value: by_verdict.get(v.value, 0) for v in Verdict},
+        },
+        "contested": contested or 0,
         "by_type": {t.value: by_type.get(t.value, 0) for t in ActionType},
         "by_status": {
             s.value: by_status.get(s.value, 0) for s in (ActionStatus.PROPOSED, ActionStatus.STALE)
         },
         "conflicts": conflict_counts(session, library.id),
-        "conflicting_proposals": session.scalar(
-            select(func.count(func.distinct(members.c.action_id)))
-        )
-        or 0,
+        "conflicting_proposals": len(conflicted),
         "files_affected": session.scalar(
             select(func.count(func.distinct(Action.target_file_id))).where(
                 Action.library_id == library.id, Action.status == proposed
@@ -563,6 +807,33 @@ def _related(
     return found[0], found[1]
 
 
+def competing_entries(
+    session: Session, ids: Sequence[uuid.UUID], this: uuid.UUID, opposes: set[uuid.UUID]
+) -> list[dict[str, Any]]:
+    """The named proposals as they appear beside one they compete with."""
+    actions = {a.id: a for a in session.scalars(select(Action).where(Action.id.in_(ids)))}
+    files = _file_refs(
+        session,
+        {f for a in actions.values() for f in (a.target_file_id, a.counterpart_file_id)},
+    )
+    decisions = _active_decisions(session, list(ids))
+    return [
+        {
+            "id": str(a.id),
+            "is_this": a.id == this,
+            "type": a.type,
+            "facet": a.facet,
+            "status": a.status,
+            "changes": a.changes,
+            "target_path": files[a.target_file_id].relative_path,
+            "counterpart_path": files[a.counterpart_file_id].relative_path,
+            "opposes": a.id in opposes,
+            "decision": decision_body(decisions[a.id]) if a.id in decisions else None,
+        }
+        for a in (actions[i] for i in ids)
+    ]
+
+
 def _conflicts(
     session: Session, library_id: uuid.UUID, action_id: uuid.UUID
 ) -> list[dict[str, Any]]:
@@ -570,50 +841,66 @@ def _conflicts(
     members = conflict_members(library_id)
     mine = select(members.c.key).where(members.c.action_id == action_id)
     rows = session.execute(
-        select(members.c.kind, members.c.key, members.c.action_id)
+        select(members.c.kind, members.c.key, members.c.action_id, members.c.side)
         .where(members.c.key.in_(mine))
         .order_by(members.c.kind, members.c.key, members.c.action_id)
     ).all()
-    if not rows:
-        return []
-    actions = {
-        a.id: a
-        for a in session.scalars(select(Action).where(Action.id.in_([r.action_id for r in rows])))
-    }
-    files = _file_refs(
-        session,
-        {f for a in actions.values() for f in (a.target_file_id, a.counterpart_file_id)},
+    found: dict[tuple[str, str], dict[uuid.UUID, str]] = {}
+    for kind, key, member_id, side in rows:
+        found.setdefault((kind, key), {})[member_id] = side
+    return [
+        {
+            "kind": kind,
+            "key": key,
+            "message": CONFLICT_MEANING[ConflictKind(kind)],
+            "competing": competing_entries(
+                session,
+                list(sides),
+                action_id,
+                {i for i, side in sides.items() if side != sides[action_id]},
+            ),
+        }
+        for (kind, key), sides in found.items()
+    ]
+
+
+def _history(session: Session, action: Action) -> tuple[list[dict[str, Any]], list[Any]]:
+    """This proposal's decisions, and the last few on others that asked the same thing."""
+
+    def body(decision: ActionDecision) -> dict[str, Any]:
+        return {
+            **decision_body(decision),
+            "revoked_at": _iso(decision.revoked_at),
+            "revoke_reason": decision.revoke_reason,
+        }
+
+    newest = (ActionDecision.decided_at.desc(), ActionDecision.id)
+    own = session.scalars(
+        select(ActionDecision).where(ActionDecision.action_id == action.id).order_by(*newest)
     )
-    conflicts: dict[str, dict[str, Any]] = {}
-    for kind, key, member_id in rows:
-        action = actions[member_id]
-        conflict = conflicts.setdefault(
-            key,
-            {
-                "kind": kind,
-                "key": key,
-                "message": CONFLICT_MEANING[ConflictKind(kind)],
-                "competing": [],
-            },
+    previous = session.execute(
+        select(ActionDecision, Action.changes, Action.status)
+        .join(Action, Action.id == ActionDecision.action_id)
+        .where(
+            Action.library_id == action.library_id,
+            Action.target_file_id == action.target_file_id,
+            Action.type == action.type,
+            Action.facet == action.facet,
+            Action.id != action.id,
         )
-        conflict["competing"].append(
-            {
-                "id": str(action.id),
-                "is_this": action.id == action_id,
-                "type": action.type,
-                "facet": action.facet,
-                "status": action.status,
-                "changes": action.changes,
-                "target_path": files[action.target_file_id].relative_path,
-                "counterpart_path": files[action.counterpart_file_id].relative_path,
-            }
-        )
-    return list(conflicts.values())
+        .order_by(*newest)
+        .limit(5)
+    )
+    return [body(d) for d in own], [
+        {**body(d), "action_id": str(d.action_id), "changes": changes, "status": state}
+        for d, changes, state in previous
+    ]
 
 
 @planning_router.get("/actions/{action_id}")
 def get_action(action_id: uuid.UUID, session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
-    library = _library(session)
+    library = current_library(session)
+    favour_hash_joins(session)
     action = session.get(Action, action_id)
     if (
         action is None
@@ -622,6 +909,7 @@ def get_action(action_id: uuid.UUID, session: SessionDep, _owner: OwnerDep) -> d
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such proposal.")
     predecessors, successors = _related(session, library.id, action.id)
+    history, previous = _history(session, action)
     return {
         **_rows(session, library.id, [action])[0],
         "parameters": action.parameters,
@@ -629,6 +917,8 @@ def get_action(action_id: uuid.UUID, session: SessionDep, _owner: OwnerDep) -> d
         "predecessors": predecessors,
         "successors": successors,
         "conflicts": _conflicts(session, library.id, action.id),
+        "decision_history": history,
+        "previous_decisions": previous,
     }
 
 
@@ -658,13 +948,13 @@ def _policy_history(session: Session, library_id: uuid.UUID, kind: PolicyKind) -
 
 @planning_router.get("/policies")
 def list_policies(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
-    library = _library(session)
+    library = current_library(session)
     return {"policies": [_policy_history(session, library.id, kind) for kind in PolicyKind]}
 
 
 @planning_router.get("/policies/{kind}")
 def get_policy(kind: str, session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
-    library = _library(session)
+    library = current_library(session)
     if kind not in {k.value for k in PolicyKind}:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such rule set.")
     return _policy_history(session, library.id, PolicyKind(kind))

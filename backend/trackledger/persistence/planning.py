@@ -36,12 +36,18 @@ __all__ = [
     "ActionPolicy",
     "ActionStatus",
     "ActionType",
+    "DecisionPreview",
+    "DecisionPreviewItem",
+    "DecisionSource",
+    "DecisionVerb",
     "EvidenceClass",
     "Policy",
     "PolicyKind",
+    "RevokeReason",
     "SimulationRun",
     "SimulationStatus",
     "StaleReason",
+    "Verdict",
 ]
 
 
@@ -92,6 +98,34 @@ class EvidenceClass(StrEnum):
     DECODED = "decoded"
     OWNER_CONFIRMED = "owner_confirmed"
     RULE_ACCEPTED = "rule_accepted"
+
+
+class Verdict(StrEnum):
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
+class DecisionVerb(StrEnum):
+    APPROVE = "approve"
+    REJECT = "reject"
+    REVOKE = "revoke"
+
+
+class DecisionSource(StrEnum):
+    """Stored as free text, so a later release can add one without a migration."""
+
+    OWNER = "owner"
+    BULK = "bulk"
+    CONFLICT_CHOICE = "conflict_choice"
+
+
+class RevokeReason(StrEnum):
+    """Stored as free text. The last two are :class:`StaleReason` values."""
+
+    OWNER_REVOKED = "owner_revoked"
+    REPLACED = "replaced"
+    SUPERSEDED = "superseded"
+    NO_LONGER_PROPOSED = "no_longer_proposed"
 
 
 def _enum_check(column: str, enum: type[StrEnum], name: str) -> CheckConstraint:
@@ -159,6 +193,7 @@ class SimulationRun(Base):
     proposals_reused: Mapped[int] = _counter()
     proposals_superseded: Mapped[int] = _counter()
     proposals_withdrawn: Mapped[int] = _counter()
+    approvals_ended: Mapped[int] = _counter()
     conflicts: Mapped[int] = _counter()
 
     #: ``{reason_code: {count, examples: [group keys]}}``.
@@ -275,3 +310,104 @@ class ActionDependency(Base):
         ForeignKey("action.id", ondelete="CASCADE"), primary_key=True
     )
     reason: Mapped[str] = mapped_column(String(48), nullable=False)
+
+
+class ActionDecision(Base):
+    """What the owner decided about a proposal (ADR-0033). Revoked, never deleted."""
+
+    __tablename__ = "action_decision"
+    __table_args__ = (
+        _enum_check("verdict", Verdict, "verdict_is_known"),
+        CheckConstraint(
+            "(revoked_at IS NULL) = (revoke_reason IS NULL)", name="revocation_has_reason"
+        ),
+        Index(
+            "uq_action_decision_active",
+            "action_id",
+            unique=True,
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+        Index("ix_action_decision_action", "action_id", "decided_at"),
+        Index(
+            "ix_action_decision_library_active",
+            "library_id",
+            "verdict",
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+        Index("ix_action_decision_preview_id", "preview_id"),
+        {"comment": "Owner approvals and rejections. Never deleted; revoked with a timestamp."},
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    library_id: Mapped[UUID] = mapped_column(
+        ForeignKey("library.id", ondelete="CASCADE"), nullable=False
+    )
+    action_id: Mapped[UUID] = mapped_column(
+        ForeignKey("action.id", ondelete="CASCADE"), nullable=False
+    )
+    verdict: Mapped[str] = mapped_column(String(16), nullable=False)
+    source: Mapped[str] = mapped_column(String(24), nullable=False)
+    preview_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("decision_preview.id", ondelete="SET NULL"), nullable=True
+    )
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime] = mapped_column(nullable=False, server_default=utcnow_column())
+    revoked_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    revoke_reason: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    revoked_preview_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("decision_preview.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class DecisionPreview(Base):
+    """A frozen selection for one bulk decision (ADR-0034)."""
+
+    __tablename__ = "decision_preview"
+    __table_args__ = (
+        _enum_check("verb", DecisionVerb, "verb_is_known"),
+        _enum_check("action_type", ActionType, "action_type_is_known"),
+        CheckConstraint("jsonb_array_length(evidence_classes) > 0", name="has_evidence_classes"),
+        Index("ix_decision_preview_library_created", "library_id", "created_at"),
+        {"comment": "What a bulk decision matched. Confirmed rows are the record of it."},
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    library_id: Mapped[UUID] = mapped_column(
+        ForeignKey("library.id", ondelete="CASCADE"), nullable=False
+    )
+    verb: Mapped[str] = mapped_column(String(16), nullable=False)
+    action_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    evidence_classes: Mapped[list[Any]] = mapped_column(JsonDict, nullable=False)
+    #: Exactly what was requested.
+    filters: Mapped[dict[str, Any]] = mapped_column(
+        JsonDict, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    matched: Mapped[int] = mapped_column(Integer, nullable=False)
+    eligible: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(nullable=False, server_default=utcnow_column())
+    expires_at: Mapped[datetime] = mapped_column(nullable=False)
+    confirmed_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    applied: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    skipped: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class DecisionPreviewItem(Base):
+    """One proposal a preview matched."""
+
+    __tablename__ = "decision_preview_item"
+    __table_args__ = (
+        Index("ix_decision_preview_item_position", "preview_id", "position"),
+        Index("ix_decision_preview_item_action_id", "action_id"),
+    )
+
+    preview_id: Mapped[UUID] = mapped_column(
+        ForeignKey("decision_preview.id", ondelete="CASCADE"), primary_key=True
+    )
+    action_id: Mapped[UUID] = mapped_column(
+        ForeignKey("action.id", ondelete="CASCADE"), primary_key=True
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: Set at preview: the item is not eligible.
+    exception_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    #: Set at confirmation: the item was eligible and no longer qualified.
+    skip_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)

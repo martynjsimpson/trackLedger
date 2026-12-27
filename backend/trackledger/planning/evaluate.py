@@ -39,7 +39,7 @@ __all__ = [
 ]
 
 #: Bump whenever code changes a conclusion without a rule change (ADR-0029).
-EVALUATOR_VERSION: Final = "1"
+EVALUATOR_VERSION: Final = "2"
 
 #: Never change: every proposal id is derived under it.
 ACTION_NAMESPACE: Final = UUID("5b0e6f1a-8c3d-4f7e-9a52-1d6c4e2b7a90")
@@ -377,21 +377,24 @@ def _hold_whole_set(unit: Unit, group: _Set) -> str | None:
     return None
 
 
+def _owner_keepers(unit: Unit, group: _Set) -> list[Member]:
+    """The copies in this set the owner chose as keeper, playable or not."""
+    keys = set(group.keys)
+    chosen = {
+        d.file_id
+        for d in unit.decisions
+        if d.group_key in keys and d.disposition == ReviewDisposition.KEEPER.value
+    }
+    return [m for m in group.members if m.candidate.file_id in chosen]
+
+
 def _choose_keeper(
     unit: Unit, group: _Set, intent: _Intent, rules: Rules
 ) -> tuple[Member | None, dict[str, str] | None, str | None]:
     """``(keeper, why, hold reason)``."""
-    files = {m.candidate.file_id for m in group.members}
-    keys = set(group.keys)
-    owned = {
-        d.file_id
-        for d in unit.decisions
-        if d.group_key in keys
-        and d.file_id in files
-        and d.disposition == ReviewDisposition.KEEPER.value
-    }
+    owned = _owner_keepers(unit, group)
     if owned:
-        pool = [m for m in group.members if m.candidate.file_id in owned and m.candidate.is_valid]
+        pool = [m for m in owned if m.candidate.is_valid]
         if not pool:
             return None, None, "keeper_not_playable"
     else:
@@ -452,6 +455,35 @@ def _eligible(rules: Rules, evidence: EvidenceClass) -> str | None:
     return None if ok else "relation_not_eligible"
 
 
+def _survivor_reason(retained: Member, unkept: str, chosen: list[Member]) -> dict[str, str]:
+    """Why a kept copy is only what would remain; ``unkept`` is why no keeper was chosen."""
+    path = retained.candidate.relative_path
+    if unkept == "keeper_not_playable":
+        names = " and ".join(m.candidate.relative_path for m in chosen)
+        return {
+            "code": "surviving_copy_keeper_not_playable",
+            "message": (
+                f"The copy you chose to keep, {names}, is not playable. {path} is a playable "
+                "copy that would remain, not a recommendation."
+            ),
+        }
+    if unkept == "no_surviving_copy":
+        return {
+            "code": "surviving_copy_kept_elsewhere",
+            "message": (
+                f"You marked every playable copy here as unwanted, but kept {path} in another "
+                "group, so it remains."
+            ),
+        }
+    return {
+        "code": "surviving_copy_quality_undecided",
+        "message": (
+            f"{path} is a surviving copy, not a recommendation: the rules could not tell which "
+            "copy has the better audio."
+        ),
+    }
+
+
 def _quarantines(
     group: _Set,
     intent: _Intent,
@@ -459,7 +491,10 @@ def _quarantines(
     why: dict[str, str] | None,
     rules: Rules,
     hold: list[str],
+    unkept: str | None,
+    chosen: list[Member],
 ) -> list[_Draft]:
+    """``unkept`` is why there is no ``keeper``, and ``chosen`` the owner's own choices."""
     drafts = []
     survivors = [
         m
@@ -499,16 +534,8 @@ def _quarantines(
             if refused is not None:
                 hold.append(refused)
                 continue
-        if keeper is None:
-            reasons.append(
-                {
-                    "code": "surviving_copy_not_recommendation",
-                    "message": (
-                        f"{retained.candidate.relative_path} is a surviving copy, not a "
-                        "recommendation: the rules could not choose which copy is best."
-                    ),
-                }
-            )
+        if unkept is not None:
+            reasons.append(_survivor_reason(retained, unkept, chosen))
         elif why is not None:
             reasons.append(why)
         drafts.append(
@@ -600,6 +627,20 @@ class _Metadata:
             return False
         return True
 
+    def _blank_filled_by(
+        self, facet: str, sources: list[Member], changes: list[dict[str, Any]]
+    ) -> str:
+        opening = "The kept copy has no value here; "
+        albums = {_value(m, "album") for m in sources}
+        if facet == "release" and len(sources) > 1 and len(albums) == 1 and None not in albums:
+            return f"{opening}{len(sources)} copies of the same album do."
+        if facet == ARTWORK:
+            return f"{opening}{min(sources, key=_order).candidate.relative_path} does."
+        holders = [m for m in sources if all(_value(m, c["field"]) == c["after"] for c in changes)]
+        if not holders:
+            return f"{opening}{len(sources)} other copies do between them."
+        return f"{opening}{min(holders, key=_order).candidate.relative_path} does."
+
     def _draft(
         self,
         kind: ActionType,
@@ -616,12 +657,7 @@ class _Metadata:
                 "message": f"You accepted this from {first.candidate.relative_path}.",
             }
             if basis is ActionBasis.OWNER
-            else {
-                "code": "fills_blank",
-                "message": (
-                    f"The kept copy has no value here; {first.candidate.relative_path} does."
-                ),
-            }
+            else {"code": "fills_blank", "message": self._blank_filled_by(facet, sources, changes)}
         )
         return _Draft(
             type=kind,
@@ -679,18 +715,7 @@ class _Metadata:
         if accepted:
             return self._accepted_release(accepted)
 
-        combos: dict[tuple[tuple[str, str], ...], list[Member]] = {}
-        blanks = [n for n in self.release_fields if _value(self.keeper, n) is None]
-        for donor in self.donors:
-            if _contradicts(self.keeper, donor, self.release_fields):
-                continue
-            combo = tuple(
-                (name, value)
-                for name in blanks
-                if (value := _value(donor, name)) is not None and self._usable(donor, name, value)
-            )
-            if combo:
-                combos.setdefault(combo, []).append(donor)
+        combos = self._release_combos()
         # A copy holding part of what another holds agrees with it.
         sets = {combo: set(combo) for combo in combos}
         whole = [c for c in combos if not any(sets[c] < sets[other] for other in combos)]
@@ -712,6 +737,50 @@ class _Metadata:
             )
             for combo in sorted(whole)
         ]
+
+    def _release_combos(self) -> dict[tuple[tuple[str, str], ...], list[Member]]:
+        """What the copies would fill, and which copies would fill it.
+
+        Copies naming one album and disagreeing on nothing count as one release
+        (ADR-0036); every other copy speaks only for itself.
+        """
+        blanks = [n for n in self.release_fields if _value(self.keeper, n) is None]
+        albums: dict[str, list[Member]] = {}
+        alone: list[list[Member]] = []
+        for donor in self.donors:
+            if _contradicts(self.keeper, donor, self.release_fields):
+                continue
+            album = _value(donor, "album")
+            if album is None:
+                alone.append([donor])
+            else:
+                albums.setdefault(album, []).append(donor)
+        releases = []
+        for donors in albums.values():
+            agree = all(
+                len({v for m in donors if (v := _value(m, name)) is not None}) <= 1
+                for name in self.release_fields
+            )
+            releases += [donors] if agree else [[donor] for donor in donors]
+
+        combos: dict[tuple[tuple[str, str], ...], list[Member]] = {}
+        for donors in releases + alone:
+            filled: dict[str, str] = {}
+            contributing = []
+            for donor in donors:
+                found = {
+                    name: value
+                    for name in blanks
+                    if (value := _value(donor, name)) is not None
+                    and self._usable(donor, name, value)
+                }
+                if found:
+                    filled |= found
+                    contributing.append(donor)
+            combo = tuple((name, filled[name]) for name in blanks if name in filled)
+            if combo:
+                combos.setdefault(combo, []).extend(contributing)
+        return combos
 
     def _accepted_release(self, accepted: dict[str, dict[str, list[Member]]]) -> list[_Draft]:
         names = [n for n in self.release_fields if n in accepted]
@@ -865,9 +934,20 @@ def _finalise(draft: _Draft, rules: Rules, fingerprint: str) -> ProposedAction:
         "member_count": draft.member_count,
     }
     if draft.type is not ActionType.QUARANTINE_FILE:
-        evidence["sources"] = [
-            str(m.candidate.file_id) for m in sorted(draft.sources.values(), key=_order)
-        ]
+        sources = sorted(draft.sources.values(), key=_order)
+        evidence["sources"] = [str(m.candidate.file_id) for m in sources]
+        evidence["source_revisions"] = {
+            str(m.candidate.file_id): str(m.candidate.revision_id) for m in sources
+        }
+    if draft.type is ActionType.SET_TAG_FIELDS:
+        # An accepted value need not be spelled as any source's tag; then all are named.
+        evidence["field_sources"] = {
+            c["field"]: [
+                str(m.candidate.file_id) for m in sources if _value(m, c["field"]) == c["after"]
+            ]
+            or evidence["sources"]
+            for c in draft.changes
+        }
     return ProposedAction(
         id=uuid5(ACTION_NAMESPACE, action_key),
         action_key=action_key,
@@ -920,7 +1000,16 @@ def evaluate_unit(unit: Unit, rules: Rules) -> UnitResult:
             keeper, why, reason = _choose_keeper(unit, group, intent, rules)
             if reason is not None:
                 hold.append(reason)
-            drafts += _quarantines(group, intent, keeper, why, rules, hold)
+            drafts += _quarantines(
+                group,
+                intent,
+                keeper,
+                why,
+                rules,
+                hold,
+                reason,
+                _owner_keepers(unit, group),
+            )
             if keeper is not None and why is not None:
                 metadata = _Metadata(group, keeper, why, rules, unit.suggestions, hold)
                 drafts += metadata.recording() + metadata.release() + metadata.artwork()
