@@ -18,9 +18,15 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import sessionmaker
 
+from trackledger.analysis.reservations import acquire, release
 from trackledger.catalogue.scanner import Scanner
 from trackledger.config import load_settings
-from trackledger.persistence.analysis import EvidenceMechanism, EvidenceStatus, FileEvidence
+from trackledger.persistence.analysis import (
+    EvidenceMechanism,
+    EvidenceStatus,
+    FileEvidence,
+    OperationKind,
+)
 from trackledger.persistence.catalogue import File, FileRevision, Library, ScanMode
 from trackledger.persistence.library import ensure_library
 from trackledger.persistence.schema import alembic_config, current_revision, expected_head
@@ -104,6 +110,29 @@ class TestDowngradeRefusesWhileFingerprintsExist:
         alembic_command.downgrade(config, "0004")
         assert current_revision(migrated_engine) == "0004"
         alembic_command.upgrade(config, "head")
+        assert current_revision(migrated_engine) == expected_head()
+
+
+class TestDowngradeAfterASimulation:
+    def test_a_simulation_reservation_does_not_block_the_downgrade(
+        self, migrated_engine: Engine, test_database_url: str
+    ) -> None:
+        """The narrower CHECK cannot be restored over a row it forbids."""
+        config = alembic_config(test_database_url)
+        with migrated_engine.begin() as connection:
+            library_id = connection.execute(
+                text(
+                    "INSERT INTO library (id, name, root_path) "
+                    "VALUES (gen_random_uuid(), 'L', '/music') RETURNING id"
+                )
+            ).scalar_one()
+        with sessionmaker(migrated_engine).begin() as session:
+            held = acquire(session, library_id, OperationKind.SIMULATION, lease_seconds=60)
+            release(session, held)
+
+        alembic_command.downgrade(config, "0008")
+        alembic_command.upgrade(config, "head")
+
         assert current_revision(migrated_engine) == expected_head()
 
 

@@ -166,6 +166,28 @@ class TestPrivilegesAreEnforced:
             engine.dispose()
 
 
+def test_the_worker_can_read_rule_sets_but_not_write_them(
+    migrated_engine: Engine, role_settings: Settings
+) -> None:
+    """ADR-0030. The blanket worker grant has to be taken back on every run."""
+    ensure_roles(migrated_engine, role_settings)
+    ensure_roles(migrated_engine, role_settings)
+    engine = _connect_as(migrated_engine, "trackledger_worker", WORKER_PASSWORD)
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT * FROM policy"))
+            for statement in (
+                "UPDATE policy SET rules_hash = rules_hash",
+                "DELETE FROM policy",
+                "INSERT INTO policy (id) VALUES (gen_random_uuid())",
+            ):
+                with pytest.raises(ProgrammingError, match="permission denied"):
+                    connection.execute(text(statement))
+                connection.rollback()
+    finally:
+        engine.dispose()
+
+
 class TestPasswordRotation:
     """Changing a configured password must change the role, not leave the old one valid.
 

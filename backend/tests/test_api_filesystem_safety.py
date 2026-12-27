@@ -49,6 +49,8 @@ MUTATING_ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/catalogue/scans"): "enqueues a scan job (the scan only reads the library)",
     ("POST", "/analysis/runs"): "enqueues an analysis job",
     ("POST", "/analysis/runs/{run_id}/cancel"): "job state",
+    ("POST", "/simulations"): "enqueues a simulation job; database only",
+    ("POST", "/simulations/{run_id}/cancel"): "job state; database only",
     ("POST", "/duplicates/group/decisions"): "records the owner's intent; writes nothing to files",
     ("POST", "/duplicates/decisions/{decision_id}/revoke"): "database row",
     ("POST", "/duplicates/pairs/{edge_id}/decision"): "database row",
