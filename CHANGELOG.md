@@ -15,6 +15,43 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+## 0.4.3 — Confirming a batch
+
+You can now gather everything you have approved into one fixed list, review it, and confirm it.
+**Confirming records your decision and changes no files.** Nothing can carry a batch out yet, and a
+confirmed batch does not start by itself.
+
+### Check before upgrading
+
+- The database gains two tables. Your approvals and proposals are kept.
+- Only if you run TrackLedger from source with `compose.dev.yaml`: its database now defaults to port
+  55433. Set `DEV_DB_PORT` in `.env` to choose another. `DEV_MUSIC_PATH`, `DEV_DB_DATA_PATH` and
+  `DEV_ASSETS_PATH` are gone from `.env.example`, because they never did anything.
+
+### Added
+
+- **A Batch page.** It shows what is ready, what is left out and why, and then the full list in the
+  order it would be carried out: how many changes of each kind, which files, and what depends on what.
+- **The list is fixed when you put it together.** Later approvals are not added, and you are told how
+  many there are. If a file, rule or decision behind it changes, the page says which, and the batch
+  cannot be confirmed until you put together a new one.
+- If a proposal you approved contradicts another, you are asked to settle that first. Contradictions
+  you have not approved either side of do not hold anything up.
+- **You can always back out.** Discard a draft or withdraw a confirmation at any time. Your approvals
+  are kept.
+
+### Fixed
+
+- A scan cut short because its worker stopped, for example during a restart, no longer shows as
+  running for ever and blocks the scan buttons. It is marked as interrupted within about two minutes,
+  and you can start another. The same goes for analyses and simulations.
+- A job whose worker stopped while cancelling now finishes as cancelled.
+
+### Measured
+
+- On a development Mac, a batch of 50,000 changes takes about 8 s to put together and 5 s to confirm.
+  Not measured on a NAS, where it will be slower.
+
 ## 0.4.2 — What your approvals add up to
 
 You can now see the library as it is, as it would be with what you have approved, and with every
