@@ -26,6 +26,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from trackledger.analysis.inheritance import suggest_inheritance
 from trackledger.persistence.analysis import (
     BlockKind,
     DuplicateEdge,
@@ -699,6 +700,41 @@ class TestInheritance:
             f"/api/v1/duplicates/inheritance/{suggestion_id}", json={"intent": "declined"}
         )
         assert response.json()["intent"] == "declined"
+
+    def test_an_answer_that_stops_matching_the_group_says_so(
+        self, client: TestClient, seeded: dict[str, Any], migrated_engine: Engine
+    ) -> None:
+        from sqlalchemy.orm import Session
+
+        params = {"key": seeded["group_key"]}
+        before = client.get("/api/v1/duplicates/group", params=params).json()["inheritance"][0]
+        client.post(f"/api/v1/duplicates/inheritance/{before['id']}", json={"intent": "declined"})
+
+        with Session(migrated_engine) as session, session.begin():
+            record = session.get(File, seeded["files"]["copy"][0])
+            assert record is not None
+            revision = FileRevision(
+                file_id=record.id,
+                size_bytes=1,
+                mtime_ns=2,
+                sha256=uuid.uuid4().hex * 2,
+                parse_status="ok",
+                observer_version="0.2.0",
+            )
+            session.add(revision)
+            session.flush()
+            record.current_revision_id = revision.id
+            session.add(FileTags(revision_id=revision.id, has_tags=False))
+            member = session.scalars(
+                select(DuplicateGroupMember).where(DuplicateGroupMember.file_id == record.id)
+            ).one()
+            member.revision_id = revision.id
+            session.flush()
+            suggest_inheritance(session, seeded["library_id"], seeded["group_key"])
+
+        after = client.get("/api/v1/duplicates/group", params=params).json()["inheritance"][0]
+        assert (before["applies"], after["applies"]) == (True, False)
+        assert after["rationale"] != before["rationale"]
 
     def test_an_unknown_suggestion_is_a_404(self, client: TestClient) -> None:
         response = client.post(
