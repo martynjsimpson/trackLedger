@@ -2,7 +2,7 @@
 
 Version: 0.4.5
 Branch: release/trackledger-0.4.5
-Status: in-progress
+Status: testing
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -72,17 +72,17 @@ WORK-012 is an audit and runs last, over the finished code.
 
 ### WORK-013 — Deterministic folder and filename template engine with presets and collision detection
 Source: REQ-008
-Type: feature | Priority: high | Status: ready
+Type: feature | Priority: high | Status: done
 Full acceptance criteria in `backlog.yml`.
 
 ### WORK-014 — Template editor with live sample and full-library projected path preview
 Source: REQ-008
-Type: feature | Priority: high | Status: ready
+Type: feature | Priority: high | Status: done
 Planning and approving moves is split out as WORK-060. Full acceptance criteria in `backlog.yml`.
 
 ### WORK-012 — Audit that the whole plan is completable and durable on a read-only mount
 Source: REQ-007
-Type: audit | Priority: high | Status: ready
+Type: audit | Priority: high | Status: done
 Full acceptance criteria in `backlog.yml`.
 
 ## Decisions
