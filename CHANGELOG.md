@@ -15,6 +15,41 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+## 0.4.4 — Where the cleanup stands
+
+The Overview now says how far the cleanup has got and suggests what to do next. A failed job tells you
+what went wrong, in words you can copy.
+
+### Check before upgrading
+
+- Nothing to change, and the database is not altered.
+- A request that takes the database longer than 30 seconds is now really stopped, with a message. That
+  limit was always intended but wore off after a connection's first use. Scans, analyses and
+  simulations have no limit, as before in practice.
+
+### Added
+
+- **Six counts on the Overview**, from files not yet checked to approved changes, each opening the list
+  behind it.
+- **A suggested next step, with its reason.** It only opens the right page. You can still do anything in
+  any order, and there is nothing to set up.
+- **What is left**, now and once approved changes are made. Verified results are kept apart and read
+  "Not available yet", because nothing can be carried out yet.
+- **"What went wrong" on a failed job**: what it was working on, how far it got, the error and when. A
+  Copy button works over plain http too.
+- Proposals can be filtered by where they stand, and the Catalogue by files not yet checked for
+  duplicates.
+
+### Fixed
+
+- Error text no longer shows database addresses, passwords or paths outside your library. Job, scan,
+  analysis and simulation errors could.
+- A scan or analysis you cancelled no longer ends up recorded as failed.
+- A first duplicate check that was cancelled or failed no longer reads as "0 identical copies".
+- The list of possible duplicates opens quickly straight after a first analysis of a large library.
+- Several pages now show an error they used to hide.
+- Proposals no longer shows two warnings with the same button.
+
 ## 0.4.3 — Confirming a batch
 
 You can now gather everything you have approved into one fixed list, review it, and confirm it.
