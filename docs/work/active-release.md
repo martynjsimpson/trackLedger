@@ -83,7 +83,7 @@ criteria in `backlog.yml`.
 
 ### WORK-052 — Keep the owner's answers to inheritance suggestions when a group is recomputed
 Source: v0.4.0 (release finding, no request)
-Type: bug | Priority: high | Status: ready
+Type: bug | Priority: high | Status: done
 Reproduce first. Full acceptance criteria in `backlog.yml`.
 
 ## Decisions
@@ -123,3 +123,12 @@ Reproduce first. Full acceptance criteria in `backlog.yml`.
 ## Blockers
 
 None.
+
+## Deferred items for PM
+
+- **A decline is remembered for a copy, not for a value.** If the owner declines "House" from one copy and a different
+  copy, or a new version of the same one, later offers "House", they are asked again and the rules may propose it.
+  Whether a decline should follow the value is a product decision, so this is a question for the owner.
+- **An accepted answer can go unused without being counted.** `_count_unused_acceptances` in
+  `backend/trackledger/planning/evaluate.py` skips one whose target revision is in no settlement set, though its
+  docstring says unused acceptances are reported. Nothing wrong is proposed. Small, specified work.
