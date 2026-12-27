@@ -326,6 +326,8 @@ Batch freeze captures immutable action IDs, parameters, policy and revisions plu
 
 **From 0.4.3 a batch can be assembled and confirmed, and nothing carries it out.** Assembly takes every approved proposal that is valid and waits on nothing; a conflict touching an approval blocks it ([ADR-0041](adr/0041-a-conflict-touching-an-approval-blocks-the-batch.md)). Later decisions, scans and simulations never alter a batch: what no longer holds is worked out when read and prevents confirmation ([ADR-0043](adr/0043-a-batch-that-no-longer-matches-cannot-be-confirmed.md)). One batch is open at a time and can always be closed ([ADR-0044](adr/0044-one-open-batch-per-library.md)). Confirmation does not move an action to `queued`; that step, and starting a batch, arrive with the executor as a separate request ([ADR-0045](adr/0045-only-an-owner-request-can-confirm-a-batch.md)).
 
+**From 0.4.4 the Overview says where the work stands and what to do next.** Every count is the total of the filter its page opens with, in its own unit, and each current proposal that is not rejected is at exactly one stage ([ADR-0046](adr/0046-a-workspace-count-is-the-total-of-the-list-it-opens.md)). One next step is recommended by the first of an ordered list of rules, and no request depends on it ([ADR-0047](adr/0047-the-next-step-is-advice-from-ordered-rules.md)). Verified progress is unavailable until there is an executor ([ADR-0048](adr/0048-verified-progress-is-unavailable-until-something-can-be-carried-out.md)).
+
 ## 9. Filesystem executor and recovery protocol
 
 Threat model includes accidental stale files, malicious filenames/symlinks, collisions, NAS failures, abrupt container termination and concurrent external tagging. Require an exclusive maintenance window for actual writes; filesystem checks cannot completely eliminate races with uncontrolled external writers. Refuse unsupported symlink/hardlink cases by default (hardlinks may couple files unexpectedly). Use anchored directory descriptors/no-follow operations and path containment, not string-prefix validation. Validate both source and destination components; reject traversal, absolute paths, reserved names, overlong components, case/Unicode collisions. Do not use untrusted shell commands. Restrict executor to configured roots. No clobber on destination creation (atomic no-replace primitives where supported; validate platform capability; fail closed otherwise).
@@ -365,6 +367,7 @@ Versioned JSON REST under `/api/v1`; OpenAPI generated client; cursor pagination
 | `/artwork`, `/analysis` | assets, analysis status and requests |
 | `/policies`, `/simulations` | immutable policy versions, what-if jobs/results |
 | `/actions`, `/actions/decisions` | list and approve/reject exact selected actions |
+| `/workspace` | where the work stands, observed and projected issues, verified progress, and the recommended next step |
 | `/batches`, `/batches/{id}/confirm` | freeze a manifest, review it, confirm it by its hash, discard or withdraw it. Confirming starts nothing |
 | `/batches/{id}/rollback-plan`, `/history` | recovery and audit |
 | `/exports`, `/settings` | CSV/JSON and configuration |

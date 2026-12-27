@@ -64,6 +64,9 @@ opening anything. Adding that line is part of recording the decision, not a foll
 | [0043](0043-a-batch-that-no-longer-matches-cannot-be-confirmed.md) | A batch that no longer matches cannot be confirmed | Drift is worked out when read, never alters the batch, and blocks confirming the whole of it; approvals can still be withdrawn, even from a confirmed batch | Accepted | No |
 | [0044](0044-one-open-batch-per-library.md) | One open batch per library | At most one batch, draft or confirmed, is open; it holds everything ready, and the owner can always discard or withdraw it without losing approvals | Accepted | No |
 | [0045](0045-only-an-owner-request-can-confirm-a-batch.md) | Only an owner request can confirm a batch | Confirmation is one authenticated request; database privileges stop the worker confirming anything, and confirming starts nothing | Accepted | No |
+| [0046](0046-a-workspace-count-is-the-total-of-the-list-it-opens.md) | A workspace count is the total of the list it opens | Every workspace figure and the page it opens share one filter and name their unit; figures are never added; each current proposal that is not rejected is at exactly one of four stages, worked out when read | Accepted | No |
+| [0047](0047-the-next-step-is-advice-from-ordered-rules.md) | The next step is advice from ordered rules | The first matching rule names one step this release can do and why; nothing reads it as a gate and it starts nothing | Accepted | No |
+| [0048](0048-verified-progress-is-unavailable-until-something-can-be-carried-out.md) | Verified progress is unavailable until something can be carried out | It counts only changes carried out and checked, so it has no count before an executor exists; approvals and projections never count | Accepted | No |
 
 ## Status values
 
