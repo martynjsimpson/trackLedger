@@ -2,7 +2,7 @@
 
 Version: 0.4.3
 Branch: release/trackledger-0.4.3
-Status: in-progress
+Status: testing
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -71,17 +71,17 @@ Sequencing: principal-architect settles the batch first (done: ADR-0041 to 0045)
 
 ### WORK-010 — Frozen execution batch review and explicit confirmation
 Source: REQ-007
-Type: feature | Priority: high | Status: ready
+Type: feature | Priority: high | Status: done
 Full acceptance criteria in `backlog.yml`.
 
 ### WORK-057 — Close scans and jobs left behind by a killed worker
 Source: v0.4.2 (release finding, no request)
-Type: bug | Priority: medium | Status: ready
+Type: bug | Priority: medium | Status: done
 Full acceptance criteria in `backlog.yml`.
 
 ### WORK-049 — Stop the dev stack and the disposable test database sharing port 55432
 Source: v0.3.11 (release finding, no request)
-Type: maintenance | Priority: medium | Status: ready
+Type: maintenance | Priority: medium | Status: done
 Includes removing the documented development path settings that do nothing. Full acceptance criteria in `backlog.yml`.
 
 ## Decisions
@@ -122,4 +122,7 @@ None.
 
 ## Deferred items for PM
 
-None yet.
+- **Small development-tooling untruths.** The Makefile and `compose.dev.yaml` both read `DEV_DB_PORT`, so exporting it
+  moves both databases to one port. The Makefile help for `dev-db-stop`, `dev-db-shell`, `dev-db-reset` and `migrate`
+  says "development database" but acts on the test one. In `.env.example`, `TRACKLEDGER_MEDIA_CONCURRENCY` and
+  `TRACKLEDGER_PEAKS_*` sit under "Local development only" although they are ordinary settings.
