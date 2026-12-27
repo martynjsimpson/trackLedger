@@ -15,6 +15,51 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+## 0.4.0 — Proposal simulation
+
+The first release of the Planning milestone. TrackLedger can now turn the evidence it holds into
+a plan. **There is no screen for it yet**: proposals are reachable through the API only, and
+nothing can approve one. Your music is not touched, and neither is anything already recorded
+about it.
+
+### Added
+
+- **Simulation.** A background job applies a set of rules to the duplicate and metadata evidence
+  already gathered, and produces proposals: which copies to quarantine, and which blank tags or
+  missing cover art the kept copy could take from the others. Each proposal carries its reasons,
+  the class of evidence behind it, its before and after values, and what it depends on.
+- **Versioned rules** for duplicate eligibility, keeper ranking, metadata preference and path
+  naming. A changed rule set becomes a new version; an old one is never edited. Path naming
+  currently means "keep every path", so no moves are proposed, and the results say so.
+- **Repeatable results.** Running the same rules over unchanged evidence adds nothing and keeps
+  the same proposal IDs. When evidence changes, the affected proposals are replaced and the old
+  ones kept as history. A run that fails or is cancelled leaves the previous result in place.
+- **Conflicts are named, not settled.** Where proposals disagree, every competing one is listed.
+- Your own decisions outrank the rules. A file you chose to keep is never proposed for removal,
+  and anything the evidence cannot settle is held and counted, with the reason.
+- `TRACKLEDGER_SIMULATION_BATCH_SIZE` and `TRACKLEDGER_SIMULATION_MAX_PROPOSALS` bound its cost.
+
+### Fixed
+
+- At phone width the catalogue table scrolls, so its later columns, the state badge among them,
+  can be reached. They were previously cut off.
+- The buttons on a candidate pair wrap on a narrow screen rather than being cut off.
+- The Overview says how many unreadable directories it is not listing, rather than stopping at
+  five in silence.
+- `TRACKLEDGER_KEEPER_LOSSY_FLOOR_BPS`, `TRACKLEDGER_KEEPER_PATH_PREFERENCES` and
+  `TRACKLEDGER_ANALYSIS_BATCH_SIZE` now reach the containers. They were documented, but setting
+  them had no effect. **If you have set any of them, they take effect from this release.**
+
+### Measured
+
+- Simulation over a synthetic 50,000-file catalogue (5,759 duplicate sets, 1,000 confirmed pairs,
+  11,956 proposals): 9.9 s for a first run and 7.9 s for a rerun, on a development Mac with
+  PostgreSQL in Docker. Not measured on a NAS.
+- Badges at 1440, 1024, 768 and 390 pixels: none overflows, and none is cut by an ancestor that
+  does not scroll. Badge sizes match 0.3.11's table. At 390 the catalogue table is 700 px wide in
+  a 348 px box that scrolls. Measured as in 0.3.11 but with stubbed API data, so row heights are
+  not strictly comparable.
+
 ## 0.3.11 — Verification
 
 **One fix aside, no user-facing change, deliberately.** This release is about the project's
