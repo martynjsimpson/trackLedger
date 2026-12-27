@@ -138,3 +138,9 @@ None.
   ImageMath. The job gates publishing, so the owner must choose: wait for a fixed Pillow, or accept this one ID with
   `--ignore-vuln GHSA-rr9w-vmjp-9cg9` in `.github/workflows/ci.yml` and a reason. Not changed by the crunch, because
   loosening a security gate is the owner's decision.
+- **The interface bundle is 705 kB, over the 700 kB warning limit in `frontend/vite.config.ts`.** The build passes. Later
+  screens will add more. Loading pages on demand is the likely answer and is a new pattern, so principal-architect
+  should agree it.
+- **Planning queries turn off one kind of join** (`SET LOCAL enable_nestloop = off`, `favour_hash_joins`), because stale
+  statistics after a bulk write made a query take over 40 seconds at 12,000 proposals. It works and is local to the
+  transaction, but it is a new pattern with no decision record. For principal-architect.
