@@ -2,7 +2,7 @@
 
 Version: 0.4.2
 Branch: release/trackledger-0.4.2
-Status: in-progress
+Status: testing
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -71,23 +71,23 @@ Sequencing: principal-architect settles projection and invalidation first. The o
 
 ### WORK-009 — Approved projected state feeding downstream workflows, with invalidation and revalidation
 Source: REQ-007
-Type: feature | Priority: high | Status: ready
+Type: feature | Priority: high | Status: done
 Three viewable states, downstream use, and invalidation on revision, policy or evidence change. Full acceptance
 criteria in `backlog.yml`.
 
 ### WORK-044 — A second Retry of a cancelled scan returns 200 and leaves two queued scans
 Source: v0.3.11 (release finding, no request)
-Type: bug | Priority: medium | Status: ready
+Type: bug | Priority: medium | Status: done
 Full acceptance criteria in `backlog.yml`.
 
 ### WORK-053 — Refuse a scan at request time when another library operation is running
 Source: v0.4.0 (release finding, no request)
-Type: bug | Priority: medium | Status: ready
+Type: bug | Priority: medium | Status: done
 Same files as WORK-044. Full acceptance criteria in `backlog.yml`.
 
 ### WORK-054 — Make every documented setting reach the containers
 Source: v0.4.0 (release finding, no request)
-Type: bug | Priority: medium | Status: ready
+Type: bug | Priority: medium | Status: done
 Full acceptance criteria in `backlog.yml`.
 
 ## Decisions
