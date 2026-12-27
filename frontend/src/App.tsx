@@ -9,6 +9,7 @@ import { OverviewPage } from './pages/OverviewPage';
 import { CataloguePage, type CatalogueTarget } from './pages/CataloguePage';
 import { DuplicatesPage } from './pages/DuplicatesPage';
 import { ProposalsPage } from './pages/ProposalsPage';
+import { BatchPage } from './pages/BatchPage';
 import { JobsPage } from './pages/JobsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { DockedPlayer, PLAYER_FOOTER_HEIGHT } from './components/DockedPlayer';
@@ -22,7 +23,7 @@ import { PlaybackProvider, usePlayback } from './playback/PlaybackProvider';
  * does, rather than sitting there disabled. Release 0.3 adds Duplicates.
  */
 
-type Page = 'overview' | 'catalogue' | 'duplicates' | 'proposals' | 'jobs' | 'settings';
+type Page = 'overview' | 'catalogue' | 'duplicates' | 'proposals' | 'batch' | 'jobs' | 'settings';
 
 const PAGES: { key: Page; label: string; description: string }[] = [
   { key: 'overview', label: 'Overview', description: 'Issues and scan status' },
@@ -31,6 +32,7 @@ const PAGES: { key: Page; label: string; description: string }[] = [
   // arrives as the functionality does; this is that.
   { key: 'duplicates', label: 'Duplicates', description: 'Review copies and keepers' },
   { key: 'proposals', label: 'Proposals', description: 'Approve or reject suggested changes' },
+  { key: 'batch', label: 'Batch', description: 'Review and confirm approved changes' },
   { key: 'jobs', label: 'Jobs', description: 'Background work and scan history' },
   { key: 'settings', label: 'Settings', description: 'Library and system status' },
 ];
@@ -64,6 +66,7 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
   const [page, setPage] = useState<Page>('overview');
   const [catalogueTarget, setCatalogueTarget] = useState<CatalogueTarget>({});
   const playback = usePlayback();
+  const [showConflicts, setShowConflicts] = useState(false);
 
   // The one place a session ends. Clearing the query cache and clearing
   // playback are different things, so both happen here. Entry points: the
@@ -154,6 +157,7 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
                 description={item.description}
                 onClick={() => {
                   if (item.key !== 'catalogue') setCatalogueTarget({});
+                  setShowConflicts(false);
                   setPage(item.key);
                 }}
               />
@@ -173,7 +177,21 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
           />
         )}
         {page === 'duplicates' && <DuplicatesPage />}
-        {page === 'proposals' && <ProposalsPage onOpenCatalogue={openCatalogue} />}
+        {page === 'proposals' && (
+          <ProposalsPage
+            onOpenCatalogue={openCatalogue}
+            onOpenBatch={() => setPage('batch')}
+            approvedConflicts={showConflicts}
+          />
+        )}
+        {page === 'batch' && (
+          <BatchPage
+            onOpenProposals={(conflictsOnly) => {
+              setShowConflicts(conflictsOnly);
+              setPage('proposals');
+            }}
+          />
+        )}
         {page === 'jobs' && <JobsPage />}
         {page === 'settings' && <SettingsPage />}
       </AppShell.Main>

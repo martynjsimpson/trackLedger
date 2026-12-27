@@ -924,6 +924,8 @@ export class ApiError extends Error {
     readonly correlationId?: string,
     /** Groups a refused decision would have left with no copy to keep. */
     readonly conflicts?: { group_key: string; reason: string; members?: number }[],
+    /** A refused batch request: which rule refused it, and what had changed. */
+    readonly batch?: { code?: string; changes?: BatchChanges },
   ) {
     super(message);
     this.name = 'ApiError';
@@ -938,6 +940,7 @@ interface ErrorBody {
   code?: string;
   message?: string;
   correlation_id?: string;
+  changes?: BatchChanges;
   detail?: string | { msg?: string }[];
   /** Structured refusal detail. Release 0.3's decision refusals name the
    * review groups they would empty, and the interface has to show them. */
@@ -961,6 +964,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     let message = `Request failed with HTTP ${response.status}`;
     let correlationId: string | undefined;
     let conflicts: { group_key: string; reason: string; members?: number }[] | undefined;
+    let batch: ApiError['batch'];
     try {
       const body = (await response.json()) as ErrorBody;
       if (body.message) message = body.message;
@@ -968,10 +972,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       else if (Array.isArray(body.detail) && body.detail[0]?.msg) message = body.detail[0].msg;
       correlationId = body.correlation_id;
       conflicts = body.details?.conflicts;
+      batch = { code: body.code, changes: body.changes };
     } catch {
       // A non-JSON body (a proxy error page) is still an error; the status above is the useful part.
     }
-    throw new ApiError(message, response.status, correlationId, conflicts);
+    throw new ApiError(message, response.status, correlationId, conflicts, batch);
   }
 
   if (response.status === 204) return undefined as T;
@@ -1079,6 +1084,28 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ expected_count: expectedCount }),
     }),
+
+  // -- execution batch (0.4.3) ----------------------------------------------
+
+  batchReadiness: () => request<BatchReadiness>('/batches/readiness'),
+  assembleBatch: () => request<Batch>('/batches', { method: 'POST' }),
+  batchOperations: (id: string, type: ActionType | '', page: number) =>
+    request<BatchOperationPage>(
+      `/batches/${id}/operations${query({ view: 'operations', type, page, page_size: 50 })}`,
+    ),
+  batchFiles: (id: string, page: number) =>
+    request<BatchFilePage>(
+      `/batches/${id}/operations${query({ view: 'files', page, page_size: 50 })}`,
+    ),
+  batchChanges: (id: string, page: number) =>
+    request<BatchChanges>(`/batches/${id}/changes${query({ page, page_size: 25 })}`),
+  confirmBatch: (id: string, manifestHash: string) =>
+    request<Batch>(`/batches/${id}/confirm`, {
+      method: 'POST',
+      body: JSON.stringify({ manifest_hash: manifestHash }),
+    }),
+  discardBatch: (id: string) => request<Batch>(`/batches/${id}/discard`, { method: 'POST' }),
+  withdrawBatch: (id: string) => request<Batch>(`/batches/${id}/withdraw`, { method: 'POST' }),
 
   // -- duplicate discovery and review (0.3) ---------------------------------
 
@@ -1220,3 +1247,83 @@ export interface AudioProbe {
 }
 
 export const webVersion = { version: __WEB_VERSION__, buildSha: __WEB_BUILD_SHA__ };
+
+// ---------------------------------------------------------------------------
+// Execution batch (release 0.4.3)
+// ---------------------------------------------------------------------------
+
+export interface Batch {
+  id: string;
+  state: 'draft' | 'confirmed' | 'discarded' | 'withdrawn';
+  created_at: string;
+  confirmed_at: string | null;
+  confirmed_by: string | null;
+  closed_at: string | null;
+  operation_count: number;
+  files_affected: number;
+  by_type: Partial<Record<ActionType, number>>;
+  dependency_count: number;
+  manifest_hash: string;
+}
+
+export interface BatchReadiness {
+  can_assemble: boolean;
+  ready: {
+    operations: number;
+    files_affected: number;
+    by_type: Partial<Record<ActionType, number>>;
+  };
+  left_out: { total: number; reasons: CodeCount[] };
+  conflicts: {
+    total: number;
+    action_ids: string[];
+    /** The first 20 only; `total` counts them all. */
+    items: ProposalDetail['conflicts'];
+  };
+  open_batch: Batch | null;
+}
+
+export interface BatchOperation {
+  position: number;
+  action_id: string;
+  type: ActionType;
+  facet: string;
+  target_file_id: string;
+  target_path: string;
+  counterpart_path: string;
+  changes: ProposalChange[];
+  runs_after: { position: number; type: ActionType; facet: string; target_path: string }[];
+}
+
+export interface BatchOperationPage {
+  operations: BatchOperation[];
+  total: number;
+  page: number;
+  pages: number;
+}
+
+export interface BatchFilePage {
+  files: { file_id: string; path: string; count: number; types: ActionType[] }[];
+  total: number;
+  page: number;
+  pages: number;
+}
+
+export interface BatchChanges {
+  batch_id: string;
+  still_matches: boolean;
+  total: number;
+  reasons: CodeCount[];
+  approved_since: number;
+  last_scan_at: string | null;
+  items: {
+    position: number;
+    action_id: string;
+    type: ActionType;
+    target_path: string;
+    code: string;
+    message: string;
+  }[];
+  page: number;
+  pages: number;
+}

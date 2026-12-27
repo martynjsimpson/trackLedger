@@ -111,13 +111,18 @@ function toQuery(filters: Filters): ProposalFilter {
 
 const DATA_KEYS = [
   'proposals', 'proposal-groups', 'proposal-summary', 'simulation', 'proposal',
-  'projection', 'file-projection', 'files', 'file',
+  'projection', 'file-projection', 'files', 'file', 'batch',
 ];
 
 export function ProposalsPage({
   onOpenCatalogue,
+  onOpenBatch,
+  approvedConflicts,
 }: {
   onOpenCatalogue?: (target: CatalogueTarget) => void;
+  onOpenBatch?: () => void;
+  /** Start on the approved proposals that are in a conflict. */
+  approvedConflicts?: boolean;
 }) {
   const client = useQueryClient();
   const jobs = useQuery({
@@ -197,6 +202,18 @@ export function ProposalsPage({
         </Alert>
       )}
 
+      {data && data.by_decision.approved > 0 && onOpenBatch && (
+        <Group gap="xs">
+          <Text size="sm">
+            {data.by_decision.approved.toLocaleString()} approved. Next, review and confirm them in
+            a batch.
+          </Text>
+          <Button size="compact-sm" variant="light" onClick={onOpenBatch}>
+            Go to Batch
+          </Button>
+        </Group>
+      )}
+
       {summary.isPending && <Loader size="sm" />}
       {data && !simulated && !running && (
         <Card withBorder radius="md" padding="lg">
@@ -238,6 +255,7 @@ export function ProposalsPage({
           onSimulate={simulate}
           onChanged={refresh}
           onOpenCatalogue={onOpenCatalogue}
+          approvedConflicts={approvedConflicts}
         />
       )}
     </Stack>
@@ -362,14 +380,18 @@ function Review({
   onSimulate,
   onChanged,
   onOpenCatalogue,
+  approvedConflicts,
 }: {
   summary: ProposalSummary;
   busy: boolean;
   onSimulate: () => void;
   onChanged: () => void;
   onOpenCatalogue?: (target: CatalogueTarget) => void;
+  approvedConflicts?: boolean;
 }) {
-  const [filters, setFilters] = useState(UNFILTERED);
+  const [filters, setFilters] = useState<Filters>(
+    approvedConflicts ? { ...UNFILTERED, status: 'approved', conflict: 'true' } : UNFILTERED,
+  );
   const [groupBy, setGroupBy] = useState<ProposalGroupBy | ''>('');
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<string | null>(null);
