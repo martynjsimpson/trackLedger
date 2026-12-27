@@ -26,6 +26,8 @@ from trackledger.persistence.planning import DecisionVerb, Verdict
 from trackledger.persistence.roles import ensure_roles
 from trackledger.planning.batches import assemble, prune_discarded
 from trackledger.planning.decisions import confirm_preview, create_preview, decide, revoke
+from trackledger.planning.previews import prune_path_previews
+from trackledger.planning.rules import default_template
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Engine
@@ -179,6 +181,61 @@ class TestPrivilegesAreEnforced:
                 assert client.post(f"{discarded}/discard").json()["state"] == "discarded"
             with sessionmaker(worker).begin() as session:
                 assert prune_discarded(session) == 1
+        finally:
+            api.dispose()
+            worker.dispose()
+
+    def test_the_api_role_can_name_and_preview_but_change_neither_once_stored(
+        self, catalogue: Catalogue, role_settings: Settings
+    ) -> None:
+        """Both are appended, never edited (ADR-0049, ADR-0051)."""
+        pair_of_copies(catalogue)
+        _ensure_twice(catalogue.engine, role_settings)
+        api = _connect_as(catalogue.engine, "trackledger_api", API_PASSWORD)
+        worker = _connect_as(catalogue.engine, "trackledger_worker", WORKER_PASSWORD)
+        app = create_app(catalogue.settings, engine=api)
+        try:
+            with TestClient(app) as client:
+                login = {"username": "owner", "password": PASSWORD}
+                assert client.post("/api/v1/auth/login", json=login).status_code == 200
+                body = {"template": default_template()}
+                naming = "/api/v1/naming"
+                assert client.post(f"{naming}/check", json=body).json()["valid"]
+                saved = client.put(f"{naming}/template", json=body | {"expected_version": 1})
+                assert saved.status_code == 200, saved.text
+                for _ in range(2):
+                    made = client.post(f"{naming}/previews", json=body)
+                    assert made.status_code == 201, made.text
+                for part in ("", "/files", "/clashes"):
+                    url = f"{naming}/previews/{made.json()['id']}{part}"
+                    assert client.get(url).status_code == 200, url
+            tables = ("policy", "path_preview", "path_preview_item", "path_preview_clash")
+            statements = [f"DELETE FROM {table}" for table in tables]  # noqa: S608
+            statements += [
+                "UPDATE policy SET version = version",
+                "UPDATE path_preview SET created_at = now()",
+                "UPDATE path_preview_item SET status = 'moves'",
+                "UPDATE path_preview_clash SET member_count = 0",
+            ]
+            for statement in statements:
+                with (
+                    api.connect() as connection,
+                    pytest.raises(ProgrammingError, match="permission denied"),
+                ):
+                    connection.execute(text(statement))
+            with (
+                worker.connect() as connection,
+                pytest.raises(ProgrammingError, match="permission denied"),
+            ):
+                connection.execute(
+                    text(
+                        "INSERT INTO policy (id, library_id, kind, version, rules, rules_hash, "
+                        "source) SELECT gen_random_uuid(), library_id, kind, version + 1, rules, "
+                        "rules_hash, source FROM policy"
+                    )
+                )
+            with sessionmaker(worker).begin() as session:
+                assert prune_path_previews(session) == 1
         finally:
             api.dispose()
             worker.dispose()

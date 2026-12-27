@@ -140,7 +140,7 @@ describe('inside the application', () => {
     mount();
     await screen.findByText('Where things stand');
 
-    for (const name of ['Catalogue', 'Duplicates', 'Proposals', 'Batch', 'Jobs', 'Settings', 'Overview']) {
+    for (const name of ['Catalogue', 'Duplicates', 'Proposals', 'Batch', 'Naming', 'Jobs', 'Settings', 'Overview']) {
       const item = screen.getByText(name, { selector: '[class*="NavLink-label"]' });
       fireEvent.click(item);
       await waitFor(() => expect(item.closest('a')?.getAttribute('data-active')).toBe('true'));

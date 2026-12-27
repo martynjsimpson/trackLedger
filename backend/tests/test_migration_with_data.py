@@ -35,6 +35,9 @@ from trackledger.persistence.planning import ActionDecision, Batch, DecisionVerb
 from trackledger.persistence.schema import alembic_config, current_revision, expected_head
 from trackledger.planning.batches import assemble
 from trackledger.planning.decisions import confirm_preview, create_preview, decide
+from trackledger.planning.policies import save_template
+from trackledger.planning.previews import create_preview as create_preview_of_paths
+from trackledger.planning.rules import default_template
 
 if TYPE_CHECKING:
     from alembic.config import Config
@@ -245,3 +248,36 @@ class TestLibraryFromAnEarlierSchema:
             assert len(rows) == 1
             assert (rows[0].name, rows[0].root_path) == ("New name", "/music")
             assert session.execute(select(File)).scalars().all() == []
+
+
+class TestUpgradeFrom044:
+    def test_approvals_and_the_batch_survive_and_the_new_pages_work(
+        self, catalogue: Catalogue, test_database_url: str
+    ) -> None:
+        pair_of_copies(catalogue)
+        catalogue.run()
+        with catalogue.factory.begin() as session:
+            (action_id,) = catalogue.current().values()
+            decide(session, catalogue.library_id, action_id, Verdict.APPROVED)
+            assemble(session, catalogue.library_id)
+        config = alembic_config(test_database_url)
+        # 0.4.4's schema, holding what it held: nothing in it uses the new tables.
+        alembic_command.downgrade(config, "0011")
+        query = text(
+            "SELECT (SELECT json_agg(d ORDER BY d.id) FROM action_decision d), "
+            "(SELECT json_agg(b) FROM batch b), "
+            "(SELECT json_agg(a ORDER BY a.position) FROM batch_action a)"
+        )
+        with catalogue.engine.connect() as connection:
+            before = tuple(connection.execute(query).one())
+
+        alembic_command.upgrade(config, "head")
+
+        with catalogue.engine.connect() as connection:
+            assert tuple(connection.execute(query).one()) == before
+        with catalogue.factory.begin() as session:
+            library = session.get_one(Library, catalogue.library_id)
+            save_template(session, library.id, default_template(), 1)
+            made = create_preview_of_paths(session, library, default_template())
+            # The approved removal still counts, so only the keeper is a track.
+            assert (made.counts["tracks"], made.basis["set_aside"]) == (1, 1)
