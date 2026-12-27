@@ -601,3 +601,184 @@ items:
   # Arrived from the 0.3.5 release's deferred-items block rather than from an
   # ask, so both carry source_release and no source_request.
   # -------------------------------------------------------------------------
+
+  # -------------------------------------------------------------------------
+  # Closed out of the 0.3.11 release. WORK-040 and WORK-041 came from REQ-037,
+  # the owner's ask to settle the test debt and retire the list recording it.
+  # WORK-029 and WORK-039 carry source_release: both were found while
+  # delivering an earlier release rather than asked for.
+  # -------------------------------------------------------------------------
+
+  - id: WORK-039
+    source_request: null
+    source_release: v0.3.10
+    title: Close the two gaps 0.3.10 left in what the frontend tests can reach
+    type: audit
+    capability: Test harness
+    status: done
+    priority: medium
+    confidence: high
+    summary: >-
+      0.3.10 found two places where the frontend tests cannot reach the behaviour they are
+      supposed to cover, and fixed neither, because both would have been scope creep on a badge
+      item. They are one sitting of work for one owner and they share a cause. First, the central
+      theme's Drawer and Modal overrides have never been under test: the harness at
+      frontend/tests/support/app.tsx mounted MantineProvider with no theme prop while its own
+      docstring claimed to match main.tsx, so every override shipped untested. WORK-036 made them
+      testable by exporting the theme and having the harness import it - the docstring is now true
+      - but added no tests for the footer-offset behaviour itself. Second, four of the longest
+      badge labels REQ-033 names cannot be produced by the fixture library at all - "Automatically
+      matched", "you judged: <verdict>", "changed since reviewed" and "Degraded" - because the 50
+      files in fixtures/music never reach an auto-matched or hand-judged pair, a stale review or a
+      degraded verdict. Those four were verified by a test asserting rendered text, which is the
+      stronger check for text, but nobody has seen them laid out at 390 pixels, and the one real
+      clipping 0.3.10 fixed only showed up as a measurement at that width.
+    acceptance:
+      - Tests cover the Drawer and Modal footer-offset overrides in the central theme, asserting the offset behaviour rather than merely that the components render. The theme-importing harness is used, so a future removal of the theme prop fails these tests.
+      - The fixture set, or a seeded review state the tests can establish, reaches the four badge states the fixture library cannot produce today - an automatically matched pair, a pair with a recorded owner verdict, a file whose review has gone stale, and a degraded quality verdict.
+      - With those states reachable, each of the four labels is asserted to render in full, and the manual check at 1440, 1024, 768 and 390 pixels that 0.3.10 could not perform is performed and its result recorded.
+      - No real music is added. Fixtures stay synthetic and under fixtures/, per PRD §7 and CONTRIBUTING.md's safety rules.
+      - Nothing is written to docs/TEST_DEBT.md as part of this item, and the two entries already there for these gaps - the 0.3.10 P1 entry on badge and row-height layout, and the P2 entry on the untested Drawer and Modal overrides - are closed rather than amended. REQ-037 is an open ask to settle that file and delete it, so adding to it is the habit this release exists to end.
+      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run.
+    remaining: >-
+      None for the work as scoped, with one criterion met narrower than written and one defect
+      found rather than fixed. The "degraded quality verdict" criterion was unsatisfiable as
+      written on both counts - CheckState.DEGRADED is defined, ranked and rendered but produced
+      by nothing, and QualityVerdict has no degraded member at all - so it was met by rendering a
+      supplied payload rather than by reaching the state. Whether anything should report degraded
+      is a product decision, carried as REQ-043. The manual check at 390 pixels also found the
+      catalogue files table has no scroll container and its state badge column is unreachable,
+      which ADR-0028 asserts the opposite of; carried as WORK-042 and WORK-043.
+    dependencies: []
+    suggested_agents: [test-engineer]
+    evidence: >-
+      docs/work/active-release.md 0.3.10 deferred items on the untested Drawer and Modal theme
+      overrides and on the four badge states the fixture library cannot reach;
+      frontend/tests/support/app.tsx; frontend/src/theme.ts;
+      docs/adr/0028-the-theme-is-a-shared-module-and-overrides-are-bounded.md
+    done_in: ["v0.3.11"]
+
+  - id: WORK-040
+    source_request: REQ-037
+    source_release: null
+    title: Decide each outstanding test-debt entry on its merits, and write the ones that earn it
+    type: audit
+    capability: Test harness
+    status: done
+    priority: medium
+    confidence: high
+    summary: >-
+      docs/TEST_DEBT.md is 517 lines holding 39 entries ranked P0/P1/P2 in its own scheme, and it
+      has become a place things are added to rather than taken off. Go through it once, entry by
+      entry, and decide which of those tests would actually catch something worth catching. Write
+      those. Drop the rest, recording the decision for each one so the judgement is on the record
+      rather than implied by a deletion. The owner's framing matters for how to judge: the list
+      was a device for reaching a proof of concept quickly - agents were told to log a test rather
+      than stop and write it, so no single test could hold up the build-out - and with a standing
+      agent team that reason is gone, because the test engineer writes whatever tests it judges
+      normal and necessary as part of the work. So the bar is not "would this test be nice to
+      have" but "does this catch something the suite would otherwise miss". Several sections are
+      already marked Resolved or Closed by a release and need confirming rather than deciding.
+      Note before starting that the 0.3.10 branch already carried an edit to this file and new
+      frontend tests, so some entries may be addressed already.
+    acceptance:
+      - Every entry in docs/TEST_DEBT.md has an explicit recorded outcome - a test written, or dropped with a stated reason, or confirmed already covered by a test that exists. No entry is left undecided.
+      - The entries marked Resolved or Closed by a release are verified against the suite as it stands rather than taken on trust, and any that are not in fact covered are decided like the rest.
+      - Each test written covers the behaviour the entry named, including its failure paths, per CONTRIBUTING.md's definition of done. A test that only asserts a component renders does not close an entry that named a behaviour.
+      - The count is reported - entries in, tests written, entries dropped, entries already covered - so the result is legible as a decision rather than as a file edit.
+      - No real music is committed and fixtures stay synthetic and under fixtures/, per PRD §7 and CONTRIBUTING.md's safety rules.
+      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run. The backend and frontend test counts before and after are both recorded.
+      - Entries whose outcome is a test that cannot be written in the current harness - no browser-driven runner, so no layout or geometry assertions - are dropped with that as the stated reason and with REQ-038 cited, which is the open question of whether to build the Playwright layer docs/TECHNICAL_ARCHITECTURE.md §11 already specifies. This item is deliberately not blocked on that answer and proceeds either way; citing it keeps the decision visible instead of absorbing it as a silent refusal.
+    remaining: >-
+      None. Every entry was decided, but against a denominator four times the one refinement
+      estimated: 148 entries, not 39 - 118 open, 26 ticked and 4 "not a test gap" notes, counted
+      by the rule stated in the file's audit header and in commit 34b11ce. Two defects surfaced
+      and were handled differently: a concurrency defect in acquire() was fixed in this release
+      under "Scope added during verification", and a double-Retry defect was pinned by a strict
+      xfail and carried as WORK-044.
+    dependencies: []
+    suggested_agents: [test-engineer]
+    evidence: docs/work/requests.md REQ-037; docs/TEST_DEBT.md; CONTRIBUTING.md Definition of done
+    done_in: ["v0.3.11"]
+
+  - id: WORK-041
+    source_request: REQ-037
+    source_release: null
+    title: Retire the test-debt list and clear what points at it
+    type: chore
+    capability: Test harness
+    status: done
+    priority: low
+    confidence: high
+    summary: >-
+      Once WORK-040 has settled every entry, the list itself goes - the owner has approved
+      deleting the file outright, so no emptied copy is kept in the archive. Deleting it is not
+      just an rm, because the path is referenced from several places and they are not all
+      generated. docs/work/project.yml names it as an owned path under test-engineer, and all six
+      files under .claude/agents are generated from that manifest; the owner expects to handle
+      those by removing the path and re-running /work-init, which no agent may do, since the work
+      model forbids editing the manifest as a side effect of anything else. The rest need editing
+      by hand - three backend test modules cite it by name (test_long_fingerprint.py,
+      test_jobs_integration.py, test_compose_safety.py) and docs/work/active-release.md mentions
+      it. docs/adr/0012 also cites it, and that one is deliberately left as written: an ADR is a
+      record of what was decided at the time, and rewriting it to hide a file that existed then
+      would be falsifying the record rather than tidying it.
+    acceptance:
+      - The three backend test modules no longer direct a reader to docs/TEST_DEBT.md. Where a comment was carrying real information about a gap, that information stays in the comment rather than being deleted with the pointer.
+      - docs/adr/0012 is left unchanged, and the reason is stated in the commit message - it is a decision record, and the reference is history rather than a live pointer.
+      - docs/work/active-release.md no longer references the file. If a release is in flight when this runs, that edit waits for closeout rather than touching a running release's record.
+      - docs/TEST_DEBT.md is deleted, and the deletion happens last, after the references above are cleared and after the owner has removed the path from docs/work/project.yml and re-run /work-init so the generated agent briefs no longer name it. The implementer requests that owner step explicitly and waits for it rather than deleting a path the manifest still claims.
+      - Nothing is added to the archive. The owner's decision is that no retired copy is kept, so the file is deleted rather than moved.
+      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run, and documentation matches the code. No test is required for this item and none is expected.
+    remaining: >-
+      None. docs/TEST_DEBT.md is deleted, the three backend modules no longer point at it,
+      docs/adr/0012 is unchanged as intended, and the owner's manifest step was confirmed done
+      before the deletion. The manifest no longer names the path and no copy is in either
+      archive.
+    dependencies: [WORK-040]
+    suggested_agents: [test-engineer]
+    evidence: docs/work/requests.md REQ-037; docs/TEST_DEBT.md; docs/work/project.yml test-engineer owns; docs/adr/0012
+    done_in: ["v0.3.11"]
+
+  - id: WORK-029
+    source_request: null
+    source_release: v0.3.5
+    title: Record that a bare pytest run resets whichever database is listening on the development port
+    type: chore
+    capability: Test harness
+    status: done
+    priority: low
+    confidence: high
+    summary: >-
+      WORK-024 gave backend/tests/database_probe.py a fallback to the development database the
+      Makefile composes, so that `make test` and a direct `pytest` agree on what to probe. That
+      fallback is a project-level behaviour change and not only an implementation detail: with the
+      environment variable unset, a direct `pytest` run now resets the public schema of whatever is
+      listening on the development port instead of skipping. The port is non-standard precisely to
+      avoid collisions and the credentials must also match, so the behaviour is defensible - but it
+      is currently recorded only in a module docstring, where nobody looking for the project's
+      testing rules will find it. A standalone ADR would be too much for it; a short paragraph in
+      the document CONTRIBUTING.md designates as the testing policy is the right weight, and
+      test-engineer and the 0.3.5 release coordinator agreed on that. One thing is deliberately NOT
+      in scope - a test asserting the probe constant equals the URL the Makefile composes. It was
+      proposed by test-engineer and declined with reasons during 0.3.5: if the constant drifts,
+      integration tests skip and the skip count prints in every run, so the hazard is already loud,
+      unlike the CI-wording pin that was accepted because it guards against a silent pass. Do not
+      add it without reversing that decision explicitly.
+    acceptance:
+      - The project's testing notes state plainly that with the test-database URL unset, a direct pytest run falls back to the development database rather than skipping, and resets its public schema.
+      - The note names the port and credentials that fallback targets and says why the port is non-standard, so a reader can tell whether their own database is at risk.
+      - The note lives in CONTRIBUTING.md, which docs/work/project.yml designates as this project's testing policy document, not only in the module docstring where it already is. principal-architect owns that file.
+      - The existing comments in backend/tests/database_probe.py and the Makefile still explain the duplication and now point at the note rather than repeating it.
+      - Per CONTRIBUTING.md's definition of done, documentation matches the code. No test is required for this item and none is expected.
+    remaining: >-
+      None. The paragraph is in CONTRIBUTING.md under principal-architect, and the comments in
+      backend/tests/database_probe.py and the Makefile point at it. The item needed three owners
+      rather than one - its fourth criterion names the Makefile, which is devops-engineer's - and
+      the owner brought devops-engineer in for that comment block rather than dropping the
+      criterion. The standing exclusion holds: the test asserting the probe constant equals the
+      Makefile's URL was confirmed still absent.
+    dependencies: []
+    suggested_agents: [principal-architect]
+    evidence: docs/work/active-release.md 0.3.5 deferred item "The probe's default database URL is pinned to the Makefile only by two comments"; backend/tests/database_probe.py; Makefile
+    done_in: ["v0.3.11"]
