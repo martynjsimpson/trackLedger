@@ -53,6 +53,7 @@ from trackledger.persistence.models import JobKind
 from trackledger.persistence.schema import migration_status
 from trackledger.planning.batches import prune_discarded
 from trackledger.planning.decisions import prune_previews
+from trackledger.planning.previews import prune_path_previews
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Engine
@@ -437,14 +438,16 @@ class Worker:
                     * _HEARTBEAT_RETENTION_MULTIPLE,
                 )
                 previews = prune_previews(session)
+                path_previews = prune_path_previews(session)
                 batches = prune_discarded(session)
-            if reaped or interrupted or pruned or previews or batches:
+            if reaped or interrupted or pruned or previews or path_previews or batches:
                 _logger.info(
                     "worker_maintenance",
                     leases_reaped=reaped,
                     runs_interrupted=interrupted,
                     heartbeats_pruned=pruned,
                     previews_pruned=previews,
+                    path_previews_pruned=path_previews,
                     batches_pruned=batches,
                 )
         except Exception as exc:

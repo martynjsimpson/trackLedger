@@ -86,7 +86,9 @@ MAX_PAGE_SIZE = 100
 
 _PATH_PROPOSALS = {
     "produced": False,
-    "reason": ("This release keeps every file where it is, so no rename or move is ever proposed."),
+    "reason": (
+        "Simulations never propose renames or moves. Naming shows how files would be named."
+    ),
 }
 
 #: Why something was held back, in the words shown beside its count.

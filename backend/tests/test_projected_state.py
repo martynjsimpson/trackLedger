@@ -28,8 +28,9 @@ from trackledger.persistence.catalogue import (
     Library,
 )
 from trackledger.persistence.planning import ActionDecision
-from trackledger.planning import paths, projection
+from trackledger.planning import naming, projection
 from trackledger.planning.policies import ensure_policies
+from trackledger.planning.rules import default_template
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -553,7 +554,10 @@ def test_an_approved_artist_reaches_the_path_preview_and_the_projected_filters(
     copy = catalogue.file("in/copy.mp3", **names("Strauß", "T"))
     catalogue.group(keeper, copy)
     catalogue.run()
-    template = paths.PathTemplate("{artist}/{artist} - {title}")
+    rules = default_template()
+    rules["folder"] = {"preset": "custom", "pattern": "{artist}"}
+    rules["filename"] = {"preset": "custom", "pattern": "{artist} - {title}"}
+    template = naming.Template(rules, [])
 
     with signed_in(catalogue) as client:
         decide(client, proposals(client)[("keeper.mp3", "artist")])
@@ -567,11 +571,12 @@ def test_an_approved_artist_reaches_the_path_preview_and_the_projected_filters(
         searched = listed(client, "approved", search="STRAUSS keeper")
 
     approved = tags[projection.View.APPROVED]
-    assert paths.preview_path(template, "in/keeper.mp3", approved).path == "Strauß/Strauß - T.mp3"
-    observed = paths.preview_path(template, "in/keeper.mp3", tags[projection.View.OBSERVED])
-    assert (observed.path, observed.missing) == (None, ("artist",))
-    stored = {"schema": 1, "mode": "preserve"}
-    assert paths.preview_path(stored, "in/keeper.mp3", approved).path == "in/keeper.mp3"
+    assert template.render("in/keeper.mp3", approved).path == "Strauß/Strauß - T.mp3"
+    observed = template.render("in/keeper.mp3", tags[projection.View.OBSERVED])
+    assert (observed.path, observed.fallbacks) == (
+        "Unknown Artist/Unknown Artist - T.mp3",
+        ("artist",),
+    )
     assert set(found) == {"in/keeper.mp3", "in/copy.mp3"}
     assert set(searched) == {"in/keeper.mp3"}
 

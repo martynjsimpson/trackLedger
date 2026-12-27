@@ -43,6 +43,10 @@ __all__ = [
     "DecisionSource",
     "DecisionVerb",
     "EvidenceClass",
+    "PathPreview",
+    "PathPreviewClash",
+    "PathPreviewItem",
+    "PathStatus",
     "Policy",
     "PolicyKind",
     "RevokeReason",
@@ -60,6 +64,16 @@ class PolicyKind(StrEnum):
     KEEPER_RANKING = "keeper_ranking"
     METADATA_PREFERENCE = "metadata_preference"
     PATH_NAMING = "path_naming"
+
+
+class PathStatus(StrEnum):
+    """What a path preview says about one track."""
+
+    MOVES = "moves"
+    UNCHANGED = "unchanged"
+    CLASH = "clash"
+    NO_TITLE = "no_title"
+    RESERVED = "reserved"
 
 
 class SimulationStatus(StrEnum):
@@ -469,3 +483,66 @@ class BatchAction(Base):
     #: Sorted positions in this batch.
     depends_on: Mapped[list[Any]] = mapped_column(JsonDict, nullable=False)
     operation: Mapped[dict[str, Any]] = mapped_column(JsonDict, nullable=False)
+
+
+class PathPreview(Base):
+    """A template applied to the whole library (ADR-0051). Only the newest is kept."""
+
+    __tablename__ = "path_preview"
+    __table_args__ = (
+        Index("ix_path_preview_library_id_created_at", "library_id", "created_at"),
+        {"comment": "Projected paths as a report. Nothing is carried out from it."},
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    library_id: Mapped[UUID] = mapped_column(
+        ForeignKey("library.id", ondelete="CASCADE"), nullable=False
+    )
+    template: Mapped[dict[str, Any]] = mapped_column(JsonDict, nullable=False)
+    #: What it was worked out from.
+    basis: Mapped[dict[str, Any]] = mapped_column(JsonDict, nullable=False)
+    counts: Mapped[dict[str, Any]] = mapped_column(JsonDict, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(nullable=False, server_default=utcnow_column())
+
+
+class PathPreviewItem(Base):
+    """One track in a preview, numbered in order of its current path."""
+
+    __tablename__ = "path_preview_item"
+    __table_args__ = (
+        _enum_check("status", PathStatus, "status_is_known"),
+        Index(
+            "ix_path_preview_item_preview_id_status_position", "preview_id", "status", "position"
+        ),
+        Index("ix_path_preview_item_file_id", "file_id"),
+        Index("ix_path_preview_item_revision_id", "revision_id"),
+    )
+
+    preview_id: Mapped[UUID] = mapped_column(
+        ForeignKey("path_preview.id", ondelete="CASCADE"), primary_key=True
+    )
+    position: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    file_id: Mapped[UUID] = mapped_column(ForeignKey("file.id", ondelete="CASCADE"), nullable=False)
+    revision_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("file_revision.id", ondelete="CASCADE"), nullable=True
+    )
+    current_path: Mapped[str] = mapped_column(String(4096), nullable=False)
+    projected_path: Mapped[str | None] = mapped_column(String(4096), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    notes: Mapped[dict[str, Any]] = mapped_column(JsonDict, nullable=False)
+
+
+class PathPreviewClash(Base):
+    """One set of names that could not coexist, with the first of its files."""
+
+    __tablename__ = "path_preview_clash"
+
+    preview_id: Mapped[UUID] = mapped_column(
+        ForeignKey("path_preview.id", ondelete="CASCADE"), primary_key=True
+    )
+    position: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    differs_by: Mapped[str] = mapped_column(String(8), nullable=False)
+    place: Mapped[str] = mapped_column(String(4096), nullable=False)
+    member_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    members: Mapped[list[Any]] = mapped_column(JsonDict, nullable=False)

@@ -43,6 +43,7 @@ from trackledger.api.duplicate_routes import duplicate_router
 from trackledger.api.job_table import describe_failure, library_root
 from trackledger.api.job_table import router as job_table_router
 from trackledger.api.media_routes import media_router
+from trackledger.api.naming_routes import naming_router
 from trackledger.api.planning_routes import planning_router
 from trackledger.api.status import assemble_status
 from trackledger.api.workspace_routes import workspace_router
@@ -163,6 +164,7 @@ def create_app(settings: Settings, *, engine: Engine | None = None) -> FastAPI:
     app.include_router(duplicate_router, prefix=API_PREFIX)
     app.include_router(media_router, prefix=API_PREFIX)
     app.include_router(planning_router, prefix=API_PREFIX)
+    app.include_router(naming_router, prefix=API_PREFIX)
     app.include_router(decision_router, prefix=API_PREFIX)
     app.include_router(batch_router, prefix=API_PREFIX)
     app.include_router(workspace_router, prefix=API_PREFIX)

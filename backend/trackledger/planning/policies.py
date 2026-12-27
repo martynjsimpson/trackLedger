@@ -1,6 +1,7 @@
 """Appending and loading rule-set versions.
 
-Only the migration task writes here; neither runtime role can (ADR-0030).
+The migration task writes here, and the API appends the owner's naming template
+(ADR-0049). The worker cannot write.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy.exc import IntegrityError
 
 from trackledger.logging import get_logger
 from trackledger.persistence.planning import Policy, PolicyKind
@@ -26,10 +28,12 @@ if TYPE_CHECKING:
 
 __all__ = [
     "PolicyError",
+    "TemplateChangedError",
     "append_policy_version",
     "current_policies",
     "ensure_policies",
     "load_current",
+    "save_template",
 ]
 
 _logger = get_logger(__name__)
@@ -37,6 +41,10 @@ _logger = get_logger(__name__)
 
 class PolicyError(RuntimeError):
     """A rule set is missing or does not match its stored hash."""
+
+
+class TemplateChangedError(RuntimeError):
+    """The saved template is not the version the owner was editing."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +88,26 @@ def append_policy_version(
     session.flush()
     _logger.info("policy_version_appended", kind=kind.value, version=row.version, source=source)
     return row
+
+
+def save_template(
+    session: Session, library_id: UUID, rules: dict[str, Any], expected_version: int
+) -> Policy:
+    """Append the owner's naming template. No proposal is produced under it.
+
+    Raises:
+        TemplateChangedError: Another version has been saved since ``expected_version``.
+    """
+    current = current_policies(session, library_id).get(PolicyKind.PATH_NAMING)
+    if current is None or current.version != expected_version:
+        raise TemplateChangedError
+    try:
+        return append_policy_version(
+            session, library_id, PolicyKind.PATH_NAMING, rules, source="owner"
+        )
+    except IntegrityError as exc:
+        # The unique version: someone else appended between the read and the insert.
+        raise TemplateChangedError from exc
 
 
 def ensure_policies(session: Session, library: Library, settings: Settings) -> None:

@@ -75,6 +75,10 @@ EXPECTED_TABLES = {
     # release 0.4.3 — the frozen execution batch
     "batch",
     "batch_action",
+    # release 0.4.5 — the stored path preview
+    "path_preview",
+    "path_preview_item",
+    "path_preview_clash",
 }
 
 

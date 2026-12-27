@@ -235,13 +235,18 @@ def overlay(applied: CTE, view: View, *, normalised: bool = False) -> CTE:
     return with_forms.cte().prefix_with("MATERIALIZED")
 
 
-def enrichment_selection(session: Session, library_id: UUID) -> Select[*tuple[Any, ...]]:
+def enrichment_selection(
+    session: Session, library_id: UUID, *, applied: CTE | None = None
+) -> Select[*tuple[Any, ...]]:
     """The only way enrichment may choose files (ADR-0039).
 
     ``file_id``, ``revision_id``, ``relative_path`` and the tag fields, as they
-    stand in the approved state. Execute it in the same transaction.
+    stand in the approved state. Execute it in the same transaction. Pass
+    ``applied``, from :func:`applying_once`, to reuse an answer already worked out.
     """
-    changed = overlay(applying(session, library_id), View.APPROVED)
+    if applied is None:
+        applied = applying(session, library_id)
+    changed = overlay(applied, View.APPROVED)
     return (
         select(
             File.id.label("file_id"),

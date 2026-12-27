@@ -83,6 +83,12 @@ _API_WRITE_GRANTS: dict[str, str] = {
         "UPDATE (confirmed_at, confirmed_by, closed_at)"
     ),
     "batch_action": "INSERT",
+    # The owner's naming template is a new rule-set version (ADR-0049), and a
+    # path preview is stored once and never changed (ADR-0051).
+    "policy": "INSERT",
+    "path_preview": "INSERT",
+    "path_preview_item": "INSERT",
+    "path_preview_clash": "INSERT",
 }
 
 
@@ -191,8 +197,8 @@ def ensure_roles(engine: Engine, settings: Settings) -> dict[str, str]:
         connection.execute(
             text(f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {worker_ident}")
         )
-        # Rule-set versions are append-only and only this task appends them
-        # (ADR-0030). After the blanket grant, and on every run, because the
+        # Rule-set versions are append-only, and the worker never appends one
+        # (ADR-0030, ADR-0049). After the blanket grant, and on every run, because the
         # default privileges below grant it again.
         if _table_exists(connection, "policy"):
             connection.execute(text(f"REVOKE INSERT, UPDATE, DELETE ON policy FROM {worker_ident}"))

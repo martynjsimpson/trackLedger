@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from trackledger.persistence.planning import PolicyKind
+from trackledger.planning.naming import ENGINE, FILENAME_PRESETS, FOLDER_PRESETS, Problem
 
 if TYPE_CHECKING:
     from trackledger.config import Settings
@@ -19,7 +20,10 @@ __all__ = [
     "KeeperRanking",
     "MetadataPreference",
     "PathNaming",
+    "PathTemplateRules",
     "default_rules",
+    "default_template",
+    "template_rules",
     "validate_rules",
 ]
 
@@ -59,6 +63,49 @@ class PathNaming(_Rules):
     mode: Literal["preserve"]
 
 
+class _Part(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    pattern: str = Field(default="", max_length=500)
+
+
+class _Folder(_Part):
+    preset: Literal["flat", "artist", "alphabetical_artist", "artist_album", "custom"]
+
+
+class _Filename(_Part):
+    preset: Literal["artist_title", "number_title", "number_artist_title", "custom"]
+
+
+_Fallback = Annotated[str, StringConstraints(max_length=100)]
+
+
+class _Fallbacks(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    artist: _Fallback = "Unknown Artist"
+    album: _Fallback = "Unknown Album"
+    year: _Fallback = "Unknown Year"
+    genre: _Fallback = "Unknown Genre"
+
+
+class PathTemplateRules(_Rules):
+    """A naming template. What its patterns may say is checked by ``naming.Template``."""
+
+    mode: Literal["template"]
+    engine: Literal[1] = ENGINE
+    folder: _Folder
+    filename: _Filename
+    track_digits: int = Field(default=2, ge=1, le=4)
+    replacement: Literal["_", "-", " ", ""] = "_"
+    articles: list[Annotated[str, StringConstraints(min_length=1, max_length=20)]] = Field(
+        default_factory=lambda: ["The"], max_length=10
+    )
+    article_style: Literal["keep", "move_to_end"] = "keep"
+    max_name_bytes: int = Field(default=255, ge=64, le=255)
+    fallbacks: _Fallbacks = Field(default_factory=_Fallbacks)
+
+
 RULE_MODELS: dict[PolicyKind, type[_Rules]] = {
     PolicyKind.DUPLICATE_ELIGIBILITY: DuplicateEligibility,
     PolicyKind.KEEPER_RANKING: KeeperRanking,
@@ -68,7 +115,44 @@ RULE_MODELS: dict[PolicyKind, type[_Rules]] = {
 
 
 def validate_rules(kind: PolicyKind, rules: dict[str, Any]) -> _Rules:
+    if kind is PolicyKind.PATH_NAMING and rules.get("mode") == "template":
+        return PathTemplateRules.model_validate(rules)
     return RULE_MODELS[kind].model_validate(rules)
+
+
+def template_rules(raw: dict[str, Any]) -> tuple[dict[str, Any] | None, list[Problem]]:
+    """A template as it would be stored, with preset patterns filled in, or its problems."""
+    try:
+        parsed = PathTemplateRules.model_validate(raw)
+    except ValidationError as exc:
+        return None, [
+            Problem(
+                ".".join(str(part) for part in error["loc"]) or "template",
+                "invalid_value",
+                f"{error['msg']}.",
+            )
+            for error in exc.errors()
+        ]
+    rules = parsed.model_dump(by_alias=True)
+    for part, presets in (("folder", FOLDER_PRESETS), ("filename", FILENAME_PRESETS)):
+        chosen = rules[part]["preset"]
+        if chosen != "custom":
+            rules[part]["pattern"] = presets[chosen][1]
+    return rules, []
+
+
+def default_template() -> dict[str, Any]:
+    """What the editor starts from before a template has been saved."""
+    rules, _ = template_rules(
+        {
+            "schema": 1,
+            "mode": "template",
+            "folder": {"preset": "artist"},
+            "filename": {"preset": "artist_title"},
+        }
+    )
+    assert rules is not None  # noqa: S101
+    return rules
 
 
 def default_rules(kind: PolicyKind, settings: Settings) -> dict[str, Any]:
