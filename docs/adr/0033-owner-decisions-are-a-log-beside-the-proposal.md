@@ -1,6 +1,6 @@
 # 0033. An owner's decision on a proposal is a log beside it, not a status on it
 
-**Status:** Accepted
+**Status:** Accepted — extended by [0038](0038-invalid-approvals-are-found-when-read.md)
 **Date:** 2026-12-27
 **Deviates from specification:** No — carries out `TECHNICAL_ARCHITECTURE.md` §8's lifecycle with two stored
 facts instead of one; PLAN-03 and PLAN-04
