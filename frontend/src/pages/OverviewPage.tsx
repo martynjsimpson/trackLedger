@@ -1,18 +1,4 @@
-import {
-  Alert,
-  Badge,
-  Button,
-  Card,
-  Code,
-  Group,
-  Loader,
-  Progress,
-  SimpleGrid,
-  Stack,
-  Table,
-  Text,
-  Title,
-} from '@mantine/core';
+import { Alert, Badge, Button, Card, Code, Group, Loader, Progress, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, isTerminal, type Distribution, type ScanSummary } from '../api';
 import { MetricCard } from '../components/MetricCard';
@@ -59,7 +45,8 @@ export function OverviewPage({ onOpenFilter }: { onOpenFilter: (issue: string) =
   const { data, isPending, error } = useQuery({
     queryKey: ['overview'],
     queryFn: api.overview,
-    refetchInterval: (query) => (query.state.data?.last_scan?.status === 'running' ? 2000 : 30000),
+    refetchInterval: (query) =>
+      query.state.data?.last_scan?.status === 'running' ? 2000 : 30000,
   });
 
   const refresh = () => {
@@ -89,10 +76,7 @@ export function OverviewPage({ onOpenFilter }: { onOpenFilter: (issue: string) =
     onSuccess: refresh,
   });
 
-  const distribution = useQuery({
-    queryKey: ['distribution'],
-    queryFn: api.distribution,
-  });
+  const distribution = useQuery({ queryKey: ['distribution'], queryFn: api.distribution });
 
   if (isPending) return <Loader />;
   if (error || !data) {
@@ -151,7 +135,8 @@ export function OverviewPage({ onOpenFilter }: { onOpenFilter: (issue: string) =
         <Alert color="yellow" variant="light" title="No library configured">
           The library is created by the migration task from the deployment&apos;s environment, so
           this should not happen. Check that <Code>migrate</Code> completed successfully, then
-          redeploy the stack to run it again. Its log line is <Code>library_provisioned</Code>.
+          redeploy the stack to run it again. Its log line is{' '}
+          <Code>library_provisioned</Code>.
         </Alert>
       )}
 
@@ -182,11 +167,10 @@ export function OverviewPage({ onOpenFilter }: { onOpenFilter: (issue: string) =
         return (
           <Alert color="blue" variant="light" title="Newly supported files are waiting">
             <Text size="sm">
-              {waiting.count.toLocaleString()} file
-              {waiting.count === 1 ? '' : 's'} in a format this release reads were inventoried
-              before it could read them. Their size and modification time have not changed, so run{' '}
-              <strong>Scan for changes</strong> to have them analysed. This figure reaches zero when
-              they have been.
+              {waiting.count.toLocaleString()} file{waiting.count === 1 ? '' : 's'} in a format
+              this release reads were inventoried before it could read them. Their size and
+              modification time have not changed, so run <strong>Scan for changes</strong> to
+              have them analysed. This figure reaches zero when they have been.
             </Text>
           </Alert>
         );
@@ -308,7 +292,8 @@ function Distributions({ data }: { data: Distribution }) {
           Codecs
         </Text>
         <Text size="xs" c="dimmed" mb="sm">
-          An extension is not a codec. M4A splits into AAC and ALAC, which are not comparable.
+          An extension is not a codec. M4A splits into AAC and ALAC, which are
+          not comparable.
         </Text>
         <Stack gap={6}>
           {data.codecs.map((row) => (
