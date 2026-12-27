@@ -42,101 +42,6 @@ items:
   # other item here: nothing can play until audio can be fetched.
   # -------------------------------------------------------------------------
 
-  - id: WORK-012
-    source_request: REQ-007
-    source_release: null
-    title: Audit that the whole plan is completable and durable on a read-only mount
-    type: audit
-    capability: Planning
-    status: needs-audit
-    priority: high
-    confidence: medium
-    summary: >-
-      PLAN-09 requires the entire change plan to be completable and approvable while the source
-      library is mounted read-only, with proposals, approvals and projected state surviving
-      permission changes, execution lock changes and stack redeployments. A permission change
-      alone must never discard approvals or trigger execution. This is the 0.4 release gate
-      expressed as its own work - "full planning and approval on read-only mount; zero writes"
-      - and it is an audit rather than a feature because its outcome is evidence that the other
-      planning items hold the property, plus whatever fixes that audit turns up.
-    acceptance:
-      - A full pass of simulate, review, approve, revoke, re-approve and batch-confirm completes with the library mounted read-only, demonstrated end to end on fixtures.
-      - Zero writes to the music tree occur during that pass; source bytes are compared before and after and the mount is asserted read-only from kernel mount flags or an EROFS assertion against a fixture, per CONTRIBUTING.md safety rules.
-      - Proposals, approvals and projected state survive a container restart and a stack recreation against the same bind paths.
-      - Changing the detected library access mode does not discard approvals, does not invalidate them, and does not start anything; a test covers read-only to read-write and back.
-      - Source identity and revisions are revalidated before a batch is confirmed, and a changed revision is reported rather than silently accepted.
-      - Any gap the audit finds is recorded as a defect against the responsible work item rather than fixed silently in this one.
-      - make verify passes, and the read-only-mount pass is added to the release gate per PRD §8.
-    remaining: Whole item; runs once WORK-007 through WORK-010 are in place.
-    dependencies: [WORK-007, WORK-008, WORK-009, WORK-010]
-    suggested_agents: [test-engineer, principal-architect]
-    evidence: docs/PRD.md §5.5 PLAN-09, §8 (0.4 gate); CONTRIBUTING.md Safety rules
-    done_in: []
-
-  - id: WORK-013
-    source_request: REQ-008
-    source_release: null
-    title: Deterministic folder and filename template engine with presets and collision detection
-    type: feature
-    capability: Organisation
-    status: ready
-    priority: high
-    confidence: high
-    summary: >-
-      The engine behind the organisation preview - configurable, deterministic, library-wide
-      folder and filename templates, independently selectable, with built-in presets and custom
-      templates. Supports flat, artist, alphabetical-artist and artist/album folder shapes, and
-      configurable filename patterns with numbering, special-character handling and
-      leading-article treatment. Unknown artist or album resolves to an explicit fallback value
-      rather than an invented one. Names are sanitised, the extension is preserved, and case and
-      Unicode collisions are detected rather than silently overwritten. Templates can never
-      target a reserved or excluded path, including the quarantine subtree. This half is
-      read-only computation; the moves it describes are release 0.7.
-    acceptance:
-      - Folder shape and filename pattern are configured independently, each with built-in presets and a custom option.
-      - The artist-centric preset renders `Artist/Artist - Title (feat. Guest) (Version).mp3` exactly as PRD EXEC-01 specifies, verified on a fixture.
-      - Flat, artist, alphabetical-artist and artist/album folder shapes are all supported, as are configurable numbering, special-character handling and leading-article treatment.
-      - The same inputs and template always produce the same path; a test asserts determinism across runs and processes.
-      - Unknown artist or album renders a configured explicit fallback; no value is invented and no field is silently dropped.
-      - The original file extension is preserved exactly, including case handling rules that are documented.
-      - Names are sanitised for the target filesystem, and case-insensitive and Unicode-normalisation collisions between two projected paths are detected and reported as collisions, not resolved by overwrite. Each collision class has a test.
-      - A template that would resolve inside the configured quarantine subtree, a user-excluded directory or outside the library root is rejected at configuration time, per PRD EXEC-12.
-      - Nothing is moved, renamed or written. A test asserts the library mount stays read-only and source bytes are unchanged.
-      - make verify passes, with tests for determinism, every fallback, and each collision class.
-    remaining: Whole item; nothing built.
-    dependencies: []
-    suggested_agents: [backend-developer, test-engineer]
-    evidence: docs/PRD.md §5.6 EXEC-01, EXEC-12
-    done_in: []
-
-  - id: WORK-014
-    source_request: REQ-008
-    source_release: null
-    title: Template editor with live sample and full-library projected path preview
-    type: feature
-    capability: Organisation
-    status: ready
-    priority: high
-    confidence: high
-    summary: >-
-      The interface over WORK-013 - edit a template and see a sample render immediately, then
-      see where every file in the library would actually end up, computed from approved
-      metadata rather than observed tags, with collisions shown as blocking problems to resolve
-      rather than as warnings to scroll past. Planning and approving moves is WORK-060.
-    acceptance:
-      - Editing a template updates a live sample render without requiring a save, and a malformed template reports its error rather than rendering a broken path.
-      - A full-library projected path preview is computed from approved metadata, is paginated and filterable, and states plainly which metadata state it used.
-      - The preview shows current path and projected path side by side, and marks files whose projected path is unchanged.
-      - Detected collisions are listed as a distinct, blocking category with the competing files named. (Planning and approving moves is WORK-060.)
-      - The preview works with the library mounted read-only and writes nothing.
-      - Performance is acceptable and bounded against a large-library fixture, with the measured figure recorded in the release's verification bar per CONTRIBUTING.md Definition of done.
-      - make verify passes, with frontend tests for the live sample, the collision block and the unchanged-path marking.
-    remaining: Whole item; nothing built.
-    dependencies: [WORK-013, WORK-009]
-    suggested_agents: [frontend-developer, test-engineer]
-    evidence: docs/PRD.md §5.6 EXEC-01
-    done_in: []
-
   # -------------------------------------------------------------------------
   # Maintenance (REQ-012). PRD milestone 0.8. JOB-01..03 already shipped in
   # 0.1 and 0.2; only the recurring and egress halves remain.
@@ -994,4 +899,52 @@ items:
     dependencies: []
     suggested_agents: [backend-developer, test-engineer]
     evidence: 0.4.4 release findings
+    done_in: []
+
+  - id: WORK-062
+    source_request: REQ-007
+    source_release: v0.4.5
+    title: Notice a swapped library mount when a batch is confirmed
+    type: bug
+    capability: Planning
+    status: ready
+    priority: medium
+    confidence: high
+    summary: >-
+      Found by the WORK-012 audit against WORK-010. Confirming a batch checks every file against the last
+      scan but not that the library mount is still the one that was scanned, which analysis does check.
+      Nothing can be carried out yet, so no file is at risk. The second half of the gap, a file changed on
+      disk since the last scan, belongs to the 0.7 pre-flight (EXEC-02) and should be stated there.
+    acceptance:
+      - Confirming a batch while the library's mount identity differs from the scanned one is refused with a reason, verified by test.
+      - Changing between read-only and read-write is still not treated as a different mount.
+      - The Batch page says that files are checked against the last scan, and when that was.
+      - make verify passes.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [backend-developer, frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.5 PLAN-09, §5.6 EXEC-02; 0.4.5 audit
+    done_in: []
+
+  - id: WORK-063
+    source_request: null
+    source_release: v0.4.4
+    title: Make exclusions and change notices match what is really on disk
+    type: bug
+    capability: Scanning
+    status: ready
+    priority: low
+    confidence: high
+    summary: >-
+      Two small faults found while planning 0.4.4 and 0.4.5. A scan exclusion matches exact capitals only,
+      so on a share that ignores case "incoming" does not exclude "Incoming". And the "Simulate again"
+      notice ignores changes saved by a scan that was interrupted, because it looks only at completed ones.
+    acceptance:
+      - An exclusion that differs from the folder only in capitals or accent form excludes it, and the docs say so.
+      - Files changed by an interrupted scan make the simulation read as behind.
+      - make verify passes.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [backend-developer, test-engineer]
+    evidence: 0.4.4 and 0.4.5 design findings
     done_in: []

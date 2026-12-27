@@ -213,21 +213,6 @@ Reviewed: 1
 
 ## Refined requests
 
-### REQ-039
-Request ID: REQ-039
-Title: A failed job tells you nothing about why it failed
-Type: improvement
-Status: done
-Priority: medium
-Summary: When a job fails, the job activity log shows that it failed and nothing more — the details it would need to be diagnosable are either absent or never reached the screen. The motivating case is waveform generation failing intermittently (REQ-040): the failure is visible, the cause is not, and there is nothing to copy out and act on. What is wanted is a failed job that explains itself: what it was working on, how far it got, and what went wrong, in enough detail that the failure can be investigated afterwards without going into PostgreSQL or the container logs. The practical test is whether a person can look at a failed job in the interface, copy what it says, and hand it to someone as the starting point of a diagnosis.
-Notes: Grounding for whoever picks this up, from reading backend/trackledger/api/job_table.py as it stands. The `_ROWS` query builds a `result` column from a CASE expression whose arms are all success-shaped — "Waveform recorded", "Superseded", step and pair counts — so for a failed job none of them match and `result` comes back null. The only failure-side field is `error`, coalesced from `j.error` and `s.error`, which means whatever a worker happened to record there and nothing about progress or subject. Whether the gap is that workers record too little, that the query exposes too little, or that the interface does not show what exists is exactly what needs establishing first; this request should not be read as pre-judging that. REQ-040 is waiting on the outcome of this one for its evidence, so delivering this first is the point rather than an ordering preference. Priority set to medium rather than asked about: nothing is broken by the gap itself, but it is the thing standing between an intermittent failure and a diagnosis.
-Work items: WORK-050
-Done in: v0.4.4
-Source: human request (direct)
-Notes (refinement, 0.3.11 closeout): Refined into WORK-050, one item rather than two. Checked against docs/PRD.md and the reference is not silent: §5.7 JOB-01 is P0 and asks for durable jobs carrying progress counts, stage, elapsed time and errors, so a failed job that shows none of those is an unmet P0 requirement rather than a new ask. That raises the standing of this request and is why it was refined rather than held for a decision. Not split into a backend and a frontend half, deliberately: this request's own framing is that where the gap sits has to be established first, and the frontend half cannot be specified before that answer exists, so splitting now would mean writing one item on a guess. The establishing step is the item's first acceptance criterion rather than a spike - it is bounded, needs no document, and a release that establishes something and fixes nothing is not what was asked for. Three agents are named because the criteria name paths in backend/trackledger/api, in the frontend and in the test tree; derived from the criteria rather than assumed from the request's subject, after 0.3.11 found a required-agents list that contradicted a selected item's own criteria.
-
----
-
 ### REQ-040
 Request ID: REQ-040
 Title: Waveform generation sometimes fails, and nobody knows why
@@ -284,20 +269,6 @@ Notes: Explicitly a nice-to-have, not urgent and not critical. The System status
 Work items: WORK-031
 Source: human request (direct)
 
-### REQ-007
-
-Request ID: REQ-007
-Title: Simulate a cleanup plan and approve it before anything runs
-Type: feature
-Status: in-active-release
-Priority: high
-Summary: Nothing today turns duplicate and metadata evidence into a reviewable plan. The product needs to preview three distinct library states — observed, approved projected, and all-proposed projected — where projections are derived from actions rather than mutations of observed records. Define versioned rules for duplicate eligibility, keeper ranking, metadata preference and path naming, simulate them against real catalogue data, and show files affected, before and after values, and unresolved conflicts; storage savings projections are explicitly not required, because the goal is library quality and organisation. A simulation generates persistent proposals, and rerunning the same policy against unchanged evidence must be idempotent rather than multiplying actions. Each proposal shows its reasons, evidence class or score, dependencies and current status, and supports manual and bulk approve or reject against an exact selection preview. Approvals stay separate from execution and can be revoked before it; any change to input revision, policy or relevant evidence invalidates affected approvals, and conflicting proposals must be resolved before a plan can run. Before execution the user reviews a frozen batch with estimated operations, affected files and conflicts, and confirms explicitly — default unattended work is analysis only. Approved projected state must then inform everything downstream: approved quarantine candidates are excluded from routine enrichment, and approved tag changes are used in later metadata analysis and path previews, while observed state and evidence stay unchanged. Revocation or stale approvals recompute affected projections and flag dependents for revalidation.
-Notes: PRD priorities P0 throughout; target release 0.4 per PRD §8, whose gate is "plans match fixture data; downstream projected state and revocation verified; full planning and approval on read-only mount; zero writes". The P level is product importance, not delivery order. Also covers PLAN-07's guided cleanup — recommend the next useful step from available evidence while letting the user work in any order, with no mandatory up-front wizard — and PLAN-08's workspace states: ready for automated analysis, processing, ready for bulk approval, ambiguous or manual review, approved awaiting execution, and unresolved exceptions. PLAN-09 requires the entire plan be completable and approvable while the library is mounted read-only, with proposals, approvals and projected state surviving permission changes, execution lock changes and stack redeployments; a permission change alone must never discard approvals or trigger execution. Refinement split this along the PRD's own seams into six items and made PLAN-09 an audit (WORK-012) rather than a feature, because its deliverable is evidence that the other five hold the read-only property, plus whatever that audit turns up. WORK-010 builds the frozen batch and its confirmation gate in 0.4 even though no executor exists until 0.7; the batch is persisted and left waiting.
-Work items: WORK-007, WORK-008, WORK-009, WORK-010, WORK-011, WORK-012
-Source: docs/PRD.md §5.5 PLAN-01..PLAN-09
-Done in: v0.4.0, v0.4.1, v0.4.2, v0.4.3, v0.4.4 (part)
-Remaining: WORK-012 - the read-only audit. WORK-007 to WORK-011 shipped in 0.4.0 to 0.4.4.
-
 ### REQ-008
 
 Request ID: REQ-008
@@ -309,6 +280,8 @@ Summary: The user needs to see the library they would get before agreeing to it.
 Notes: PRD priority P0; target release 0.4 per PRD §8, which lists "organisation templates/previews" under Planning while the execution of those moves is 0.7. Split from the rest of PRD §5.6 for that reason — this half is read-only preview work and needs no write access. The execution half is REQ-011. Templates must not be able to target reserved or excluded paths, including the quarantine subtree. Refinement split this into WORK-013 (the engine) and WORK-014 (the editor and preview); WORK-014 depends on WORK-009, since the preview is specified to compute from approved metadata rather than observed tags.
 Work items: WORK-013, WORK-014, WORK-060
 Source: docs/PRD.md §5.6 EXEC-01
+Done in: v0.4.5 (part)
+Remaining: WORK-060 - turning a preview into moves that can be approved. Best after the 0.5 metadata work and before 0.7.
 
 ### REQ-009
 
