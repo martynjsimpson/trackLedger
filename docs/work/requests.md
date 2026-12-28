@@ -69,13 +69,14 @@ Reviewed: 0
 Request ID: REQ-047
 Title: The security check blocks publishing over a flaw that has no fix yet
 Type: maintenance
-Status: needs-refinement
+Status: blocked
 Priority: high
 Summary: The automated security check now fails on every branch because of a newly published flaw in Pillow, the library that makes cover-art thumbnails. We are on the newest version and no fix has been released. The flaw is in a feature TrackLedger never uses, so it looks unreachable, but a tagged release cannot be published until the check passes. Should we wait for a fixed Pillow, or accept this one flaw by name until there is one?
 Notes: CVE-2026-137940, GHSA-rr9w-vmjp-9cg9, Pillow 13.0.0. It needs an ImageMath divide or modulo by -1. TrackLedger uses Pillow only in backend/trackledger/catalogue/artwork.py, to open and thumbnail. Accepting it means adding --ignore-vuln GHSA-rr9w-vmjp-9cg9, with the reason, to the pip-audit step in .github/workflows/ci.yml (devops-engineer), and removing it once a fix ships. Left alone by the 0.4 crunch because loosening a security gate is the owner's decision.
 Work items: none yet
 Source: 0.4.0 pull request, CI
 Parked since: 0.4.1
+Blocked on: Pillow publishing a fixed version. The owner accepted this one advisory by name on 2026-12-28; once a fix ships, upgrade and remove the exception from ci.yml.
 Reviewed: 0
 
 ### REQ-038
