@@ -1,7 +1,7 @@
 # Active Release
 
 Version: none (spike)
-Status: in-progress
+Status: ready-for-release
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -65,7 +65,7 @@ Find out what the metadata providers permit, so the 0.5 Metadata milestone can b
 
 ### WORK-018 — Spike - metadata provider terms, obligations and caching constraints
 Source: REQ-015
-Type: spike | Priority: high | Status: ready
+Type: spike | Priority: high | Status: done
 Which of MusicBrainz, AcoustID, Cover Art Archive and Discogs 0.5 can use, under what obligations, and whether any rules out caching results with an expiry. Full criteria in backlog.yml.
 
 ## Decisions
