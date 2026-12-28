@@ -1393,3 +1393,38 @@ items:
     suggested_agents: [frontend-developer, test-engineer]
     evidence: docs/PRD.md §5.6 EXEC-01
     done_in: ["v0.4.5"]
+
+  - id: WORK-018
+    source_request: REQ-015
+    source_release: null
+    title: Spike - metadata provider terms, obligations and caching constraints
+    type: spike
+    capability: Metadata
+    status: done
+    priority: high
+    confidence: medium
+    summary: >-
+      Release 0.5 depends on MusicBrainz, AcoustID and optionally Discogs, and nothing about
+      their terms has been checked. Those rules constrain the design and not merely the
+      deployment - whether negative results may be cached and for how long, whether retrieved
+      metadata may be stored in the user's catalogue indefinitely, whether a self-hosted
+      single-user application needs its own registered application key, what user-agent and
+      contact identification is required, and what attribution must be displayed. Cover Art
+      Archive has separate terms again. The deliverable answers which providers release 0.5 can
+      use, under what obligations, and whether any of them rules out the caching model META-01
+      assumes.
+    acceptance:
+      - docs/spikes/WORK-018.md exists with populated ## Findings and ## Recommendations sections.
+      - Findings cover MusicBrainz, AcoustID, Cover Art Archive and Discogs separately, each with its licence or terms of use cited by URL and date consulted.
+      - For each provider, findings state - required credentials or application key, required user-agent and contact identification, rate limits, whether positive results may be cached and for how long, whether negative results may be cached, whether retrieved metadata may be stored indefinitely in the user's own catalogue, redistribution limits, and required attribution text and placement.
+      - Findings state explicitly whether META-01's cache-positive-and-negative-with-expiry model is permitted by each provider, and name any provider that rules it out.
+      - Findings confirm what the PRD §7 privacy requirement permits - external queries transmit only what is necessary, and full audio is never uploaded to a metadata service by default - against each provider's actual API shape.
+      - Recommendations are numbered R1, R2, ... and name which providers release 0.5 should integrate, in what order, and what obligation each imposes on the implementation.
+      - Recommendations name the documentation home for provider terms and attribution, which NOTICE already promises as "See docs/ for provider terms and attribution requirements as integrations are added".
+      - No provider is contacted with the owner's real library data, and no credential is committed.
+      - No code ships and no version is bumped.
+    remaining: None.
+    dependencies: []
+    suggested_agents: [principal-architect]
+    evidence: docs/PRD.md §9, §5.3 META-01, §7; docs/TECHNICAL_ARCHITECTURE.md §13; NOTICE
+    done_in: ["SPIKE: WORK-018"]

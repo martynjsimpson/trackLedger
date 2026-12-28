@@ -1,7 +1,7 @@
 # Active Release
 
-Version: none (spike)
-Status: ready-for-release
+Version: TBD
+Status: approved
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -59,18 +59,38 @@ Section skeleton for a proposed release:
 
 ## Release goal
 
-Find out what the metadata providers permit, so the 0.5 Metadata milestone can be specified. Investigation only: no code, no version. It is the one thing blocking REQ-009.
+Look tracks up in MusicBrainz and show what was found, with the reasons for and against each match. This opens the 0.5 Metadata milestone. Nothing is applied yet: choosing a match and turning it into changes follows in 0.5.1. WORK-064 comes first, then WORK-065, then WORK-066. WORK-061 is included because a lookup runs for hours, so a job cut short by a restart must say so.
 
 ## Selected work items
 
-### WORK-018 — Spike - metadata provider terms, obligations and caching constraints
-Source: REQ-015
-Type: spike | Priority: high | Status: done
-Which of MusicBrainz, AcoustID, Cover Art Archive and Discogs 0.5 can use, under what obligations, and whether any rules out caching results with an expiry. Full criteria in backlog.yml.
+### WORK-064 — Ask MusicBrainz politely, and remember the answers
+Source: REQ-009
+Type: feature | Priority: high | Status: ready
+Adapter contract, MusicBrainz adapter, one shared rate limit and a cache with expiry and origin. Off until the owner turns it on. Full criteria in backlog.yml.
+
+### WORK-065 — Look up the library and keep every possible match with its reasons
+Source: REQ-009
+Type: feature | Priority: high | Status: ready
+A resumable lookup job storing ranked candidates, and a verdict of matched, ambiguous or unmatched. Full criteria in backlog.yml.
+
+### WORK-066 — A Metadata page that shows what was found and why
+Source: REQ-009
+Type: feature | Priority: high | Status: ready
+Turn lookups on, start one, follow it, and compare each track with its candidates. Full criteria in backlog.yml.
+
+### WORK-061 — Make job and scan records say only what happened
+Source: v0.4.4 finding
+Type: bug | Priority: medium | Status: ready
+A job interrupted by a restart must not read as succeeded. Full criteria in backlog.yml.
 
 ## Decisions
 
-- The document is committed on release/trackledger-0.5.0, cut from main, because 0.5.0 is built from its answer.
+- MusicBrainz only. AcoustID is WORK-073 and Cover Art Archive is 0.6.
+- Off by default, and turned on in the application rather than by an environment variable, because the consent and the explanation belong in the same place.
+- The User-Agent is TrackLedger/<version> with the project URL, as MusicBrainz asks. No contact detail of the owner is sent.
+- Provider genres, tags, ratings and annotations are never requested, so everything stored is CC0.
+- The search score is never shown or used as confidence.
+- Milestone releases take patch numbers after 0.5.0, as 0.4 did.
 
 ## Decisions needed
 
@@ -78,15 +98,24 @@ None.
 
 ## Out of scope
 
-None.
+- Choosing a match, correcting a value or proposing a change.
+- Choosing an album from the releases seen.
 
 ## Required agents
 
-- principal-architect - runs the investigation
+- principal-architect - new schema, a runtime HTTP client, the first outbound network use and docs/PROVIDERS.md
+- backend-developer - WORK-064, WORK-065, WORK-061 and the API for WORK-066
+- frontend-developer - WORK-066
+- devops-engineer - settings in Compose and .env.example, and any network access a worker needs
+- test-engineer - tests, and an audit against the criteria
 
 ## Verification bar
 
-- WORK-018: docs/spikes/WORK-018.md answers every question in the item, cites each provider's terms by URL and date, and numbers its recommendations.
+- WORK-064: the rate limit holds across concurrent workers; a refused or failed request is never cached as no match; a test asserts what a request contains.
+- WORK-065: mocked provider tests cover ambiguity, different edits, no match, 429, 503 and expired cache; an interrupted lookup resumes without repeating work.
+- WORK-066: used in a browser against a stub provider; list queries measured at 50,000 files.
+- WORK-061: a real SIGTERM for a scan, an analysis and a simulation.
+- All: make verify passes and source files are unchanged.
 
 ## Blockers
 

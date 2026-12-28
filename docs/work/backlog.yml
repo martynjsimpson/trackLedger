@@ -149,41 +149,6 @@ items:
     evidence: docs/PRD.md §9; docs/TECHNICAL_ARCHITECTURE.md §13; docs/adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md
     done_in: []
 
-  - id: WORK-018
-    source_request: REQ-015
-    source_release: null
-    title: Spike - metadata provider terms, obligations and caching constraints
-    type: spike
-    capability: Metadata
-    status: ready
-    priority: high
-    confidence: medium
-    summary: >-
-      Release 0.5 depends on MusicBrainz, AcoustID and optionally Discogs, and nothing about
-      their terms has been checked. Those rules constrain the design and not merely the
-      deployment - whether negative results may be cached and for how long, whether retrieved
-      metadata may be stored in the user's catalogue indefinitely, whether a self-hosted
-      single-user application needs its own registered application key, what user-agent and
-      contact identification is required, and what attribution must be displayed. Cover Art
-      Archive has separate terms again. The deliverable answers which providers release 0.5 can
-      use, under what obligations, and whether any of them rules out the caching model META-01
-      assumes.
-    acceptance:
-      - docs/spikes/WORK-018.md exists with populated ## Findings and ## Recommendations sections.
-      - Findings cover MusicBrainz, AcoustID, Cover Art Archive and Discogs separately, each with its licence or terms of use cited by URL and date consulted.
-      - For each provider, findings state - required credentials or application key, required user-agent and contact identification, rate limits, whether positive results may be cached and for how long, whether negative results may be cached, whether retrieved metadata may be stored indefinitely in the user's own catalogue, redistribution limits, and required attribution text and placement.
-      - Findings state explicitly whether META-01's cache-positive-and-negative-with-expiry model is permitted by each provider, and name any provider that rules it out.
-      - Findings confirm what the PRD §7 privacy requirement permits - external queries transmit only what is necessary, and full audio is never uploaded to a metadata service by default - against each provider's actual API shape.
-      - Recommendations are numbered R1, R2, ... and name which providers release 0.5 should integrate, in what order, and what obligation each imposes on the implementation.
-      - Recommendations name the documentation home for provider terms and attribution, which NOTICE already promises as "See docs/ for provider terms and attribution requirements as integrations are added".
-      - No provider is contacted with the owner's real library data, and no credential is committed.
-      - No code ships and no version is bumped.
-    remaining: Whole investigation.
-    dependencies: []
-    suggested_agents: [principal-architect]
-    evidence: docs/PRD.md §9, §5.3 META-01, §7; docs/TECHNICAL_ARCHITECTURE.md §13; NOTICE
-    done_in: []
-
   - id: WORK-019
     source_request: REQ-016
     source_release: null
@@ -947,4 +912,281 @@ items:
     dependencies: []
     suggested_agents: [backend-developer, test-engineer]
     evidence: 0.4.4 and 0.4.5 design findings
+    done_in: []
+
+  # -------------------------------------------------------------------------
+  # 0.5 Metadata (REQ-009), refined once WORK-018 reported. Intended order:
+  # 064-066, 067-068, 069-070, 071, 072, 073, 074.
+  # -------------------------------------------------------------------------
+
+  - id: WORK-064
+    source_request: REQ-009
+    source_release: null
+    title: Ask MusicBrainz politely, and remember the answers
+    type: feature
+    capability: Metadata
+    status: ready
+    priority: high
+    confidence: medium
+    summary: >-
+      The provider foundation: an adapter contract, a MusicBrainz adapter, one shared rate limit,
+      and a cache of answers with an expiry and their origin. Off until the owner turns it on,
+      because it sends tag text to an outside service.
+    acceptance:
+      - A provider adapter contract returns typed results and typed outcomes - transient, throttled, permanent, authentication and no match. MusicBrainz is its first implementation, with search by text and lookup by recording ID and by ISRC.
+      - Lookups are off by default. The owner turns MusicBrainz on in the application after being told what is sent and to whom, and can turn it off again, which stops further requests.
+      - At most one request a second leaves the deployment, however many workers run and across restarts. Verified by a concurrency test.
+      - Requests carry a User-Agent naming TrackLedger, its running version and the project URL. No path, raw filename or audio is ever sent; a test asserts what a request contains.
+      - Retry-After is a minimum, followed by exponential backoff with jitter inside a retry budget. 429, 503, timeouts and connection failures are never cached as "no match".
+      - Successful and empty answers are cached with provider, request, time and expiry; both lifetimes are configurable. An expired answer is fetched again only when next needed.
+      - Provider tags, genres, ratings and annotations are never requested.
+      - Only the allowed provider host is contacted over HTTPS, redirects elsewhere are refused, and response size is bounded.
+      - docs/PROVIDERS.md records what is sent, the terms and the licence, and NOTICE points to it.
+      - Schema changes round-trip with no model drift. make verify passes, and no automated test contacts a live provider.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [principal-architect, backend-developer, devops-engineer, test-engineer]
+    evidence: docs/PRD.md §5.3 META-01, META-06, §7; docs/spikes/WORK-018.md R1, R5, R6, R7, R11, R12, R14
+    done_in: []
+
+  - id: WORK-065
+    source_request: REQ-009
+    source_release: null
+    title: Look up the library and keep every possible match with its reasons
+    type: feature
+    capability: Metadata
+    status: ready
+    priority: high
+    confidence: medium
+    summary: >-
+      A resumable job that looks up tracks one at a time and stores ranked candidates with the
+      evidence for and against each. It names a match only when the evidence is strong and nothing
+      competes; anything else is ambiguous or unmatched, and says so.
+    acceptance:
+      - The owner starts a lookup for one file, a catalogue filter or everything not yet looked up, and sees how many tracks and roughly how long before it starts.
+      - Existing identifiers in the file are used first, then artist, title and duration. Approved tag values are used where there are any, and files approved for removal are skipped (PLAN-06).
+      - Files needing the same question share one lookup.
+      - The job survives a restart without repeating finished lookups, can be cancelled, and does not hold up scans or analyses. A provider outage leaves the remaining tracks pending, never unmatched.
+      - Each candidate keeps recording ID, title, version, artist credit, duration, ISRCs, releases seen, source and time. Recording matches and release matches are separate.
+      - Every candidate says what agreed and disagreed on artist, title, version and duration. The provider search score is never used as confidence.
+      - A different mix, edit, live or language version is never reported as a confident match. Two comparable candidates give ambiguous.
+      - A changed file or approved tag marks its result as out of date.
+      - Tests cover ambiguous recordings, different edits, conflicting credits, no match, 429, 503 and expired cache. It works on a read-only mount and changes no music file. make verify passes, and no automated test contacts a live provider.
+    remaining: Whole item; nothing built.
+    dependencies: [WORK-064]
+    suggested_agents: [principal-architect, backend-developer, test-engineer]
+    evidence: docs/PRD.md §5.3 META-01, META-02, META-03, META-06, §5.5 PLAN-06; docs/spikes/WORK-018.md R5, R8
+    done_in: []
+
+  - id: WORK-066
+    source_request: REQ-009
+    source_release: null
+    title: A Metadata page that shows what was found and why
+    type: feature
+    capability: Metadata
+    status: ready
+    priority: high
+    confidence: medium
+    summary: >-
+      The first version of the metadata workspace: turn MusicBrainz on, start a lookup, and see each
+      track beside the candidates found for it.
+    acceptance:
+      - A Metadata page appears in navigation. Before it is turned on it explains what lookups send and offers to turn them on.
+      - It shows counts for matched, ambiguous, unmatched, out of date and not looked up, each opening its own list, and progress for a running lookup with a way to stop it.
+      - Opening a track shows its current values beside each candidate, with what agreed, what did not, the source and a link to it, and lets the owner play the file.
+      - The file detail panel in the Catalogue shows the same match summary.
+      - It says plainly that nothing can be applied yet, and offers no control that does nothing.
+      - Lists are paginated on the server and answer within a second at p95 with 50,000 files. make verify passes, and no automated test contacts a live provider.
+    remaining: Whole item; nothing built.
+    dependencies: [WORK-065]
+    suggested_agents: [frontend-developer, backend-developer, test-engineer]
+    evidence: docs/PRD.md §5.3 META-03, META-11, §6; docs/spikes/WORK-018.md R11, R12
+    done_in: []
+
+  - id: WORK-067
+    source_request: REQ-009
+    source_release: null
+    title: Choose the right match, correct it by hand, or say none of these
+    type: feature
+    capability: Metadata
+    status: ready
+    priority: high
+    confidence: medium
+    summary: >-
+      Owner decisions on candidates and fields. A decision outlasts later lookups.
+    acceptance:
+      - The owner can accept a candidate, reject one, say none is right, or type a value for any field, and undo each.
+      - A field can be locked so that no later lookup or rule proposes a change to it.
+      - Decisions survive a restart, a new lookup and an expired cache; a later automatic match never undoes one.
+      - A decision about a file that has since changed is shown as needing another look and is not silently applied. It works on a read-only mount and changes no music file. make verify passes, and no automated test contacts a live provider.
+    remaining: Whole item; nothing built.
+    dependencies: [WORK-066]
+    suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.3 META-03
+    done_in: []
+
+  - id: WORK-068
+    source_request: REQ-009
+    source_release: null
+    title: Turn accepted metadata into changes you can approve
+    type: feature
+    capability: Metadata
+    status: ready
+    priority: high
+    confidence: medium
+    summary: >-
+      Accepted matches and typed values become ordinary tag proposals, field by field, in the
+      existing approval flow.
+    acceptance:
+      - A simulation proposes tag changes from accepted candidates and typed values, one approvable proposal per field or coherent group, showing old value, new value and source.
+      - By default only blanks are filled from a match; replacing an existing value takes an explicit choice. A useful value is never replaced by an empty one.
+      - Proposals from a match, a duplicate copy and a typed value never contradict silently; owner-typed wins, and any other disagreement is a named conflict.
+      - Locked fields produce no proposal. Re-running with nothing changed creates nothing new and ends no approval.
+      - Revoking a decision ends the proposals that rested on it. Batches, projections and naming previews use the approved values without special handling. It works on a read-only mount and changes no music file. make verify passes, and no automated test contacts a live provider.
+    remaining: Whole item; nothing built.
+    dependencies: [WORK-067, WORK-055]
+    suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.3 META-04, §5.5 PLAN-03, PLAN-06
+    done_in: []
+
+  - id: WORK-069
+    source_request: REQ-009
+    source_release: null
+    title: Find what is wrong with the tags you already have
+    type: feature
+    capability: Metadata
+    status: ready
+    priority: high
+    confidence: medium
+    summary: >-
+      Finds missing, placeholder, malformed, conflicting and inconsistent values from the library
+      alone, with no provider.
+    acceptance:
+      - Each problem names the field, the value, the kind of problem and the reason. Kinds cover missing, placeholder (such as "Track 01" or "Unknown Artist"), malformed, conflicting with the filename or an identical copy, and spelled differently across the library.
+      - A value that is merely unusual is not reported as wrong; tests include real-looking names that resemble placeholders.
+      - The Metadata page counts each kind and lists its tracks. The figures respect approved changes, showing now and once approved.
+      - It needs no provider and keeps within the performance target at 50,000 files. It works on a read-only mount and changes no music file. make verify passes, and no automated test contacts a live provider.
+    remaining: Whole item; nothing built.
+    dependencies: [WORK-066]
+    suggested_agents: [backend-developer, frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.3 META-07
+    done_in: []
+
+  - id: WORK-070
+    source_request: REQ-009
+    source_release: null
+    title: Tidy featured artists and version labels into one consistent form
+    type: feature
+    capability: Metadata
+    status: ready
+    priority: high
+    confidence: medium
+    summary: >-
+      Portable credit formatting: David Guetta feat. Sia - Titanium (Extended) becomes Artist "David
+      Guetta", Title "Titanium (feat. Sia) (Extended Mix)" when the evidence supports it.
+    acceptance:
+      - ft, ft., feat, featuring and equivalents become one "(feat. Name)" in the title, followed by the version in parentheses, with no contributor lost and none repeated.
+      - Joint credits, band names with punctuation and remixers are left alone. "Simon & Garfunkel", "Earth, Wind & Fire" and "AC/DC" are among the tests.
+      - A credit whose role is unclear is listed for review, never proposed.
+      - Changes are ordinary proposals with their own evidence class, approvable in bulk, and the convention can be switched off. Artist and title from one rewrite are approved together.
+      - Version labels keep their meaning; nothing is invented. It works on a read-only mount and changes no music file. make verify passes, and no automated test contacts a live provider.
+    remaining: Whole item; nothing built.
+    dependencies: [WORK-068]
+    suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.3 META-10
+    done_in: []
+
+  - id: WORK-071
+    source_request: REQ-009
+    source_release: null
+    title: One spelling for each artist, without merging different people
+    type: feature
+    capability: Metadata
+    status: ready
+    priority: high
+    confidence: medium
+    summary: >-
+      Resolves artist names to provider identities, proposes a canonical spelling and remembers
+      approved mappings.
+    acceptance:
+      - Names are grouped by provider identity evidence from accepted matches, never by similar spelling alone. Two artists sharing a name stay apart.
+      - The owner sees each spelling, the evidence, and every affected track, and approves a mapping for that artist in one action.
+      - A mapping is scoped to its identity, can be edited or revoked, and applies to tracks added later as a proposal, never as a silent change.
+      - A credited alias can be kept as it is. It works on a read-only mount and changes no music file. make verify passes, and no automated test contacts a live provider.
+    remaining: Whole item; nothing built.
+    dependencies: [WORK-068]
+    suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.3 META-08, META-12
+    done_in: []
+
+  - id: WORK-072
+    source_request: REQ-009
+    source_release: null
+    title: Fill in missing albums from the earliest real release
+    type: feature
+    capability: Metadata
+    status: ready
+    priority: medium
+    confidence: medium
+    summary: >-
+      Applies the album policy: keep a valid album, else take one from an identical copy, else the
+      earliest verified artist album, else a verified single or EP, else leave it blank.
+    acceptance:
+      - A valid existing album, including a compilation, is never replaced because an earlier one exists.
+      - The full release list is read before the earliest is chosen; an incomplete list leaves the album unresolved.
+      - Album, album artist, year, track and disc number come from one release and are approved together.
+      - No artist album falls back to a verified single or EP; ambiguous dates or releases go to review. Every choice shows its reason and the alternatives.
+      - Tests cover a valid compilation, a missing album, single and EP fallback, conflicting releases and more than 25 releases. It works on a read-only mount and changes no music file. make verify passes, and no automated test contacts a live provider.
+    remaining: Whole item; nothing built.
+    dependencies: [WORK-068]
+    suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.3 META-09; docs/spikes/WORK-018.md R8
+    done_in: []
+
+  - id: WORK-073
+    source_request: REQ-009
+    source_release: null
+    title: Identify tracks by how they sound
+    type: feature
+    capability: Metadata
+    status: ready
+    priority: medium
+    confidence: medium
+    summary: >-
+      An AcoustID adapter, for tracks whose tags are too poor to search with. Needs two keys from
+      the owner and stays off without them.
+    acceptance:
+      - Both keys come from deployment settings, are treated as secrets and are sent as headers. Without them the page says identification by sound is not set up and everything else works.
+      - It is used only after identifiers and text have failed or conflicted, or on request for a track. It has its own switch and says that lookups are tied to the account of the user.
+      - Only a compressed fingerprint and the whole duration are sent. Audio never leaves and submit is never called. Requests stay under three a second.
+      - A refused key is an authentication failure and is never "no match". Tests cover AcoustID errors 14 and 21.
+      - The result supplies recording IDs only, which are then looked up in MusicBrainz and judged like any other candidate. A fingerprint alone never settles a release. It works on a read-only mount and changes no music file. make verify passes, and no automated test contacts a live provider.
+    remaining: Whole item; nothing built.
+    dependencies: [WORK-065]
+    suggested_agents: [principal-architect, backend-developer, frontend-developer, devops-engineer, test-engineer]
+    evidence: docs/PRD.md §5.3 META-01, META-07; docs/spikes/WORK-018.md R2, R4, R12, R13, R14
+    done_in: []
+
+  - id: WORK-074
+    source_request: REQ-009
+    source_release: null
+    title: Settle metadata in bulk, and turn a decision into a rule
+    type: feature
+    capability: Metadata
+    status: ready
+    priority: high
+    confidence: medium
+    summary: >-
+      Completes the reconciliation workspace so routine matches are settled together and only the
+      exceptions need individual attention.
+    acceptance:
+      - Tracks can be reviewed by recording, field, source, problem and strength of evidence.
+      - The owner accepts many matches at once for chosen fields, from an exact stored preview with a sample to check. Ambiguous matches are never included.
+      - A decision can apply to this track, a previewed matching set, or a named rule for later tracks. Rules are listed, scoped, editable and revocable, and none is created without being asked for.
+      - The owner can search MusicBrainz by hand and look up a recording by its ID or link.
+      - It works on a read-only mount and changes no music file. make verify passes, and no automated test contacts a live provider.
+    remaining: Whole item; nothing built.
+    dependencies: [WORK-068]
+    suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.3 META-05, META-11, META-12
     done_in: []

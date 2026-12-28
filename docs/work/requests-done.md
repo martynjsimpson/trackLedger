@@ -227,3 +227,29 @@ Work items: WORK-050
 Done in: v0.4.4
 Source: human request (direct)
 Notes (refinement, 0.3.11 closeout): Refined into WORK-050, one item rather than two. Checked against docs/PRD.md and the reference is not silent: §5.7 JOB-01 is P0 and asks for durable jobs carrying progress counts, stage, elapsed time and errors, so a failed job that shows none of those is an unmet P0 requirement rather than a new ask. That raises the standing of this request and is why it was refined rather than held for a decision. Not split into a backend and a frontend half, deliberately: this request's own framing is that where the gap sits has to be established first, and the frontend half cannot be specified before that answer exists, so splitting now would mean writing one item on a guess. The establishing step is the item's first acceptance criterion rather than a spike - it is bounded, needs no document, and a release that establishes something and fixes nothing is not what was asked for. Three agents are named because the criteria name paths in backend/trackledger/api, in the frontend and in the test tree; derived from the criteria rather than assumed from the request's subject, after 0.3.11 found a required-agents list that contradicted a selected item's own criteria.
+
+### REQ-015
+
+Request ID: REQ-015
+Title: What do the metadata providers actually permit us to do?
+Type: spike
+Status: done
+Priority: high
+Summary: Release 0.5 depends on MusicBrainz, AcoustID and optionally Discogs, and nothing about their terms has been checked. Each has its own rules on credentials, attribution, rate limits, caching and redistribution, and those rules constrain the design rather than merely the deployment: whether negative results may be cached and for how long, whether retrieved metadata may be stored in the user's catalogue indefinitely, whether a self-hosted single-user application needs its own registered application key, what user-agent and contact identification is required, and what must be displayed as attribution. Cover Art Archive has separate terms again, and the PRD already warns that provider content and artwork are not covered by the project's own licence. Establish for each provider what is required, what is forbidden, and what must be shown to the user. Which providers can release 0.5 use, under what obligations, and do any of them rule out the caching model META-01 assumes?
+Notes: Blocks REQ-009, and partially REQ-010 for the Cover Art Archive half. NOTICE already promises "See docs/ for provider terms and attribution requirements as integrations are added", so this spike has a documentation home waiting. The PRD's privacy requirement in §7 is a constraint on the answer: external queries transmit only what is necessary, and full audio is never uploaded to a metadata service by default. Priority raised from medium to high at refinement: of the three spikes that block a milestone, this one blocks the nearest (0.5), and it blocks the most work — REQ-009 is twelve PRD requirements that cannot be specified until it lands.
+Work items: WORK-018
+Source: docs/PRD.md §9 and docs/TECHNICAL_ARCHITECTURE.md §13
+Done in: SPIKE: WORK-018
+
+### REQ-021
+
+Request ID: REQ-021
+Title: Confirm whether the published container images are actually public
+Type: chore
+Status: done
+Priority: medium
+Summary: The deployment model assumes the GHCR packages are public, so that Portainer on the NAS pulls them with no registry credentials. That has never been confirmed, and the available evidence is contradictory: an anonymous manifest request returns 404, which is what GHCR returns for a private package, yet the NAS pull succeeds. Either the packages are public and the probe is misleading, or they are private and Portainer is holding registry credentials nobody has written down. Both readings have consequences — the second means a fresh deployment on another machine would fail in a way that looks like a broken image. Check the package settings directly and record which it is, then either make them public or document the registry authentication the deployment depends on.
+Notes: Settled on 2026-12-28. Both packages are public: an anonymous token lists the tags of trackledger-backend and trackledger-web and fetches the 0.4.5 manifest with a 200. The 404 seen since 0.2.0 comes back when the Accept header omits the manifest type the images use. Nothing to change.
+Work items: none yet
+Source: docs/archive/PROGRESS.md §8 K6
+Done in: v0.5.0
