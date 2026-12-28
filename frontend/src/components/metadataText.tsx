@@ -60,12 +60,12 @@ export function AgreementBadge({ value }: { value: Agreement }) {
 
 /** How long a lookup is expected to take, roughly. */
 export function aboutTime(seconds: number): string {
-  if (seconds < 60) return `about ${Math.max(1, Math.ceil(seconds))} seconds`;
+  const said = (count: number, unit: string) => `${count} ${unit}${count === 1 ? '' : 's'}`;
+  if (seconds < 60) return `about ${said(Math.max(1, Math.ceil(seconds)), 'second')}`;
   const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `about ${minutes} minute${minutes === 1 ? '' : 's'}`;
-  const hours = Math.floor(minutes / 60);
+  if (minutes < 60) return `about ${said(minutes, 'minute')}`;
   const rest = minutes % 60;
-  return `about ${hours} hour${hours === 1 ? '' : 's'}${rest ? ` ${rest} minutes` : ''}`;
+  return `about ${said(Math.floor(minutes / 60), 'hour')}${rest ? ` ${said(rest, 'minute')}` : ''}`;
 }
 
 export function useMetadataSummary() {
