@@ -283,6 +283,9 @@ def make_peak_handler(
         def checkpoint() -> None:
             context.checkpoint(stage="Generating waveform")
             if context.should_stop():
+                # A shutdown is not a failed waveform: leave it pending for the retry.
+                if context.interrupted:
+                    raise JobAborted("interrupted")
                 raise DecodeError("cancelled")
 
         def resolve(session: Session) -> ResolvedFile:

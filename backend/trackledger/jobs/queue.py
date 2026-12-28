@@ -50,6 +50,7 @@ __all__ = [
     "complete",
     "enqueue",
     "fail",
+    "interrupt",
     "prune_heartbeats",
     "reap_expired_leases",
     "record_heartbeat",
@@ -474,6 +475,37 @@ def fail(
             attempts=job.attempts,
             delay_seconds=round(delay, 2),
         )
+    return applied
+
+
+def interrupt(session: Session, job: ClaimedJob, *, worker_id: UUID, error: str) -> bool:
+    """Record that a worker shutdown stopped this job. Returns whether the lease held.
+
+    A job allowed more than one attempt is safe to run again, so it goes back to
+    the queue without spending one: any number of upgrades may interrupt it. A
+    single-attempt job fails.
+    """
+    requeue = job.max_attempts > 1
+    values: dict[str, Any] = {"lease_token": None, "lease_expires_at": None, "error": error}
+    if requeue:
+        values |= {
+            "state": JobState.QUEUED.value,
+            "claimed_by": None,
+            "attempts": Job.attempts - 1,
+            "not_before": func.now(),
+        }
+    else:
+        values |= {"state": JobState.FAILED.value, "finished_at": func.now()}
+    applied = _fenced_update(session, job.job_id, job.lease_token, values)
+    if applied:
+        _record_event(
+            session,
+            job.job_id,
+            JobEventKind.RETRY_SCHEDULED if requeue else JobEventKind.FAILED,
+            worker_id=worker_id,
+            detail={"reason": "interrupted"},
+        )
+        _logger.info("job_interrupted", job_id=str(job.job_id), kind=job.kind, requeued=requeue)
     return applied
 
 

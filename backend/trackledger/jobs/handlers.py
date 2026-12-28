@@ -66,6 +66,11 @@ class JobContext(Protocol):
         """
         ...
 
+    @property
+    def interrupted(self) -> bool:
+        """True once ``should_stop`` has answered True because of a shutdown."""
+        ...
+
     def should_stop(self) -> bool:
         """Whether the handler should stop at the next safe boundary."""
         ...

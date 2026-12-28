@@ -14,9 +14,9 @@ a job can take a long time.
 
 **Shutdown is co-operative.** On ``SIGTERM`` — which is what Docker sends on
 ``docker stop`` and on redeployment — the worker finishes the item it is on,
-finalises its state, removes its heartbeat and exits. It does not abandon a
-running job to a lease timeout, which would otherwise delay the retry by the
-lease duration on every ordinary redeployment.
+records the job as interrupted, removes its heartbeat and exits. It does not
+abandon a running job to a lease timeout, which would otherwise delay the retry
+by the lease duration on every ordinary redeployment.
 
 **A lost lease stops the handler.** If a checkpoint finds the lease gone, the
 handler is aborted rather than left to complete work whose result will be
@@ -41,7 +41,11 @@ from types import FrameType
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
-from trackledger.analysis.reservations import close_interrupted_runs
+from trackledger.analysis.reservations import (
+    INTERRUPTED,
+    close_interrupted_runs,
+    close_job_runs,
+)
 from trackledger.jobs import queue
 from trackledger.jobs.analysis_handler import make_analysis_handler
 from trackledger.jobs.handlers import HANDLERS, JobAborted, handler_for
@@ -91,6 +95,8 @@ class _Context:
         self._factory = factory
         self._lease_seconds = lease_seconds
         self._worker = worker
+        #: Set once the handler has been told to stop because of a shutdown.
+        self.interrupted = False
 
     @property
     def payload(self) -> dict[str, object]:
@@ -117,6 +123,7 @@ class _Context:
     def should_stop(self) -> bool:
         """True when shutdown was requested, or cancellation was."""
         if self._worker.shutting_down:
+            self.interrupted = True
             return True
         with self._factory() as session:
             return queue.is_cancel_requested(session, self._job)
@@ -315,7 +322,7 @@ class Worker:
         try:
             result = handler(context)
         except JobAborted as exc:
-            self._finalise_aborted(job, str(exc))
+            self._finalise_aborted(job, str(exc), interrupted=context.interrupted)
             return
         except Exception as exc:
             # Only the exception's type and message, never its full traceback or
@@ -327,6 +334,11 @@ class Worker:
                 failed = queue.fail(session, job, worker_id=self.worker_id, error=summary)
             if not failed:
                 self._finalise_aborted(job, "handler raised")
+            return
+
+        # A handler may return normally after being told to stop.
+        if context.interrupted:
+            self._finalise_aborted(job, "interrupted", interrupted=True)
             return
 
         elapsed = time.monotonic() - started
@@ -347,17 +359,22 @@ class Worker:
             # A handler that stopped for cancellation can also just return.
             self._finalise_aborted(job, "handler returned")
 
-    def _finalise_aborted(self, job: ClaimedJob, reason: str) -> None:
+    def _finalise_aborted(self, job: ClaimedJob, reason: str, *, interrupted: bool = False) -> None:
         """Finalise a job the handler stopped at a safe boundary.
 
-        Either cancellation was requested, or the lease was lost. Cancellation is
-        recorded as cancelled; a lost lease needs nothing, because the job has
-        already been requeued by whoever reaped it.
+        The owner's cancellation is recorded as cancelled, even during a
+        shutdown. A shutdown records the job and its runs as interrupted. A lost
+        lease needs nothing, because whoever reaped it has already requeued it.
         """
         with self._factory() as session, session.begin():
             if queue.is_cancel_requested(session, job):
                 queue.mark_cancelled(session, job, worker_id=self.worker_id)
                 _logger.info("job_cancelled_at_boundary", reason=reason)
+                return
+            if interrupted and queue.interrupt(
+                session, job, worker_id=self.worker_id, error=INTERRUPTED
+            ):
+                close_job_runs(session, job.job_id)
                 return
         _logger.warning("job_abandoned", reason=reason)
 

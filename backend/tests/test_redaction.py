@@ -151,8 +151,9 @@ OUTSIDE = "<path outside the library>"
         ("/music/A B/01.flac: Invalid data", "A B/01.flac: Invalid data"),
         ("could not write /var/tmp/secret dir/x.pcm", f"could not write {OUTSIDE}"),
         ("path:/srv/private/a.wav", f"path:{OUTSIDE}"),
+        ("no /srv/private/Secret Mix final.wav: denied", f"no {OUTSIDE}: denied"),
         ("read '/music/../etc/shadow' failed", f"read '{OUTSIDE}' failed"),
-        ("/music/../musicbox/a.flac is gone", f"{OUTSIDE} is gone"),
+        ("/music/../musicbox/a.flac: gone", f"{OUTSIDE}: gone"),
         ("'/music' is not mounted", "'the library folder' is not mounted"),
         (
             'connection failed: connection to server at "10.0.0.2", port 5432 failed: '
@@ -177,6 +178,7 @@ OUTSIDE = "<path outside the library>"
         "bare_inside",
         "bare_outside",
         "after_a_colon",
+        "spaced_last_part",
         "dots_escaping",
         "dots_to_a_sibling",
         "the_root",

@@ -81,7 +81,7 @@ Turn lookups on, start one, follow it, and compare each track with its candidate
 
 ### WORK-061 — Make job and scan records say only what happened
 Source: v0.4.4 finding
-Type: bug | Priority: medium | Status: ready
+Type: bug | Priority: medium | Status: done
 A job interrupted by a restart must not read as succeeded. Full criteria in backlog.yml.
 
 ## Decisions

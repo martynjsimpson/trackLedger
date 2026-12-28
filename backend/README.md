@@ -64,7 +64,9 @@ uv run trackledger worker --pool analysis
 
 Waits for the database and for the schema to reach the revision the build expects before claiming work, so
 container start order does not matter. Shuts down co-operatively on `SIGTERM` — what `docker stop` sends —
-finishing the item it is on, then removing its heartbeat row and exiting.
+finishing the item it is on, recording the job as interrupted, then removing its heartbeat row and exiting.
+An interrupted job with more than one allowed attempt is queued again without spending one; a single-attempt
+job fails.
 
 Release 0.1 implements one job kind, `synthetic_noop`, which sleeps in checkpointed steps and touches no
 files.

@@ -37,7 +37,7 @@ Only what this application can read about it changed.
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -124,6 +124,25 @@ class ScanResult:
     files_missing: int = 0
     duration_seconds: float = 0.0
     errors: list[str] = field(default_factory=list)
+
+
+def _counts(progress: ScanProgress, traversal: TraversalResult) -> dict[str, int]:
+    """The run's counter columns."""
+    return {
+        "files_seen": progress.files_seen,
+        "files_added": progress.files_added,
+        "files_updated": progress.files_updated,
+        "files_unchanged": progress.files_unchanged,
+        "files_unsupported": progress.files_unsupported,
+        "files_promoted": progress.files_promoted,
+        "files_failed": progress.files_failed,
+        "bytes_seen": progress.bytes_seen,
+        # `errors` counts per-file failures *and* unreadable directories,
+        # which is why `files_failed` is recorded separately: one is a file
+        # that could not be catalogued, the other is a subtree whose
+        # contents are unknown and which makes coverage incomplete.
+        "errors": progress.files_failed + len(traversal.inaccessible),
+    }
 
 
 class Scanner:
@@ -246,6 +265,7 @@ class Scanner:
     ) -> None:
         session = self._factory()
         pending = 0
+        saved = replace(progress)
         try:
             for entry in walk_library(root, rules, result=traversal, should_stop=self._should_stop):
                 if self._should_stop():
@@ -296,13 +316,32 @@ class Scanner:
                 pending += 1
 
                 if pending >= _COMMIT_EVERY:
-                    session.commit()
+                    self._commit_batch(session, run_id, progress, traversal)
+                    saved = replace(progress)
                     pending = 0
                     if self._on_progress is not None:
                         self._on_progress(progress)
-            session.commit()
+            self._commit_batch(session, run_id, progress, traversal)
+        except BaseException:
+            # The open batch is rolled back, so its files are not counted.
+            vars(progress).update(vars(saved))
+            raise
         finally:
             session.close()
+
+    def _commit_batch(
+        self,
+        session: Session,
+        run_id: UUID,
+        progress: ScanProgress,
+        traversal: TraversalResult,
+    ) -> None:
+        # The counts go in the same transaction as the files, so they still
+        # match if the process is killed before the run is finalised.
+        session.execute(
+            update(ScanRun).where(ScanRun.id == run_id).values(**_counts(progress, traversal))
+        )
+        session.commit()
 
     # -- recording ------------------------------------------------------------
 
@@ -658,20 +697,9 @@ class Scanner:
             # however far the traversal happened to get — and marking files
             # missing depends on this being true only when it really is.
             run.coverage_complete = traversal.coverage_complete and status is ScanStatus.COMPLETED
-            run.files_seen = progress.files_seen
-            run.files_added = progress.files_added
-            run.files_updated = progress.files_updated
-            run.files_unchanged = progress.files_unchanged
-            run.files_unsupported = progress.files_unsupported
-            run.files_promoted = progress.files_promoted
-            run.files_failed = progress.files_failed
+            for column, value in _counts(progress, traversal).items():
+                setattr(run, column, value)
             run.files_missing = missing
-            run.bytes_seen = progress.bytes_seen
-            # `errors` counts per-file failures *and* unreadable directories,
-            # which is why `files_failed` is recorded separately: one is a file
-            # that could not be catalogued, the other is a subtree whose
-            # contents are unknown and which makes coverage incomplete.
-            run.errors = progress.files_failed + len(traversal.inaccessible)
             run.inaccessible_paths = [
                 {"path": path, "error": reason} for path, reason in traversal.inaccessible
             ]

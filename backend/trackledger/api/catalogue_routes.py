@@ -49,6 +49,7 @@ from trackledger.persistence.catalogue import (
     FileTags,
     ParseStatus,
     ScanRun,
+    ScanStatus,
 )
 from trackledger.persistence.library import resolve_library
 from trackledger.persistence.planning import (
@@ -1013,14 +1014,26 @@ def scan_history(session: Session) -> tuple[ScanRun | None, bool, bool]:
         select(ScanRun).order_by(ScanRun.started_at.desc()).limit(1)
     ).scalar_one_or_none()
 
-    scanned = last_scan is not None and last_scan.files_seen > 0
-    running = last_scan is not None and last_scan.status == "running"
-    # An interrupted scan records no counts, which says nothing about whether
-    # an earlier one measured the library.
-    if not scanned and not running:
-        scanned = (
-            session.scalar(select(ScanRun.id).where(ScanRun.files_seen > 0).limit(1)) is not None
+    running = last_scan is not None and last_scan.status == ScanStatus.RUNNING.value
+    # A completed scan that read the whole of an empty library has measured it.
+    # An interrupted one that saved nothing says nothing either way.
+    scanned = not running and (
+        session.scalar(
+            select(ScanRun.id)
+            .where(
+                ScanRun.status != ScanStatus.RUNNING.value,
+                or_(
+                    ScanRun.files_seen > 0,
+                    and_(
+                        ScanRun.status == ScanStatus.COMPLETED.value,
+                        ScanRun.coverage_complete,
+                    ),
+                ),
+            )
+            .limit(1)
         )
+        is not None
+    )
     return last_scan, scanned, running
 
 
