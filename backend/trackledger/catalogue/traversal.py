@@ -47,6 +47,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
 __all__ = [
+    "ALWAYS_PRUNED",
     "DEFAULT_QUARANTINE_DIR",
     # Re-exported, not redefined: traversal's notion of "audio" IS the format
     # registry's, and saying so here is what lets a caller ask this module what
@@ -72,7 +73,7 @@ DEFAULT_QUARANTINE_DIR = "_quarantine"
 # tested `!= ".mp3"`, so support was asserted twice and could disagree.
 
 #: Directories never worth descending into, regardless of configuration.
-_ALWAYS_PRUNED = frozenset(
+ALWAYS_PRUNED = frozenset(
     {
         ".git",
         ".svn",
@@ -288,7 +289,7 @@ def walk_library(
                 continue
 
             if is_directory:
-                if entry.name in _ALWAYS_PRUNED:
+                if entry.name in ALWAYS_PRUNED:
                     outcome.record_skip(relative, SkipReason.EXCLUDED)
                     continue
                 reason = rules.reason_for(relative)

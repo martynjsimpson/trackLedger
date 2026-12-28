@@ -7,7 +7,7 @@ import type { ReactElement } from 'react';
 import { expect } from 'vitest';
 import { PlaybackProvider } from '../../src/playback/PlaybackProvider';
 import {
-  API, catalogueFile, json, mockFetch, renderWithProviders, type RecordedRequest, type RouteHandler,
+  API, catalogueFile, fileProjection, json, mockFetch, renderWithProviders, type RecordedRequest, type RouteHandler,
 } from './app';
 
 /** A catalogue file the player can play (the shared fixture omits `playable`). */
@@ -37,6 +37,7 @@ export function mockCatalogue(
 ): CatalogueNet {
   const net = mockFetch({
     [`${API}/catalogue/files`]: (r) => {
+      if (r.url.endsWith('/projection')) return json(fileProjection('f1'));
       const page = Number(new URL(r.url, 'http://x').searchParams.get('page') ?? '1');
       return json({ total: pages * 50, page, page_size: 50, pages, files });
     },

@@ -41,6 +41,7 @@ from types import FrameType
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
+from trackledger.analysis.reservations import close_interrupted_runs
 from trackledger.jobs import queue
 from trackledger.jobs.analysis_handler import make_analysis_handler
 from trackledger.jobs.handlers import HANDLERS, JobAborted, handler_for
@@ -50,6 +51,9 @@ from trackledger.logging import bind_context, clear_context, get_logger
 from trackledger.persistence.engine import create_database_engine
 from trackledger.persistence.models import JobKind
 from trackledger.persistence.schema import migration_status
+from trackledger.planning.batches import prune_discarded
+from trackledger.planning.decisions import prune_previews
+from trackledger.planning.previews import prune_path_previews
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Engine
@@ -129,7 +133,13 @@ class Worker:
         self.pid = os.getpid()
         self.shutting_down = False
 
-        self._engine = engine if engine is not None else create_database_engine(settings)
+        # No statement limit: a job's set-wide statements grow with the library
+        # and have no caller waiting. The job can still be cancelled between them.
+        self._engine = (
+            engine
+            if engine is not None
+            else create_database_engine(settings, statement_timeout_ms=0)
+        )
         self._owns_engine = engine is None
 
         from sqlalchemy.orm import sessionmaker
@@ -147,8 +157,12 @@ class Worker:
         self._handlers = dict(HANDLERS)
         from trackledger.jobs.keeper_batch import make_keeper_handler
         from trackledger.jobs.recording_review import make_review_handler
+        from trackledger.jobs.simulation_handler import make_simulation_handler
         from trackledger.media.peaks import make_peak_handler
 
+        self._handlers[JobKind.POLICY_SIMULATION.value] = make_simulation_handler(
+            settings, self._factory
+        )
         self._handlers["recording_review"] = make_review_handler(settings, self._factory)
         self._handlers["accept_keepers"] = make_keeper_handler(self._factory)
         self._handlers[JobKind.PEAK_ENVELOPE.value] = make_peak_handler(settings, self._factory)
@@ -310,23 +324,28 @@ class Worker:
             summary = f"{type(exc).__name__}: {exc}"
             _logger.exception("job_handler_raised", kind=job.kind)
             with self._factory() as session, session.begin():
-                queue.fail(session, job, worker_id=self.worker_id, error=summary)
+                failed = queue.fail(session, job, worker_id=self.worker_id, error=summary)
+            if not failed:
+                self._finalise_aborted(job, "handler raised")
             return
 
         elapsed = time.monotonic() - started
         with self._factory() as session, session.begin():
             if job.kind == JobKind.PEAK_ENVELOPE and result.get("status") == "failed":
-                queue.fail(
+                committed = queue.fail(
                     session,
                     job,
                     worker_id=self.worker_id,
                     error=f"Waveform unavailable ({result.get('reason')})",
                     retryable=False,
                 )
-                return
-            committed = queue.complete(session, job, worker_id=self.worker_id, result=result)
+            else:
+                committed = queue.complete(session, job, worker_id=self.worker_id, result=result)
         if committed:
             _logger.info("job_finished", duration_seconds=round(elapsed, 3), result=result)
+        else:
+            # A handler that stopped for cancellation can also just return.
+            self._finalise_aborted(job, "handler returned")
 
     def _finalise_aborted(self, job: ClaimedJob, reason: str) -> None:
         """Finalise a job the handler stopped at a safe boundary.
@@ -407,17 +426,30 @@ class Worker:
         }
 
     def _maintain(self) -> None:
-        """Reap abandoned leases and prune dead heartbeat rows."""
+        """Reap abandoned leases, close their runs and prune dead heartbeat rows."""
         try:
             with self._factory() as session, session.begin():
                 reaped = queue.reap_expired_leases(session)
+                # After the reap, which is what releases a dead worker's jobs.
+                interrupted = close_interrupted_runs(session)
                 pruned = queue.prune_heartbeats(
                     session,
                     older_than_seconds=self.settings.worker_heartbeat_stale_seconds
                     * _HEARTBEAT_RETENTION_MULTIPLE,
                 )
-            if reaped or pruned:
-                _logger.info("worker_maintenance", leases_reaped=reaped, heartbeats_pruned=pruned)
+                previews = prune_previews(session)
+                path_previews = prune_path_previews(session)
+                batches = prune_discarded(session)
+            if reaped or interrupted or pruned or previews or path_previews or batches:
+                _logger.info(
+                    "worker_maintenance",
+                    leases_reaped=reaped,
+                    runs_interrupted=interrupted,
+                    heartbeats_pruned=pruned,
+                    previews_pruned=previews,
+                    path_previews_pruned=path_previews,
+                    batches_pruned=batches,
+                )
         except Exception as exc:
             _logger.warning("worker_maintenance_failed", error=str(exc))
 

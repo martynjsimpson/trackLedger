@@ -1,15 +1,20 @@
 import { useState } from 'react';
 import {
-  Alert, Badge, Button, Card, Group, Loader, Pagination, SegmentedControl, Select, Stack,
-  Table, Text, TextInput, Title, UnstyledButton,
+  Alert, Badge, Button, Card, Group, Loader, NativeSelect, Pagination, SegmentedControl, Select,
+  Stack, Table, Text, TextInput, Title, UnstyledButton,
 } from '@mantine/core';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { api, type BrowseGroup, type CatalogueFile } from '../api';
+import {
+  api, type BrowseGroup, type CatalogueFile, type CatalogueFilter, type CatalogueView,
+  type ListedFile,
+} from '../api';
 import { FileDetailDrawer } from '../components/FileDetailDrawer';
+import { ProjectedNotice, VIEW_LABEL } from '../components/projection';
+import { fieldLabel } from '../components/proposalText';
 import { ResetFiltersButton } from '../components/ResetFiltersButton';
 import { SortableHeader, useTableSort } from '../components/SortableHeader';
 import { ColumnPicker } from '../components/ColumnPicker';
-import { COLUMNS, SORT_OPTIONS, type CatalogueColumnId } from '../catalogueColumns';
+import { COLUMNS, MINIMUM_COLUMN, SORT_OPTIONS, type CatalogueColumnId } from '../catalogueColumns';
 import { useCatalogueColumns } from '../preferences';
 
 /**
@@ -32,6 +37,7 @@ const ISSUE_OPTIONS = [
   { value: 'no_artwork', label: 'No embedded artwork' },
   { value: 'unreadable', label: 'Unreadable or malformed' },
   { value: 'no_bitrate', label: 'No bitrate recorded' },
+  { value: 'not_compared', label: 'Not yet checked for duplicates' },
   // Says MP3 because the threshold is an MP3 threshold. Applying 192 kbps to
   // FLAC would be meaningless and to ALAC actively wrong, whose declared
   // bitrate is the decoded PCM rate.
@@ -78,8 +84,31 @@ const VIEWS = [
   { value: 'album', label: 'Albums' },
 ];
 
-export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) {
+// Without a scroll container the Card clips the columns that do not fit. Sized
+// to the default columns, above their min-content width, so cells are not
+// crushed; a wider column choice grows past it and still scrolls.
+const FILES_TABLE_MIN_WIDTH = 700;
+
+/** Where another page wants the catalogue to open. */
+export interface CatalogueTarget {
+  issue?: string;
+  view?: CatalogueView;
+  state?: string;
+}
+
+export function CataloguePage({
+  initialIssue = '',
+  initialView = 'observed',
+  initialState = '',
+}: {
+  initialIssue?: string;
+  initialView?: CatalogueView;
+  initialState?: string;
+}) {
   const [view, setView] = useState('files');
+  const [showing, setShowing] = useState<CatalogueView>(initialView);
+  const [state, setState] = useState(initialState);
+  const projected = showing !== 'observed';
   const [search, setSearch] = useState('');
   const [issue, setIssue] = useState(initialIssue);
   const [artist, setArtist] = useState<BrowseGroup | null>(null);
@@ -103,12 +132,23 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
       : {};
   // The files endpoint takes 'asc'/'desc'; mapped here, at the query boundary.
   const direction: 'asc' | 'desc' = descending ? 'desc' : 'asc';
-  const filter = { search, issue, format, codec, sort, direction, page, page_size: 50, ...groupFilter };
+  const scope: CatalogueFilter = {
+    search, issue, format, codec, ...groupFilter,
+    ...(state ? { state } : {}),
+    ...(projected ? { view: showing } : {}),
+  };
+  const filter: CatalogueFilter = { ...scope, sort, direction, page, page_size: 50 };
 
   const { data, isPending, isFetching, error } = useQuery({
     queryKey: ['files', filter],
     queryFn: () => api.files(filter),
     enabled: view === 'files',
+    // Projected pages are slower, so keep the rows while paging. Only while
+    // paging: rows from another view or filter would be shown under this one's label.
+    placeholderData: (previous, query) =>
+      projected && samePageSet(query?.queryKey[1] as CatalogueFilter | undefined, filter)
+        ? previous
+        : undefined,
   });
 
   const browse = useQuery({
@@ -118,8 +158,16 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
   });
 
   const selection = useMutation({
-    mutationFn: () => api.selection({ search, issue, format, codec, ...groupFilter }),
+    mutationFn: () => api.selection(scope),
   });
+
+  const show = (next: CatalogueView) => {
+    setShowing(next);
+    // Artist and album browsing is only ever the observed catalogue.
+    if (next !== 'observed') setView('files');
+    selection.reset();
+    setPage(1);
+  };
 
   const drillInto = (by: string, chosen: BrowseGroup) => {
     if (by === 'artist') {
@@ -135,7 +183,7 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
 
   const failure = error ?? browse.error;
 
-  const filtered = !!(search || issue || format || codec || group);
+  const filtered = !!(search || issue || format || codec || group || state);
   // Filters only. Sorting, the view and the frozen selection are deliberately left alone.
   const resetFilters = () => {
     setSearch('');
@@ -144,6 +192,7 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
     setCodec('');
     setArtist(null);
     setAlbum(null);
+    setState('');
     setPage(1);
   };
 
@@ -160,15 +209,51 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
         {(isFetching || browse.isFetching) && <Loader size="xs" aria-label="Loading" />}
       </Group>
 
-      <SegmentedControl
-        data={VIEWS}
-        value={view}
-        onChange={(value) => {
-          setView(value);
-          setPage(1);
-        }}
-        w="fit-content"
-      />
+      <Group gap="sm" align="flex-end">
+        <SegmentedControl
+          data={VIEWS.map((entry) => ({ ...entry, disabled: projected && entry.value !== 'files' }))}
+          value={view}
+          onChange={(value) => {
+            setView(value);
+            setPage(1);
+          }}
+          w="fit-content"
+        />
+        <NativeSelect
+          label="Showing"
+          value={showing}
+          onChange={(event) => show(event.currentTarget.value as CatalogueView)}
+          data={Object.entries(VIEW_LABEL).map(([value, label]) => ({ value, label }))}
+        />
+      </Group>
+
+      {showing !== 'observed' && (
+        <>
+          <ProjectedNotice view={showing} />
+          <Text size="sm" c="dimmed">
+            Artists and albums can only be browsed as they are now. Choose “
+            {VIEW_LABEL.observed}” to browse them.
+          </Text>
+        </>
+      )}
+
+      {state === 'quarantined' && (
+        <Group gap="xs">
+          <Text size="sm">
+            {projected ? 'Only files that would be set aside' : 'Only files set aside'}
+          </Text>
+          <Button
+            size="compact-xs"
+            variant="light"
+            onClick={() => {
+              setState('');
+              setPage(1);
+            }}
+          >
+            Show all files
+          </Button>
+        </Group>
+      )}
 
       {group && (
         <Group gap="xs">
@@ -272,6 +357,12 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
           </Button>
         </Group>
 
+        {selection.error && (
+          <Alert mt="sm" color="red" variant="light" title="Could not select the files">
+            {selection.error.message}
+          </Alert>
+        )}
+
         {selection.data && (
           <Alert mt="sm" color="indigo" variant="light" title="Selection frozen">
             <Text size="sm">
@@ -279,9 +370,12 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
               {selection.data.count === 1 ? '' : 's'} selected across all pages.
               {selection.data.truncated && ' Truncated at the maximum selection size.'}
             </Text>
+            {projected && (
+              <Text size="sm">Selected from the projected view: {VIEW_LABEL[showing]}.</Text>
+            )}
             <Text size="xs" c="dimmed" mt={4}>
-              This is a fixed list of file ids, not a filter re-run later. Bulk operations arrive
-              in release 0.4; this proves the selection is exact.
+              This is a fixed list of file ids, not a filter re-run later. To approve or reject
+              changes in bulk, use Proposals.
             </Text>
           </Alert>
         )}
@@ -351,33 +445,42 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
               {data.total.toLocaleString()} file{data.total === 1 ? '' : 's'}
               {issue ? ` matching “${ISSUE_OPTIONS.find((o) => o.value === issue)?.label ?? issue}”` : ''}
               {group ? ` in “${group.label}”` : ''}
+              {projected ? ` (projected: ${VIEW_LABEL[showing].toLowerCase()})` : ''}
             </Text>
           </Group>
 
           <Card withBorder radius="md" padding={0}>
-            <Table highlightOnHover stickyHeader>
-              <Table.Thead>
-                <Table.Tr>
-                  {columns.map((id) => {
-                    const spec = COLUMNS[id];
-                    return (
-                      <SortableHeader
-                        key={id}
-                        label={spec.label}
-                        column={spec.sortKey}
-                        w={spec.width}
-                        sorting={sorting}
-                      />
-                    );
-                  })}
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {data.files.map((file) => (
-                  <Row key={file.id} file={file} columns={columns} onOpen={() => setSelected(file.id)} />
-                ))}
-              </Table.Tbody>
-            </Table>
+            <Table.ScrollContainer minWidth={FILES_TABLE_MIN_WIDTH}>
+              <Table highlightOnHover stickyHeader>
+                <Table.Thead>
+                  <Table.Tr>
+                    {columns.map((id) => {
+                      const spec = COLUMNS[id];
+                      return (
+                        <SortableHeader
+                          key={id}
+                          label={spec.label}
+                          column={spec.sortKey}
+                          w={spec.width}
+                          sorting={sorting}
+                        />
+                      );
+                    })}
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {data.files.map((file) => (
+                    <Row
+                      key={file.id}
+                      file={file}
+                      columns={columns}
+                      projected={projected}
+                      onOpen={() => setSelected(file.id)}
+                    />
+                  ))}
+                </Table.Tbody>
+              </Table>
+            </Table.ScrollContainer>
             {data.files.length === 0 && (
               <Text p="lg" c="dimmed" ta="center" size="sm">
                 No files match. If nothing has been scanned yet, start a scan from the Overview.
@@ -398,20 +501,65 @@ export function CataloguePage({ initialIssue = '' }: { initialIssue?: string }) 
   );
 }
 
+/** Whether two listings differ only in which page they ask for. */
+function samePageSet(a: CatalogueFilter | undefined, b: CatalogueFilter): boolean {
+  return a !== undefined && JSON.stringify({ ...a, page: 0 }) === JSON.stringify({ ...b, page: 0 });
+}
+
+/** The row as it is on disk, so the player never queues a projected name. */
+function observedFile(file: ListedFile): CatalogueFile {
+  const now = (file.projected_changes ?? [])
+    .filter((change) => change.field !== 'artwork')
+    .map((change) => [change.field, change.observed]);
+  return { ...file, ...(Object.fromEntries(now) as Partial<CatalogueFile>) };
+}
+
 function Row({
   file,
   columns,
+  projected,
   onOpen,
 }: {
-  file: CatalogueFile;
+  file: ListedFile;
   columns: readonly CatalogueColumnId[];
+  projected: boolean;
   onOpen: () => void;
 }) {
+  const changes = projected ? (file.projected_changes ?? []) : [];
+  // A change in a column that is not shown is still named, on the column every row has.
+  const unseen = changes.filter((change) => !columns.some((id) => id === change.field));
   return (
     <Table.Tr style={{ cursor: 'pointer' }} onClick={onOpen}>
-      {columns.map((id) => (
-        <Table.Td key={id}>{COLUMNS[id].render(file)}</Table.Td>
-      ))}
+      {columns.map((id) => {
+        const change = changes.find((entry) => entry.field === id);
+        return (
+          <Table.Td key={id}>
+            {change && id === 'state' ? (
+              <Badge color="violet" variant="light" size="sm">
+                would be set aside
+              </Badge>
+            ) : (
+              COLUMNS[id].render(id === 'playback' ? observedFile(file) : file)
+            )}
+            {change && (
+              <Text size="xs" c="violet.3" miw={120} style={{ overflowWrap: 'anywhere' }}>
+                {change.approved ? 'Changed' : 'Changed, not approved'}
+                {id === 'state' ? '' : `. Now: ${change.observed ?? 'empty'}`}
+              </Text>
+            )}
+            {id === MINIMUM_COLUMN && unseen.length > 0 && (
+              <Text size="xs" c="violet.3" miw={150}>
+                Also would change:{' '}
+                {unseen
+                  .map((entry) =>
+                    entry.field === 'state' ? 'set aside' : fieldLabel(entry.field).toLowerCase(),
+                  )
+                  .join(', ')}
+              </Text>
+            )}
+          </Table.Td>
+        );
+      })}
     </Table.Tr>
   );
 }

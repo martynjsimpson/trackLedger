@@ -52,6 +52,33 @@ a decision — do it, reject it, or park it against a named trigger.
 
 ## Inbox / needs refinement
 
+### REQ-046
+Request ID: REQ-046
+Title: Should saying no to a tag value apply to every copy that offers it?
+Type: improvement
+Status: needs-refinement
+Priority: medium
+Summary: When you decline a suggested value, such as the genre "House" from one copy, TrackLedger remembers it for that copy only. If a different copy offers "House" for the same file, or the first copy changes, you are asked again and a simulation may propose it again. Remembering the value would mean fewer repeat questions, but would also hide it if a better source later suggested the same thing. Should a decline apply to the value wherever it comes from, or only to the copy it came from?
+Notes: Found while fixing WORK-052 in 0.4.1. The decline is matched on target and source revision in backend/trackledger/analysis/inheritance.py and planning/evaluate.py. A rejected proposal behaves differently: it stays rejected only while its evidence is unchanged (ADR-0033).
+Work items: none yet
+Source: 0.4.1 release finding
+Parked since: 0.4.1
+Reviewed: 0
+
+### REQ-047
+Request ID: REQ-047
+Title: The security check blocks publishing over a flaw that has no fix yet
+Type: maintenance
+Status: blocked
+Priority: high
+Summary: The automated security check now fails on every branch because of a newly published flaw in Pillow, the library that makes cover-art thumbnails. We are on the newest version and no fix has been released. The flaw is in a feature TrackLedger never uses, so it looks unreachable, but a tagged release cannot be published until the check passes. Should we wait for a fixed Pillow, or accept this one flaw by name until there is one?
+Notes: CVE-2026-137940, GHSA-rr9w-vmjp-9cg9, Pillow 13.0.0. It needs an ImageMath divide or modulo by -1. TrackLedger uses Pillow only in backend/trackledger/catalogue/artwork.py, to open and thumbnail. Accepting it means adding --ignore-vuln GHSA-rr9w-vmjp-9cg9, with the reason, to the pip-audit step in .github/workflows/ci.yml (devops-engineer), and removing it once a fix ships. Left alone by the 0.4 crunch because loosening a security gate is the owner's decision.
+Work items: none yet
+Source: 0.4.0 pull request, CI
+Parked since: 0.4.1
+Blocked on: Pillow publishing a fixed version. The owner accepted this one advisory by name on 2026-12-28; once a fix ships, upgrade and remove the exception from ci.yml.
+Reviewed: 0
+
 ### REQ-038
 Request ID: REQ-038
 Title: Several things can only be checked by hand, because the browser test layer was never built
@@ -63,7 +90,7 @@ Notes: Raised by product-manager during the 0.3.10 planning session, from eviden
 Work items: none yet
 Source: product-manager, during the 0.3.10 planning session, from docs/TECHNICAL_ARCHITECTURE.md §11 and the 0.3.10 release verification record
 Parked since: 0.3.10
-Reviewed: 0 - last 0.3.10, raised this session and waiting on the decision asked at the end of the Summary.
+Reviewed: 2 - last 0.3.11, still waiting on the decision asked at the end of the Summary. One thing changed in its favour and one against. In favour: 0.3.11's WORK-039 found a defect that only a browser could have caught - the catalogue table's state badge column is unreachable at 390 pixels, which a layout-blind test recorded as "0 of 52 clipped" - so the cost of not having this layer is now a concrete shipped defect rather than a projection. Against: nothing, except that 0.3.11 dropped the entries that needed it with this request cited, so the decision stayed visible exactly as intended and nothing is silently stuck. Note the adjacent request raised this session, REQ-045, on tests whose reach is narrower than their name; the layout half of that pattern is this question, and answering this one answers part of that.
 
 ---
 
@@ -78,7 +105,7 @@ Notes: Mechanism, for whoever picks it up. backend/tests resets the public schem
 Work items: none yet
 Source: docs/work/active-release.md 0.3.5 deferred item "Integration tests share one development database and cannot be run concurrently"
 Parked since: 0.3.9
-Reviewed: 1 - last 0.3.10, still waiting on the choice between the three approaches asked at the end of the Summary. Deliberately not refined on a recommendation: the three differ by about an order of magnitude in both effort and effect, so picking one is a call about ambition rather than about mechanism.
+Reviewed: 3 - last 0.3.11, still waiting on the choice between the three approaches asked at the end of the Summary, and still deliberately not refined on a recommendation: they differ by about an order of magnitude in both effort and effect, so picking one is a call about ambition rather than mechanism. Checked again and the repository is unchanged - backend/tests still resets the public schema in _reset_schema, nothing warns and nothing prevents a second concurrent run. One new data point, and it cuts against the cheapest option for the first time: 0.3.11 is the release where WORK-049 was raised to separate the dev stack's port from the disposable test database's, and that item and this request are two halves of the same hazard. If WORK-049 is built, the loud-failure option becomes less necessary and the per-run database option becomes easier to reach. Worth answering this before WORK-049 is scheduled rather than after, so the two are not solved twice.
 
 ### REQ-035
 Request ID: REQ-035
@@ -91,7 +118,7 @@ Notes: Established by reading the roster in docs/work/project.yml rather than in
 Work items: none yet
 Source: product-manager, during the 0.3.9 planning session
 Parked since: 0.3.9
-Reviewed: 1 - last 0.3.10, the half that was blocking work is answered and applied; only the SECURITY.md and NOTICE question remains and nothing is waiting on it.
+Reviewed: 3 - last 0.3.11, unchanged: only the SECURITY.md and NOTICE question remains and nothing is waiting on it. The CONTRIBUTING.md half stayed answered and proved its worth this release - WORK-029 shipped in 0.3.11 precisely because principal-architect now owns that file, and WORK-049 will need the same ownership to correct the paragraph it added. Still housekeeping rather than a blockage. Note for whoever answers that there is now a second manifest decision waiting alongside this one, REQ-042 on whether the frontend lockfile is a version mirror; both need `/work-init --repair` and both are the owner's, so they are cheaper answered together than separately.
 
 ### REQ-036
 Request ID: REQ-036
@@ -104,40 +131,99 @@ Notes: Raised by the 0.3.5 release coordinator while reconciling the work files,
 Work items: none yet
 Source: docs/work/active-release.md, release coordinator's reconciliation note of 5 December 2026
 Parked since: 0.3.9
-Reviewed: 1 - last 0.3.10, still open, but narrowed: 0.3.10 used the long form, so the question is now whether to confirm it rather than which of two to pick. No work follows from either answer.
+Reviewed: 3 - last 0.3.11, still open and narrowed further by evidence rather than by argument: 0.3.11 was cut on release/trackledger-0.3.11, so the long form is now what the three most recent releases of record used. The short form's only remaining argument - that it matched what the owner was actually doing - has been gone for two releases. This is a yes or no, no work follows from yes, and a no means asking for a branch-name template the plugin does not offer. Of the four standing questions in this intake it is the cheapest to answer and the least consequential either way; it is recorded again rather than escalated because two checks is not yet five, but it would be reasonable to simply say yes and close it.
 
-### REQ-039
-Request ID: REQ-039
-Title: A failed job tells you nothing about why it failed
+### REQ-041
+Request ID: REQ-041
+Title: The changelog stopped saying which versions actually shipped
+Type: chore
+Status: needs-refinement
+Priority: low
+Summary: The changelog used to mark a shipped version with `(Released)` in its heading, and it stopped doing so after 0.3.9. Entries 0.3.5 through 0.3.9 carry the marker; 0.3.10 and 0.3.11 do not, although both shipped. The effect is that the changelog can no longer be read to tell a released version from an unreleased one — a missing marker and a version that never went out look identical. Nothing in the contribution guide or the manifest asks for the marker, so there is no rule anyone broke and no rule to follow. There are two ways out and they point in opposite directions: mark every shipped entry and keep the marker as a real signal, or drop it from the five older entries and let the git tag be the record of what shipped. The second is cheaper, needs no rule, and is already how the two most recent entries read. Which would you like?
+Notes: Raised by the 0.3.11 release coordinator at closeout, having found it while writing that release's entry. Not fixed during the release for a stated reason worth keeping: adding the marker to 0.3.11 alone would have implied 0.3.10 never shipped, and amending already-released entries is not a release-time call. Worth knowing for whichever answer is chosen — the tag is already an unambiguous record, since the release workflow triggers on a `v*` tag push and refuses a tag that disagrees with VERSION, so a tag existing is strong evidence a version shipped. If the marker is kept, it needs a line in CONTRIBUTING.md saying who adds it and when, or it will lapse again the same way; that document is principal-architect's. If it is dropped, the five older entries are edited once and nothing further is owed. Either answer is a small, self-contained piece of work.
+Work items: none yet
+Source: docs/work/active-release.md 0.3.11 deferred item on the `(Released)` marker
+Parked since: 0.3.11
+Reviewed: 1
+
+---
+
+### REQ-042
+Request ID: REQ-042
+Title: A fourth file carries the version number and nobody keeps it current
+Type: maintenance
+Status: needs-refinement
+Priority: low
+Summary: The release process keeps three files agreeing with the version tag, and the release workflow refuses to build if any of them disagrees. There is a fourth file carrying the same number that nobody maintains: `frontend/package-lock.json` records its version twice and currently reads 0.3.9, so it has been stale since 0.3.10 shipped. Nothing is broken by this today and no image is wrong — the lockfile's version field is not what `npm ci` compares — which is also why it went unnoticed for a release. The question is whether that is an acceptable state. The project's own convention is that there is one version and one check, so a fourth file holding a stale copy of the same fact is exactly the drift the three-file check exists to prevent. Should the lockfile be brought into the maintained set, or should it be recorded deliberately as a file whose version field is not maintained?
+Notes: Found by the 0.3.11 release coordinator while writing the version bump, and left untouched because an undeclared mirror is a manifest decision rather than a release-time judgement call. The mechanics differ between the two answers and are worth knowing before choosing. Adding it to `version.mirrors` in docs/work/project.yml means a release must regenerate rather than hand-edit it — `npm version --no-git-tag-version` updates both occurrences correctly — and changing the manifest is the owner's step through `/work-init --repair`, since no agent may edit it. Recording it as unmaintained is a defensible position many projects take, costs nothing, and needs only a line saying so where a reader would look. What is not defensible is the current state, which is the one option that states nothing: undeclared and silently stale. Note that this is the second manifest decision waiting on the owner alongside REQ-035, and both are cheap to apply once answered.
+Work items: none yet
+Source: docs/work/active-release.md 0.3.11 deferred item on frontend/package-lock.json
+Parked since: 0.3.11
+Reviewed: 1
+
+---
+
+### REQ-043
+Request ID: REQ-043
+Title: There is a status badge in the design that no deployment can ever show
 Type: improvement
-Status: inbox
+Status: needs-refinement
 Priority: medium
-Summary: When a job fails, the job activity log shows that it failed and nothing more — the details it would need to be diagnosable are either absent or never reached the screen. The motivating case is waveform generation failing intermittently (REQ-040): the failure is visible, the cause is not, and there is nothing to copy out and act on. What is wanted is a failed job that explains itself: what it was working on, how far it got, and what went wrong, in enough detail that the failure can be investigated afterwards without going into PostgreSQL or the container logs. The practical test is whether a person can look at a failed job in the interface, copy what it says, and hand it to someone as the starting point of a diagnosis.
-Notes: Grounding for whoever picks this up, from reading backend/trackledger/api/job_table.py as it stands. The `_ROWS` query builds a `result` column from a CASE expression whose arms are all success-shaped — "Waveform recorded", "Superseded", step and pair counts — so for a failed job none of them match and `result` comes back null. The only failure-side field is `error`, coalesced from `j.error` and `s.error`, which means whatever a worker happened to record there and nothing about progress or subject. Whether the gap is that workers record too little, that the query exposes too little, or that the interface does not show what exists is exactly what needs establishing first; this request should not be read as pre-judging that. REQ-040 is waiting on the outcome of this one for its evidence, so delivering this first is the point rather than an ordering preference. Priority set to medium rather than asked about: nothing is broken by the gap itself, but it is the thing standing between an intermittent failure and a diagnosis.
-Source: human request (direct)
+Summary: The system status page has a "Degraded" state. It is defined in the backend, ranked in the precedence that decides the overall verdict, and drawn in the interface as a yellow warning badge — and nothing in the application can ever produce it. Every check reports OK, FAILED or UNKNOWN, so the degraded branch is unreachable and no user will see that badge however the system is behaving. This matters more than a piece of dead code, because a partially working subsystem is a real condition and the status page's own description promises to say which part is degraded. So either something should report it — a subsystem that is up but impaired, reported as impaired rather than as working — or the state should come out of all three places. Leaving it is the only option that keeps a promise the product cannot keep. Which would you like: should some check start reporting degraded, and if so which conditions count as degraded rather than failed?
+Notes: Verified rather than reported — the 0.3.11 release coordinator confirmed it in the source. CheckState.DEGRADED is defined at backend/trackledger/api/status.py:64 and ranked at line 115 in `_worst()`'s precedence between FAILED and UNKNOWN; frontend/src/components/StateBadge.tsx:15 renders it as "Degraded" with a yellow "!" glyph. All twenty-one `state=` assignments in status.py are OK, FAILED or UNKNOWN, and the aggregate at line 442 can only return a state its inputs carry. The status page docstring at lines 11-12 is what makes this a product question rather than a cleanup: it promises to say which part is degraded. Routed here rather than straight to the backlog because answering it means deciding what "degraded" means for this product — which conditions are impaired rather than broken — and that is product intent, not mechanism. One refinement note to carry forward: WORK-039's criterion called this "a degraded quality verdict", which conflated two unrelated vocabularies — QualityVerdict in backend/trackledger/analysis/keeper.py:88 is BETTER, WORSE, EQUAL or INCOMPARABLE and has no degraded member at all. That criterion was unsatisfiable as written on both counts, which is why it was met by rendering a supplied payload rather than by reaching the state. Whichever way this is answered, the two vocabularies must not be conflated again.
+Work items: none yet
+Source: docs/work/active-release.md 0.3.11 deferred item on CheckState.DEGRADED
+Parked since: 0.3.11
+Reviewed: 1
+
+---
+
+### REQ-044
+Request ID: REQ-044
+Title: An operator can set the analysis concurrency limit and nothing happens
+Type: improvement
+Status: needs-refinement
+Priority: medium
+Summary: There is a documented setting for how many analysis jobs run at once. An operator can set it, the application accepts it without complaint, and no code reads it — so the value has no effect. That is worse than the setting not existing, because it invites someone to tune it and then to reason about behaviour from a number that does nothing. Two ways to resolve it, and they are genuinely different pieces of work: implement the limit so the setting means what it says, or remove both halves so nothing promises a control the product does not have. The one thing not to do is leave a documented knob that does nothing. Which would you like, and if it should be implemented, is bounding analysis concurrency actually wanted behaviour on the target hardware?
+Notes: `TRACKLEDGER_ANALYSIS_CONCURRENCY` exists in backend/trackledger/config.py and is described in .env.example; nothing in the trackledger package consults it. Found during 0.3.11. Two owners either way: backend-developer for the setting itself, devops-engineer for the .env.example entry, so whichever answer is chosen the work spans an ownership boundary and needs both named. Routed here rather than refined on a recommendation because the choice is about ambition rather than mechanism — implementing a concurrency bound is real work with a real design question behind it (what the bound interacts with, and whether it belongs with ADR-0019's one-library-operation-at-a-time rule), while removing it is a few minutes. Worth weighing alongside WORK-025, the spike on analysis throughput and resource cost on the real 50,000-file library: if that spike is going to be run, it is likely to produce the evidence that says whether a concurrency bound is wanted and what its default should be, which would make answering this question cheaper and better-informed afterwards. That is a sequencing observation, not a dependency — removing the dead setting needs no spike.
+Work items: none yet
+Source: docs/work/active-release.md 0.3.11 deferred item on TRACKLEDGER_ANALYSIS_CONCURRENCY
+Parked since: 0.3.11
+Reviewed: 1
+
+---
+
+### REQ-045
+Request ID: REQ-045
+Title: Tests keep passing while blind to the thing they were named for
+Type: improvement
+Status: needs-refinement
+Priority: medium
+Summary: Three times now a test has passed for the whole life of a feature while being unable to see the failure it was written to catch, and in each case nothing failed to tell anyone. A badge-clipping check compared each badge against its own box and so could not see a badge clipped by a container that does not scroll, which is why 0.3.10 recorded "0 of 52 clipped" for a column that could not be reached at all. A route-guard test saw 6 of 46 operations, because the framework hides routes included from sub-routers in the place that test was looking — so forty operations were unguarded by assertion for as long as it existed. And one test has never run on this machine at all, because it needs a filename the Mac filesystem refuses; it runs on Linux, so the coverage exists, but no local verification run will ever exercise it. These are not three bugs to fix — two are already fixed and the third is working as intended. They are one pattern: a green test whose reach is narrower than its name, which is the one failure mode a test suite cannot warn about, because the signal it gives when blind is identical to the signal it gives when satisfied. Is it worth adopting a practice against this, and if so which — requiring that a new test be shown to fail against the unfixed behaviour before it is accepted, or something lighter?
+Notes: Raised by product-manager at 0.3.11 closeout, grouping three entries from that release's deferred block and the note the release coordinator addressed to this step directly. Worth knowing that the project already does the strongest version of this in places and calls it out when it does: WORK-039's Drawer and Modal tests were required to be shown load-bearing by removing the theme and watching them fail, and 0.3.11's concurrency fix was verified by reproducing the CI error against the unfixed code first. So the practice exists as a habit in the best work and is absent as a rule, which is exactly the shape of thing worth deciding about rather than hoping for. Three things bear on the answer. CONTRIBUTING.md gained a "What earns a test" section in 0.3.11 which sets an admission test for whether a test is worth writing — this is the adjacent but different question of whether it does what it claims, and that section is the natural place for an answer to live; the document is principal-architect's. REQ-038, the open question of whether to build the Playwright layer, overlaps for the layout half specifically: the badge case is unreachable without a browser, so an answer there changes what is possible here but does not settle the general pattern, which is not about layout. And the macOS case is a third category again — not a blind test but a test that cannot run where it is most often run, which argues for knowing which tests a local verification run does not cover rather than for changing any test. An answer may reasonably be "no practice, this is what review is for"; that is a real answer and cheaper than the alternatives.
+Work items: none yet
+Source: docs/work/active-release.md 0.3.11 deferred items on the badge measurement, the vacuous route-guard test, the macOS-only test, and the release coordinator's closing note
+Parked since: 0.3.11
+Reviewed: 1
+
+---
+
+## Refined requests
 
 ### REQ-040
 Request ID: REQ-040
 Title: Waveform generation sometimes fails, and nobody knows why
 Type: bug
-Status: inbox
+Status: blocked
 Priority: medium
 Summary: Peak envelope generation — the job that produces a file's waveform — occasionally fails. It is intermittent rather than consistent, so some files get a waveform and some do not, and there is at present no account of what distinguishes the two. The cause is unknown because the failure leaves nothing diagnosable behind, which is the subject of REQ-039; the owner will supply an example of a failed job's details once that lands, and this request is expected to wait for it rather than be investigated speculatively beforehand.
 Notes: The job kind in the code is `peak_envelope`, spelled that way in backend/trackledger/persistence/models.py and in backend/trackledger/api/job_table.py; it was reported as "peek_envelope", which is worth knowing so a search on the reported spelling finds this. The worker and the envelope itself live in backend/trackledger/media/peaks.py. Deliberately separate from REQ-039 rather than folded into it: one is a gap in what the system reports and is actionable now, the other is a defect whose cause is not yet known and whose investigation depends on the first. Do not start this without the example log — guessing at an intermittent failure is how the wrong thing gets fixed. Priority set to medium rather than asked about, on the reasoning that the frequency and the blast radius are both unknown; it is worth revisiting once the example arrives and says how often and for which files this happens.
+Work items: none yet
 Source: human request (direct)
-
-## Refined requests
-
-### REQ-037
-Request ID: REQ-037
-Title: Settle the outstanding test debt and retire the list that records it
-Type: maintenance
-Status: in-active-release
-Priority: medium
-Summary: The project keeps a standing list of tests it knows it has not written, and that list has become a place things are added to rather than taken off. The ask is to go through it once and decide, entry by entry, which of those tests would actually catch something worth catching and which only exist because they were easy to name — then write the ones that earn their place and drop the rest with the decision recorded. Once that is done the list itself goes: the owner has approved deleting the file outright, so there is no need to keep an emptied copy in the archive. The point is to end the habit of deferring a test by writing it down, not to clear a backlog for its own sake.
-Notes: The list is docs/TEST_DEBT.md, 517 lines and 39 entries ranked P0/P1/P2 — a scheme that is its own and deliberately not mirrored in the work model's priorities. Retiring it is not just a file deletion: it is named as an owned path in docs/work/project.yml, referenced by all six generated agent files under .claude/agents, cited by name in docs/adr/0012, in docs/work/active-release.md and in three backend test modules (test_long_fingerprint.py, test_jobs_integration.py, test_compose_safety.py), so clearing those references is part of this request. The owner expects to handle the agent briefs by removing the path from docs/work/project.yml and re-running /work-init, which regenerates .claude/agents from the manifest; the ADR, the active-release note and the three backend comments are not generated and need editing by hand, and docs/adr/0012 is a decision record, so the reference there may be better left as history than rewritten. Note also that the working tree already carries uncommitted frontend tests and an edit to docs/TEST_DEBT.md from the 0.3.10 branch, so some entries may already be addressed. On why the list exists at all, from the owner: it was a device for reaching a proof of concept quickly — agents were told to log a test there instead of stopping to write it, so that no single test could hold up the build-out. With a standing agent team that reason has gone, because the test engineer is expected to write whatever tests it judges normal and necessary as part of the work it does. That makes the list superfluous rather than merely overdue, which is why deleting it is acceptable and no retired copy needs keeping. Refined on 2026-12-06 into two items rather than one, because the halves have different shapes: WORK-040 is judgement applied 39 times and is the substance of the ask, while WORK-041 is a mechanical cleanup that cannot sensibly start until the first has settled what the file still says. Three refinement decisions, recorded so nobody re-litigates them. First, PRD.md is silent on a test-debt register - §7's Maintainability line asks for reproducible tests and synthetic fixtures and says nothing about a list of tests not yet written - so this is process rather than product scope and needed no check against it. Second, docs/adr/0012's reference is deliberately left in place: an ADR records what was decided at the time, and editing it to hide a file that existed then falsifies the record rather than tidying it. Third, the owner's own step - removing the path from docs/work/project.yml and re-running /work-init - is named as a criterion on WORK-041 and sequenced before the deletion, because no agent may edit the manifest and an item that deletes a path the manifest still claims leaves the roster wrong.
-Work items: WORK-040, WORK-041
-Source: human request (direct, via /work-capture), with the disposal decision and the file's original purpose given by the owner in the same conversation
+Blocked on: the owner supplying the text of a failed waveform job. WORK-050 shipped in 0.4.4, so Jobs now offers that text to copy.
+Parked since: 0.3.11
+Reviewed: 0
+Notes (refinement, 0.3.11 closeout): Classified bug / medium as captured and moved from inbox to blocked rather than refined, because the blocker is real and named: nothing can be specified about an intermittent failure whose cause is unrecorded. WORK-050 is the dependency and is `ready`, so this unblocks itself as soon as that ships and the owner pastes one failed job's details. Deliberately not refined into a speculative work item - the request says so in terms, and guessing at an intermittent failure is how the wrong thing gets fixed. Being `blocked` rather than `deferred` is the correct distinction here and means this is re-checked every planning session, which is what should happen: the moment WORK-050 ships, this becomes actionable.
 
 ---
 
@@ -154,7 +240,7 @@ Work items: WORK-023
 Source: docs/PRD.md §5.1 CAT-09
 Done in: v0.3.10
 Parked since: 0.3.1
-Reviewed: 2 - last 0.3.10, the columns half shipped as WORK-023 and the bulk-operations question at the end of the Summary is still unanswered after two sessions; the Identity narrowing it also left behind is carried separately as WORK-037.
+Reviewed: 3 - last 0.3.11, and the two halves of what remains have now genuinely diverged, so this check records them separately. The Identity narrowing is covered and moving: WORK-037 was promoted from needs-refinement to ready this session without a criterion changing, so it is selectable for a release rather than waiting on a planning step. The bulk-operations question at the end of the Summary is not covered and cannot be, because it is a product decision and three sessions have now asked it without an answer - which is itself worth reading as evidence. The honest position after three checks is that a cross-page catalogue selection may simply have nothing useful to do in a read-only product: bulk review already exists, and from 0.4 generating proposals from a filtered set is WORK-008's. If that is right, the answer is to close this half as rejected rather than to keep asking, and the owner is being offered that explicitly rather than at the five-check escalation. Nothing is waiting on it either way - WORK-037 proceeds regardless.
 
 ### REQ-026
 
@@ -180,29 +266,19 @@ Notes: Explicitly a nice-to-have, not urgent and not critical. The System status
 Work items: WORK-031
 Source: human request (direct)
 
-### REQ-007
-
-Request ID: REQ-007
-Title: Simulate a cleanup plan and approve it before anything runs
-Type: feature
-Status: refined
-Priority: high
-Summary: Nothing today turns duplicate and metadata evidence into a reviewable plan. The product needs to preview three distinct library states — observed, approved projected, and all-proposed projected — where projections are derived from actions rather than mutations of observed records. Define versioned rules for duplicate eligibility, keeper ranking, metadata preference and path naming, simulate them against real catalogue data, and show files affected, before and after values, and unresolved conflicts; storage savings projections are explicitly not required, because the goal is library quality and organisation. A simulation generates persistent proposals, and rerunning the same policy against unchanged evidence must be idempotent rather than multiplying actions. Each proposal shows its reasons, evidence class or score, dependencies and current status, and supports manual and bulk approve or reject against an exact selection preview. Approvals stay separate from execution and can be revoked before it; any change to input revision, policy or relevant evidence invalidates affected approvals, and conflicting proposals must be resolved before a plan can run. Before execution the user reviews a frozen batch with estimated operations, affected files and conflicts, and confirms explicitly — default unattended work is analysis only. Approved projected state must then inform everything downstream: approved quarantine candidates are excluded from routine enrichment, and approved tag changes are used in later metadata analysis and path previews, while observed state and evidence stay unchanged. Revocation or stale approvals recompute affected projections and flag dependents for revalidation.
-Notes: PRD priorities P0 throughout; target release 0.4 per PRD §8, whose gate is "plans match fixture data; downstream projected state and revocation verified; full planning and approval on read-only mount; zero writes". The P level is product importance, not delivery order. Also covers PLAN-07's guided cleanup — recommend the next useful step from available evidence while letting the user work in any order, with no mandatory up-front wizard — and PLAN-08's workspace states: ready for automated analysis, processing, ready for bulk approval, ambiguous or manual review, approved awaiting execution, and unresolved exceptions. PLAN-09 requires the entire plan be completable and approvable while the library is mounted read-only, with proposals, approvals and projected state surviving permission changes, execution lock changes and stack redeployments; a permission change alone must never discard approvals or trigger execution. Refinement split this along the PRD's own seams into six items and made PLAN-09 an audit (WORK-012) rather than a feature, because its deliverable is evidence that the other five hold the read-only property, plus whatever that audit turns up. WORK-010 builds the frozen batch and its confirmation gate in 0.4 even though no executor exists until 0.7; the batch is persisted and left waiting.
-Work items: WORK-007, WORK-008, WORK-009, WORK-010, WORK-011, WORK-012
-Source: docs/PRD.md §5.5 PLAN-01..PLAN-09
-
 ### REQ-008
 
 Request ID: REQ-008
 Title: Preview where every file would end up, before moving anything
 Type: feature
-Status: refined
+Status: partially-done
 Priority: high
 Summary: The user needs to see the library they would get before agreeing to it. Provide configurable, deterministic library-wide folder and filename templates, independently selectable, with built-in presets and custom templates. Offer an artist-centric form rendering as `Artist/Artist - Title (feat. Guest) (Version).mp3`, alphabetical artist grouping, and traditional release-centric alternatives; support flat, artist, alphabetical-artist and artist/album folder shapes with configurable filename patterns, numbering, special-character handling and leading-article treatment. Use explicit fallback values where artist or album is unknown rather than inventing them. Show a live sample as the template is edited, and a full-library projected path preview computed from approved metadata, with bulk planning and explicit approval. Preserve the file extension, sanitise names, and detect case and Unicode collisions rather than silently overwriting.
 Notes: PRD priority P0; target release 0.4 per PRD §8, which lists "organisation templates/previews" under Planning while the execution of those moves is 0.7. Split from the rest of PRD §5.6 for that reason — this half is read-only preview work and needs no write access. The execution half is REQ-011. Templates must not be able to target reserved or excluded paths, including the quarantine subtree. Refinement split this into WORK-013 (the engine) and WORK-014 (the editor and preview); WORK-014 depends on WORK-009, since the preview is specified to compute from approved metadata rather than observed tags.
-Work items: WORK-013, WORK-014
+Work items: WORK-013, WORK-014, WORK-060
 Source: docs/PRD.md §5.6 EXEC-01
+Done in: v0.4.5 (part)
+Remaining: WORK-060 - turning a preview into moves that can be approved. Best after the 0.5 metadata work and before 0.7.
 
 ### REQ-009
 
@@ -217,7 +293,7 @@ Work items: none yet
 Source: docs/PRD.md §5.3 META-01..META-12
 Blocked on: WORK-018 — the metadata provider terms spike. Its findings determine whether META-01's cache-positive-and-negative-with-expiry model is permitted, and what credentials, attribution and rate limits each provider imposes on the adapter design.
 Parked since: 0.3.1
-Reviewed: 2 - last 0.3.10, still blocked; WORK-018 is still `ready` and unrun and docs/spikes is still empty, so nothing has changed since the last check. The spike has not been selected into a release since it was written.
+Reviewed: 3 - last 0.3.11, still blocked and nothing has changed in the repository: WORK-018 is still `ready`, still unrun, and docs/spikes is still empty. Three checks, three identical answers. The reason is now worth stating plainly rather than recording again - this spike has never been selected into a release, and it is the single blocker on the highest-priority unbuilt feature in the PRD. It is not waiting on anything external; it is waiting on being chosen. The owner's instruction this session is that every release must carry a feature from the PRD, which makes running it the cheapest way to make META-01..META-12 specifiable at all. Escalation at five checks is two sessions away and would offer reject as a real option; raising it now instead, because rejecting a high-priority PRD feature for want of a spike nobody has scheduled would be the wrong answer to the wrong question.
 
 ### REQ-010
 
@@ -232,7 +308,7 @@ Work items: none yet
 Source: docs/PRD.md §5.4 ART-01, ART-02, AUD-01, AUD-02
 Blocked on: WORK-017 — the BPM and key library licensing spike, which must name a library before AUD-01 can be specified; and WORK-018 for the Cover Art Archive half of ART-02.
 Parked since: 0.3.1
-Reviewed: 2 - last 0.3.10, still blocked; WORK-017 and WORK-018 are both still `ready` and unrun and docs/spikes is still empty. Note that AUD-02, the spectral and clipping heuristics, depends on neither spike and could be split out if the owner wants part of this brought forward.
+Reviewed: 3 - last 0.3.11, still blocked; WORK-017 and WORK-018 are both still `ready` and unrun and docs/spikes is still empty. Unchanged for the third check running. The split named at the last two checks is now the actionable part and is being put to the owner rather than noted again: AUD-02, the spectral and clipping heuristics, depends on neither spike, is a PRD feature in its own right, and can be specified and built without either licensing or provider answer. If the owner wants this request's value brought forward without waiting on a spike, that is the half to take, and it would need splitting into its own request first.
 
 ### REQ-011
 
@@ -247,7 +323,7 @@ Work items: none yet
 Source: docs/PRD.md §5.6 EXEC-02..EXEC-13
 Blocked on: WORK-019 — the NAS write, rename and capacity spike. Its findings determine whether the filesystem guarantees EXEC-02 through EXEC-13 assume actually hold on the target hardware, and which requirements change if they do not.
 Parked since: 0.3.1
-Reviewed: 2 - last 0.3.10, still blocked; WORK-019 is still `ready` and unrun and docs/spikes is still empty. This is the 0.7 milestone, which the roadmap already gates on a separate owner go/no-go, so the spike running late costs nothing yet.
+Reviewed: 3 - last 0.3.11, still blocked; WORK-019 is still `ready` and unrun and docs/spikes is still empty. Unchanged, and still the least urgent of the three spike-blocked features for the reason given at the last check: this is the 0.7 milestone, the roadmap gates it on a separate owner go/no-go, and nothing downstream is waiting on it yet. Worth keeping that distinction in view when scheduling the spikes - WORK-018 unblocks work the PRD wants soon, WORK-019 unblocks work that is gated anyway, so they are not equally urgent despite looking alike in the backlog.
 
 ### REQ-012
 
@@ -346,7 +422,7 @@ Work items: none yet
 Source: docs/archive/PROGRESS.md §8 K6
 Blocked on: The owner inspecting the GHCR package settings at github.com/users/martynjsimpson/packages and reporting whether the packages are public or private. No agent can read that page.
 Parked since: 0.3.1
-Reviewed: 2 - last 0.3.10, still blocked on the same owner check; nothing in the repository can resolve it and no result has been reported. It is a minute of the owner's time at github.com/users/martynjsimpson/packages and it has now been open across four releases.
+Reviewed: 3 - last 0.3.11, still blocked on the same owner check, now across five releases. Nothing in the repository can resolve it and no agent can read that page, so there is no version of this that gets answered by work. It remains about a minute of the owner's time at github.com/users/martynjsimpson/packages. Stated once more because the cost is asymmetric rather than to nag: if the packages are private then the published images cannot be pulled by anyone the project is published for, which would make the open-source release incomplete in a way nothing else would reveal. Two checks from escalation, where reject becomes one of three options offered - and reject would mean deciding the project does not need to know, which is a defensible answer the owner has not yet been asked for directly.
 
 ### REQ-023
 

@@ -78,15 +78,25 @@ const RECOMMENDATION_OPTIONS = [
   { value: 'no_valid_file', label: 'No valid copy' },
 ];
 
-export function DuplicatesPage() {
+/** Where another page wants the duplicates to open. */
+export interface DuplicatesTarget {
+  tab?: 'groups' | 'candidates';
+  /** The verdict filter on candidates. */
+  decision?: string;
+  /** The review state and suggestion filters on proven equality. */
+  decision_status?: string;
+  recommendation?: string;
+}
+
+export function DuplicatesPage({ initial = {} }: { initial?: DuplicatesTarget }) {
   const client = useQueryClient();
-  const [tab, setTab] = useState<'groups' | 'candidates'>('groups');
+  const [tab, setTab] = useState<'groups' | 'candidates'>(initial.tab ?? 'groups');
   const [relation, setRelation] = useState('');
-  const [decisionStatus, setDecisionStatus] = useState('');
-  const [recommendation, setRecommendation] = useState('');
+  const [decisionStatus, setDecisionStatus] = useState(initial.decision_status ?? '');
+  const [recommendation, setRecommendation] = useState(initial.recommendation ?? '');
   const [page, setPage] = useState(1);
   const [classification, setClassification] = useState('');
-  const [pairDecision, setPairDecision] = useState('undecided');
+  const [pairDecision, setPairDecision] = useState(initial.decision ?? 'undecided');
   const [pairPage, setPairPage] = useState(1);
   const groupsFiltered = !!(relation || decisionStatus || recommendation);
   // 'Any' ('') is the unfiltered verdict; the page opens on 'Needs review', which is a filter.
@@ -138,7 +148,8 @@ export function DuplicatesPage() {
 
   const start = useMutation({
     mutationFn: (mode: 'incremental' | 'full') => api.startAnalysis(mode),
-    onSuccess: refresh,
+    // A refusal usually means a job this page has not seen yet.
+    onSettled: refresh,
   });
 
   const groups = useQuery({
@@ -276,10 +287,16 @@ export function DuplicatesPage() {
         </Group>
       </Group>
 
+      {start.error && <Alert color="red">{start.error.message}</Alert>}
+
       {job && (
         <Alert color="blue" title="Analysis is running">
           <Text size="sm">{job.progress.stage ?? 'starting'}</Text>
         </Alert>
+      )}
+
+      {(summary.error ?? status.error) && (
+        <Alert color="red">{(summary.error ?? status.error)?.message}</Alert>
       )}
 
       {status.data && <Coverage status={status.data} />}
@@ -430,6 +447,7 @@ export function DuplicatesPage() {
 
           {generateWaveforms.error && <Alert color="red">{generateWaveforms.error.message}</Alert>}
           {pairs.isPending && <Loader size="sm" />}
+          {pairs.error && <Alert color="red">{pairs.error.message}</Alert>}
           {pairs.data && pairs.data.total === 0 && (
             <Alert color="gray" title="No candidates here">
               Nothing matches this filter.
@@ -768,7 +786,9 @@ function PairCard({
   return (
     <Card withBorder radius="md" padding="sm">
       <Stack gap="xs">
-        <Group justify="space-between" wrap="nowrap">
+        {/* Both groups may wrap: held on one line, the buttons are clipped by
+            the card on a narrow screen. */}
+        <Group justify="space-between">
           <Group gap="xs">
             <Tooltip multiline w={300} withArrow label={pair.meaning.caution ?? ''}>
               <Badge
@@ -798,7 +818,7 @@ function PairCard({
               </Badge>
             )}
           </Group>
-          <Group gap={4} wrap="nowrap">
+          <Group gap={4}>
             {pair.decision?.verdict === 'equivalent' && (
               <Button
                 size="compact-xs"

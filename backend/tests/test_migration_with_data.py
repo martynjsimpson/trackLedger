@@ -9,6 +9,7 @@ earlier schema version being reconciled by the current code.
 from __future__ import annotations
 
 import shutil
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -18,17 +19,32 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import sessionmaker
 
+from tests.planning_catalogue import pair_of_copies
+from trackledger.analysis.reservations import acquire, release
 from trackledger.catalogue.scanner import Scanner
 from trackledger.config import load_settings
-from trackledger.persistence.analysis import EvidenceMechanism, EvidenceStatus, FileEvidence
+from trackledger.persistence.analysis import (
+    EvidenceMechanism,
+    EvidenceStatus,
+    FileEvidence,
+    OperationKind,
+)
 from trackledger.persistence.catalogue import File, FileRevision, Library, ScanMode
 from trackledger.persistence.library import ensure_library
+from trackledger.persistence.planning import ActionDecision, Batch, DecisionVerb, Verdict
 from trackledger.persistence.schema import alembic_config, current_revision, expected_head
+from trackledger.planning.batches import assemble
+from trackledger.planning.decisions import confirm_preview, create_preview, decide
+from trackledger.planning.policies import save_template
+from trackledger.planning.previews import create_preview as create_preview_of_paths
+from trackledger.planning.rules import default_template
 
 if TYPE_CHECKING:
     from alembic.config import Config
     from sqlalchemy.engine import Engine
     from sqlalchemy.orm import Session
+
+    from tests.planning_catalogue import Catalogue
 
 pytestmark = pytest.mark.integration
 
@@ -40,6 +56,29 @@ def _mp3() -> Path:
         if "_quarantine" not in candidate.parts and "malformed" not in candidate.name:
             return candidate
     pytest.skip("no usable fixture MP3")
+
+
+def _wait_for_older_snapshots(engine: Engine) -> None:
+    """CREATE INDEX includes a deleted row that an older snapshot might still see.
+
+    That is any snapshot taken in this database before the delete, such as
+    autovacuum's, and any new one while a transaction older than the delete is
+    open anywhere on the server.
+    """
+    deadline = time.monotonic() + 60
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+        after = connection.execute(text("SELECT pg_current_xact_id()::text")).scalar_one()
+        while not connection.execute(
+            text(
+                "SELECT pg_snapshot_xmin(pg_current_snapshot()) > CAST(:after AS xid8) "
+                "AND NOT EXISTS (SELECT FROM pg_stat_activity "
+                "WHERE datname = current_database() AND pid <> pg_backend_pid() "
+                "AND age(backend_xmin) >= age(CAST(CAST(:after AS xid8) AS xid)))"
+            ),
+            {"after": after},
+        ).scalar_one():
+            assert time.monotonic() < deadline, "an older transaction stayed open on the server"
+            time.sleep(0.1)
 
 
 class TestDowngradeRefusesWhileFingerprintsExist:
@@ -101,10 +140,82 @@ class TestDowngradeRefusesWhileFingerprintsExist:
         config, factory = populated
         with factory() as session, session.begin():
             session.execute(text("DELETE FROM file_evidence WHERE mechanism = 'fingerprint'"))
+        _wait_for_older_snapshots(migrated_engine)
         alembic_command.downgrade(config, "0004")
         assert current_revision(migrated_engine) == "0004"
         alembic_command.upgrade(config, "head")
         assert current_revision(migrated_engine) == expected_head()
+
+
+class TestDowngradeAfterASimulation:
+    def test_a_simulation_reservation_does_not_block_the_downgrade(
+        self, migrated_engine: Engine, test_database_url: str
+    ) -> None:
+        """The narrower CHECK cannot be restored over a row it forbids."""
+        config = alembic_config(test_database_url)
+        with migrated_engine.begin() as connection:
+            library_id = connection.execute(
+                text(
+                    "INSERT INTO library (id, name, root_path) "
+                    "VALUES (gen_random_uuid(), 'L', '/music') RETURNING id"
+                )
+            ).scalar_one()
+        with sessionmaker(migrated_engine).begin() as session:
+            held = acquire(session, library_id, OperationKind.SIMULATION, lease_seconds=60)
+            release(session, held)
+
+        alembic_command.downgrade(config, "0008")
+        alembic_command.upgrade(config, "head")
+
+        assert current_revision(migrated_engine) == expected_head()
+
+
+class TestDowngradeAfterDecisions:
+    def test_the_decisions_go_and_the_proposals_stay(
+        self, catalogue: Catalogue, test_database_url: str
+    ) -> None:
+        pair_of_copies(catalogue)
+        catalogue.run()
+        config = alembic_config(test_database_url)
+        with catalogue.factory.begin() as session:
+            preview = create_preview(
+                session,
+                catalogue.library_id,
+                verb=DecisionVerb.APPROVE,
+                action_type="quarantine_file",
+                evidence_classes=["payload"],
+            )
+            confirm_preview(session, catalogue.library_id, preview.id, 1)
+        before = catalogue.published()
+
+        alembic_command.downgrade(config, "0009")
+        alembic_command.upgrade(config, "head")
+
+        assert current_revision(catalogue.engine) == expected_head()
+        assert catalogue.published() == before
+        with catalogue.factory() as session:
+            assert session.scalars(select(ActionDecision)).all() == []
+
+
+class TestDowngradeAfterABatch:
+    def test_the_batch_goes_and_the_approvals_stay(
+        self, catalogue: Catalogue, test_database_url: str
+    ) -> None:
+        pair_of_copies(catalogue)
+        catalogue.run()
+        (action_id,) = catalogue.current().values()
+        with catalogue.factory.begin() as session:
+            decide(session, catalogue.library_id, action_id, Verdict.APPROVED)
+            assemble(session, catalogue.library_id)
+        config = alembic_config(test_database_url)
+
+        alembic_command.downgrade(config, "0010")
+        alembic_command.upgrade(config, "head")
+
+        assert current_revision(catalogue.engine) == expected_head()
+        with catalogue.factory() as session:
+            assert session.scalars(select(Batch)).all() == []
+            assert session.scalars(select(ActionDecision.action_id)).all() == [action_id]
 
 
 class TestLibraryFromAnEarlierSchema:
@@ -137,3 +248,36 @@ class TestLibraryFromAnEarlierSchema:
             assert len(rows) == 1
             assert (rows[0].name, rows[0].root_path) == ("New name", "/music")
             assert session.execute(select(File)).scalars().all() == []
+
+
+class TestUpgradeFrom044:
+    def test_approvals_and_the_batch_survive_and_the_new_pages_work(
+        self, catalogue: Catalogue, test_database_url: str
+    ) -> None:
+        pair_of_copies(catalogue)
+        catalogue.run()
+        with catalogue.factory.begin() as session:
+            (action_id,) = catalogue.current().values()
+            decide(session, catalogue.library_id, action_id, Verdict.APPROVED)
+            assemble(session, catalogue.library_id)
+        config = alembic_config(test_database_url)
+        # 0.4.4's schema, holding what it held: nothing in it uses the new tables.
+        alembic_command.downgrade(config, "0011")
+        query = text(
+            "SELECT (SELECT json_agg(d ORDER BY d.id) FROM action_decision d), "
+            "(SELECT json_agg(b) FROM batch b), "
+            "(SELECT json_agg(a ORDER BY a.position) FROM batch_action a)"
+        )
+        with catalogue.engine.connect() as connection:
+            before = tuple(connection.execute(query).one())
+
+        alembic_command.upgrade(config, "head")
+
+        with catalogue.engine.connect() as connection:
+            assert tuple(connection.execute(query).one()) == before
+        with catalogue.factory.begin() as session:
+            library = session.get_one(Library, catalogue.library_id)
+            save_template(session, library.id, default_template(), 1)
+            made = create_preview_of_paths(session, library, default_template())
+            # The approved removal still counts, so only the keeper is a track.
+            assert (made.counts["tracks"], made.basis["set_aside"]) == (1, 1)

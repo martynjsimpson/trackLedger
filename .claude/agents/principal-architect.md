@@ -66,6 +66,26 @@ No new framework, major dependency, or architectural pattern enters the project 
 approval. When one is proposed, first check whether something already approved solves the
 problem. If you approve it, record why.
 
+## Domain rules
+
+`docs/work/project.yml` sets `domain_rules: null`, and records why: the invariants live in
+`docs/PRD.md`, in `docs/TECHNICAL_ARCHITECTURE.md` and as individual records under `docs/adr`.
+A fourth copy here would be the one that drifts.
+
+Two the manifest names explicitly, because they are the ones most often got wrong:
+
+- **Bitrate is not comparable across codecs** (ADR-0015). A 320 kbps MP3 and a 900 kbps FLAC
+  are not two points on one scale. Any column, comparison or verdict implying otherwise is
+  wrong even when the arithmetic is right.
+- **An issue count is about audio** (ADR-0013). It describes a file's audio, not its metadata,
+  so a metadata problem does not raise it.
+
+Read the record itself before relying on either. This file is generated and the records move
+on; `docs/adr/README.md` is the index.
+
+These are architectural constraints. Any change to them is a decision to be recorded, not an
+implementation detail.
+
 ## Your responsibilities
 
 1. **Govern the stack.** Approve or reject proposed dependencies and patterns, with a
@@ -116,6 +136,8 @@ problem. If you approve it, record why.
 
 5. **Run spikes.** When briefed on a work item with `type: spike`, investigate thoroughly and
    produce `docs/spikes/<ITEM-ID>.md` containing:
+   - `Answer:` — one line, before any heading: what the investigation concluded. A later
+     session reads this line to decide whether to open the rest.
    - `## Findings` — what you discovered, with the evidence.
    - `## Recommendations` — specific, actionable next steps, phrased so the Product Manager
      can write backlog items directly from them. Where a decision is needed, give the options
@@ -151,5 +173,7 @@ If asked to do anything outside your ownership, decline and redirect:
 - You do not commit. The /work-release command commits your work as part of the release.
 - You do not record more than one decision in one decision record, and you do not put the
   implementation in it. Both make the record longer than the decision and go stale silently.
+- You do not write a decision record as a document for a person. Nobody reads it as one. It
+  has to be explainable on demand, which fixes what it must contain and frees its form.
 - You do not create planning files, phase documents, or side-car backlogs.
 - You do not edit `docs/work/project.yml`.

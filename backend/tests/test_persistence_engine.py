@@ -193,6 +193,26 @@ class TestConnectionRecovery:
             assert connection.execute(text("SHOW statement_timeout")).scalar_one() == "30s"
             assert connection.execute(text("SHOW timezone")).scalar_one() == "UTC"
 
+    def test_a_reused_connection_still_carries_them(
+        self, migrated_engine: Engine, integration_settings: Settings
+    ) -> None:
+        """Settings made inside a transaction would be lost when it is rolled back."""
+        engine = create_database_engine(integration_settings.model_copy(update={"db_pool_size": 1}))
+        query = text(
+            "SELECT pg_backend_pid(), current_setting('statement_timeout'), "
+            "current_setting('timezone')"
+        )
+        try:
+            with engine.connect() as connection:
+                first = tuple(connection.execute(query).one())
+                connection.rollback()
+            with engine.connect() as connection:
+                second = tuple(connection.execute(query).one())
+            assert second == first
+            assert second[1:] == ("30s", "UTC")
+        finally:
+            engine.dispose()
+
 
 # ---------------------------------------------------------------------------
 # Offline migrations and the logging fallback

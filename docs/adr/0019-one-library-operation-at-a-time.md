@@ -1,6 +1,6 @@
 # 0019. One operation per library, through an explicit reservation
 
-**Status:** Accepted
+**Status:** Accepted — extended by [0032](0032-a-simulation-reserves-the-library-and-publishes-whole.md)
 **Date:** 2026-12-02
 **Deviates from specification:** No — implements the brief's "prevent conflicting simultaneous runs or handle
 them safely with explicit reservations" and `TECHNICAL_ARCHITECTURE.md` §5's "use advisory locks or explicit

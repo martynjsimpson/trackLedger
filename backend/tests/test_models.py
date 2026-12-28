@@ -27,7 +27,7 @@ from trackledger.persistence.models import (
     WorkerHeartbeat,
 )
 
-#: Every table release 0.2 is allowed to define.
+#: Every table the current release is allowed to define.
 #:
 #: This is a scope tripwire, not bookkeeping. Adding a table here should be a
 #: deliberate act recorded in the release plan, not something noticed later.
@@ -62,6 +62,23 @@ EXPECTED_TABLES = {
     "recording_policy",
     "recording_measurement",
     "inheritance_suggestion",
+    # release 0.4 — rules, simulation and proposals
+    "policy",
+    "simulation_run",
+    "action",
+    "action_policy",
+    "action_dependency",
+    # the owner's decisions about them
+    "action_decision",
+    "decision_preview",
+    "decision_preview_item",
+    # release 0.4.3 — the frozen execution batch
+    "batch",
+    "batch_action",
+    # release 0.4.5 — the stored path preview
+    "path_preview",
+    "path_preview_item",
+    "path_preview_clash",
 }
 
 
@@ -83,18 +100,9 @@ class TestReleaseScope:
         tables are no longer forbidden — they are in ``EXPECTED_TABLES`` above,
         which is the deliberate act this tripwire exists to require.
 
-        What 0.3 must **not** have is a proposal, an action, a batch or a
-        journal. The brief is explicit that 0.3 captures review intent and does
-        not implement "the general proposal/action machinery early", and these
-        tables appearing is what that creeping in would look like.
+        0.4 added rules, proposals and the batch. A journal is still later work.
         """
         forbidden = {
-            # 0.4 planning
-            "policy",
-            "action",
-            "action_dependency",
-            "batch",
-            "batch_action",
             # 0.5 metadata
             "metadata_candidate",
             "field_decision",
@@ -126,6 +134,7 @@ class TestReleaseScope:
             "synthetic_noop",
             "library_scan",
             "duplicate_analysis",
+            "policy_simulation",
         }
 
     def test_no_column_references_music_file_mutation(self) -> None:

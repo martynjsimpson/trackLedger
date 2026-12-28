@@ -10,6 +10,9 @@
 #
 # Usage:  scripts/smoke-test.sh [base-url] [music-fixture-dir]
 #
+# Only for a disposable stack: it revokes every approval and closes any open
+# batch. Never point it at a deployment you use.
+#
 # Exits non-zero on the first failure, which in the release workflow prevents
 # publication.
 
@@ -564,6 +567,14 @@ members=$(echo "$group" | json 'len(d["members"])')
 [ "$members" -ge 2 ] || fail "the byte-identical group has ${members} member(s)"
 pass "group detail returns ${members} members side by side"
 
+# An earlier run's decisions on this group would leave nothing below to preview
+# or count. Unwanted copies first: revoking a keeper before them is refused.
+for decision_id in $(echo "$group" | json '" ".join(h["id"] for h in sorted(d["decision_history"],
+    key=lambda h: h["disposition"] != "unwanted") if not h["revoked_at"])'); do
+  curl -fsS -o /dev/null "${auth[@]}" -X POST "${BASE_URL}/api/v1/duplicates/decisions/${decision_id}/revoke" \
+    -H "Origin: ${BASE_URL}"
+done
+
 echo "$group" | json 'd["recommendation"]["outcome"]' | grep -q recommended \
   || fail "no keeper was recommended for a byte-identical group: ${group}"
 echo "$group" | json 'bool(d["recommendation"]["explanation"]["summary"])' | grep -qi true \
@@ -709,6 +720,180 @@ while true; do
 done
 [ "$(echo "$envelope" | json 'bool(d["peaks"] and d["duration_ms"] > 0)')" = True ] || fail "empty waveform"
 pass "authorised range and decoded waveform served"
+
+# ---------------------------------------------------------------------------
+info "Planning on the read-only mount — the release 0.4 gate"
+# ---------------------------------------------------------------------------
+# PRD §8: the whole plan is made and confirmed with the library read-only, and
+# nothing is written to it. To be repeatable this discards or withdraws any open
+# batch and revokes existing approvals first.
+[ -n "${checksums_before:-}" ] || fail "the planning pass needs the fixture directory: ${FIXTURE_DIR}"
+
+get() { curl -fsS "${auth[@]}" "${BASE_URL}/api/v1$1"; }
+send() { # method path [json-body]
+  curl -fsS "${auth[@]}" -X "$1" "${BASE_URL}/api/v1$2" \
+    -H 'content-type: application/json' -H "Origin: ${BASE_URL}" ${3:+-d "$3"}
+}
+fixture_state() {
+  find "$FIXTURE_DIR" | LC_ALL=C sort
+  find "$FIXTURE_DIR" -type f -exec shasum -a 256 {} + | LC_ALL=C sort
+}
+job_count() { # pane...
+  local total=0 pane
+  for pane in "$@"; do
+    total=$(( total + $(get "/job-activity?pane=${pane}&size=1" | json 'd["total"]') ))
+  done
+  echo "$total"
+}
+approved_count() { get /actions/summary | json 'd["by_decision"]["approved"]'; }
+applied_count() { get /catalogue/projection | json 'd["approved"]["applied"]'; }
+set_aside_count() { get "/catalogue/files?view=$1&state=quarantined" | json 'd["total"]'; }
+proposal_types() { get '/actions/groups?group_by=type' | json '" ".join(g["key"] for g in d["groups"] if g["count"])'; }
+bulk_preview() { # verb type [extra json members]
+  send POST /actions/decisions/previews \
+    "{\"verb\":\"$1\",\"type\":\"$2\",\"evidence_classes\":[\"bytes\",\"payload\",\"decoded\"]${3:-}}"
+}
+
+planning_before=$(fixture_state)
+
+deadline=$(( $(date +%s) + TIMEOUT_SECONDS ))
+while [ "$(job_count queued running)" != 0 ]; do
+  [ "$(date +%s)" -lt "$deadline" ] || fail "jobs from earlier sections are still running"
+  sleep 1
+done
+
+open_batch=$(get /batches/readiness | json '"%s %s" % (d["open_batch"]["id"], d["open_batch"]["state"]) if d["open_batch"] else ""')
+if [ -n "$open_batch" ]; then
+  case "${open_batch#* }" in
+    confirmed) send POST "/batches/${open_batch% *}/withdraw" >/dev/null ;;
+    *) send POST "/batches/${open_batch% *}/discard" >/dev/null ;;
+  esac
+  pass "closed the ${open_batch#* } batch left by an earlier run"
+fi
+
+jobs_before=$(job_count queued running history)
+
+job_id=$(send POST /simulations | json 'd["job_id"]')
+deadline=$(( $(date +%s) + TIMEOUT_SECONDS ))
+while true; do
+  state=$(get "/jobs/${job_id}" | json 'd["state"]')
+  case "$state" in
+    succeeded) break ;;
+    failed|cancelled) fail "simulation job ended in state '${state}'" ;;
+  esac
+  [ "$(date +%s)" -lt "$deadline" ] || fail "simulation did not finish (last state: ${state})"
+  sleep 1
+done
+simulation=$(get '/simulations?page_size=1')
+[ "$(echo "$simulation" | json 'd["simulations"][0]["job_id"]')" = "$job_id" ] \
+  || fail "the newest simulation is not the one just started"
+[ "$(echo "$simulation" | json 'd["simulations"][0]["status"]')" = completed ] \
+  || fail "simulation did not complete: ${simulation}"
+types=$(proposal_types)
+[ -n "$types" ] || fail "simulation proposed nothing from the fixtures"
+pass "simulation completed; proposal types: ${types}"
+
+for type in $types; do
+  preview=$(bulk_preview revoke "$type" ',"decision":"approved"')
+  count=$(echo "$preview" | json 'd["eligible"]')
+  [ "$count" = 0 ] || send POST "/actions/decisions/previews/$(echo "$preview" | json 'd["id"]')/confirm" \
+    "{\"expected_count\":${count}}" >/dev/null
+done
+[ "$(approved_count)" = 0 ] || fail "approvals remain after revoking them all"
+[ "$(applied_count)" = 0 ] || fail "the approved state still applies changes with nothing approved"
+
+expected=0
+for type in $types; do
+  preview=$(bulk_preview approve "$type")
+  count=$(echo "$preview" | json 'd["eligible"]')
+  [ "$count" != 0 ] || continue
+  preview_id=$(echo "$preview" | json 'd["id"]')
+  wrong=$(curl -s -o /dev/null -w '%{http_code}' "${auth[@]}" \
+    -X POST "${BASE_URL}/api/v1/actions/decisions/previews/${preview_id}/confirm" \
+    -H 'content-type: application/json' -H "Origin: ${BASE_URL}" \
+    -d "{\"expected_count\":$(( count + 1 ))}")
+  [ "$wrong" = 409 ] || fail "a bulk approval with the wrong count was answered ${wrong}, not 409"
+  applied=$(send POST "/actions/decisions/previews/${preview_id}/confirm" "{\"expected_count\":${count}}" \
+    | json 'd["applied"]')
+  [ "$applied" = "$count" ] || fail "previewed ${count} ${type} approval(s), applied ${applied}"
+  expected=$(( expected + count ))
+done
+[ "$expected" -gt 0 ] || fail "nothing was eligible for bulk approval"
+[ "$(approved_count)" = "$expected" ] || fail "expected ${expected} approvals, found $(approved_count)"
+[ "$(applied_count)" = "$expected" ] || fail "projection applies $(applied_count) of ${expected} approvals"
+set_aside=$(set_aside_count approved)
+[ "$set_aside" -gt 0 ] || fail "no file is projected as set aside after approval"
+[ "$(set_aside_count observed)" = 0 ] || fail "approval changed the observed state"
+pass "approved ${expected} proposal(s) by exact count; ${set_aside} file(s) projected as set aside"
+
+one=$(get '/actions?decision=approved&type=quarantine_file&page_size=1' | json 'd["actions"][0]["id"]')
+send POST "/actions/${one}/decision/revoke" >/dev/null
+[ "$(approved_count)" = $(( expected - 1 )) ] || fail "revoking one approval did not remove exactly one"
+[ "$(applied_count)" = $(( expected - 1 )) ] || fail "the projection did not follow the revocation"
+[ "$(set_aside_count approved)" = $(( set_aside - 1 )) ] || fail "the revoked file is still projected as set aside"
+pass "revoked one approval; the projection followed"
+
+send POST "/actions/${one}/decision" '{"verdict":"approved"}' >/dev/null
+[ "$(approved_count)" = "$expected" ] || fail "re-approval was not recorded"
+[ "$(applied_count)" = "$expected" ] || fail "the projection did not follow the re-approval"
+[ "$(set_aside_count approved)" = "$set_aside" ] || fail "the re-approved file is not projected as set aside"
+pass "approved it again"
+
+readiness=$(get /batches/readiness)
+[ "$(echo "$readiness" | json '"%s %s %s" % (d["can_assemble"], d["ready"]["operations"], d["left_out"]["total"])')" \
+  = "True ${expected} 0" ] || fail "not every approval is ready for a batch: ${readiness}"
+batch=$(send POST /batches)
+batch_id=$(echo "$batch" | json 'd["id"]')
+hash=$(echo "$batch" | json 'd["manifest_hash"]')
+[ "$(echo "$batch" | json '"%s %s" % (d["state"], d["operation_count"])')" = "draft ${expected}" ] \
+  || fail "assembled batch is not a draft of ${expected} operations: ${batch}"
+[ "$(get "/batches/${batch_id}/operations?page_size=1" | json 'd["total"]')" = "$expected" ] \
+  || fail "the batch does not list ${expected} operations"
+confirmed=$(send POST "/batches/${batch_id}/confirm" "{\"manifest_hash\":\"${hash}\"}")
+[ "$(echo "$confirmed" | json '"%s %s %s" % (d["state"], d["manifest_hash"], bool(d["confirmed_at"]))')" \
+  = "confirmed ${hash} True" ] || fail "batch was not confirmed with its hash: ${confirmed}"
+pass "batch of ${expected} operation(s) assembled and confirmed (${hash:0:12})"
+
+naming=$(get /naming/template)
+template=$(echo "$naming" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+template = d["template"]
+pattern = next(p["pattern"] for p in d["folder_presets"] if p["key"] == "artist_album")
+template["folder"] = {"preset": "artist_album", "pattern": pattern}
+print(json.dumps({"template": template, "expected_version": d["version"]}))')
+saved=$(send PUT /naming/template "$template")
+printf '%s\n%s\n' "$template" "$saved" | python3 -c '
+import json, sys
+sent, saved = (json.loads(line) for line in sys.stdin)
+assert saved["template"] == sent["template"] and saved["saved_at"], saved' \
+  || fail "the naming template was not saved as sent"
+version=$(echo "$saved" | json 'd["version"]')
+preview=$(send POST /naming/previews "$(echo "$saved" | json 'json.dumps({"template": d["template"]})')")
+summary=$(echo "$preview" | json '"%s %s %s %s" % (d["saved_version"], d["used"]["set_aside"], d["counts"]["tracks"], sum(d["counts"].values()) - d["counts"]["tracks"])')
+read -r p_version p_set_aside tracks accounted <<<"$summary"
+[ "$p_version" = "$version" ] || fail "preview used template version ${p_version}, saved ${version}"
+[ "$p_set_aside" = "$set_aside" ] || fail "preview set aside ${p_set_aside} file(s), approvals say ${set_aside}"
+[ "$tracks" -gt 0 ] && [ "$tracks" = "$accounted" ] || fail "preview counts do not add up: ${preview}"
+preview_id=$(echo "$preview" | json 'd["id"]')
+[ "$(get /naming/previews/latest | json 'd["id"]')" = "$preview_id" ] || fail "the new preview is not the latest"
+[ "$(get "/naming/previews/${preview_id}/files?page_size=1" | json 'd["total"]')" = "$tracks" ] \
+  || fail "the preview does not list its ${tracks} tracks"
+[ "$(approved_count)" = "$expected" ] || fail "saving a template changed approvals"
+pass "saved naming template version ${version} and previewed ${tracks} track(s)"
+
+jobs_after=$(job_count queued running history)
+[ "$jobs_after" = $(( jobs_before + 1 )) ] \
+  || fail "the pass started $(( jobs_after - jobs_before )) jobs; only the simulation should be one"
+pass "approval, batch confirmation and preview started no job"
+
+mount_options=$(get /system/status | json "[c['detail'].get('mount_options') for c in d['checks'] if c['name']=='music_mount'][0]")
+case ",${mount_options}," in
+  *,ro,*) : ;;
+  *) fail "music mount is not read-only after the pass: ${mount_options}" ;;
+esac
+[ "$planning_before" = "$(fixture_state)" ] || fail "the music fixtures changed during the planning pass"
+pass "the whole pass ran on a read-only mount and left the music tree unchanged"
 
 info "10. Fixture integrity — the stack must not have touched the music mount"
 # ---------------------------------------------------------------------------

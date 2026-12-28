@@ -1,7 +1,9 @@
 import { FileControls } from '../components/FileControls';
 import { Alert, Badge, Code, Drawer, Group, Image, Loader, Stack, Table, Text, Title } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
-import { api } from '../api';
+import { api, type FileProjection } from '../api';
+import { stateWords, VIEW_LABEL } from './projection';
+import { ChangeSummary, fieldLabel, TYPE_LABEL } from './proposalText';
 
 /**
  * Everything observed about one file.
@@ -58,6 +60,12 @@ export function FileDetailDrawer({
               </Text>
             </Alert>
           )}
+
+          <PlannedChanges fileId={data.id} />
+
+          <Text size="sm" fw={600}>
+            Everything below is the file as it is now.
+          </Text>
 
           {data.artwork.length > 0 && (
             <Group gap="sm">
@@ -201,6 +209,96 @@ export function FileDetailDrawer({
         </Stack>
       )}
     </Drawer>
+  );
+}
+
+/** What approved and proposed changes would do to this file, beside what it is now. */
+function PlannedChanges({ fileId }: { fileId: string }) {
+  const { data, error } = useQuery({
+    queryKey: ['file-projection', fileId],
+    queryFn: () => api.fileProjection(fileId),
+  });
+  return (
+    <Section title="Planned changes">
+      {error && <Alert color="red">Could not load planned changes. {error.message}</Alert>}
+      {data && <Planned data={data} />}
+    </Section>
+  );
+}
+
+function Planned({ data }: { data: FileProjection }) {
+  const fieldValue = (field: string, value: string | null) => {
+    if (value === null) return 'empty';
+    return field === 'artwork' ? 'has artwork' : value;
+  };
+  const rows = [
+    {
+      field: 'state',
+      label: 'File',
+      values: [data.state.observed, data.state.approved, data.state.all_proposed].map(stateWords),
+      changed: !!(data.state.approved_action_id ?? data.state.proposed_action_id),
+    },
+    ...data.fields.map((row) => ({
+      field: row.field,
+      label: fieldLabel(row.field),
+      values: [row.observed, row.approved, row.all_proposed].map((v) => fieldValue(row.field, v)),
+      changed: !!(row.approved_action_id ?? row.proposed_action_id),
+    })),
+  ].filter((row) => row.changed);
+  const waiting = data.waiting.reduce((most, row) => Math.max(most, row.count), 0);
+  return (
+    <Stack gap="xs">
+      {rows.length === 0 ? (
+        <Text size="sm">No proposal would change this file in either projected view.</Text>
+      ) : (
+        <>
+          <Text size="sm">The last two columns are projected. Your files have not changed.</Text>
+          <Table fz="xs" verticalSpacing={4} horizontalSpacing={6}>
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>What</Table.Th>
+                <Table.Th>{VIEW_LABEL.observed}</Table.Th>
+                <Table.Th>{VIEW_LABEL.approved}</Table.Th>
+                <Table.Th>{VIEW_LABEL.all_proposed}</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {rows.map((row) => (
+                <Table.Tr key={row.field}>
+                  <Table.Td>{row.label}</Table.Td>
+                  {row.values.map((value, index) => (
+                    <Table.Td key={index} style={{ overflowWrap: 'anywhere' }}>
+                      {value}
+                    </Table.Td>
+                  ))}
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        </>
+      )}
+      {waiting > 0 && (
+        <Text size="sm">
+          An approved change here is waiting on {waiting} other{' '}
+          {waiting === 1 ? 'decision' : 'decisions'}.
+        </Text>
+      )}
+      {data.not_applied.length > 0 && (
+        <Alert color="yellow" title="Not included in the projected values">
+          <Stack gap="xs">
+            {data.not_applied.map((row) => (
+              <Stack key={row.action_id} gap={0}>
+                <Text size="xs" fw={600}>
+                  {TYPE_LABEL[row.type]} ({row.decision === 'approved' ? 'approved' : 'not decided'})
+                </Text>
+                <ChangeSummary type={row.type} changes={row.changes} />
+                <Text size="xs">{row.message}</Text>
+              </Stack>
+            ))}
+          </Stack>
+        </Alert>
+      )}
+    </Stack>
   );
 }
 

@@ -71,6 +71,24 @@ _API_WRITE_GRANTS: dict[str, str] = {
     "pair_decision": "INSERT, UPDATE",
     "inheritance_suggestion": "UPDATE",
     "keeper_recommendation": "INSERT, UPDATE",
+    # Release 0.4.1 — decisions about proposals. ``action`` itself stays
+    # read-only here (ADR-0033).
+    "action_decision": "INSERT, UPDATE",
+    "decision_preview": "INSERT, UPDATE",
+    "decision_preview_item": "INSERT, UPDATE",
+    # Execution batches (ADR-0045). By column, so a batch cannot be inserted
+    # already confirmed and its hash cannot be changed.
+    "batch": (
+        "INSERT (id, library_id, operation_count, manifest_hash), "
+        "UPDATE (confirmed_at, confirmed_by, closed_at)"
+    ),
+    "batch_action": "INSERT",
+    # The owner's naming template is a new rule-set version (ADR-0049), and a
+    # path preview is stored once and never changed (ADR-0051).
+    "policy": "INSERT",
+    "path_preview": "INSERT",
+    "path_preview_item": "INSERT",
+    "path_preview_clash": "INSERT",
 }
 
 
@@ -179,6 +197,18 @@ def ensure_roles(engine: Engine, settings: Settings) -> dict[str, str]:
         connection.execute(
             text(f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {worker_ident}")
         )
+        # Rule-set versions are append-only, and the worker never appends one
+        # (ADR-0030, ADR-0049). After the blanket grant, and on every run, because the
+        # default privileges below grant it again.
+        if _table_exists(connection, "policy"):
+            connection.execute(text(f"REVOKE INSERT, UPDATE, DELETE ON policy FROM {worker_ident}"))
+        # Only the owner's request confirms a batch (ADR-0045). The worker keeps
+        # DELETE on batch to prune discarded drafts.
+        if _table_exists(connection, "batch"):
+            connection.execute(text(f"REVOKE INSERT, UPDATE ON batch FROM {worker_ident}"))
+            connection.execute(
+                text(f"REVOKE INSERT, UPDATE, DELETE ON batch_action FROM {worker_ident}")
+            )
 
         # --- Future tables --------------------------------------------------
         # Without default privileges, the next migration's tables would be

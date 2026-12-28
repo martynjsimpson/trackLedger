@@ -494,13 +494,17 @@ class TestTheOldSchemaStillRejects:
         assert "index row" in message
 
     def test_a_run_over_real_length_tracks_fails_and_names_the_cause(
-        self, built: dict[str, Any]
+        self, built: dict[str, Any], monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Criterion 11: not a bare "Analysis failed".
 
         The failure is recorded on the run itself, where the owner will read
         it, and names both the database rejection and the index responsible.
         """
+        # Reads tables this revision lacks. Workers never run against an old schema.
+        monkeypatch.setattr(
+            "trackledger.analysis.reservations.close_interrupted_runs", lambda *_a, **_k: 0
+        )
         result = AnalysisEngine(built["factory"], built["settings"]).run(
             built["library_id"], mode="full"
         )

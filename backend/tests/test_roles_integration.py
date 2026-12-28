@@ -14,15 +14,25 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import ProgrammingError
+from sqlalchemy.orm import sessionmaker
 
+from tests.planning_catalogue import PASSWORD, pair_of_copies
+from trackledger.api.app import create_app
 from trackledger.config import ConfigurationError
+from trackledger.persistence.planning import DecisionVerb, Verdict
 from trackledger.persistence.roles import ensure_roles
+from trackledger.planning.batches import assemble, prune_discarded
+from trackledger.planning.decisions import confirm_preview, create_preview, decide, revoke
+from trackledger.planning.previews import prune_path_previews
+from trackledger.planning.rules import default_template
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Engine
 
+    from tests.planning_catalogue import Catalogue
     from trackledger.config import Settings
 
 pytestmark = pytest.mark.integration
@@ -53,6 +63,12 @@ def _connect_as(migrated_engine: Engine, user: str, password: str) -> Engine:
     return create_engine(
         url, poolclass=__import__("sqlalchemy.pool", fromlist=["NullPool"]).NullPool
     )
+
+
+def _ensure_twice(engine: Engine, settings: Settings) -> None:
+    """The second run is the one that would hand back a revoked privilege."""
+    ensure_roles(engine, settings)
+    ensure_roles(engine, settings)
 
 
 class TestEnsureRoles:
@@ -100,6 +116,176 @@ class TestPrivilegesAreEnforced:
                 connection.execute(text("CREATE TABLE should_not_exist (id int)"))
         finally:
             engine.dispose()
+
+    def test_api_role_can_decide_about_a_proposal_but_not_change_it(
+        self, catalogue: Catalogue, role_settings: Settings
+    ) -> None:
+        pair_of_copies(catalogue)
+        catalogue.run()
+        ensure_roles(catalogue.engine, role_settings)
+        engine = _connect_as(catalogue.engine, "trackledger_api", API_PASSWORD)
+        try:
+            (action_id,) = catalogue.current().values()
+            with sessionmaker(engine).begin() as session:
+                decide(session, catalogue.library_id, action_id, Verdict.REJECTED)
+                revoke(session, catalogue.library_id, action_id)
+                preview = create_preview(
+                    session,
+                    catalogue.library_id,
+                    verb=DecisionVerb.APPROVE,
+                    action_type="quarantine_file",
+                    evidence_classes=["payload"],
+                )
+                confirm_preview(session, catalogue.library_id, preview.id, 1)
+            with (
+                engine.connect() as connection,
+                pytest.raises(ProgrammingError, match="permission denied"),
+            ):
+                connection.execute(text("UPDATE action SET status = 'stale'"))
+        finally:
+            engine.dispose()
+
+    def test_the_api_role_can_take_a_batch_all_the_way_and_the_worker_can_prune(
+        self, catalogue: Catalogue, role_settings: Settings
+    ) -> None:
+        pair_of_copies(catalogue)
+        catalogue.run()
+        (action_id,) = catalogue.current().values()
+        _ensure_twice(catalogue.engine, role_settings)
+        api = _connect_as(catalogue.engine, "trackledger_api", API_PASSWORD)
+        worker = _connect_as(catalogue.engine, "trackledger_worker", WORKER_PASSWORD)
+        app = create_app(catalogue.settings, engine=api)
+        try:
+            with TestClient(app) as client:
+                login = {"username": "owner", "password": PASSWORD}
+                assert client.post("/api/v1/auth/login", json=login).status_code == 200
+                decision = client.post(
+                    f"/api/v1/actions/{action_id}/decision", json={"verdict": "approved"}
+                )
+                assert decision.status_code == 200
+                assert client.get("/api/v1/batches/readiness").json()["can_assemble"]
+
+                def assemble() -> tuple[str, dict[str, str]]:
+                    response = client.post("/api/v1/batches")
+                    assert response.status_code == 201, response.text
+                    batch = response.json()
+                    body = {"manifest_hash": batch["manifest_hash"]}
+                    return f"/api/v1/batches/{batch['id']}", body
+
+                url, body = assemble()
+                for path in (url, f"{url}/operations", f"{url}/changes"):
+                    assert client.get(path).status_code == 200, path
+                assert client.post(f"{url}/confirm", json=body).json()["state"] == "confirmed"
+                assert client.post(f"{url}/withdraw").json()["state"] == "withdrawn"
+                discarded, _body = assemble()
+                assert client.post(f"{discarded}/discard").json()["state"] == "discarded"
+            with sessionmaker(worker).begin() as session:
+                assert prune_discarded(session) == 1
+        finally:
+            api.dispose()
+            worker.dispose()
+
+    def test_the_api_role_can_name_and_preview_but_change_neither_once_stored(
+        self, catalogue: Catalogue, role_settings: Settings
+    ) -> None:
+        """Both are appended, never edited (ADR-0049, ADR-0051)."""
+        pair_of_copies(catalogue)
+        _ensure_twice(catalogue.engine, role_settings)
+        api = _connect_as(catalogue.engine, "trackledger_api", API_PASSWORD)
+        worker = _connect_as(catalogue.engine, "trackledger_worker", WORKER_PASSWORD)
+        app = create_app(catalogue.settings, engine=api)
+        try:
+            with TestClient(app) as client:
+                login = {"username": "owner", "password": PASSWORD}
+                assert client.post("/api/v1/auth/login", json=login).status_code == 200
+                body = {"template": default_template()}
+                naming = "/api/v1/naming"
+                assert client.post(f"{naming}/check", json=body).json()["valid"]
+                saved = client.put(f"{naming}/template", json=body | {"expected_version": 1})
+                assert saved.status_code == 200, saved.text
+                for _ in range(2):
+                    made = client.post(f"{naming}/previews", json=body)
+                    assert made.status_code == 201, made.text
+                for part in ("", "/files", "/clashes"):
+                    url = f"{naming}/previews/{made.json()['id']}{part}"
+                    assert client.get(url).status_code == 200, url
+            tables = ("policy", "path_preview", "path_preview_item", "path_preview_clash")
+            statements = [f"DELETE FROM {table}" for table in tables]  # noqa: S608
+            statements += [
+                "UPDATE policy SET version = version",
+                "UPDATE path_preview SET created_at = now()",
+                "UPDATE path_preview_item SET status = 'moves'",
+                "UPDATE path_preview_clash SET member_count = 0",
+            ]
+            for statement in statements:
+                with (
+                    api.connect() as connection,
+                    pytest.raises(ProgrammingError, match="permission denied"),
+                ):
+                    connection.execute(text(statement))
+            with (
+                worker.connect() as connection,
+                pytest.raises(ProgrammingError, match="permission denied"),
+            ):
+                connection.execute(
+                    text(
+                        "INSERT INTO policy (id, library_id, kind, version, rules, rules_hash, "
+                        "source) SELECT gen_random_uuid(), library_id, kind, version + 1, rules, "
+                        "rules_hash, source FROM policy"
+                    )
+                )
+            with sessionmaker(worker).begin() as session:
+                assert prune_path_previews(session) == 1
+        finally:
+            api.dispose()
+            worker.dispose()
+
+    def test_the_database_refuses_every_other_way_to_make_or_change_a_batch(
+        self, catalogue: Catalogue, role_settings: Settings
+    ) -> None:
+        """Only the owner's request confirms (ADR-0045)."""
+        pair_of_copies(catalogue)
+        catalogue.run()
+        (action_id,) = catalogue.current().values()
+        with catalogue.factory.begin() as session:
+            decide(session, catalogue.library_id, action_id, Verdict.APPROVED)
+            assemble(session, catalogue.library_id)
+        _ensure_twice(catalogue.engine, role_settings)
+
+        insert = "INSERT INTO batch (id, library_id, operation_count, manifest_hash{}) "
+        values = f"VALUES (gen_random_uuid(), '{catalogue.library_id}', 1, 'x'{{}})"
+        confirm = "UPDATE batch SET confirmed_at = now(), confirmed_by = 'x'"
+        alter = "UPDATE batch_action SET position = position"
+        remove = "DELETE FROM batch_action"
+        rehash = "UPDATE batch SET manifest_hash = 'x'"
+        denied = {
+            ("trackledger_worker", WORKER_PASSWORD): [
+                insert.format("") + values.format(""),
+                confirm,
+                rehash,
+                "INSERT INTO batch_action SELECT * FROM batch_action",
+                alter,
+                remove,
+            ],
+            ("trackledger_api", API_PASSWORD): [
+                insert.format(", confirmed_at, confirmed_by") + values.format(", now(), 'x'"),
+                rehash,
+                alter,
+                remove,
+                "DELETE FROM batch",
+            ],
+        }
+        for (role, password), statements in denied.items():
+            engine = _connect_as(catalogue.engine, role, password)
+            try:
+                for statement in statements:
+                    with (
+                        engine.connect() as connection,
+                        pytest.raises(ProgrammingError, match="permission denied"),
+                    ):
+                        connection.execute(text(statement))
+            finally:
+                engine.dispose()
 
     def test_worker_role_cannot_execute_ddl(
         self, migrated_engine: Engine, role_settings: Settings
@@ -164,6 +350,28 @@ class TestPrivilegesAreEnforced:
                 )
         finally:
             engine.dispose()
+
+
+def test_the_worker_can_read_rule_sets_but_not_write_them(
+    migrated_engine: Engine, role_settings: Settings
+) -> None:
+    """ADR-0030. The blanket worker grant has to be taken back on every run."""
+    ensure_roles(migrated_engine, role_settings)
+    ensure_roles(migrated_engine, role_settings)
+    engine = _connect_as(migrated_engine, "trackledger_worker", WORKER_PASSWORD)
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT * FROM policy"))
+            for statement in (
+                "UPDATE policy SET rules_hash = rules_hash",
+                "DELETE FROM policy",
+                "INSERT INTO policy (id) VALUES (gen_random_uuid())",
+            ):
+                with pytest.raises(ProgrammingError, match="permission denied"):
+                    connection.execute(text(statement))
+                connection.rollback()
+    finally:
+        engine.dispose()
 
 
 class TestPasswordRotation:

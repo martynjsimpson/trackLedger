@@ -264,7 +264,14 @@ def _rowcount(result: Any) -> int:
     return int(result.rowcount or 0)
 
 
-def _fenced_update(session: Session, job_id: UUID, token: UUID, values: dict[str, Any]) -> bool:
+def _fenced_update(
+    session: Session,
+    job_id: UUID,
+    token: UUID,
+    values: dict[str, Any],
+    *,
+    states: tuple[JobState, ...] = (JobState.RUNNING,),
+) -> bool:
     """Apply an update only while the caller still holds the current lease.
 
     The lease-token and ``state == running`` conditions together are the fence. A
@@ -280,7 +287,7 @@ def _fenced_update(session: Session, job_id: UUID, token: UUID, values: dict[str
         .where(
             Job.id == job_id,
             Job.lease_token == token,
-            Job.state == JobState.RUNNING.value,
+            Job.state.in_([state.value for state in states]),
         )
         .values(updated_at=func.now(), **values)
     )
@@ -356,7 +363,15 @@ def checkpoint(
 
     if not values:
         return True
-    return _fenced_update(session, job.job_id, job.lease_token, values)
+    # A cancellation request does not take the lease away. Refusing the write
+    # would reach the handler as a lost lease and record the job as failed.
+    return _fenced_update(
+        session,
+        job.job_id,
+        job.lease_token,
+        values,
+        states=(JobState.RUNNING, JobState.CANCEL_REQUESTED),
+    )
 
 
 def complete(
@@ -535,7 +550,10 @@ def mark_cancelled(session: Session, job: ClaimedJob, *, worker_id: UUID) -> boo
 
 
 def reap_expired_leases(session: Session) -> int:
-    """Requeue or fail jobs whose lease expired, returning how many were handled.
+    """Release jobs whose lease expired, returning how many were handled.
+
+    A running job is requeued, or failed once its attempts are spent. One whose
+    cancellation was requested is cancelled: the owner no longer wants it run.
 
     §5: "Expired analysis jobs are eligible for bounded retry." An expired lease
     means the worker died, stalled, or was paused long enough to be presumed
@@ -546,7 +564,7 @@ def reap_expired_leases(session: Session) -> int:
         session.execute(
             select(Job)
             .where(
-                Job.state == JobState.RUNNING.value,
+                Job.state.in_([JobState.RUNNING.value, JobState.CANCEL_REQUESTED.value]),
                 Job.lease_expires_at.is_not(None),
                 Job.lease_expires_at < func.now(),
             )
@@ -563,6 +581,24 @@ def reap_expired_leases(session: Session) -> int:
             JobEventKind.LEASE_EXPIRED,
             detail={"attempts": job.attempts, "claimed_by": str(job.claimed_by)},
         )
+        if job.state == JobState.CANCEL_REQUESTED.value:
+            session.execute(
+                update(Job)
+                .where(Job.id == job.id)
+                .values(
+                    state=JobState.CANCELLED.value,
+                    lease_token=None,
+                    lease_expires_at=None,
+                    finished_at=func.now(),
+                    updated_at=func.now(),
+                )
+            )
+            _record_event(
+                session, job.id, JobEventKind.CANCELLED, detail={"reason": "lease_expired"}
+            )
+            _logger.info("job_cancelled_lease_expired", job_id=str(job.id))
+            continue
+
         if job.attempts >= job.max_attempts:
             session.execute(
                 update(Job)

@@ -67,6 +67,11 @@ describable and marking them failed would re-attempt them on every full
 reanalysis for ever. `Various/not-really-a-flac.flac` and `truncated.flac` are
 refused by the payload rules rather than approximated.
 
+### Policy simulation
+
+What a simulation proposes over these files is documented in
+[`../../planning/README.md`](../../planning/README.md#expected-proposals).
+
 ## What the fixtures found
 
 Three defects, each found by running the engine over these files rather than by

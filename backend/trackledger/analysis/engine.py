@@ -1691,8 +1691,9 @@ class AnalysisEngine:
                 }
             )
             run.detail = dict(detail)
-            if errors:
-                run.error = "; ".join(errors[:5])
+            # Cleared too: a stalled worker may finish a run already closed as
+            # interrupted.
+            run.error = "; ".join(errors[:5]) if errors else None
 
 
 def run_analysis(

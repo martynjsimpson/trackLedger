@@ -44,6 +44,7 @@ from trackledger.analysis.review import (
     candidates_for_group,
     current_candidate_pair,
     decide_pair,
+    group_members,
     group_state,
     lock_review,
     pair_group_key,
@@ -52,6 +53,7 @@ from trackledger.analysis.review import (
 )
 from trackledger.analysis.review import revoke_decision as revoke
 from trackledger.api.deps import OwnerDep, SessionDep, SettingsDep
+from trackledger.api.job_table import shown_error
 from trackledger.jobs.queue import enqueue
 from trackledger.jobs.recording_review import pair_rows, rule_for, rule_preview
 from trackledger.logging import get_logger
@@ -87,6 +89,7 @@ from trackledger.persistence.catalogue import (
 )
 from trackledger.persistence.library import resolve_library
 from trackledger.persistence.models import Job
+from trackledger.planning.conflicts import favour_hash_joins
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -565,7 +568,7 @@ def summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def _group_query(
+def group_query(
     library_id: uuid.UUID,
     *,
     relation: str | None,
@@ -644,7 +647,7 @@ def list_groups(
             detail=f"Cannot sort by '{sort}'. Expected one of: {', '.join(sorted(GROUP_SORTS))}.",
         )
 
-    query = _group_query(
+    query = group_query(
         library.id,
         relation=relation,
         decision_status=decision_status,
@@ -734,6 +737,19 @@ def get_group(
         .scalars()
         .all()
     )
+    revisions = dict(group_members(session, library.id, key))
+    kept_revision = (
+        revisions.get(recommendation.recommended_file_id)
+        if recommendation is not None
+        and recommendation.outcome == KeeperOutcome.RECOMMENDED.value
+        and recommendation.recommended_file_id is not None
+        else None
+    )
+    applies = {
+        row.id: row.target_revision_id == kept_revision
+        and row.source_revision_id in revisions.values()
+        for row in suggestions
+    }
     decisions = (
         session.execute(
             select(ReviewDecision)
@@ -790,8 +806,17 @@ def get_group(
                 "proposed_asset_sha256": row.proposed_asset_sha256,
                 "conflict": row.conflict,
                 "conflicting_values": list(row.conflicting_values),
-                "rationale": row.rationale,
+                "rationale": (
+                    row.rationale
+                    if applies[row.id] or row.intent == InheritanceIntent.PROPOSED.value
+                    else (
+                        f"You {row.intent} this, and your answer is kept. It no longer "
+                        "matches this group: the recommended keeper or the copy it came "
+                        "from has changed."
+                    )
+                ),
                 "intent": row.intent,
+                "applies": applies[row.id],
             }
             for row in suggestions
         ],
@@ -875,19 +900,15 @@ def revoke_group_decision(
 # ---------------------------------------------------------------------------
 
 
-@duplicate_router.get("/duplicates/pairs")
-def list_pairs(
-    session: SessionDep,
-    _owner: OwnerDep,
-    classification: Annotated[str | None, Query(max_length=24)] = None,
-    method: Annotated[str | None, Query(max_length=24)] = None,
-    decision: Annotated[str | None, Query(max_length=16)] = None,
-    page: Annotated[int, Query(ge=1)] = 1,
-    page_size: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = 25,
-) -> dict[str, Any]:
-    """A page of candidate pairs, newest and strongest first."""
-    library = _library(session)
-    query = select(DuplicateEdge).where(current_candidate_pair(library.id))
+def pair_query(
+    library_id: uuid.UUID,
+    *,
+    classification: str | None,
+    method: str | None,
+    decision: str | None,
+) -> Any:
+    """Current candidate edges under the list's filters, before one is picked per pair."""
+    query = select(DuplicateEdge).where(current_candidate_pair(library_id))
 
     if classification:
         if classification not in {member.value for member in EdgeClassification}:
@@ -911,7 +932,7 @@ def list_pairs(
         decided = select(PairDecision.id).where(
             PairDecision.revision_a_id == DuplicateEdge.revision_a_id,
             PairDecision.revision_b_id == DuplicateEdge.revision_b_id,
-            PairDecision.library_id == library.id,
+            PairDecision.library_id == library_id,
             PairDecision.revoked_at.is_(None),
         )
         if decision == "undecided":
@@ -923,6 +944,25 @@ def list_pairs(
         else:
             raise HTTPException(422, "Unknown decision filter.")
 
+    return query
+
+
+@duplicate_router.get("/duplicates/pairs")
+def list_pairs(
+    session: SessionDep,
+    _owner: OwnerDep,
+    classification: Annotated[str | None, Query(max_length=24)] = None,
+    method: Annotated[str | None, Query(max_length=24)] = None,
+    decision: Annotated[str | None, Query(max_length=16)] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = 25,
+) -> dict[str, Any]:
+    """A page of candidate pairs, newest and strongest first."""
+    library = _library(session)
+    query = pair_query(library.id, classification=classification, method=method, decision=decision)
+    # Straight after a first large analysis there are no statistics, and nested
+    # loops over the new pairs do not finish.
+    favour_hash_joins(session)
     query = select(DuplicateEdge).where(DuplicateEdge.id.in_(_representative_edges(query)))
     total = int(session.execute(select(func.count()).select_from(query.subquery())).scalar_one())
     edges = (
@@ -934,6 +974,8 @@ def list_pairs(
         .scalars()
         .all()
     )
+    # Lookups of a few ids from here, where a nested loop is right.
+    favour_hash_joins(session, on=False)
 
     return {
         "total": total,
@@ -1094,7 +1136,7 @@ def create_selection(
     Selection spans every matching group, not the loaded page.
     """
     library = _library(session)
-    query = _group_query(
+    query = group_query(
         library.id,
         relation=body.relation,
         decision_status=body.decision_status,
@@ -1316,7 +1358,7 @@ def preview_keepers(
     )
     matching = session.scalar(
         select(func.count()).select_from(
-            _group_query(
+            group_query(
                 library.id,
                 relation=body.relation,
                 decision_status=None,
@@ -1387,7 +1429,7 @@ def keeper_status(
     return {
         "job_id": str(job.id) if job else None,
         "state": job.state if job else "preview",
-        "error": job.error if job else None,
+        "error": shown_error(session, job.error) if job else None,
         "total": batch.total,
         "saved": batch.saved,
         "processed": batch.processed,

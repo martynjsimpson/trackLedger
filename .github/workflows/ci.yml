@@ -303,6 +303,12 @@ jobs:
           SMOKE_PASSWORD: devpassword
         run: ./scripts/smoke-test.sh http://127.0.0.1:8080
 
+      - name: Verify persistence across restart and recreation
+        env:
+          SMOKE_USERNAME: owner
+          SMOKE_PASSWORD: devpassword
+        run: ./scripts/verify-persistence.sh http://127.0.0.1:8080 -f compose.dev.yaml
+
       - name: Collect logs on failure
         if: failure()
         run: docker compose -f compose.dev.yaml logs --no-color --tail 200
@@ -331,7 +337,12 @@ jobs:
 
       - name: Audit Python dependencies
         working-directory: backend
-        run: uvx pip-audit --disable-pip -r <(uv export --locked --no-dev --no-emit-project --format requirements-txt)
+        # One accepted advisory: Pillow 13.0.0, no fixed version as of 2026-12-28.
+        # It needs PIL.ImageMath, which TrackLedger does not use. Remove the
+        # exception when a fixed Pillow ships (REQ-047).
+        run: >-
+          uvx pip-audit --disable-pip --ignore-vuln CVE-2026-137940
+          -r <(uv export --locked --no-dev --no-emit-project --format requirements-txt)
 
       - name: Audit npm dependencies
         working-directory: frontend

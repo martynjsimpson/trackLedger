@@ -54,6 +54,7 @@ from trackledger.persistence.analysis import (
 from trackledger.persistence.catalogue import Asset, FileArtwork
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from uuid import UUID
 
     from sqlalchemy.orm import Session
@@ -119,15 +120,16 @@ def suggest_inheritance(
 ) -> int:
     """Recompute inheritance suggestions for one group. Returns how many.
 
-    Suggestions are replaced wholesale for the group, except that a suggestion
-    the owner has already accepted or declined keeps its intent: recomputing
-    must not quietly un-answer a question they have answered.
+    Unanswered suggestions that no longer apply are removed. One the owner has
+    accepted or declined is never removed, whether or not it is still produced:
+    recomputing must not quietly un-answer a question they have answered.
     """
     recommendation = recommendation_for(session, library_id, group_key)
     if recommendation is None or recommendation.outcome != KeeperOutcome.RECOMMENDED.value:
         # Nothing to inherit *into*. A group with no agreed keeper has no
         # target, and picking one here would be making the decision the review
         # exists to ask about.
+        _discard_unanswered(session, library_id, group_key)
         return 0
     keeper_file_id = recommendation.recommended_file_id
     if keeper_file_id is None:  # pragma: no cover - guarded by outcome
@@ -136,6 +138,7 @@ def suggest_inheritance(
     candidates = candidates_for_group(session, library_id, group_key)
     keeper = next((c for c in candidates if c.file_id == keeper_file_id), None)
     if keeper is None or len(candidates) < 2:
+        _discard_unanswered(session, library_id, group_key)
         return 0
     others = [c for c in candidates if c.file_id != keeper_file_id]
 
@@ -320,6 +323,21 @@ def _suggest_artwork(
     )
 
 
+def _discard_unanswered(
+    session: Session, library_id: UUID, group_key: str, *, keep: Sequence[UUID] = ()
+) -> None:
+    # The intent is tested in the DELETE itself, so an answer committed after the
+    # rows were read is not lost.
+    session.execute(
+        delete(InheritanceSuggestion).where(
+            InheritanceSuggestion.library_id == library_id,
+            InheritanceSuggestion.group_key == group_key,
+            InheritanceSuggestion.intent == InheritanceIntent.PROPOSED.value,
+            InheritanceSuggestion.id.not_in(keep),
+        )
+    )
+
+
 def _store(
     session: Session,
     library_id: UUID,
@@ -330,35 +348,52 @@ def _store(
     suggestions: list[_Suggestion],
     analysis_run_id: UUID | None,
 ) -> int:
-    """Replace this group's suggestions, keeping any the owner has answered."""
-    answered = {
-        (row.field, row.source_revision_id): (row.intent, row.decided_at)
-        for row in session.execute(
-            select(InheritanceSuggestion).where(
+    """Bring this group's stored suggestions up to date, keeping every answered one."""
+    existing = (
+        session.execute(
+            select(InheritanceSuggestion)
+            .where(
                 InheritanceSuggestion.library_id == library_id,
                 InheritanceSuggestion.group_key == group_key,
-                InheritanceSuggestion.intent != InheritanceIntent.PROPOSED.value,
             )
-        ).scalars()
+            .order_by(InheritanceSuggestion.decided_at)
+        )
+        .scalars()
+        .all()
+    )
+    stored = {(r.target_revision_id, r.source_revision_id, r.field): r for r in existing}
+    # An answer follows the same value to a new keeper; the latest one wins.
+    answered = {
+        (r.field, r.source_revision_id): (r.intent, r.decided_at)
+        for r in existing
+        if r.intent != InheritanceIntent.PROPOSED.value
     }
 
-    session.execute(
-        delete(InheritanceSuggestion).where(
-            InheritanceSuggestion.library_id == library_id,
-            InheritanceSuggestion.group_key == group_key,
-        )
-    )
-    if not suggestions:
-        return 0
-
+    current: list[UUID] = []
     rows = []
     for suggestion in suggestions:
+        evidence: dict[str, Any] = {
+            "proposed_value": suggestion.value,
+            "proposed_asset_sha256": suggestion.asset_sha256,
+            "conflict": suggestion.conflict,
+            "conflicting_values": suggestion.conflicting_values,
+            "rationale": suggestion.rationale,
+            "analysis_run_id": analysis_run_id,
+        }
+        row = stored.get((keeper_revision_id, suggestion.source_revision_id, suggestion.field))
+        if row is not None:
+            # Updated in place: the intent is the owner's, including a withdrawn one.
+            for name, value in evidence.items():
+                setattr(row, name, value)
+            current.append(row.id)
+            continue
         intent, decided_at = answered.get(
             (suggestion.field, suggestion.source_revision_id),
             (InheritanceIntent.PROPOSED.value, None),
         )
         rows.append(
             {
+                **evidence,
                 "library_id": library_id,
                 "group_key": group_key,
                 "target_file_id": keeper_file_id,
@@ -366,26 +401,22 @@ def _store(
                 "source_file_id": suggestion.source_file_id,
                 "source_revision_id": suggestion.source_revision_id,
                 "field": suggestion.field,
-                "proposed_value": suggestion.value,
-                "proposed_asset_sha256": suggestion.asset_sha256,
-                "conflict": suggestion.conflict,
-                "conflicting_values": suggestion.conflicting_values,
-                "rationale": suggestion.rationale,
                 "intent": intent,
                 "decided_at": decided_at,
-                "analysis_run_id": analysis_run_id,
             }
         )
 
-    statement = pg_insert(InheritanceSuggestion).values(rows)
-    session.execute(
-        statement.on_conflict_do_nothing(
-            index_elements=[
-                "group_key",
-                "target_revision_id",
-                "source_revision_id",
-                "field",
-            ]
+    _discard_unanswered(session, library_id, group_key, keep=current)
+    if rows:
+        statement = pg_insert(InheritanceSuggestion).values(rows)
+        session.execute(
+            statement.on_conflict_do_nothing(
+                index_elements=[
+                    "group_key",
+                    "target_revision_id",
+                    "source_revision_id",
+                    "field",
+                ]
+            )
         )
-    )
-    return len(rows)
+    return len(suggestions)

@@ -589,8 +589,8 @@ function Inheritance({
     <Stack gap="xs">
       <Title order={5}>Metadata the keeper is missing</Title>
       <Text size="xs" c="dimmed">
-        Accepting records what you want. Release 0.3 writes nothing to any file — these become
-        proposals in a later release, and nothing is quarantined before its transfers are done.
+        Accepting records what you want. Nothing is written to any file: simulate on the
+        Proposals page to see it as a proposed change.
       </Text>
       {rows.map((row) => (
         <Card key={row.id} withBorder radius="sm" padding="xs">
@@ -633,24 +633,26 @@ function Inheritance({
                 </Text>
               ))}
             </Stack>
-            <Group gap={4} wrap="nowrap">
-              <Button
-                size="compact-xs"
-                variant="light"
-                loading={pending}
-                onClick={() => onDecide(row.id, 'accepted')}
-              >
-                Accept
-              </Button>
-              <Button
-                size="compact-xs"
-                variant="subtle"
-                loading={pending}
-                onClick={() => onDecide(row.id, 'declined')}
-              >
-                Decline
-              </Button>
-            </Group>
+            {row.applies && (
+              <Group gap={4} wrap="nowrap">
+                <Button
+                  size="compact-xs"
+                  variant="light"
+                  loading={pending}
+                  onClick={() => onDecide(row.id, 'accepted')}
+                >
+                  Accept
+                </Button>
+                <Button
+                  size="compact-xs"
+                  variant="subtle"
+                  loading={pending}
+                  onClick={() => onDecide(row.id, 'declined')}
+                >
+                  Decline
+                </Button>
+              </Group>
+            )}
           </Group>
         </Card>
       ))}

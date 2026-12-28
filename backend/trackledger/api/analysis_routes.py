@@ -25,11 +25,14 @@ from typing import Annotated, Any
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 from trackledger.analysis.capabilities import Capability, capability_report
 from trackledger.analysis.engine import DEFAULT_MECHANISMS
 from trackledger.analysis.payload import PAYLOAD_ALGORITHMS
+from trackledger.api.admission import refuse_if_busy
 from trackledger.api.deps import OwnerDep, SessionDep, SettingsDep
+from trackledger.api.job_table import shown_error
 from trackledger.logging import get_logger
 from trackledger.persistence.analysis import (
     AnalysisRun,
@@ -209,7 +212,7 @@ def analysis_status(session: SessionDep, settings: SettingsDep, _owner: OwnerDep
         "eligible_files": eligible,
         "capabilities": capabilities.as_dict(),
         "mechanisms": mechanisms,
-        "last_analysis": _run_summary(last_run),
+        "last_analysis": _run_summary(session, last_run),
         # Reported alongside, never merged. "Scanned an hour ago, analysed last
         # week" is a normal state and the interface has to be able to say it.
         "last_scan": (
@@ -256,7 +259,7 @@ def _is_stale(last_run: AnalysisRun | None, last_scan: ScanRun | None) -> bool:
     return last_scan.finished_at > last_run.finished_at
 
 
-def _run_summary(run: AnalysisRun | None) -> dict[str, Any] | None:
+def _run_summary(session: Session, run: AnalysisRun | None) -> dict[str, Any] | None:
     if run is None:
         return None
     return {
@@ -280,7 +283,7 @@ def _run_summary(run: AnalysisRun | None) -> dict[str, Any] | None:
         "pairs_capped": run.pairs_capped,
         "started_at": run.started_at.isoformat(),
         "finished_at": run.finished_at.isoformat() if run.finished_at else None,
-        "error": run.error,
+        "error": shown_error(session, run.error),
         "detail": dict(run.detail),
     }
 
@@ -293,7 +296,6 @@ def start_analysis(body: AnalysisRequest, session: SessionDep, _owner: OwnerDep)
     reservation is the authority; this check exists so the owner gets a clear
     message instead of a job that fails a second later.
     """
-    from trackledger.analysis import reservations
     from trackledger.jobs import queue
     from trackledger.persistence.models import JobKind
 
@@ -317,19 +319,7 @@ def start_analysis(body: AnalysisRequest, session: SessionDep, _owner: OwnerDep)
                 ),
             ) from exc
 
-    # Evaluated, not repaired: the API cannot write to `library_operation`, so
-    # a reservation left behind by a killed container is reported as not
-    # blocking and the worker reclaims it when it next acquires. See
-    # `reservations.blocking_operation`.
-    held = reservations.blocking_operation(session, library.id)
-    if held is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"A {held.kind} is already running on this library. Wait for it to "
-                "finish, or cancel it on the Jobs page."
-            ),
-        )
+    refuse_if_busy(session, library.id, JobKind.DUPLICATE_ANALYSIS.value)
 
     job = queue.enqueue(
         session,
@@ -374,7 +364,7 @@ def list_analysis_runs(
         .scalars()
         .all()
     )
-    return {"runs": [_run_summary(run) for run in runs]}
+    return {"runs": [_run_summary(session, run) for run in runs]}
 
 
 @analysis_router.post("/analysis/runs/{run_id}/cancel")

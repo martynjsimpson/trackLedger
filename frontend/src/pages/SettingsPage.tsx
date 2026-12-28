@@ -41,7 +41,13 @@ export function SettingsPage() {
         <Text fw={600} mb="sm">
           Library
         </Text>
-        {overview.data?.library ? (
+        {overview.error ? (
+          // Said once: the status card below already shows a failure both requests share.
+          <Text size="sm" c="red">
+            Could not load the library.
+            {overview.error.message !== status.error?.message && ` ${overview.error.message}`}
+          </Text>
+        ) : overview.data?.library ? (
           <Table fz="sm">
             <Table.Tbody>
               <Row label="Name" value={overview.data.library.name} />
@@ -122,11 +128,9 @@ export function SettingsPage() {
         </Text>
         <Group gap="xs">
           {[
-            'Duplicate detection (0.3)',
-            'Policy simulation (0.4)',
             'Metadata providers (0.5)',
             'Artwork retrieval, BPM and key (0.6)',
-            'Writing to files (0.7)',
+            'Writing to, moving and renaming files (0.7)',
           ].map((item) => (
             <Badge key={item} variant="default" size="sm">
               {item}

@@ -17,15 +17,23 @@ cannot be verified by reading it.
 
 from __future__ import annotations
 
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import func, select, update
 
+from trackledger.analysis import reservations
 from trackledger.api.app import API_PREFIX, create_app
 from trackledger.catalogue.formats import AudioCodec, Container, classify_suffix
 from trackledger.config import load_settings
+from trackledger.jobs import queue
+from trackledger.persistence.analysis import OperationKind
 from trackledger.persistence.catalogue import (
     File,
     FileRevision,
@@ -37,6 +45,7 @@ from trackledger.persistence.catalogue import (
     ScanRun,
     ScanStatus,
 )
+from trackledger.persistence.models import Job, JobState
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -477,6 +486,14 @@ class TestDistribution:
         assert sum(bands.values()) == 4
 
 
+def _live_scans(client: Any) -> list[dict[str, Any]]:
+    return [
+        job
+        for job in client.get(f"{API_PREFIX}/jobs").json()["jobs"]
+        if job["state"] in {"queued", "running"} and job["kind"] == "library_scan"
+    ]
+
+
 class TestJobControl:
     """PRD §8.2 requires cancellation in this release. Nothing exposed it."""
 
@@ -506,14 +523,6 @@ class TestJobControl:
         }
         assert states[job_id] == "cancelled"
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "Found by WORK-040: a second Retry of the same job enqueues a second queued scan "
-            "(both answered 200). Reported to the backend developer; strict, so it fails the "
-            "moment the endpoint refuses or returns the existing job, and this marker must go."
-        ),
-    )
     def test_retrying_a_cancelled_scan_twice_never_leaves_two_scans_live(self, client: Any) -> None:
         """A double click on Retry must not start the same scan twice."""
         job_id = self._enqueue(client)
@@ -522,13 +531,87 @@ class TestJobControl:
         first = client.post(f"{API_PREFIX}/jobs/{job_id}/retry")
         second = client.post(f"{API_PREFIX}/jobs/{job_id}/retry")
 
-        assert first.status_code == 200
-        live = [
-            job
-            for job in client.get(f"{API_PREFIX}/jobs").json()["jobs"]
-            if job["state"] in {"queued", "running"} and job["kind"] == "library_scan"
-        ]
-        assert len(live) == 1, (second.status_code, second.text)
+        assert (first.status_code, second.status_code) == (200, 409)
+        assert len(_live_scans(client)) == 1
+
+    def test_two_racing_retries_queue_only_one_scan(
+        self, client: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        job_id = self._enqueue(client)
+        client.post(f"{API_PREFIX}/jobs/{job_id}/cancel")
+        enqueue = queue.enqueue
+        barrier = threading.Barrier(2)
+
+        def slow_enqueue(*args: Any, **kwargs: Any) -> Any:
+            # Holds the gap between the check and the insert open, so both
+            # requests are inside it unless something makes one wait.
+            time.sleep(0.1)
+            return enqueue(*args, **kwargs)
+
+        def retry(_: int) -> int:
+            barrier.wait(timeout=10)
+            return int(client.post(f"{API_PREFIX}/jobs/{job_id}/retry").status_code)
+
+        monkeypatch.setattr(queue, "enqueue", slow_enqueue)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            statuses = sorted(pool.map(retry, range(2)))
+
+        assert statuses == [200, 409]
+        assert len(_live_scans(client)) == 1
+
+    @pytest.mark.parametrize(
+        ("state", "lease_seconds", "expected"),
+        [
+            (JobState.QUEUED, None, 409),
+            (JobState.RUNNING, 300, 409),
+            # A killed worker leaves these behind; they must not block for ever.
+            (JobState.RUNNING, -60, 202),
+            (JobState.CANCEL_REQUESTED, -60, 202),
+        ],
+    )
+    def test_a_second_scan_is_refused_only_while_the_first_is_live(
+        self,
+        client: Any,
+        db_session: Session,
+        state: JobState,
+        lease_seconds: int | None,
+        expected: int,
+    ) -> None:
+        job_id = self._enqueue(client)
+        lease = None if lease_seconds is None else func.now() + timedelta(seconds=lease_seconds)
+        db_session.execute(
+            update(Job)
+            .where(Job.id == UUID(job_id))
+            .values(
+                state=state.value,
+                lease_token=None if lease is None else uuid4(),
+                lease_expires_at=lease,
+            )
+        )
+        db_session.commit()
+
+        response = client.post(f"{API_PREFIX}/catalogue/scans", json={"mode": "full"})
+
+        assert response.status_code == expected, response.text
+        if expected == 409:
+            assert response.json()["message"].startswith("A scan is already queued or running.")
+
+    @pytest.mark.parametrize(("lease_seconds", "expected"), [(300, 409), (-60, 202)])
+    def test_a_reservation_blocks_a_scan_until_it_expires(
+        self, client: Any, db_session: Session, lease_seconds: int, expected: int
+    ) -> None:
+        library_id = db_session.execute(select(Library.id)).scalar_one()
+        reservations.acquire(
+            db_session, library_id, OperationKind.ANALYSIS, lease_seconds=lease_seconds
+        )
+        db_session.commit()
+
+        response = client.post(f"{API_PREFIX}/catalogue/scans", json={"mode": "full"})
+
+        assert response.status_code == expected, response.text
+        if expected == 409:
+            assert response.json()["message"].startswith("An analysis is already running")
+            assert client.get(f"{API_PREFIX}/jobs").json()["jobs"] == []
 
     def test_a_queued_job_cannot_be_retried(self, client: Any) -> None:
         """Retrying something that has not finished would duplicate the work."""
@@ -655,6 +738,28 @@ def mixed_client(
 
 def _overview_metrics(client: Any) -> dict[str, Any]:
     return {m["key"]: m for m in client.get(f"{API_PREFIX}/catalogue/overview").json()["metrics"]}
+
+
+class TestInterruptedScan:
+    def test_a_scan_that_recorded_no_counts_does_not_unmeasure_the_library(
+        self, client: Any, catalogue: Session
+    ) -> None:
+        library_id = catalogue.scalars(select(Library.id)).one()
+        catalogue.add(
+            ScanRun(
+                library_id=library_id,
+                mode="incremental",
+                status="failed",
+                error="Interrupted: the worker stopped before this finished.",
+            )
+        )
+        catalogue.commit()
+
+        overview = client.get(f"{API_PREFIX}/catalogue/overview").json()
+        metrics = {metric["key"]: metric for metric in overview["metrics"]}
+
+        assert metrics["missing_artist"]["state"] == "ok"
+        assert overview["last_scan"]["error"].startswith("Interrupted")
 
 
 class TestCompositionReconciles:

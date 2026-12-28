@@ -5,9 +5,14 @@ import { useDisclosure } from '@mantine/hooks';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api } from './api';
 import { LoginPage } from './pages/LoginPage';
+import type { WorkspaceTarget } from './api';
 import { OverviewPage } from './pages/OverviewPage';
-import { CataloguePage } from './pages/CataloguePage';
+import { CataloguePage, type CatalogueTarget } from './pages/CataloguePage';
 import { DuplicatesPage } from './pages/DuplicatesPage';
+import { ProposalsPage } from './pages/ProposalsPage';
+import { BatchPage } from './pages/BatchPage';
+import { NamingPage } from './pages/NamingPage';
+import type { NamingDraft } from './components/namingText';
 import { JobsPage } from './pages/JobsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { DockedPlayer, PLAYER_FOOTER_HEIGHT } from './components/DockedPlayer';
@@ -21,7 +26,7 @@ import { PlaybackProvider, usePlayback } from './playback/PlaybackProvider';
  * does, rather than sitting there disabled. Release 0.3 adds Duplicates.
  */
 
-type Page = 'overview' | 'catalogue' | 'duplicates' | 'jobs' | 'settings';
+type Page = 'overview' | 'catalogue' | 'duplicates' | 'proposals' | 'batch' | 'naming' | 'jobs' | 'settings';
 
 const PAGES: { key: Page; label: string; description: string }[] = [
   { key: 'overview', label: 'Overview', description: 'Issues and scan status' },
@@ -29,6 +34,9 @@ const PAGES: { key: Page; label: string; description: string }[] = [
   // Added in 0.3. §8.2 fixes the 0.2 navigation at four items and says the rest
   // arrives as the functionality does; this is that.
   { key: 'duplicates', label: 'Duplicates', description: 'Review copies and keepers' },
+  { key: 'proposals', label: 'Proposals', description: 'Approve or reject suggested changes' },
+  { key: 'batch', label: 'Batch', description: 'Review and confirm approved changes' },
+  { key: 'naming', label: 'Naming', description: 'Preview how files would be named' },
   { key: 'jobs', label: 'Jobs', description: 'Background work and scan history' },
   { key: 'settings', label: 'Settings', description: 'Library and system status' },
 ];
@@ -59,9 +67,14 @@ export function App() {
 function Shell({ username, refetchSession }: { username: string | undefined; refetchSession: () => void }) {
   const client = useQueryClient();
   const [opened, { toggle }] = useDisclosure();
-  const [page, setPage] = useState<Page>('overview');
-  const [catalogueIssue, setCatalogueIssue] = useState('');
+  const [target, setTarget] = useState<{ page: Page; filters: WorkspaceTarget['filters'] }>({
+    page: 'overview',
+    filters: {},
+  });
+  const { page, filters } = target;
   const playback = usePlayback();
+  // Held here so unsaved naming edits survive a visit to another page.
+  const [namingDraft, setNamingDraft] = useState<NamingDraft | null>(null);
 
   // The one place a session ends. Clearing the query cache and clearing
   // playback are different things, so both happen here. Entry points: the
@@ -91,16 +104,20 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
 
   const logout = useMutation({ mutationFn: api.logout, onSuccess: endSession });
 
+  const open = (next: Page, nextFilters: WorkspaceTarget['filters'] = {}) =>
+    setTarget({ page: next, filters: nextFilters });
+
+  const openCatalogue = (chosen: CatalogueTarget) => open('catalogue', { ...chosen });
+
   const openIssue = (issue: string) => {
     // The Overview's duplicate tiles are not catalogue filters — they are a
     // different workspace — so they navigate rather than filtering a list that
     // cannot express them.
     if (issue.startsWith('duplicate_')) {
-      setPage('duplicates');
+      open('duplicates');
       return;
     }
-    setCatalogueIssue(issue);
-    setPage('catalogue');
+    openCatalogue({ issue });
   };
 
   return (
@@ -147,8 +164,8 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
                 label={item.label}
                 description={item.description}
                 onClick={() => {
-                  if (item.key !== 'catalogue') setCatalogueIssue('');
-                  setPage(item.key);
+                  // The page already showing keeps what it was opened with.
+                  if (item.key !== page) open(item.key);
                 }}
               />
             ))}
@@ -157,9 +174,44 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
       </AppShell.Navbar>
 
       <AppShell.Main>
-        {page === 'overview' && <OverviewPage onOpenFilter={openIssue} />}
-        {page === 'catalogue' && <CataloguePage key={catalogueIssue} initialIssue={catalogueIssue} />}
-        {page === 'duplicates' && <DuplicatesPage />}
+        {page === 'overview' && (
+          <OverviewPage
+            onOpenFilter={openIssue}
+            onOpen={(chosen) => open(chosen.page, chosen.filters)}
+          />
+        )}
+        {page === 'catalogue' && (
+          <CataloguePage
+            key={JSON.stringify(filters)}
+            initialIssue={(filters as CatalogueTarget).issue}
+            initialView={(filters as CatalogueTarget).view}
+            initialState={(filters as CatalogueTarget).state}
+          />
+        )}
+        {page === 'duplicates' && <DuplicatesPage initial={filters} />}
+        {page === 'proposals' && (
+          <ProposalsPage
+            onOpenCatalogue={openCatalogue}
+            onOpenBatch={() => open('batch')}
+            onOpenNaming={() => open('naming')}
+            initialFilters={filters}
+          />
+        )}
+        {page === 'batch' && (
+          <BatchPage
+            onOpenProposals={(conflictsOnly) =>
+              open('proposals', conflictsOnly ? { decision: 'approved', has_conflict: 'true' } : {})
+            }
+          />
+        )}
+        {page === 'naming' && (
+          <NamingPage
+            draft={namingDraft}
+            onDraft={setNamingDraft}
+            onOpenProposals={() => open('proposals')}
+            onOpenDuplicates={() => open('duplicates')}
+          />
+        )}
         {page === 'jobs' && <JobsPage />}
         {page === 'settings' && <SettingsPage />}
       </AppShell.Main>

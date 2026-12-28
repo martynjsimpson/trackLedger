@@ -1,7 +1,8 @@
 import { Alert, Badge, Button, Card, Code, Group, Loader, Progress, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, isTerminal, type Distribution, type ScanSummary } from '../api';
+import { api, isTerminal, type Distribution, type ScanSummary, type WorkspaceTarget } from '../api';
 import { MetricCard } from '../components/MetricCard';
+import { WorkspaceSummary } from '../components/WorkspaceSummary';
 
 /**
  * The default landing page after a scan (CAT-08).
@@ -24,7 +25,10 @@ import { MetricCard } from '../components/MetricCard';
  * than a filtered file list, because "identical copies" is not a property of a
  * single file.
  */
-const DUPLICATE_METRICS = ['duplicate_groups', 'duplicate_candidates'];
+const DUPLICATE_METRICS = ['duplicate_groups'];
+
+// Counted under "Where things stand" instead, from the same list the Duplicates page shows.
+const REPLACED_METRICS = ['duplicate_candidates'];
 
 const COMPOSITION_METRICS = [
   'total_files',
@@ -40,7 +44,13 @@ const COMPOSITION_METRICS = [
   'other_files',
 ];
 
-export function OverviewPage({ onOpenFilter }: { onOpenFilter: (issue: string) => void }) {
+export function OverviewPage({
+  onOpenFilter,
+  onOpen,
+}: {
+  onOpenFilter: (issue: string) => void;
+  onOpen?: (target: WorkspaceTarget) => void;
+}) {
   const client = useQueryClient();
   const { data, isPending, error } = useQuery({
     queryKey: ['overview'],
@@ -176,6 +186,8 @@ export function OverviewPage({ onOpenFilter }: { onOpenFilter: (issue: string) =
         );
       })()}
 
+      {data.library && <WorkspaceSummary onOpen={onOpen} />}
+
       <Stack gap="xs">
         <Text size="sm" fw={600} c="dimmed" tt="uppercase">
           Library
@@ -199,6 +211,7 @@ export function OverviewPage({ onOpenFilter }: { onOpenFilter: (issue: string) =
               (m) =>
                 !COMPOSITION_METRICS.includes(m.key) &&
                 !DUPLICATE_METRICS.includes(m.key) &&
+                !REPLACED_METRICS.includes(m.key) &&
                 m.state !== 'unavailable',
             )
             .map((m) => (
@@ -228,6 +241,11 @@ export function OverviewPage({ onOpenFilter }: { onOpenFilter: (issue: string) =
         </SimpleGrid>
       </Stack>
 
+      {distribution.error && (
+        <Alert color="red" variant="light" title="Could not load formats and bitrates">
+          {distribution.error.message}
+        </Alert>
+      )}
       {distribution.data && <Distributions data={distribution.data} />}
 
       <Stack gap="xs">
@@ -399,8 +417,15 @@ function Bar({
   );
 }
 
+const UNREADABLE_SHOWN = 5;
+
 function LastScan({ scan }: { scan: ScanSummary }) {
-  const incomplete = !scan.coverage_complete;
+  // The API sends every unreadable directory, so the array length is the total.
+  const unreadable = scan.inaccessible_paths?.length ?? 0;
+  const incomplete = !scan.coverage_complete && unreadable > 0;
+  // An interrupted scan never recorded its counts, so its zeros mean nothing.
+  const uncounted = scan.status === 'failed' && scan.files_seen === 0;
+  const hidden = Math.max(0, unreadable - UNREADABLE_SHOWN);
   return (
     <Card withBorder radius="md" padding="md">
       <Group justify="space-between" mb={incomplete ? 'sm' : 0} wrap="nowrap">
@@ -421,6 +446,12 @@ function LastScan({ scan }: { scan: ScanSummary }) {
         </Text>
       </Group>
 
+      {scan.status === 'failed' && scan.error && (
+        <Alert color="red" variant="light" title="This scan did not finish" mt="sm">
+          <Text size="sm">{scan.error}</Text>
+        </Alert>
+      )}
+
       {incomplete && (
         <Alert color="yellow" variant="light" title="Coverage was incomplete">
           <Text size="sm">
@@ -430,7 +461,7 @@ function LastScan({ scan }: { scan: ScanSummary }) {
           {scan.inaccessible_paths && scan.inaccessible_paths.length > 0 && (
             <Table mt="xs" fz="xs" verticalSpacing={2}>
               <Table.Tbody>
-                {scan.inaccessible_paths.slice(0, 5).map((entry) => (
+                {scan.inaccessible_paths.slice(0, UNREADABLE_SHOWN).map((entry) => (
                   <Table.Tr key={entry.path}>
                     <Table.Td ff="monospace">{entry.path}</Table.Td>
                     <Table.Td c="dimmed">{entry.error}</Table.Td>
@@ -439,35 +470,43 @@ function LastScan({ scan }: { scan: ScanSummary }) {
               </Table.Tbody>
             </Table>
           )}
+          {hidden > 0 && (
+            <Text size="xs" mt={4}>
+              Showing {UNREADABLE_SHOWN} of {unreadable.toLocaleString()} unreadable directories;{' '}
+              {hidden.toLocaleString()} more {hidden === 1 ? 'is' : 'are'} not shown here.
+            </Text>
+          )}
         </Alert>
       )}
 
-      <Group gap="xl" mt="sm">
-        {(
-          [
-            // Seen is the sum of the five that follow it. Before 0.2.5 an
-            // unsupported file incremented Seen alone, so a 50,140-file scan
-            // reported 43,464 added and 38 unchanged and looked as though
-            // 6,638 files had gone missing. Nothing was lost; the breakdown
-            // had nowhere to put them.
-            ['Seen', scan.files_seen],
-            ['Added', scan.files_added],
-            ['Updated', scan.files_updated],
-            ['Unchanged', scan.files_unchanged],
-            ['Newly readable', scan.files_promoted],
-            ['Not analysed', scan.files_unsupported],
-            ['Failed', scan.files_failed],
-            ['Missing', scan.files_missing],
-          ] as const
-        ).map(([label, value]) => (
-          <Stack key={label} gap={0}>
-            <Text size="xs" c="dimmed">
-              {label}
-            </Text>
-            <Text fw={600}>{value.toLocaleString()}</Text>
-          </Stack>
-        ))}
-      </Group>
+      {!uncounted && (
+        <Group gap="xl" mt="sm">
+          {(
+            [
+              // Seen is the sum of the five that follow it. Before 0.2.5 an
+              // unsupported file incremented Seen alone, so a 50,140-file scan
+              // reported 43,464 added and 38 unchanged and looked as though
+              // 6,638 files had gone missing. Nothing was lost; the breakdown
+              // had nowhere to put them.
+              ['Seen', scan.files_seen],
+              ['Added', scan.files_added],
+              ['Updated', scan.files_updated],
+              ['Unchanged', scan.files_unchanged],
+              ['Newly readable', scan.files_promoted],
+              ['Not analysed', scan.files_unsupported],
+              ['Failed', scan.files_failed],
+              ['Missing', scan.files_missing],
+            ] as const
+          ).map(([label, value]) => (
+            <Stack key={label} gap={0}>
+              <Text size="xs" c="dimmed">
+                {label}
+              </Text>
+              <Text fw={600}>{value.toLocaleString()}</Text>
+            </Stack>
+          ))}
+        </Group>
+      )}
     </Card>
   );
 }

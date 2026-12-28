@@ -74,6 +74,42 @@ export interface Overview {
   metrics: Metric[];
 }
 
+/** The page, and its filters, that lists exactly what a workspace figure counted. */
+export interface WorkspaceTarget {
+  page: 'catalogue' | 'duplicates' | 'proposals' | 'batch' | 'jobs';
+  filters: Record<string, string | boolean>;
+}
+
+export interface WorkspaceMeasure {
+  /** Anything but `ok` carries no measurement; `in_progress` may carry the last one. */
+  state: MetricStateValue;
+  count: number | null;
+  detail: string | null;
+  opens: WorkspaceTarget | null;
+}
+
+export interface WorkspaceFigure extends WorkspaceMeasure {
+  key: string;
+  label: string;
+  unit: 'file' | 'job' | 'proposal' | 'pair' | 'group' | 'change';
+}
+
+export interface Workspace {
+  computed_at: string;
+  next_step: {
+    key: string;
+    title: string;
+    reason: string;
+    count: number | null;
+    opens: WorkspaceTarget | null;
+  };
+  not_available: string;
+  states: { key: string; label: string; figures: WorkspaceFigure[] }[];
+  issues: { key: string; label: string; now: WorkspaceMeasure; projected: WorkspaceMeasure }[];
+  approved_in_projection: number | null;
+  verified: WorkspaceFigure;
+}
+
 export interface CatalogueFile {
   revision_id?: string | null;
   playable: boolean;
@@ -148,15 +184,100 @@ export interface FileDetail extends CatalogueFile {
   }[];
 }
 
+/** Which state of the catalogue is shown: what is on disk, or a projection. */
+export type CatalogueView = 'observed' | 'approved' | 'all_proposed';
+
+export interface ProjectedChange {
+  field: string;
+  observed: string | null;
+  projected: string | null;
+  action_id: string;
+  approved: boolean;
+}
+
+export interface ListedFile extends CatalogueFile {
+  projected_changes?: ProjectedChange[];
+}
+
 export interface FilePage {
   total: number;
   page: number;
   page_size: number;
   pages: number;
-  files: CatalogueFile[];
+  view?: CatalogueView;
+  files: ListedFile[];
 }
 
-export interface JobActivity extends Pick<Job,'job_id'|'kind'|'state'|'started_at'|'finished_at'|'subject'|'error'> {
+export interface ProjectionMetric {
+  key: string;
+  label: string;
+  observed: number;
+  approved: number;
+  all_proposed: number;
+  filter: string | null;
+}
+
+export interface LibraryProjection {
+  simulated: boolean;
+  last_run_finished_at: string | null;
+  metrics: ProjectionMetric[];
+  approved: {
+    applied: number;
+    files_affected: number;
+    needs_revalidation: number;
+    contested: number;
+    waiting: number;
+  };
+  all_proposed: {
+    applied: number;
+    files_affected: number;
+    out_of_date: number;
+    conflicting: number;
+  };
+  rejected: number;
+}
+
+export interface FileProjection {
+  file_id: string;
+  path: string;
+  state: {
+    observed: string;
+    approved: string;
+    all_proposed: string;
+    approved_action_id: string | null;
+    proposed_action_id: string | null;
+  };
+  fields: {
+    field: string;
+    observed: string | null;
+    approved: string | null;
+    all_proposed: string | null;
+    approved_action_id: string | null;
+    proposed_action_id: string | null;
+  }[];
+  not_applied: {
+    action_id: string;
+    type: ActionType;
+    facet: string;
+    changes: ProposalChange[];
+    decision: Verdict | null;
+    reason: string;
+    message: string;
+  }[];
+  waiting: { action_id: string; count: number }[];
+}
+
+/** Why a job failed. Sent for failed jobs only. */
+export interface JobFailure {
+  working_on: string;
+  /** Null when it failed before reporting any progress. */
+  reached: string | null;
+  error: string;
+  /** Several lines, meant to be copied word for word. */
+  text: string;
+}
+
+export interface JobActivity extends Pick<Job,'job_id'|'kind'|'state'|'started_at'|'finished_at'|'subject'|'error'|'failure'> {
   mode: string | null;
   coverage: boolean | null;
   result: string | null;
@@ -177,6 +298,7 @@ export interface Job {
   progress: { current: number | null; total: number | null; stage: string | null };
   /** Why the job failed, when it did. Null on every other state. */
   error: string | null;
+  failure?: JobFailure | null;
   created_at: string;
   /** When the worker picked it up. Null while queued. */
   started_at: string | null;
@@ -258,6 +380,8 @@ export interface CatalogueFilter {
   format?: string;
   /** Codec family: mp3, flac, aac or alac. Allowlisted server-side. */
   codec?: string;
+  /** Omitted means observed. */
+  view?: CatalogueView;
   sort?: string;
   direction?: 'asc' | 'desc';
   page?: number;
@@ -383,6 +507,8 @@ export interface InheritanceRow {
   conflicting_values: { value: string; sources: string[] }[];
   rationale: string | null;
   intent: 'proposed' | 'accepted' | 'declined';
+  /** False when the answer no longer matches this group; it is kept, not asked again. */
+  applies: boolean;
 }
 
 export interface GroupDetail {
@@ -601,10 +727,340 @@ export interface GroupFilter {
   page_size?: number;
 }
 
+// ---------------------------------------------------------------------------
+// Simulation and proposal review (releases 0.4 and 0.4.1)
+// ---------------------------------------------------------------------------
+
+export type ActionType = 'quarantine_file' | 'set_tag_fields' | 'set_artwork';
+export type EvidenceClass = 'bytes' | 'payload' | 'decoded' | 'owner_confirmed' | 'rule_accepted';
+export type Confidence = 'proven' | 'confirmed' | 'rule_accepted';
+export type Verdict = 'approved' | 'rejected';
+export type BulkVerb = 'approve' | 'reject' | 'revoke';
+export type ProposalGroupBy = 'type' | 'evidence_class' | 'confidence' | 'status' | 'facet';
+
+export interface SimulationRun {
+  id: string;
+  job_id: string | null;
+  status: 'running' | 'completed' | 'cancelled' | 'failed';
+  error: string | null;
+  started_at: string;
+  finished_at: string | null;
+  counters: {
+    proposals_current: number;
+    sets_considered: number;
+    sets_held: number;
+    approvals_ended?: number;
+  };
+  held: { reason: string; message: string; count: number; examples: string[] }[];
+  path_proposals: { produced: boolean; reason: string };
+}
+
+export interface ProposalSummary {
+  by_type: Record<string, number>;
+  by_status: { proposed: number; stale: number };
+  by_decision: { undecided: number; approved: number; rejected: number };
+  contested: number;
+  conflicts: Record<string, number>;
+  conflicting_proposals: number;
+  files_affected: number;
+  last_run: SimulationRun | null;
+  inputs_changed: string[];
+  needs_revalidation: number;
+  approval_ended: number;
+  waiting: number;
+}
+
+export interface ProposalDecision {
+  id: string;
+  verdict: Verdict;
+  source: string;
+  note: string | null;
+  decided_at: string;
+  revoked_at?: string | null;
+  revoke_reason?: string | null;
+}
+
+export interface ProposalChange {
+  field: string;
+  before: string | null;
+  after: string | null;
+}
+
+export interface ProposalFile {
+  file_id: string;
+  revision_id: string;
+  path: string;
+}
+
+export interface Proposal {
+  id: string;
+  type: ActionType;
+  facet: string;
+  status: 'proposed' | 'stale';
+  stale_reason: string | null;
+  evidence_class: EvidenceClass;
+  confidence: Confidence;
+  changes: ProposalChange[];
+  reasons: { code: string; message: string }[];
+  target: ProposalFile;
+  counterpart: ProposalFile;
+  conflict_count: number;
+  dependency_count: number;
+  undecided_dependency_count: number;
+  source_changed: boolean;
+  decision: ProposalDecision | null;
+  blocked: string | null;
+  blocked_message: string | null;
+  contested: boolean;
+  /** Approved, but something it rests on has changed. */
+  needs_revalidation: boolean;
+  waiting_count: number;
+}
+
+export interface RelatedProposal {
+  id: string;
+  type: ActionType;
+  facet: string;
+  status: string;
+  reason: string;
+  changes: ProposalChange[];
+  target_path: string;
+  decision: Verdict | null;
+  applies: boolean;
+}
+
+export interface CompetingProposal {
+  id: string;
+  is_this: boolean;
+  type: ActionType;
+  facet: string;
+  status: string;
+  changes: ProposalChange[];
+  target_path: string;
+  counterpart_path: string;
+  opposes: boolean;
+  decision: ProposalDecision | null;
+}
+
+export interface PreviousDecision extends ProposalDecision {
+  action_id: string;
+  changes: ProposalChange[];
+  status: string;
+}
+
+export interface ProposalDetail extends Proposal {
+  predecessors: RelatedProposal[];
+  successors: RelatedProposal[];
+  conflicts: { kind: string; key: string; message: string; competing: CompetingProposal[] }[];
+  decision_history: ProposalDecision[];
+  previous_decisions: PreviousDecision[];
+}
+
+/** Where a current proposal has got to. Each is at exactly one of these, or rejected. */
+export type ProposalStage = 'ready_to_approve' | 'needs_choice' | 'approved_ready' | 'held_up';
+
+export interface ProposalFilter {
+  [key: string]: string | number | boolean | undefined;
+  status?: 'proposed' | 'stale';
+  decision?: string;
+  type?: string;
+  evidence_class?: string;
+  confidence?: string;
+  facet?: string;
+  has_conflict?: boolean;
+  needs_revalidation?: boolean;
+  approval_ended?: boolean;
+  waiting?: boolean;
+  stage?: ProposalStage;
+  sort?: string;
+  direction?: 'asc' | 'desc';
+  page?: number;
+  page_size?: number;
+}
+
+export interface ProposalGroup {
+  key: string;
+  label: string;
+  count: number;
+  files_affected: number;
+  conflicting: number;
+}
+
+export interface BulkSelection {
+  verb: BulkVerb;
+  type: ActionType;
+  evidence_classes: EvidenceClass[];
+  decision?: Verdict;
+  facet?: string;
+  has_conflict?: boolean;
+  needs_revalidation?: boolean;
+  approval_ended?: boolean;
+  waiting?: boolean;
+  stage?: ProposalStage;
+}
+
+export interface CodeCount {
+  code: string;
+  message: string;
+  count: number;
+}
+
+export interface DecisionPreview {
+  id: string;
+  verb: BulkVerb;
+  type: ActionType;
+  evidence_classes: EvidenceClass[];
+  expires_at: string;
+  matched: number;
+  eligible: number;
+  files_affected: number;
+  groups_affected: number;
+  exceptions: CodeCount[];
+  notices: CodeCount[];
+}
+
+export type PreviewView = 'items' | 'groups' | 'files';
+export type PreviewSection = 'eligible' | 'exceptions' | 'skipped';
+
+export interface StoredPreview extends DecisionPreview {
+  state: 'open' | 'expired' | 'confirmed';
+  result: BulkResult | null;
+}
+
+export interface PreviewItem {
+  action_id: string;
+  target_path: string;
+  counterpart_path: string;
+  changes: ProposalChange[];
+  code: string | null;
+  message: string | null;
+}
+
+/** One list, keyed by the view asked for. */
+export interface PreviewPage {
+  total: number;
+  page: number;
+  pages: number;
+  items?: PreviewItem[];
+  groups?: { group_keys: string[]; paths: string[]; count: number }[];
+  files?: { path: string; count: number }[];
+}
+
+export interface BulkResult {
+  applied: number;
+  skipped: number;
+  skips: CodeCount[];
+  confirmed_at: string;
+  /** Null when the result is re-read rather than returned by the confirm. */
+  dependents_flagged?: number | null;
+}
+
 export const TERMINAL_JOB_STATES = ['succeeded', 'failed', 'cancelled'] as const;
 
 export function isTerminal(state: string): boolean {
   return (TERMINAL_JOB_STATES as readonly string[]).includes(state);
+}
+
+/**
+ * Whether a failed write is known to have changed nothing. A 4xx is a refusal;
+ * a lost connection or a 5xx may come after the server has committed.
+ */
+export function wasRefused(error: unknown): boolean {
+  return error instanceof ApiError && error.status >= 400 && error.status < 500;
+}
+
+/** A naming template as the server stores and accepts it (ADR-0049). */
+export interface PathTemplate {
+  schema: 1;
+  mode: 'template';
+  engine: 1;
+  folder: { preset: string; pattern: string };
+  filename: { preset: string; pattern: string };
+  track_digits: number;
+  replacement: string;
+  articles: string[];
+  article_style: 'keep' | 'move_to_end';
+  max_name_bytes: number;
+  fallbacks: { artist: string; album: string; year: string; genre: string };
+}
+
+export interface NamingPreset {
+  key: string;
+  label: string;
+  pattern: string;
+}
+
+export interface SavedNaming {
+  version: number;
+  /** Null when the owner has never saved one; `template` is then the default. */
+  saved_at: string | null;
+  template: PathTemplate;
+  folder_presets: NamingPreset[];
+  filename_presets: NamingPreset[];
+  fields: { name: string; label: string; needs_brackets: boolean }[];
+  reserved_places: string[];
+}
+
+export interface TemplateProblem {
+  where: string;
+  code: string;
+  message: string;
+  position: number | null;
+}
+
+export type PathStatus = 'moves' | 'unchanged' | 'clash' | 'no_title' | 'reserved';
+
+export interface PathNotes {
+  fallbacks: string[];
+  left_out: string[];
+  shortened: boolean;
+}
+
+export interface TemplateCheck {
+  valid: boolean;
+  problems: TemplateProblem[];
+  examples: {
+    tags: Record<string, string | null>;
+    current_path: string;
+    projected_path: string | null;
+    status: PathStatus;
+    notes: PathNotes;
+  }[];
+}
+
+export interface PathPreview {
+  id: string;
+  created_at: string;
+  template: PathTemplate;
+  saved_version: number | null;
+  counts: Record<PathStatus | 'tracks', number>;
+  clash_groups: number;
+  other_files_staying: number;
+  used: {
+    state: 'approved';
+    files_with_approved_changes: number;
+    set_aside: number;
+    approvals_not_counted: number;
+  };
+  changed_since: { code: string; message: string }[];
+}
+
+export interface PreviewFile {
+  file_id: string;
+  current_path: string;
+  projected_path: string | null;
+  status: PathStatus;
+  notes: PathNotes;
+}
+
+export interface PathClash {
+  position: number;
+  kind: 'same_destination' | 'occupied' | 'folder_spelling' | 'file_and_folder';
+  differs_by: 'nothing' | 'case' | 'unicode';
+  place: string;
+  message: string;
+  member_count: number;
+  members: { file_id: string; current_path: string; projected_path: string | null; moves: boolean }[];
 }
 
 export class ApiError extends Error {
@@ -614,6 +1070,8 @@ export class ApiError extends Error {
     readonly correlationId?: string,
     /** Groups a refused decision would have left with no copy to keep. */
     readonly conflicts?: { group_key: string; reason: string; members?: number }[],
+    /** A refused batch request: which rule refused it, and what had changed. */
+    readonly batch?: { code?: string; changes?: BatchChanges },
   ) {
     super(message);
     this.name = 'ApiError';
@@ -628,6 +1086,7 @@ interface ErrorBody {
   code?: string;
   message?: string;
   correlation_id?: string;
+  changes?: BatchChanges;
   detail?: string | { msg?: string }[];
   /** Structured refusal detail. Release 0.3's decision refusals name the
    * review groups they would empty, and the interface has to show them. */
@@ -651,6 +1110,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     let message = `Request failed with HTTP ${response.status}`;
     let correlationId: string | undefined;
     let conflicts: { group_key: string; reason: string; members?: number }[] | undefined;
+    let batch: ApiError['batch'];
     try {
       const body = (await response.json()) as ErrorBody;
       if (body.message) message = body.message;
@@ -658,10 +1118,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       else if (Array.isArray(body.detail) && body.detail[0]?.msg) message = body.detail[0].msg;
       correlationId = body.correlation_id;
       conflicts = body.details?.conflicts;
+      batch = { code: body.code, changes: body.changes };
     } catch {
       // A non-JSON body (a proxy error page) is still an error; the status above is the useful part.
     }
-    throw new ApiError(message, response.status, correlationId, conflicts);
+    throw new ApiError(message, response.status, correlationId, conflicts, batch);
   }
 
   if (response.status === 204) return undefined as T;
@@ -681,6 +1142,26 @@ function query(filter: Record<string, unknown>): string {
 }
 
 export const api = {
+  namingTemplate: () => request<SavedNaming>('/naming/template'),
+  checkTemplate: (template: PathTemplate) =>
+    request<TemplateCheck>('/naming/check', { method: 'POST', body: JSON.stringify({ template }) }),
+  saveTemplate: (template: PathTemplate, expectedVersion: number) =>
+    request<SavedNaming>('/naming/template', {
+      method: 'PUT',
+      body: JSON.stringify({ template, expected_version: expectedVersion }),
+    }),
+  createPreview: (template: PathTemplate) =>
+    request<PathPreview>('/naming/previews', { method: 'POST', body: JSON.stringify({ template }) }),
+  latestPreview: () => request<PathPreview | null>('/naming/previews/latest'),
+  previewFiles: (id: string, filter: { status: string; search: string; page: number; page_size: number }) =>
+    request<{ files: PreviewFile[]; total: number; page: number; pages: number }>(
+      `/naming/previews/${id}/files${query(filter)}`,
+    ),
+  previewClashes: (id: string, filter: { page: number; page_size: number }) =>
+    request<{ clashes: PathClash[]; total: number; page: number; pages: number }>(
+      `/naming/previews/${id}/clashes${query(filter)}`,
+    ),
+
   session: () => request<{ authenticated: boolean; username?: string }>('/auth/session'),
   login: (username: string, password: string) =>
     request<{ authenticated: boolean; username: string }>('/auth/login', {
@@ -693,15 +1174,18 @@ export const api = {
   backendVersion: () => request<{ version: string; build_sha: string | null }>('/version'),
 
   overview: () => request<Overview>('/catalogue/overview'),
+  workspace: () => request<Workspace>('/workspace'),
   files: (filter: CatalogueFilter) => request<FilePage>(`/catalogue/files${query(filter)}`),
   browse: (by: string, params: { search?: string; page?: number; page_size?: number }) =>
     request<BrowsePage>(`/catalogue/browse${query({ by, ...params })}`),
   distribution: () => request<Distribution>('/catalogue/distribution'),
   file: (id: string) => request<FileDetail>(`/catalogue/files/${id}`),
+  fileProjection: (id: string) => request<FileProjection>(`/catalogue/files/${id}/projection`),
+  libraryProjection: () => request<LibraryProjection>('/catalogue/projection'),
   selection: (
     filter: Pick<
       CatalogueFilter,
-      'search' | 'state' | 'issue' | 'artist' | 'album' | 'format' | 'codec'
+      'search' | 'state' | 'issue' | 'artist' | 'album' | 'format' | 'codec' | 'view'
     >,
   ) =>
     request<{ count: number; truncated: boolean; file_ids: string[] }>('/catalogue/selection', {
@@ -725,6 +1209,70 @@ export const api = {
     request<{ job_id: string; retry_of: string; state: string }>(`/jobs/${id}/retry`, {
       method: 'POST',
     }),
+
+  // -- simulation and proposal review (0.4, 0.4.1) --------------------------
+
+  startSimulation: () =>
+    request<{ job_id: string; state: string }>('/simulations', { method: 'POST' }),
+  latestSimulation: () =>
+    request<{ simulations: SimulationRun[] }>('/simulations?page_size=1'),
+  proposalSummary: () => request<ProposalSummary>('/actions/summary'),
+  proposals: (filter: ProposalFilter) =>
+    request<{ actions: Proposal[]; total: number; page: number; pages: number }>(
+      `/actions${query(filter)}`,
+    ),
+  proposalGroups: (groupBy: ProposalGroupBy, filter: ProposalFilter) =>
+    request<{ group_by: string; groups: ProposalGroup[] }>(
+      `/actions/groups${query({ group_by: groupBy, ...filter })}`,
+    ),
+  proposal: (id: string) => request<ProposalDetail>(`/actions/${id}`),
+  decideProposal: (id: string, verdict: Verdict, rejectCompeting?: string[]) =>
+    request<{ id: string; verdict: Verdict; rejected_competing: string[] }>(
+      `/actions/${id}/decision`,
+      { method: 'POST', body: JSON.stringify({ verdict, reject_competing: rejectCompeting }) },
+    ),
+  revokeProposalDecision: (id: string) =>
+    request<ProposalDecision & { dependents_flagged?: { count: number; action_ids: string[] } }>(
+      `/actions/${id}/decision/revoke`,
+      { method: 'POST' },
+    ),
+  previewDecisions: (selection: BulkSelection) =>
+    request<DecisionPreview>('/actions/decisions/previews', {
+      method: 'POST',
+      body: JSON.stringify(selection),
+    }),
+  decisionPreview: (id: string) => request<StoredPreview>(`/actions/decisions/previews/${id}`),
+  previewItems: (id: string, view: PreviewView, section: PreviewSection, page: number) =>
+    request<PreviewPage>(
+      `/actions/decisions/previews/${id}/items${query({ view, section, page, page_size: 25 })}`,
+    ),
+  confirmDecisions: (id: string, expectedCount: number) =>
+    request<BulkResult>(`/actions/decisions/previews/${id}/confirm`, {
+      method: 'POST',
+      body: JSON.stringify({ expected_count: expectedCount }),
+    }),
+
+  // -- execution batch (0.4.3) ----------------------------------------------
+
+  batchReadiness: () => request<BatchReadiness>('/batches/readiness'),
+  assembleBatch: () => request<Batch>('/batches', { method: 'POST' }),
+  batchOperations: (id: string, type: ActionType | '', page: number) =>
+    request<BatchOperationPage>(
+      `/batches/${id}/operations${query({ view: 'operations', type, page, page_size: 50 })}`,
+    ),
+  batchFiles: (id: string, page: number) =>
+    request<BatchFilePage>(
+      `/batches/${id}/operations${query({ view: 'files', page, page_size: 50 })}`,
+    ),
+  batchChanges: (id: string, page: number) =>
+    request<BatchChanges>(`/batches/${id}/changes${query({ page, page_size: 25 })}`),
+  confirmBatch: (id: string, manifestHash: string) =>
+    request<Batch>(`/batches/${id}/confirm`, {
+      method: 'POST',
+      body: JSON.stringify({ manifest_hash: manifestHash }),
+    }),
+  discardBatch: (id: string) => request<Batch>(`/batches/${id}/discard`, { method: 'POST' }),
+  withdrawBatch: (id: string) => request<Batch>(`/batches/${id}/withdraw`, { method: 'POST' }),
 
   // -- duplicate discovery and review (0.3) ---------------------------------
 
@@ -866,3 +1414,83 @@ export interface AudioProbe {
 }
 
 export const webVersion = { version: __WEB_VERSION__, buildSha: __WEB_BUILD_SHA__ };
+
+// ---------------------------------------------------------------------------
+// Execution batch (release 0.4.3)
+// ---------------------------------------------------------------------------
+
+export interface Batch {
+  id: string;
+  state: 'draft' | 'confirmed' | 'discarded' | 'withdrawn';
+  created_at: string;
+  confirmed_at: string | null;
+  confirmed_by: string | null;
+  closed_at: string | null;
+  operation_count: number;
+  files_affected: number;
+  by_type: Partial<Record<ActionType, number>>;
+  dependency_count: number;
+  manifest_hash: string;
+}
+
+export interface BatchReadiness {
+  can_assemble: boolean;
+  ready: {
+    operations: number;
+    files_affected: number;
+    by_type: Partial<Record<ActionType, number>>;
+  };
+  left_out: { total: number; reasons: CodeCount[] };
+  conflicts: {
+    total: number;
+    action_ids: string[];
+    /** The first 20 only; `total` counts them all. */
+    items: ProposalDetail['conflicts'];
+  };
+  open_batch: Batch | null;
+}
+
+export interface BatchOperation {
+  position: number;
+  action_id: string;
+  type: ActionType;
+  facet: string;
+  target_file_id: string;
+  target_path: string;
+  counterpart_path: string;
+  changes: ProposalChange[];
+  runs_after: { position: number; type: ActionType; facet: string; target_path: string }[];
+}
+
+export interface BatchOperationPage {
+  operations: BatchOperation[];
+  total: number;
+  page: number;
+  pages: number;
+}
+
+export interface BatchFilePage {
+  files: { file_id: string; path: string; count: number; types: ActionType[] }[];
+  total: number;
+  page: number;
+  pages: number;
+}
+
+export interface BatchChanges {
+  batch_id: string;
+  still_matches: boolean;
+  total: number;
+  reasons: CodeCount[];
+  approved_since: number;
+  last_scan_at: string | null;
+  items: {
+    position: number;
+    action_id: string;
+    type: ActionType;
+    target_path: string;
+    code: string;
+    message: string;
+  }[];
+  page: number;
+  pages: number;
+}

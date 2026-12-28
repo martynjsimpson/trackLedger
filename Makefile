@@ -11,7 +11,9 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
 # Disposable PostgreSQL for integration tests. A non-standard host port, so it
-# cannot collide with a PostgreSQL the developer already runs.
+# cannot collide with a PostgreSQL the developer already runs. It must also differ
+# from the port compose.dev.yaml publishes, so a test run cannot reach the
+# development database; backend/tests/test_compose_safety.py asserts it.
 DEV_DB_CONTAINER := trackledger-dev-db
 DEV_DB_PORT      ?= 55432
 DEV_DB_USER      := trackledger
@@ -96,7 +98,7 @@ stack-logs: ## Follow the development stack's logs
 	docker compose -f compose.dev.yaml logs -f
 
 .PHONY: smoke
-smoke: ## Run the smoke test against the running development stack
+smoke: ## Run the smoke test on the development stack; clears its approvals
 	./scripts/smoke-test.sh http://127.0.0.1:$${WEB_PORT:-8080} fixtures/music
 
 .PHONY: verify-backend

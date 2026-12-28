@@ -42,267 +42,6 @@ items:
   # other item here: nothing can play until audio can be fetched.
   # -------------------------------------------------------------------------
 
-  - id: WORK-007
-    source_request: REQ-007
-    source_release: null
-    title: Versioned policy rules and idempotent proposal simulation
-    type: feature
-    capability: Planning
-    status: ready
-    priority: high
-    confidence: medium
-    summary: >-
-      Nothing today turns duplicate and metadata evidence into a reviewable plan. Define
-      versioned rules for duplicate eligibility, keeper ranking, metadata preference and path
-      naming, and simulate them against real catalogue data to generate persistent proposals.
-      A proposal carries its reasons, evidence class or score, dependencies and current status.
-      Rerunning the same policy version against unchanged evidence must be idempotent rather
-      than multiplying actions. Projections are derived from actions, never from mutating
-      observed records, and observed state and evidence stay untouched. Storage-savings
-      projections are explicitly not wanted - the goal is library quality and organisation.
-    acceptance:
-      - Rule sets for duplicate eligibility, keeper ranking, metadata preference and path naming are each persisted with a version, and a proposal records the rule-set version it was produced under.
-      - Running a simulation produces persistent proposals, each carrying its reasons, evidence class or score, dependencies on other proposals, and status.
-      - Rerunning the same policy version against unchanged evidence produces no additional proposals and no duplicates, verified against a fixture by comparing proposal counts and IDs across two runs.
-      - Simulation output on a known fixture matches documented expected results per PRD §5.5 Acceptance, including before and after values per affected field.
-      - Unresolved conflicts between proposals are surfaced as conflicts with the competing proposals named, not silently resolved by ordering.
-      - Observed catalogue records and evidence are unchanged by simulation; a test compares them before and after a run.
-      - No storage-savings figure is computed or displayed anywhere.
-      - Simulation holds no database transaction across filesystem or audio work, and its cost is bounded and configurable with conservative defaults.
-      - Nothing is written to the music library. A test asserts source bytes are unchanged and the mount stays read-only.
-      - Schema changes ship with a round-tripping Alembic migration - upgrade head, downgrade base, upgrade head - with no model drift.
-      - make verify passes, and tests cover the idempotency, conflict-detection and observed-state-unchanged paths.
-    remaining: Whole item; nothing built.
-    dependencies: []
-    suggested_agents: [principal-architect, backend-developer, test-engineer]
-    evidence: docs/PRD.md §5.5 PLAN-01, PLAN-02, PLAN-03
-    done_in: []
-
-  - id: WORK-008
-    source_request: REQ-007
-    source_release: null
-    title: Proposal review with bulk approve and reject against an exact selection preview
-    type: feature
-    capability: Planning
-    status: ready
-    priority: high
-    confidence: medium
-    summary: >-
-      A workspace for acting on proposals at the scale a 50,000-file library produces, without
-      requiring individual approval of each one. Support manual and bulk approve or reject,
-      scoped to a chosen action and evidence type, always against an exact selection preview
-      showing the frozen scope and count before anything is approved. Approval is separate from
-      execution and can be revoked at any time before it. The bulk scope is frozen when
-      previewed and revalidated at approval so a newly matching item cannot slip in.
-    acceptance:
-      - Proposals can be filtered and grouped by action type, evidence class, confidence and status, and reviewed individually.
-      - A bulk approve or reject presents a preview with an exact count, the affected groups and files enumerated, and any exceptions listed, before the action is confirmed.
-      - The previewed scope is frozen - items that start matching between preview and confirmation are not included, and a test asserts this by mutating evidence mid-flow.
-      - Bulk rules are scoped to the chosen action and evidence types, and cannot be applied across unrelated proposal kinds.
-      - An approval can be revoked while the plan has not executed, and revocation is recorded rather than deleted.
-      - Approving changes nothing on disk. A test asserts source bytes unchanged and no write attempt is made.
-      - The workspace functions with the library mounted read-only.
-      - make verify passes, with tests for the frozen-scope, revocation and exact-count behaviours.
-    remaining: Whole item; nothing built.
-    dependencies: [WORK-007]
-    suggested_agents: [backend-developer, frontend-developer, test-engineer]
-    evidence: docs/PRD.md §5.5 PLAN-03, PLAN-04, PLAN-08
-    done_in: []
-
-  - id: WORK-009
-    source_request: REQ-007
-    source_release: null
-    title: Approved projected state feeding downstream workflows, with invalidation and revalidation
-    type: feature
-    capability: Planning
-    status: ready
-    priority: high
-    confidence: medium
-    summary: >-
-      Three library states must be previewable and kept distinct - observed, approved projected,
-      and all-proposed projected - and the approved projection must then inform everything
-      downstream rather than sitting inert. Approved quarantine candidates are excluded from
-      routine enrichment; approved tag changes are used by later metadata analysis and path
-      previews. Any change to input revision, policy version or relevant evidence invalidates
-      affected approvals, and revocation or staleness recomputes affected projections and flags
-      dependent proposals for revalidation. Observed state and evidence remain unchanged
-      throughout.
-    acceptance:
-      - Each of the three states - observed, approved projected, all-proposed projected - is separately viewable, and every view that mixes them labels which it is showing.
-      - Approved quarantine candidates are excluded from routine enrichment selection, verified by a fixture test.
-      - Approved tag changes are visible to later metadata analysis and to path previews, verified by a fixture test asserting an approved artist value appears in a projected path.
-      - A change to a source file revision, to the policy version, or to the evidence a proposal rests on invalidates the affected approvals and marks them for revalidation. Each of the three triggers has its own test.
-      - Revoking an approval recomputes the affected projections and flags dependent proposals, rather than leaving a stale projection in place.
-      - Observed records and evidence are never mutated by projection. A test compares them before and after.
-      - Projections are derived from actions on demand or from a derived store that is rebuildable, never by writing projected values over observed ones.
-      - make verify passes, with tests for each invalidation trigger and for downstream exclusion.
-    remaining: Whole item; nothing built.
-    dependencies: [WORK-007, WORK-008]
-    suggested_agents: [principal-architect, backend-developer, test-engineer]
-    evidence: docs/PRD.md §5.5 PLAN-01, PLAN-04, PLAN-06
-    done_in: []
-
-  - id: WORK-010
-    source_request: REQ-007
-    source_release: null
-    title: Frozen execution batch review and explicit confirmation
-    type: feature
-    capability: Planning
-    status: ready
-    priority: high
-    confidence: medium
-    summary: >-
-      Before any plan can run, the user reviews a frozen batch - estimated operations, affected
-      files and outstanding conflicts - and confirms explicitly. Conflicting proposals must be
-      resolved before a plan can be assembled at all. Default unattended work is analysis only:
-      nothing schedules or triggers an execution. This item builds the batch and its
-      confirmation gate in release 0.4, where there is still no executor to hand it to, so the
-      confirmed batch is persisted and left waiting.
-    acceptance:
-      - A batch can be assembled only from approved, non-conflicting proposals; an unresolved conflict blocks assembly and names the proposals involved.
-      - The batch review shows the estimated operation count by kind, the affected files, and the dependencies between operations.
-      - The batch is frozen at assembly - later approvals or revocations do not silently alter a batch already under review, and a test asserts this.
-      - Confirmation is an explicit user action, recorded with a timestamp, and is distinct from approving the underlying proposals.
-      - No scheduled job, recurring task or unattended path can confirm or start a batch. A test asserts the only route to a confirmed batch is an explicit request.
-      - A confirmed batch is persisted and survives a restart without executing anything, since no executor exists in this milestone.
-      - Nothing is written to the music library at any point.
-      - make verify passes, with tests for conflict blocking, batch freezing and restart persistence.
-    remaining: Whole item; nothing built.
-    dependencies: [WORK-008]
-    suggested_agents: [backend-developer, frontend-developer, test-engineer]
-    evidence: docs/PRD.md §5.5 PLAN-04, PLAN-05
-    done_in: []
-
-  - id: WORK-011
-    source_request: REQ-007
-    source_release: null
-    title: Cleanup workspace states and guided next-step recommendation
-    type: feature
-    capability: Planning
-    status: ready
-    priority: medium
-    confidence: medium
-    summary: >-
-      Make the state of the cleanup legible and recommend what to do next, without imposing an
-      order. The Overview and review workspaces distinguish work ready for automated analysis,
-      processing, ready for bulk approval, ambiguous or manual review, approved awaiting
-      execution, and unresolved exceptions, and show projected remaining issues separately from
-      actual verified progress. Guided cleanup recommends the next useful step from available
-      evidence and approved state - exact and recording deduplication, metadata identification
-      and consistency, artwork and audio enrichment, organisation, then execution - while
-      letting the user work in any order. There is no mandatory up-front wizard and no required
-      configuration before starting.
-    acceptance:
-      - Every one of the six workspace states is represented with its own count, and each count opens the corresponding filtered workspace.
-      - Projected remaining issues and actual verified progress are shown as separate figures, never combined into one number or a composite health score.
-      - A next-step recommendation is derived from available evidence and approved state and names the specific reason it is being recommended.
-      - The user can act on any stage regardless of the recommendation; no stage is gated behind completing an earlier one, verified by test.
-      - No wizard or mandatory configuration step blocks first use, and defaults are offered rather than demanded.
-      - States correctly distinguish not analysed, in progress, unavailable and zero, per PRD §5.1 CAT-08; a library scanned but never analysed reports not analysed rather than zero.
-      - make verify passes, with tests asserting the any-order property and the not-analysed-versus-zero distinction.
-    remaining: Whole item; nothing built.
-    dependencies: [WORK-007, WORK-008]
-    suggested_agents: [frontend-developer, backend-developer, test-engineer]
-    evidence: docs/PRD.md §5.5 PLAN-07, PLAN-08; §5.1 CAT-08
-    done_in: []
-
-  - id: WORK-012
-    source_request: REQ-007
-    source_release: null
-    title: Audit that the whole plan is completable and durable on a read-only mount
-    type: audit
-    capability: Planning
-    status: needs-audit
-    priority: high
-    confidence: medium
-    summary: >-
-      PLAN-09 requires the entire change plan to be completable and approvable while the source
-      library is mounted read-only, with proposals, approvals and projected state surviving
-      permission changes, execution lock changes and stack redeployments. A permission change
-      alone must never discard approvals or trigger execution. This is the 0.4 release gate
-      expressed as its own work - "full planning and approval on read-only mount; zero writes"
-      - and it is an audit rather than a feature because its outcome is evidence that the other
-      planning items hold the property, plus whatever fixes that audit turns up.
-    acceptance:
-      - A full pass of simulate, review, approve, revoke, re-approve and batch-confirm completes with the library mounted read-only, demonstrated end to end on fixtures.
-      - Zero writes to the music tree occur during that pass; source bytes are compared before and after and the mount is asserted read-only from kernel mount flags or an EROFS assertion against a fixture, per CONTRIBUTING.md safety rules.
-      - Proposals, approvals and projected state survive a container restart and a stack recreation against the same bind paths.
-      - Changing the detected library access mode does not discard approvals, does not invalidate them, and does not start anything; a test covers read-only to read-write and back.
-      - Source identity and revisions are revalidated before a batch is confirmed, and a changed revision is reported rather than silently accepted.
-      - Any gap the audit finds is recorded as a defect against the responsible work item rather than fixed silently in this one.
-      - make verify passes, and the read-only-mount pass is added to the release gate per PRD §8.
-    remaining: Whole item; runs once WORK-007 through WORK-010 are in place.
-    dependencies: [WORK-007, WORK-008, WORK-009, WORK-010]
-    suggested_agents: [test-engineer, principal-architect]
-    evidence: docs/PRD.md §5.5 PLAN-09, §8 (0.4 gate); CONTRIBUTING.md Safety rules
-    done_in: []
-
-  - id: WORK-013
-    source_request: REQ-008
-    source_release: null
-    title: Deterministic folder and filename template engine with presets and collision detection
-    type: feature
-    capability: Organisation
-    status: ready
-    priority: high
-    confidence: high
-    summary: >-
-      The engine behind the organisation preview - configurable, deterministic, library-wide
-      folder and filename templates, independently selectable, with built-in presets and custom
-      templates. Supports flat, artist, alphabetical-artist and artist/album folder shapes, and
-      configurable filename patterns with numbering, special-character handling and
-      leading-article treatment. Unknown artist or album resolves to an explicit fallback value
-      rather than an invented one. Names are sanitised, the extension is preserved, and case and
-      Unicode collisions are detected rather than silently overwritten. Templates can never
-      target a reserved or excluded path, including the quarantine subtree. This half is
-      read-only computation; the moves it describes are release 0.7.
-    acceptance:
-      - Folder shape and filename pattern are configured independently, each with built-in presets and a custom option.
-      - The artist-centric preset renders `Artist/Artist - Title (feat. Guest) (Version).mp3` exactly as PRD EXEC-01 specifies, verified on a fixture.
-      - Flat, artist, alphabetical-artist and artist/album folder shapes are all supported, as are configurable numbering, special-character handling and leading-article treatment.
-      - The same inputs and template always produce the same path; a test asserts determinism across runs and processes.
-      - Unknown artist or album renders a configured explicit fallback; no value is invented and no field is silently dropped.
-      - The original file extension is preserved exactly, including case handling rules that are documented.
-      - Names are sanitised for the target filesystem, and case-insensitive and Unicode-normalisation collisions between two projected paths are detected and reported as collisions, not resolved by overwrite. Each collision class has a test.
-      - A template that would resolve inside the configured quarantine subtree, a user-excluded directory or outside the library root is rejected at configuration time, per PRD EXEC-12.
-      - Nothing is moved, renamed or written. A test asserts the library mount stays read-only and source bytes are unchanged.
-      - make verify passes, with tests for determinism, every fallback, and each collision class.
-    remaining: Whole item; nothing built.
-    dependencies: []
-    suggested_agents: [backend-developer, test-engineer]
-    evidence: docs/PRD.md §5.6 EXEC-01, EXEC-12
-    done_in: []
-
-  - id: WORK-014
-    source_request: REQ-008
-    source_release: null
-    title: Template editor with live sample and full-library projected path preview
-    type: feature
-    capability: Organisation
-    status: ready
-    priority: high
-    confidence: high
-    summary: >-
-      The interface over WORK-013 - edit a template and see a sample render immediately, then
-      see where every file in the library would actually end up, computed from approved
-      metadata rather than observed tags. Supports bulk planning over that preview and an
-      explicit approval step, and surfaces collisions as blocking problems to resolve rather
-      than as warnings to scroll past.
-    acceptance:
-      - Editing a template updates a live sample render without requiring a save, and a malformed template reports its error rather than rendering a broken path.
-      - A full-library projected path preview is computed from approved metadata, is paginated and filterable, and states plainly which metadata state it used.
-      - The preview shows current path and projected path side by side, and marks files whose projected path is unchanged.
-      - Detected collisions are listed as a distinct, blocking category with the competing files named; a plan cannot be approved while an unresolved collision remains, verified by test.
-      - Bulk planning over a filtered preview uses the frozen-scope and exact-count behaviour from WORK-008, and approval is an explicit separate action.
-      - The preview works with the library mounted read-only and writes nothing.
-      - Performance is acceptable and bounded against a large-library fixture, with the measured figure recorded in the release's verification bar per CONTRIBUTING.md Definition of done.
-      - make verify passes, with frontend tests for the live sample, the collision block and the unchanged-path marking.
-    remaining: Whole item; nothing built.
-    dependencies: [WORK-013, WORK-009]
-    suggested_agents: [frontend-developer, test-engineer]
-    evidence: docs/PRD.md §5.6 EXEC-01
-    done_in: []
-
   # -------------------------------------------------------------------------
   # Maintenance (REQ-012). PRD milestone 0.8. JOB-01..03 already shipped in
   # 0.1 and 0.2; only the recurring and egress halves remain.
@@ -696,46 +435,6 @@ items:
     evidence: docs/work/active-release.md 0.3.5 deferred item "_stream_digest reads subprocess stderr only after stdout EOF - a latent deadlock"; backend/trackledger/analysis/decoded.py; ADR-0023
     done_in: []
 
-  - id: WORK-029
-    source_request: null
-    source_release: v0.3.5
-    title: Record that a bare pytest run resets whichever database is listening on the development port
-    type: chore
-    capability: Test harness
-    status: ready
-    priority: low
-    confidence: high
-    summary: >-
-      WORK-024 gave backend/tests/database_probe.py a fallback to the development database the
-      Makefile composes, so that `make test` and a direct `pytest` agree on what to probe. That
-      fallback is a project-level behaviour change and not only an implementation detail: with the
-      environment variable unset, a direct `pytest` run now resets the public schema of whatever is
-      listening on the development port instead of skipping. The port is non-standard precisely to
-      avoid collisions and the credentials must also match, so the behaviour is defensible - but it
-      is currently recorded only in a module docstring, where nobody looking for the project's
-      testing rules will find it. A standalone ADR would be too much for it; a short paragraph in
-      the document CONTRIBUTING.md designates as the testing policy is the right weight, and
-      test-engineer and the 0.3.5 release coordinator agreed on that. One thing is deliberately NOT
-      in scope - a test asserting the probe constant equals the URL the Makefile composes. It was
-      proposed by test-engineer and declined with reasons during 0.3.5: if the constant drifts,
-      integration tests skip and the skip count prints in every run, so the hazard is already loud,
-      unlike the CI-wording pin that was accepted because it guards against a silent pass. Do not
-      add it without reversing that decision explicitly.
-    acceptance:
-      - The project's testing notes state plainly that with the test-database URL unset, a direct pytest run falls back to the development database rather than skipping, and resets its public schema.
-      - The note names the port and credentials that fallback targets and says why the port is non-standard, so a reader can tell whether their own database is at risk.
-      - The note lives in CONTRIBUTING.md, which docs/work/project.yml designates as this project's testing policy document, not only in the module docstring where it already is. principal-architect owns that file.
-      - The existing comments in backend/tests/database_probe.py and the Makefile still explain the duplication and now point at the note rather than repeating it.
-      - Per CONTRIBUTING.md's definition of done, documentation matches the code. No test is required for this item and none is expected.
-    remaining: >-
-      Whole item; nothing built. No longer waiting on an owner: principal-architect owns
-      CONTRIBUTING.md in docs/work/project.yml as of the December 2026 roster refresh, and the
-      manifest comment on that entry names this item as the reason.
-    dependencies: []
-    suggested_agents: [principal-architect]
-    evidence: docs/work/active-release.md 0.3.5 deferred item "The probe's default database URL is pinned to the Makefile only by two comments"; backend/tests/database_probe.py; Makefile
-    done_in: []
-
   # -------------------------------------------------------------------------
   # Investigation needed before either ask can be specified. Both are spikes:
   # they produce a document under docs/spikes and ship nothing.
@@ -828,7 +527,7 @@ items:
     title: Offer the rest of the Identity fields as catalogue columns
     type: feature
     capability: Catalogue
-    status: needs-refinement
+    status: ready
     priority: medium
     confidence: medium
     summary: >-
@@ -852,7 +551,16 @@ items:
       - The column registry's existing compile-time exhaustiveness check still holds: adding a field to the payload type fails tsc, and therefore `make verify`, until the registry declares how to show it. This is the testable form of WORK-023's "offerable without a UI change" criterion, which was not literally satisfiable - a column needs a label, width, formatter, CAT-04 treatment and ADR-0015 codec context, none of it derivable from a payload. Use this wording rather than the original.
       - Cross-page selection scope, exact counts and pagination are unchanged by the new columns; a test asserts a selection survives selecting one of them.
       - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run, and tests cover the new fields' unavailable-value treatment and the no-cost-when-unselected case.
-    remaining: Whole item; nothing built. The payload route is the open question and is the architect's to settle first.
+    remaining: >-
+      Whole item; nothing built. Promoted from needs-refinement to ready at 0.3.11 closeout
+      without changing a criterion, because the item was already specified and was being held
+      for a decision that belongs inside it rather than before it. The payload route is still
+      open, but it is open the way every consult_before trigger is: criterion two names the
+      decision, names the alternatives, and requires the measured cost it was chosen against,
+      and principal-architect is first in suggested_agents so the release briefs that agent
+      before the implementers. Nothing a planning session can add would narrow it further - only
+      a measurement against the real response can, and taking that measurement is the work.
+      Confidence stays medium for that reason: the scope is certain, the route is not.
     dependencies: []
     suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
     evidence: docs/work/active-release.md 0.3.10 deferred items "The Identity column group is only partly deliverable" and "WORK-023's 'a field the scanner records becomes offerable without a UI change listing it by hand' is not literally satisfiable"; docs/work/requests.md REQ-020; frontend/src/api.ts FileDetail and CatalogueFile; frontend/src/components/FileDetailDrawer.tsx
@@ -892,125 +600,351 @@ items:
     evidence: docs/work/active-release.md 0.3.10 deferred item "Two ad-hoc localStorage call sites were deliberately left alone"; docs/adr/0027-client-side-user-preferences.md Consequences, "Follow-up, falling due in a later release"; frontend/src/preferences.ts
     done_in: []
 
-  - id: WORK-039
+  # -------------------------------------------------------------------------
+  # Findings from the 0.3.11 release, triaged at closeout. Each carries
+  # source_release and no source_request: nobody asked for these, they were
+  # found while delivering something else. That pairing is what makes the
+  # unasked-for work auditable, so do not add a request after the fact.
+  #
+  # Test criteria below are written against CONTRIBUTING.md's "What earns a
+  # test" section, added in 0.3.11: a test earns its place when a plausible
+  # mistake in the behaviour it asserts would make it fail and would not
+  # already make another test fail first. Several of these items therefore
+  # say explicitly that no test is expected, which is a decision rather than
+  # an omission.
+  # -------------------------------------------------------------------------
+
+  - id: WORK-043
     source_request: null
-    source_release: v0.3.10
-    title: Close the two gaps 0.3.10 left in what the frontend tests can reach
-    type: audit
-    capability: Test harness
+    source_release: v0.3.11
+    title: Correct ADR-0028's false claim that the catalogue table already scrolls horizontally
+    type: docs
+    capability: Catalogue
     status: ready
     priority: medium
     confidence: high
     summary: >-
-      0.3.10 found two places where the frontend tests cannot reach the behaviour they are
-      supposed to cover, and fixed neither, because both would have been scope creep on a badge
-      item. They are one sitting of work for one owner and they share a cause. First, the central
-      theme's Drawer and Modal overrides have never been under test: the harness at
-      frontend/tests/support/app.tsx mounted MantineProvider with no theme prop while its own
-      docstring claimed to match main.tsx, so every override shipped untested. WORK-036 made them
-      testable by exporting the theme and having the harness import it - the docstring is now true
-      - but added no tests for the footer-offset behaviour itself. Second, four of the longest
-      badge labels REQ-033 names cannot be produced by the fixture library at all - "Automatically
-      matched", "you judged: <verdict>", "changed since reviewed" and "Degraded" - because the 50
-      files in fixtures/music never reach an auto-matched or hand-judged pair, a stale review or a
-      degraded verdict. Those four were verified by a test asserting rendered text, which is the
-      stronger check for text, but nobody has seen them laid out at 390 pixels, and the one real
-      clipping 0.3.10 fixed only showed up as a measurement at that width.
+      docs/adr/0028 states the catalogue table "already scrolls horizontally there" at 390 pixels
+      and reasons from that premise to the conclusion that growing a badge inside an
+      already-scrolling table is not a new failure. The premise is false: the table has no scroll
+      container and its state badge column cannot be reached at 390 at all, which WORK-042 fixes.
+      The claim sits at line 74 after the ADR rewrite of 2026-12-07, which moved it from line 94
+      and left it unchanged - so the rewrite is not a fix and the correction is still outstanding.
+      To the ADR's credit, the same paragraph tells the implementer to measure rather than take
+      the arithmetic as verification, which is how this was found.
+      Whether to correct the record in place or supersede it is principal-architect's call, not
+      this item's. Runs after WORK-042 so the record states the resolved position rather than
+      predicting it.
     acceptance:
-      - Tests cover the Drawer and Modal footer-offset overrides in the central theme, asserting the offset behaviour rather than merely that the components render. The theme-importing harness is used, so a future removal of the theme prop fails these tests.
-      - The fixture set, or a seeded review state the tests can establish, reaches the four badge states the fixture library cannot produce today - an automatically matched pair, a pair with a recorded owner verdict, a file whose review has gone stale, and a degraded quality verdict.
-      - With those states reachable, each of the four labels is asserted to render in full, and the manual check at 1440, 1024, 768 and 390 pixels that 0.3.10 could not perform is performed and its result recorded.
-      - No real music is added. Fixtures stay synthetic and under fixtures/, per PRD §7 and CONTRIBUTING.md's safety rules.
-      - Nothing is written to docs/TEST_DEBT.md as part of this item, and the two entries already there for these gaps - the 0.3.10 P1 entry on badge and row-height layout, and the P2 entry on the untested Drawer and Modal overrides - are closed rather than amended. REQ-037 is an open ask to settle that file and delete it, so adding to it is the habit this release exists to end.
-      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run.
+      - ADR-0028 no longer asserts that the catalogue table scrolls horizontally at 390 pixels when it did not. The reasoning that rested on that premise is re-stated against what was actually true.
+      - The correction records that the premise was false when written, rather than quietly reading as though it had always said the new thing. An ADR is a record of what was decided, so a silent edit costs more than the error.
+      - Whether this is an in-place correction or a superseding record is decided and the reason stated. If superseded, docs/adr/README.md's index line is updated for both records and states the decision rather than only the title.
+      - No test. This is a document, and CONTRIBUTING.md's "What earns a test" has nothing to assert here.
+      - Per CONTRIBUTING.md's definition of done, documentation matches the code - which here means it matches the code as WORK-042 leaves it.
     remaining: Whole item; nothing built.
-    dependencies: []
-    suggested_agents: [test-engineer]
+    dependencies: [WORK-042]
+    suggested_agents: [principal-architect]
     evidence: >-
-      docs/work/active-release.md 0.3.10 deferred items on the untested Drawer and Modal theme
-      overrides and on the four badge states the fixture library cannot reach;
-      frontend/tests/support/app.tsx; frontend/src/theme.ts;
-      docs/adr/0028-the-theme-is-a-shared-module-and-overrides-are-bounded.md
+      docs/work/active-release.md 0.3.11 deferred item on the catalogue table scroll container;
+      docs/adr/0028-the-theme-is-a-shared-module-and-overrides-are-bounded.md line 74
     done_in: []
 
-  # -------------------------------------------------------------------------
-  # Refined from REQ-037. Split because the two halves have different shapes:
-  # WORK-040 is judgement applied 39 times, WORK-041 is a mechanical cleanup
-  # that cannot start until the first has settled what the file still says.
-  # -------------------------------------------------------------------------
-
-  - id: WORK-040
-    source_request: REQ-037
-    source_release: null
-    title: Decide each outstanding test-debt entry on its merits, and write the ones that earn it
-    type: audit
-    capability: Test harness
-    status: ready
-    priority: medium
-    confidence: high
-    summary: >-
-      docs/TEST_DEBT.md is 517 lines holding 39 entries ranked P0/P1/P2 in its own scheme, and it
-      has become a place things are added to rather than taken off. Go through it once, entry by
-      entry, and decide which of those tests would actually catch something worth catching. Write
-      those. Drop the rest, recording the decision for each one so the judgement is on the record
-      rather than implied by a deletion. The owner's framing matters for how to judge: the list
-      was a device for reaching a proof of concept quickly - agents were told to log a test rather
-      than stop and write it, so no single test could hold up the build-out - and with a standing
-      agent team that reason is gone, because the test engineer writes whatever tests it judges
-      normal and necessary as part of the work. So the bar is not "would this test be nice to
-      have" but "does this catch something the suite would otherwise miss". Several sections are
-      already marked Resolved or Closed by a release and need confirming rather than deciding.
-      Note before starting that the 0.3.10 branch already carried an edit to this file and new
-      frontend tests, so some entries may be addressed already.
-    acceptance:
-      - Every entry in docs/TEST_DEBT.md has an explicit recorded outcome - a test written, or dropped with a stated reason, or confirmed already covered by a test that exists. No entry is left undecided.
-      - The entries marked Resolved or Closed by a release are verified against the suite as it stands rather than taken on trust, and any that are not in fact covered are decided like the rest.
-      - Each test written covers the behaviour the entry named, including its failure paths, per CONTRIBUTING.md's definition of done. A test that only asserts a component renders does not close an entry that named a behaviour.
-      - The count is reported - entries in, tests written, entries dropped, entries already covered - so the result is legible as a decision rather than as a file edit.
-      - No real music is committed and fixtures stay synthetic and under fixtures/, per PRD §7 and CONTRIBUTING.md's safety rules.
-      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run. The backend and frontend test counts before and after are both recorded.
-      - Entries whose outcome is a test that cannot be written in the current harness - no browser-driven runner, so no layout or geometry assertions - are dropped with that as the stated reason and with REQ-038 cited, which is the open question of whether to build the Playwright layer docs/TECHNICAL_ARCHITECTURE.md §11 already specifies. This item is deliberately not blocked on that answer and proceeds either way; citing it keeps the decision visible instead of absorbing it as a silent refusal.
-    remaining: Whole item; nothing built.
-    dependencies: []
-    suggested_agents: [test-engineer]
-    evidence: docs/work/requests.md REQ-037; docs/TEST_DEBT.md; CONTRIBUTING.md Definition of done
-    done_in: []
-
-  - id: WORK-041
-    source_request: REQ-037
-    source_release: null
-    title: Retire the test-debt list and clear what points at it
-    type: chore
+  - id: WORK-045
+    source_request: null
+    source_release: v0.3.11
+    title: Move the shared API test fixtures into conftest.py and drop the F811 suppression
+    type: refactor
     capability: Test harness
     status: ready
     priority: low
     confidence: high
     summary: >-
-      Once WORK-040 has settled every entry, the list itself goes - the owner has approved
-      deleting the file outright, so no emptied copy is kept in the archive. Deleting it is not
-      just an rm, because the path is referenced from several places and they are not all
-      generated. docs/work/project.yml names it as an owned path under test-engineer, and all six
-      files under .claude/agents are generated from that manifest; the owner expects to handle
-      those by removing the path and re-running /work-init, which no agent may do, since the work
-      model forbids editing the manifest as a side effect of anything else. The rest need editing
-      by hand - three backend test modules cite it by name (test_long_fingerprint.py,
-      test_jobs_integration.py, test_compose_safety.py) and docs/work/active-release.md mentions
-      it. docs/adr/0012 also cites it, and that one is deliberately left as written: an ADR is a
-      record of what was decided at the time, and rewriting it to hide a file that existed then
-      would be falsifying the record rather than tidying it.
+      backend/tests/test_badge_state_reach.py shares fixtures by importing them from another test
+      module, which ruff reads as redefinition, so the file carries a file-level
+      `# ruff: noqa: F811` to silence it. It works and the exception is commented. The cleaner
+      shape is to move api_settings, client and seeded into backend/tests/conftest.py so both
+      modules take them from there and the suppression goes away.
+      Offered to WORK-040 as an optional cleanup during 0.3.11 and declined for want of time, by
+      agreement rather than oversight - it appears twice in that release's deferred block for that
+      reason, once as the finding and once as the thing deliberately left.
     acceptance:
-      - The three backend test modules no longer direct a reader to docs/TEST_DEBT.md. Where a comment was carrying real information about a gap, that information stays in the comment rather than being deleted with the pointer.
-      - docs/adr/0012 is left unchanged, and the reason is stated in the commit message - it is a decision record, and the reference is history rather than a live pointer.
-      - docs/work/active-release.md no longer references the file. If a release is in flight when this runs, that edit waits for closeout rather than touching a running release's record.
-      - docs/TEST_DEBT.md is deleted, and the deletion happens last, after the references above are cleared and after the owner has removed the path from docs/work/project.yml and re-run /work-init so the generated agent briefs no longer name it. The implementer requests that owner step explicitly and waits for it rather than deleting a path the manifest still claims.
-      - Nothing is added to the archive. The owner's decision is that no retired copy is kept, so the file is deleted rather than moved.
-      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run, and documentation matches the code. No test is required for this item and none is expected.
-    remaining: >-
-      Whole item; nothing built. Cannot complete until WORK-040 has settled the entries and until
-      the owner has removed the path from docs/work/project.yml and re-run /work-init - that step
-      is the owner's by construction and is named in the criteria rather than left to be
-      discovered.
-    dependencies: [WORK-040]
+      - api_settings, client and seeded live in backend/tests/conftest.py, and both modules that use them take them from there rather than by importing across test modules.
+      - "The file-level `# ruff: noqa: F811` in test_badge_state_reach.py is gone, and no new suppression replaces it anywhere."
+      - No test changes its meaning. This is a move, so the same assertions pass against the same behaviour - the backend test count before and after is recorded and is unchanged except for any test this item deliberately removes.
+      - No new test. There is no new behaviour here and CONTRIBUTING.md's "What earns a test" excludes asserting that a fixture is in a particular file.
+      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run.
+    remaining: Whole item; nothing built.
+    dependencies: []
     suggested_agents: [test-engineer]
-    evidence: docs/work/requests.md REQ-037; docs/TEST_DEBT.md; docs/work/project.yml test-engineer owns; docs/adr/0012
+    evidence: >-
+      docs/work/active-release.md 0.3.11 deferred items on the F811 fixture sharing, recorded both
+      as a finding and as work deliberately left undone; backend/tests/test_badge_state_reach.py;
+      backend/tests/conftest.py
+    done_in: []
+
+  - id: WORK-046
+    source_request: null
+    source_release: v0.3.11
+    title: Delete the dead pk_uuid_column helper
+    type: chore
+    capability: Catalogue
+    status: ready
+    priority: low
+    confidence: high
+    summary: >-
+      pk_uuid_column in backend/trackledger/persistence/base.py is referenced nowhere. Found and
+      verified during 0.3.11. A deletion, nothing more.
+    acceptance:
+      - pk_uuid_column is removed from backend/trackledger/persistence/base.py.
+      - Nothing references it. Established by searching the tree rather than assumed, and the search is stated in the commit message.
+      - No migration results, and `alembic check` reports no new upgrade operations - the helper builds a column declaration and is used by no model, so removing it must not change the schema. If it does, stop: something does reference it and the premise of this item is wrong.
+      - No test. CONTRIBUTING.md's "What earns a test" excludes a test for behaviour that no longer exists, and `make verify` already fails on an unresolved reference.
+      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [backend-developer]
+    evidence: >-
+      docs/work/active-release.md 0.3.11 deferred item on pk_uuid_column;
+      backend/trackledger/persistence/base.py
+    done_in: []
+
+  - id: WORK-047
+    source_request: null
+    source_release: v0.3.11
+    title: Establish whether the JSON log renderer's depth limit is reachable, then defend it or record that it is not
+    type: bug
+    capability: Developer tooling
+    status: ready
+    priority: low
+    confidence: medium
+    summary: >-
+      The JSON log renderer raises RecursionError before redaction runs, on a structure around
+      5,000 deep. WORK-040 covered _redact_value directly instead, so redaction itself is tested,
+      but the renderer's own depth limit is not defended. The question to settle first is whether
+      that is reachable in practice: nothing in the application is known to build structures that
+      deep, and if nothing can, the honest outcome is a recorded finding rather than a guard
+      nobody needs. Confidence is medium for that reason - the work depends on what the first
+      step finds.
+      Sequenced deliberately as establish-then-act rather than as a fix, because the failure mode
+      of guessing here is a defensive depth limit added to a path that cannot reach it, which
+      costs a branch in every log line for nothing.
+    acceptance:
+      - Whether a structure deep enough to raise RecursionError can reach the renderer from the application is established by tracing what actually reaches it, and the finding is stated either way.
+      - If it is reachable, the renderer fails safely rather than raising before redaction runs, so a deep structure can never route unredacted content anywhere. A test covers that path, and it earns its place because redaction is a safety property and a plausible mistake in it would not be caught by the existing _redact_value tests.
+      - If it is not reachable, no guard is added. The finding is recorded where a later reader will meet it - a comment at the renderer saying why the limit is undefended and what would change that - and the item closes as done with that outcome rather than being left open.
+      - No test is written for library recursion behaviour. CONTRIBUTING.md's "What earns a test" excludes asserting what Python does at its recursion limit.
+      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [backend-developer]
+    evidence: docs/work/active-release.md 0.3.11 deferred item on the JSON log renderer's depth limit
+    done_in: []
+
+  # -------------------------------------------------------------------------
+  # Refined from REQ-039 at 0.3.11 closeout. Deliberately one item rather
+  # than a backend half and a frontend half: the request's own framing is
+  # that where the gap sits - workers recording too little, the query
+  # exposing too little, or the interface not showing what exists - has to be
+  # established first, and a frontend item cannot be specified before that
+  # answer. REQ-040 waits on this shipping.
+  # -------------------------------------------------------------------------
+
+  # -------------------------------------------------------------------------
+  # Found by 0.4.0
+  # -------------------------------------------------------------------------
+
+  # -------------------------------------------------------------------------
+  # Found by 0.4.1
+  # -------------------------------------------------------------------------
+
+  - id: WORK-055
+    source_request: null
+    source_release: v0.4.1
+    title: Count every accepted answer a simulation could not use, and drop a reason nothing can produce
+    type: bug
+    capability: Planning
+    status: ready
+    priority: low
+    confidence: medium
+    summary: >-
+      Two small gaps in backend/trackledger/planning/evaluate.py. _count_unused_acceptances skips an
+      accepted suggestion whose target revision is in no settlement set, though its docstring says
+      unused acceptances are reported, so the owner is not told. And surviving_copy_quality_undecided
+      appears unreachable, because only a two-member pair can be quality-incomparable and then no
+      removal has a second survivor. Take these with the next change that bumps EVALUATOR_VERSION,
+      since every bump ends all approvals.
+    acceptance:
+      - An accepted suggestion that no settlement set could use is counted among the held reasons.
+      - surviving_copy_quality_undecided is shown reachable and tested, or removed.
+      - EVALUATOR_VERSION is bumped only if a stored conclusion changes. make verify passes.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [backend-developer, test-engineer]
+    evidence: 0.4.1 release findings
+    done_in: []
+
+  - id: WORK-056
+    source_request: null
+    source_release: v0.4.1
+    title: Load each page's code when it is opened, to bring the bundle under its limit
+    type: maintenance
+    capability: UI foundations
+    status: ready
+    priority: low
+    confidence: medium
+    summary: >-
+      The interface ships as one 705 kB script, over the 700 kB warning limit in
+      frontend/vite.config.ts, and every further screen adds to it. Loading pages on demand is the
+      likely answer and is a new cross-cutting pattern, so principal-architect agrees it first.
+    acceptance:
+      - The build gives no chunk-size warning, without raising the limit.
+      - A page that fails to load, for example after a deployment replaces its file, says so and offers a reload rather than going blank.
+      - make verify passes.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [principal-architect, frontend-developer, test-engineer]
+    evidence: 0.4.1 release finding; frontend/vite.config.ts
+    done_in: []
+
+  # -------------------------------------------------------------------------
+  # Found by 0.4.2
+  # -------------------------------------------------------------------------
+
+
+  # -------------------------------------------------------------------------
+  # Found by 0.4.3
+  # -------------------------------------------------------------------------
+
+  - id: WORK-059
+    source_request: null
+    source_release: v0.4.3
+    title: Correct three small untruths in the development tooling
+    type: maintenance
+    capability: Developer tooling
+    status: ready
+    priority: low
+    confidence: high
+    summary: >-
+      The Makefile and compose.dev.yaml both read DEV_DB_PORT, so exporting it moves both databases to
+      one port. The Makefile help for dev-db-stop, dev-db-shell, dev-db-reset and migrate says
+      "development database" but acts on the disposable test one. In .env.example,
+      TRACKLEDGER_MEDIA_CONCURRENCY and TRACKLEDGER_PEAKS_* sit under "Local development only" although
+      they are ordinary settings.
+    acceptance:
+      - Exporting one variable can no longer put the development and test databases on one port.
+      - The help text names the database each target acts on, and the settings sit in the right section.
+      - make verify passes.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [devops-engineer]
+    evidence: 0.4.3 release finding
+    done_in: []
+
+  # -------------------------------------------------------------------------
+  # Split from WORK-014 when 0.4.5 was planned
+  # -------------------------------------------------------------------------
+
+  - id: WORK-060
+    source_request: REQ-008
+    source_release: v0.4.4
+    title: Plan and approve moves from a path preview
+    type: feature
+    capability: Organisation
+    status: ready
+    priority: medium
+    confidence: medium
+    summary: >-
+      The half of WORK-014 that turns a preview into proposals. Held back from 0.4.5 because moves added
+      naively break existing rules - in a prototype one simulation retired all 50,001 of them, and a
+      third contradicted a removal - and because nothing can move before 0.7 while 0.5 will change the
+      tags paths are built from, so moves approved now would mostly lapse. ADR-0052 records the design.
+      Best taken after the 0.5 metadata work and before 0.7.
+    acceptance:
+      - From a preview, optionally filtered, the owner plans moves for an exact stored count. It is refused if anything it rests on has changed. Planning approves nothing.
+      - Clashing files are named, and planning needs them settled or explicitly left where they are. A plan cannot be approved while an unresolved collision remains, including one that appeared after planning, verified by test.
+      - Approval is a separate explicit action using the existing bulk preview and exact count.
+      - A simulation neither creates nor retires moves. Planning, approving or withdrawing moves changes no tag, artwork or removal approval.
+      - A move stops counting, with its reason, when its tag approvals, its file, the saved template or its destination changes, or while its file may be removed. Planning again with the same result keeps the approval.
+      - In a batch, moves come after tag changes and removals, each waits for whatever empties its destination, and files that would swap places are a clash.
+      - Stage counts show moves separately, so thousands do not swamp other work.
+      - It works on a read-only mount and writes nothing to the library. make verify passes.
+    remaining: Whole item; nothing built.
+    dependencies: [WORK-013, WORK-014]
+    suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.6 EXEC-01; docs/adr/0052
+    done_in: []
+
+  - id: WORK-061
+    source_request: null
+    source_release: v0.4.4
+    title: Make job and scan records say only what happened
+    type: bug
+    capability: Job operations
+    status: ready
+    priority: medium
+    confidence: high
+    summary: >-
+      Small untruths found in 0.4.4. Stopping a worker during a scan or analysis, as every upgrade does,
+      records the job as succeeded although it stopped early; a simulation stays running until its lease
+      expires. A failed or cancelled scan's counts include up to 49 files that were rolled back. A
+      completed scan that finds no files still reads "No scan has finished yet". Error text with an
+      unquoted path outside the library keeps the words after a space in its last part.
+    acceptance:
+      - A job stopped by a worker shutdown is never recorded as succeeded, and says it was interrupted. Shown by a real SIGTERM for a scan, an analysis and a simulation.
+      - A scan's counts match what was saved, whatever way it ended.
+      - An empty library that has been scanned says so on the Overview.
+      - No part of a path outside the library survives in shown error text.
+      - make verify passes.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [backend-developer, test-engineer]
+    evidence: 0.4.4 release findings
+    done_in: []
+
+  - id: WORK-062
+    source_request: REQ-007
+    source_release: v0.4.5
+    title: Notice a swapped library mount when a batch is confirmed
+    type: bug
+    capability: Planning
+    status: ready
+    priority: medium
+    confidence: high
+    summary: >-
+      Found by the WORK-012 audit against WORK-010. Confirming a batch checks every file against the last
+      scan but not that the library mount is still the one that was scanned, which analysis does check.
+      Nothing can be carried out yet, so no file is at risk. The second half of the gap, a file changed on
+      disk since the last scan, belongs to the 0.7 pre-flight (EXEC-02) and should be stated there.
+    acceptance:
+      - Confirming a batch while the library's mount identity differs from the scanned one is refused with a reason, verified by test.
+      - Changing between read-only and read-write is still not treated as a different mount.
+      - The Batch page says that files are checked against the last scan, and when that was.
+      - make verify passes.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [backend-developer, frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.5 PLAN-09, §5.6 EXEC-02; 0.4.5 audit
+    done_in: []
+
+  - id: WORK-063
+    source_request: null
+    source_release: v0.4.4
+    title: Make exclusions and change notices match what is really on disk
+    type: bug
+    capability: Scanning
+    status: ready
+    priority: low
+    confidence: high
+    summary: >-
+      Two small faults found while planning 0.4.4 and 0.4.5. A scan exclusion matches exact capitals only,
+      so on a share that ignores case "incoming" does not exclude "Incoming". And the "Simulate again"
+      notice ignores changes saved by a scan that was interrupted, because it looks only at completed ones.
+    acceptance:
+      - An exclusion that differs from the folder only in capitals or accent form excludes it, and the docs say so.
+      - Files changed by an interrupted scan make the simulation read as behind.
+      - make verify passes.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [backend-developer, test-engineer]
+    evidence: 0.4.4 and 0.4.5 design findings
     done_in: []

@@ -35,9 +35,13 @@ import pytest
 from sqlalchemy import event, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
+from trackledger.analysis import reservations
 from trackledger.jobs import queue
 from trackledger.jobs.worker import Worker
+from trackledger.persistence.analysis import AnalysisRun, OperationKind
+from trackledger.persistence.catalogue import Library, ScanRun
 from trackledger.persistence.models import Job, JobEvent, JobState, WorkerHeartbeat
+from trackledger.persistence.planning import SimulationRun
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -537,6 +541,72 @@ class TestClaimQueryPlan:
 # ---------------------------------------------------------------------------
 # Running workers: cancellation and SIGTERM stop at a boundary
 # ---------------------------------------------------------------------------
+
+
+def _library(factory: sessionmaker[Session]) -> UUID:
+    with factory() as session, session.begin():
+        library = Library(name="Runs", root_path="/nowhere")
+        session.add(library)
+        session.flush()
+        return library.id
+
+
+def _add_runs(factory: sessionmaker[Session], library_id: UUID, job_id: UUID) -> list[Any]:
+    """One record of each kind, left ``running`` for ``job_id``."""
+    runs = [
+        ScanRun(library_id=library_id, job_id=job_id, mode="full"),
+        AnalysisRun(library_id=library_id, job_id=job_id, mode="full"),
+        SimulationRun(library_id=library_id, job_id=job_id, evaluator_version="1"),
+    ]
+    with factory() as session, session.begin():
+        session.add_all(runs)
+    return runs
+
+
+def _statuses(factory: sessionmaker[Session], runs: list[Any]) -> list[str]:
+    with factory() as session:
+        return [session.get_one(type(run), run.id).status for run in runs]
+
+
+class TestInterruptedRuns:
+    def test_maintenance_closes_a_dead_workers_runs_and_no_live_ones(
+        self,
+        factory: sessionmaker[Session],
+        integration_settings: Settings,
+        migrated_engine: Engine,
+    ) -> None:
+        library_id = _library(factory)
+        dead_id, live_id, cancelling_id = _enqueue(factory, 3)
+        for _ in range(3):
+            assert _claim(factory) is not None
+        with factory() as session, session.begin():
+            queue.cancel(session, cancelling_id)
+        dead = _add_runs(factory, library_id, dead_id)
+        alive = _add_runs(factory, library_id, live_id) + _add_runs(
+            factory, library_id, cancelling_id
+        )
+        _expire_lease(factory, dead_id)
+
+        Worker(integration_settings, POOL, engine=migrated_engine)._maintain()
+
+        assert _statuses(factory, dead) == ["failed"] * 3
+        assert _statuses(factory, alive) == ["running"] * 6
+        with factory() as session:
+            assert "Interrupted" in (session.get_one(ScanRun, dead[0].id).error or "")
+
+    def test_taking_the_library_closes_the_run_a_retried_job_left_behind(
+        self, factory: sessionmaker[Session]
+    ) -> None:
+        """The job reads as running again, so only the reservation shows the run is dead."""
+        library_id = _library(factory)
+        (job_id,) = _enqueue(factory)
+        assert _claim(factory) is not None
+        earlier = _add_runs(factory, library_id, job_id)
+
+        with factory() as session, session.begin():
+            reservations.acquire(session, library_id, OperationKind.SCAN, lease_seconds=60)
+
+        assert _statuses(factory, earlier) == ["failed"] * 3
 
 
 @pytest.fixture

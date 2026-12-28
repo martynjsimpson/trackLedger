@@ -253,12 +253,13 @@ class OperationKind(StrEnum):
     """Operations that reserve a library.
 
     A scan rewriting revisions underneath a running analysis is the hazard this
-    exists to prevent, so both kinds take the same reservation.
+    exists to prevent, so every kind takes the same reservation.
     See [ADR-0019](../../../docs/adr/0019-one-library-operation-at-a-time.md).
     """
 
     SCAN = "scan"
     ANALYSIS = "analysis"
+    SIMULATION = "simulation"
 
 
 def _enum_check(column: str, enum: type[StrEnum], name: str) -> CheckConstraint:

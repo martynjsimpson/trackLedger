@@ -15,6 +15,239 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+## 0.4.5 — See how your library would be named
+
+Choose a folder and filename pattern and see where every track would end up, using the tags you have
+approved. **Nothing is renamed or moved**, and TrackLedger cannot do that yet. This completes the
+Planning milestone: the whole plan can be made and confirmed on a read-only library.
+
+### Check before upgrading
+
+- **Back up the database first, as you always should. Going back needs that backup this time.** 0.4.4
+  refuses to start on a database 0.4.5 has upgraded. Reversing the upgrade by hand is not enough once
+  you have saved a template: every simulation would then fail.
+- The database gains three tables. Your approvals, proposals and batch are kept.
+
+### Added
+
+- **A Naming page.** Pick from ready-made folder shapes and filename styles, or write your own pattern.
+  Sample names update as you type, and a pattern with a mistake says what is wrong.
+- **A preview of the whole library**: each track's place now, where it would be, and which would not
+  change. It says which approved changes it used and what has changed since.
+- **Clashes are named, never settled for you.** Tracks that would get the same name, or names differing
+  only in capitals or accents, are listed with the files involved. Nothing is numbered or overwritten.
+- Saving a pattern ends no approval, and no simulation is needed afterwards.
+
+### Good to know
+
+- A track with no title is left where it is, because its filename may be all that names it.
+- Folders that differ only in capitals, such as "DJ Shadow" and "Dj Shadow", count as a clash.
+- Turning a preview into moves you can approve comes later, once missing tags can be filled in.
+
+### Changed
+
+- A slow request now has three minutes, not one, before the page gives up on it.
+- Settings no longer lists features that have already arrived as still to come.
+
+## 0.4.4 — Where the cleanup stands
+
+The Overview now says how far the cleanup has got and suggests what to do next. A failed job tells you
+what went wrong, in words you can copy.
+
+### Check before upgrading
+
+- Nothing to change, and the database is not altered.
+- A request that takes the database longer than 30 seconds is now really stopped, with a message. That
+  limit was always intended but wore off after a connection's first use. Scans, analyses and
+  simulations have no limit, as before in practice.
+
+### Added
+
+- **Six counts on the Overview**, from files not yet checked to approved changes, each opening the list
+  behind it.
+- **A suggested next step, with its reason.** It only opens the right page. You can still do anything in
+  any order, and there is nothing to set up.
+- **What is left**, now and once approved changes are made. Verified results are kept apart and read
+  "Not available yet", because nothing can be carried out yet.
+- **"What went wrong" on a failed job**: what it was working on, how far it got, the error and when. A
+  Copy button works over plain http too.
+- Proposals can be filtered by where they stand, and the Catalogue by files not yet checked for
+  duplicates.
+
+### Fixed
+
+- Error text no longer shows database addresses, passwords or paths outside your library. Job, scan,
+  analysis and simulation errors could.
+- A scan or analysis you cancelled no longer ends up recorded as failed.
+- A first duplicate check that was cancelled or failed no longer reads as "0 identical copies".
+- The list of possible duplicates opens quickly straight after a first analysis of a large library.
+- Several pages now show an error they used to hide.
+- Proposals no longer shows two warnings with the same button.
+
+## 0.4.3 — Confirming a batch
+
+You can now gather everything you have approved into one fixed list, review it, and confirm it.
+**Confirming records your decision and changes no files.** Nothing can carry a batch out yet, and a
+confirmed batch does not start by itself.
+
+### Check before upgrading
+
+- The database gains two tables. Your approvals and proposals are kept.
+- Only if you run TrackLedger from source with `compose.dev.yaml`: its database now defaults to port
+  55433. Set `DEV_DB_PORT` in `.env` to choose another. `DEV_MUSIC_PATH`, `DEV_DB_DATA_PATH` and
+  `DEV_ASSETS_PATH` are gone from `.env.example`, because they never did anything.
+
+### Added
+
+- **A Batch page.** It shows what is ready, what is left out and why, and then the full list in the
+  order it would be carried out: how many changes of each kind, which files, and what depends on what.
+- **The list is fixed when you put it together.** Later approvals are not added, and you are told how
+  many there are. If a file, rule or decision behind it changes, the page says which, and the batch
+  cannot be confirmed until you put together a new one.
+- If a proposal you approved contradicts another, you are asked to settle that first. Contradictions
+  you have not approved either side of do not hold anything up.
+- **You can always back out.** Discard a draft or withdraw a confirmation at any time. Your approvals
+  are kept.
+
+### Fixed
+
+- A scan cut short because its worker stopped, for example during a restart, no longer shows as
+  running for ever and blocks the scan buttons. It is marked as interrupted within about two minutes,
+  and you can start another. The same goes for analyses and simulations.
+- A job whose worker stopped while cancelling now finishes as cancelled.
+
+### Measured
+
+- On a development Mac, a batch of 50,000 changes takes about 8 s to put together and 5 s to confirm.
+  Not measured on a NAS, where it will be slower.
+
+## 0.4.2 — What your approvals add up to
+
+You can now see the library as it is, as it would be with what you have approved, and with every
+proposal applied. Still nothing carries a plan out, and no music file is changed. Your approvals
+from 0.4.1 are kept.
+
+### Check before upgrading
+
+- **Settings you have already set may start to work.** Thirteen documented analysis settings never
+  reached the containers. If you set any of them, they now take effect. A value outside the allowed
+  range was ignored before and now stops the service starting, with a message naming it. Changing a
+  fingerprint or text threshold means earlier results are worked out again. If you never set them,
+  nothing changes.
+- Some approvals may show **Needs revalidation** straight away, where copies have changed since your
+  last simulation. Simulate again to clear it.
+
+### Added
+
+- **Three views of the catalogue:** as it is now, with approved changes, and with every proposal.
+  Search, filters, sorting and "Select all matching" follow the view you are in. Projected views say
+  so, and mark what would differ.
+- **A comparison on the Proposals page** of files set aside and details still missing in each view.
+  Each number opens the files behind it.
+- **Planned changes for one file**, side by side, including any proposal left out and why.
+- **Approvals lapse when their basis changes.** If a file, the rules or the set of copies has changed,
+  the approval stops counting at once and is listed for you. Simulating again restores it if the same
+  change is still proposed. If not, the approval ends and the new proposal waits for you.
+- Withdrawing an approval lists the approved changes that depended on it.
+
+### Fixed
+
+- Pressing Retry twice on a cancelled scan no longer queues two scans. The second is refused.
+- A scan requested while an analysis or simulation is running is refused with the reason, rather than
+  accepted and then failing.
+- A refused analysis on the Duplicates page now says why.
+- Reviewing in bulk with filters, and opening a proposal's details, could take from 16 seconds to over
+  30 on a library of about 50,000 files. Both now take a few seconds.
+
+### Measured
+
+- On a development Mac with 50,000 synthetic files and 100,000 proposals, a page of a projected view
+  takes about 4 s and the ordinary catalogue 0.1 s. Not measured on a NAS, where it will be slower.
+
+## 0.4.1 — Reviewing proposals
+
+The plan now has a screen. **Simulate once after upgrading**: proposals made by 0.4.0 cannot be
+approved until you do, and the page prompts you. Approving records your decision and nothing
+else. Nothing can carry a plan out yet, and no music file is changed.
+
+### Added
+
+- **A Proposals page.** Start a simulation, follow its progress, and see what it suggests, what
+  it held back and why, and what conflicts. Filter or group by kind of change, evidence,
+  confidence and status.
+- **Review one proposal** with its before and after values, reasons, both files (playable), what
+  it depends on, and every earlier decision about it.
+- **Approve, reject or revoke in bulk.** Choose one kind of change and the evidence you trust,
+  then see the exact list, with its files, groups and exceptions, before confirming. Only what
+  was on that list can be affected. Anything that changed in the meantime is skipped and
+  reported.
+- **Settle a conflict** by choosing one proposal. The ones it would reject are listed first. Two
+  contradictory proposals can never both be approved.
+- Revoking keeps the history. Re-running a simulation keeps your decisions wherever the evidence
+  has not changed, and an approval ends when it has.
+
+### Changed
+
+- Missing album details can now come from several copies when they share the same album title.
+  Details from unrelated releases are never combined, and you are asked to choose.
+- A removal's reason now names the condition that applied, for example that the copy you chose
+  to keep cannot be played.
+
+### Fixed
+
+- Your accepted and declined answers to metadata suggestions are no longer lost when a duplicate
+  group is analysed again. An answer that no longer applies is kept and marked as such.
+
+### Measured
+
+- On a development Mac, with synthetic proposals: approving 12,000 in bulk takes about 1.8 s to
+  preview and 1.8 s to confirm, and 70,000 about 4 s for each. Not measured on a NAS.
+
+## 0.4.0 — Proposal simulation
+
+The first release of the Planning milestone. TrackLedger can now turn the evidence it holds into
+a plan. **There is no screen for it yet**: proposals are reachable through the API only, and
+nothing can approve one. Your music is not touched, and neither is anything already recorded
+about it.
+
+### Added
+
+- **Simulation.** A background job applies a set of rules to the duplicate and metadata evidence
+  already gathered, and produces proposals: which copies to quarantine, and which blank tags or
+  missing cover art the kept copy could take from the others. Each proposal carries its reasons,
+  the class of evidence behind it, its before and after values, and what it depends on.
+- **Versioned rules** for duplicate eligibility, keeper ranking, metadata preference and path
+  naming. A changed rule set becomes a new version; an old one is never edited. Path naming
+  currently means "keep every path", so no moves are proposed, and the results say so.
+- **Repeatable results.** Running the same rules over unchanged evidence adds nothing and keeps
+  the same proposal IDs. When evidence changes, the affected proposals are replaced and the old
+  ones kept as history. A run that fails or is cancelled leaves the previous result in place.
+- **Conflicts are named, not settled.** Where proposals disagree, every competing one is listed.
+- Your own decisions outrank the rules. A file you chose to keep is never proposed for removal,
+  and anything the evidence cannot settle is held and counted, with the reason.
+- `TRACKLEDGER_SIMULATION_BATCH_SIZE` and `TRACKLEDGER_SIMULATION_MAX_PROPOSALS` bound its cost.
+
+### Fixed
+
+- At phone width the catalogue table scrolls, so its later columns, the state badge among them,
+  can be reached. They were previously cut off.
+- The buttons on a candidate pair wrap on a narrow screen rather than being cut off.
+- The Overview says how many unreadable directories it is not listing, rather than stopping at
+  five in silence.
+- `TRACKLEDGER_KEEPER_LOSSY_FLOOR_BPS`, `TRACKLEDGER_KEEPER_PATH_PREFERENCES` and
+  `TRACKLEDGER_ANALYSIS_BATCH_SIZE` now reach the containers. They were documented, but setting
+  them had no effect. **If you have set any of them, they take effect from this release.**
+
+### Measured
+
+- Simulation over a synthetic 50,000-file catalogue (5,759 duplicate sets, 1,000 confirmed pairs,
+  11,956 proposals): 9.9 s for a first run and 7.9 s for a rerun, on a development Mac with
+  PostgreSQL in Docker. Not measured on a NAS.
+- Badges at 1440, 1024, 768 and 390 pixels: none overflows, and none is cut by an ancestor that
+  does not scroll. Badge sizes match 0.3.11's table. At 390 the catalogue table is 700 px wide in
+  a 348 px box that scrolls. Measured as in 0.3.11 but with stubbed API data, so row heights are
+  not strictly comparable.
+
 ## 0.3.11 — Verification
 
 **One fix aside, no user-facing change, deliberately.** This release is about the project's
