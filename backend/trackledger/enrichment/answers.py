@@ -28,7 +28,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 
 from trackledger.analysis.review import lock_review
-from trackledger.analysis.text import normalise_for_matching
+from trackledger.analysis.text import letter_marks, normalise_for_matching
 from trackledger.catalogue.text import clean, column_limit
 from trackledger.enrichment import results
 from trackledger.enrichment.matching import credit
@@ -100,7 +100,8 @@ def compared(present: str | None, offered: str) -> str:
         return "same"
     form = normalise_for_matching(value)
     # A name that is all punctuation has no form to compare.
-    return "spelling" if form and form == normalise_for_matching(offered) else "different"
+    same = form == normalise_for_matching(offered) and letter_marks(value) == letter_marks(offered)
+    return "spelling" if form and same else "different"
 
 
 def _checked_revision(session: Session, library_id: UUID, file_id: UUID, revision_id: UUID) -> None:
@@ -379,11 +380,16 @@ def still_right(
 
 
 def _rejected(file_id: Any, recording_id: Any) -> Any:
-    return exists().where(
-        MetadataDecision.file_id == file_id,
-        MetadataDecision.kind == "reject",
-        MetadataDecision.recording_id == recording_id,
-        MetadataDecision.revoked_at.is_(None),
+    return (
+        exists()
+        .where(
+            MetadataDecision.file_id == file_id,
+            MetadataDecision.kind == "reject",
+            MetadataDecision.recording_id == recording_id,
+            MetadataDecision.revoked_at.is_(None),
+        )
+        # Inside another EXISTS, the caller's table would otherwise be joined again here.
+        .correlate_except(MetadataDecision)
     )
 
 
@@ -409,7 +415,7 @@ def create_preview(
                 MetadataDecision.kind == "field",
                 MetadataDecision.revoked_at.is_(None),
             )
-        ).tuples()
+        )
     )
     candidate = MetadataCandidate
     rows = session.execute(

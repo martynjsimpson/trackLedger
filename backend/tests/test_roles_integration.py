@@ -404,6 +404,27 @@ def test_the_worker_can_read_rule_sets_but_not_write_them(
         engine.dispose()
 
 
+def test_the_worker_cannot_give_or_withdraw_the_owners_answers(
+    migrated_engine: Engine, role_settings: Settings
+) -> None:
+    ensure_roles(migrated_engine, role_settings)
+    engine = _connect_as(migrated_engine, "trackledger_worker", WORKER_PASSWORD)
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT * FROM metadata_decision"))
+            for statement in (
+                "UPDATE metadata_decision SET revoked_at = now()",
+                "DELETE FROM metadata_decision",
+                "INSERT INTO metadata_decision (id) VALUES (gen_random_uuid())",
+                "UPDATE metadata_accept_preview SET confirmed_at = now()",
+            ):
+                with pytest.raises(ProgrammingError, match="permission denied"):
+                    connection.execute(text(statement))
+                connection.rollback()
+    finally:
+        engine.dispose()
+
+
 class TestPasswordRotation:
     """Changing a configured password must change the role, not leave the old one valid.
 

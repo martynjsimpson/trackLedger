@@ -867,7 +867,16 @@ def _count_unused_acceptances(
             if any(m.candidate.revision_id == s.target_revision_id for m in group.members)
         ]
         if not holding:
-            result.held.append(("accepted_suggestion_not_copies", f"file:{s.target_file_id}"))
+            # Its file is here at a later revision, or is no longer a copy.
+            changed = any(
+                m.candidate.file_id == s.target_file_id for group in sets for m in group.members
+            )
+            code = (
+                "accepted_answer_needs_another_look"
+                if changed
+                else "accepted_suggestion_not_copies"
+            )
+            result.held.append((code, f"file:{s.target_file_id}"))
             continue
         kept = [
             group

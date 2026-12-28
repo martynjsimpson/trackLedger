@@ -496,7 +496,9 @@ def _unused_answers(
             suggestion.field,
             suggestion.proposed_value,
             suggestion.proposed_asset_sha256,
+            File.current_revision_id,
         )
+        .join(File, File.id == suggestion.target_file_id)
         .where(
             suggestion.library_id == library_id,
             suggestion.intent == InheritanceIntent.ACCEPTED.value,
@@ -505,7 +507,9 @@ def _unused_answers(
         .distinct()
         .order_by(suggestion.target_file_id, suggestion.field)
     ):
-        yield "accepted_suggestion_not_copies", f"file:{row.target_file_id}"
+        changed = row.target_revision_id != row.current_revision_id
+        code = "accepted_answer_needs_another_look" if changed else "accepted_suggestion_not_copies"
+        yield code, f"file:{row.target_file_id}"
 
 
 # ---------------------------------------------------------------------------
@@ -771,7 +775,10 @@ def run_simulation(
             if len(entry["examples"]) < _EXAMPLES:
                 entry["examples"].append(example)
 
-        with factory() as session:
+        with factory.begin() as session:
+            # Waits for an answer still being saved. Its time is before this run, so
+            # nothing would later say that the run had missed it.
+            lock_review(session, library_id)
             in_units = [file_id for unit in units for file_id in unit]
             alone = sorted(set(_files_with_answers(session, library_id)) - set(in_units))
         total += len(alone)

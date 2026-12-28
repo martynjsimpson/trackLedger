@@ -66,6 +66,7 @@ GUEST = "David Guetta feat. Sia"
         (facts(GUEST, "Titanium"), recording(disambiguation="live, 1991"), "aada", "different"),
         (facts(GUEST, "Titanium - Remastered 2011"), recording(), "aaaa", "holds_up"),
         (facts(GUEST, "Titanium", 251), recording(), "aaap", "possible"),
+        (facts(GUEST, "カキ"), recording("ガキ"), "apaa", "possible"),
         (facts(GUEST, "Titanium"), recording(length_ms=None), "aaau", "possible"),
         (
             facts(GUEST, "Titanium", path="x/Titanium (Extended Mix).mp3"),

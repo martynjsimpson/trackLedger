@@ -23,7 +23,7 @@ const REASONS: Record<string, string> = {
   all_differ: 'Only different versions or recordings were found',
   nothing_found: 'MusicBrainz has nothing that fits',
   missing_tags: 'The file has no artist or title to ask about',
-  all_rejected: 'You rejected everything that was found',
+  all_rejected: 'Nothing fits, apart from what you rejected',
 };
 
 export const CHANGED_SINCE_ANSWER =

@@ -23,6 +23,7 @@ from tests.planning_catalogue import pair_of_copies
 from trackledger.analysis.reservations import acquire, release
 from trackledger.catalogue.scanner import Scanner
 from trackledger.config import load_settings
+from trackledger.enrichment.answers import type_value
 from trackledger.persistence.analysis import (
     EvidenceMechanism,
     EvidenceStatus,
@@ -216,6 +217,30 @@ class TestDowngradeAfterABatch:
         with catalogue.factory() as session:
             assert session.scalars(select(Batch)).all() == []
             assert session.scalars(select(ActionDecision.action_id)).all() == [action_id]
+
+
+class TestDowngradeAfterATypedValue:
+    def test_its_approved_proposal_and_batch_go_and_the_rest_stay(
+        self, catalogue: Catalogue, test_database_url: str
+    ) -> None:
+        keeper_revision, _ = pair_of_copies(catalogue)
+        with catalogue.factory.begin() as session:
+            file_id = session.get_one(FileRevision, keeper_revision).file_id
+            type_value(session, catalogue.library_id, file_id, keeper_revision, "genre", "Dub")
+        catalogue.run()
+        copied = {ident for facet, ident in catalogue.current().items() if facet != "genre"}
+        with catalogue.factory.begin() as session:
+            decide(session, catalogue.library_id, catalogue.current()["genre"], Verdict.APPROVED)
+            assemble(session, catalogue.library_id)
+        config = alembic_config(test_database_url)
+
+        alembic_command.downgrade(config, "0013")
+        alembic_command.upgrade(config, "head")
+
+        assert current_revision(catalogue.engine) == expected_head()
+        assert set(catalogue.published()) == copied
+        with catalogue.factory() as session:
+            assert session.scalars(select(Batch)).all() == []
 
 
 class TestLibraryFromAnEarlierSchema:

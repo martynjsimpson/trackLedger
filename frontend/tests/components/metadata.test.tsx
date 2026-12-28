@@ -199,3 +199,118 @@ it('looks up the catalogue filter being shown', async () => {
     filter: { search: '', issue: '', format: '', codec: '', state: 'present' },
   });
 });
+
+it('makes a count that opens a list a button, and nothing else', async () => {
+  mount(<MetadataPage />, summary(true, { ambiguous: 4 }));
+  await screen.findByRole('heading', { name: 'Metadata' });
+
+  const card = await screen.findByRole('button', { name: /Ambiguous.*4/ });
+  expect(card.tagName).toBe('BUTTON');
+  expect(screen.queryByRole('button', { name: /Unmatched/ })).toBeNull();
+});
+
+type Offer = MetadataDetail['candidates'][number]['offer']['artist'];
+
+async function acceptWith(artist: Offer, title: Offer, present: Partial<MetadataDetail['current']>) {
+  const shown: MetadataDetail = {
+    ...detail,
+    current: { ...detail.current, ...present },
+    candidates: detail.candidates.map((candidate) => ({ ...candidate, offer: { artist, title } })),
+  };
+  const net = mount(<MetadataPage initialFile="f1" />, summary(true), {
+    [`${API}/metadata/files/f1`]: () => json(shown),
+    [`${API}/metadata/files/f1/answers`]: () => json(shown),
+  });
+  const candidate = await screen.findByRole('group', { name: 'Song' });
+  fireEvent.click(within(candidate).getByRole('button', { name: 'Accept' }));
+  const submit = async () => {
+    fireEvent.click(within(candidate).getByRole('button', { name: 'Accept' }));
+    await waitFor(() => expect(net.sent('POST', '/metadata/files/f1/answers')).toHaveLength(1));
+    return JSON.parse(net.sent('POST', '/metadata/files/f1/answers')[0]?.body ?? '{}') as object;
+  };
+  return { candidate, submit };
+}
+
+const checked = (scope: HTMLElement, name: string) =>
+  within(scope).getByRole<HTMLInputElement>('radio', { name }).checked;
+
+it('fills a blank and keeps a different value unless told to replace it', async () => {
+  const { candidate, submit } = await acceptWith(
+    { value: 'New Artist', compared: 'blank', approved: null },
+    { value: 'Song (Live)', compared: 'different', approved: null },
+    { artist: null },
+  );
+  expect([checked(candidate, 'Fill in'), checked(candidate, 'Keep mine')]).toEqual([true, true]);
+
+  fireEvent.click(within(candidate).getByRole('radio', { name: 'Replace' }));
+
+  expect(await submit()).toEqual({
+    answer: 'accept', recording_id: 'm1', revision_id: 'r1',
+    fields: { artist: 'fill', title: 'replace' },
+  });
+});
+
+it('proposes no change when one value is the same and an approved change fills the other', async () => {
+  const { candidate, submit } = await acceptWith(
+    { value: 'New Artist', compared: 'blank', approved: 'Lent' },
+    { value: 'Song', compared: 'same', approved: null },
+    { artist: null },
+  );
+  expect(checked(candidate, 'Keep the change you approved')).toBe(true);
+  expect(within(candidate).getByText('Already the same')).toBeTruthy();
+  expect(within(candidate).getByText(/proposes no change/)).toBeTruthy();
+
+  expect(await submit()).toMatchObject({ fields: {} });
+});
+
+it('takes an answer back', async () => {
+  const answered: MetadataDetail = {
+    ...detail,
+    state: 'none_right',
+    answers: {
+      match: {
+        id: 'a1', recording_id: null, title: null, artist: null, fields: [],
+        decided_at: '2026-12-27T09:00:00Z', needs_look: false,
+      },
+      rejected: [],
+      fields: {},
+    },
+  };
+  const net = mount(<MetadataPage initialFile="f1" />, summary(true), {
+    [`${API}/metadata/files/f1`]: () => json(answered),
+    [`${API}/metadata/files/f1/answers/a1/undo`]: () => json(detail),
+  });
+
+  const card = await screen.findByRole('status');
+  expect(within(card).getByText('You said none of these is right.')).toBeTruthy();
+  fireEvent.click(within(card).getByRole('button', { name: 'Undo' }));
+
+  await waitFor(() => expect(net.sent('POST', '/metadata/files/f1/answers/a1/undo')).toHaveLength(1));
+});
+
+it('accepts in bulk exactly the number the latest preview gave', async () => {
+  let made = 0;
+  const net = mount(<MetadataPage />, summary(true, { matched: 9 }), {
+    [`${API}/metadata/accept-previews`]: () => {
+      made += 1;
+      return json({
+        id: `p${made}`, matched: 9, eligible: made === 1 ? 8 : 7,
+        respelled: { artist: 3, title: 0 }, exceptions: [], expires_at: '2030-01-01T00:00:00Z',
+      }, 201);
+    },
+    [`${API}/metadata/accept-previews/`]: () => json({ total: 0, page: 1, pages: 0, items: [] }),
+    [`${API}/metadata/accept-previews/p2/confirm`]: () =>
+      json({ applied: 6, skipped: 1, skips: [], confirmed_at: '2026-12-28T00:00:00Z' }),
+  });
+  fireEvent.click(await screen.findByRole('button', { name: /^Matched/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /^Accept this/ }));
+  const dialog = await screen.findByRole('dialog');
+  expect(await within(dialog).findByRole('button', { name: 'Accept 8 matches' })).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole('checkbox', { name: /spelling of the artist.*\(3\)/ }));
+  fireEvent.click(await within(dialog).findByRole('button', { name: 'Accept 7 matches' }));
+
+  expect(await within(dialog).findByText('Accepted 6 matches. Skipped 1.')).toBeTruthy();
+  expect(net.sent('POST', '/metadata/accept-previews/p2/confirm')[0]?.body).toBe(
+    '{"expected_count":7}',
+  );
+});
