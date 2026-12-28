@@ -44,6 +44,8 @@ against each match. **These are findings only.** Choosing a match and turning it
 
 - MusicBrainz allows one question a second, so 20,000 different tracks take about six hours. A lookup carries
   on after a restart, and copies of a track share a question.
+- **MusicBrainz is often busy** and turns questions away. TrackLedger waits and asks again, for up to 30
+  minutes a question, so a large lookup can take much longer than the estimate.
 - **Expect many ambiguous results.** Popular songs often have several recordings that fit equally well, and
   TrackLedger says so rather than picking one.
 

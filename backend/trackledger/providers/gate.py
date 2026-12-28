@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "Gate",
+    "ProviderBusy",
     "ProviderDisabled",
     "ProviderRefused",
     "ProviderUnavailable",
@@ -45,9 +46,14 @@ INTERVAL = 1.1
 _MAX_CLAIM_AGE = 0.1
 #: Slots thrown away in a row before a try counts as failed.
 _MAX_STALE_CLAIMS = 10
+#: Failures to get an answer at all: a few tries within a few minutes.
 _MAX_TRIES = 5
 _BUDGET_SECONDS = 300.0
 _MAX_BACKOFF_SECONDS = 60.0
+#: A provider saying it is busy is waited out for much longer. MusicBrainz can
+#: turn most requests away for minutes at a time.
+_BUSY_BUDGET_SECONDS = 1800.0
+_MAX_BUSY_BACKOFF_SECONDS = 15.0
 _SLICE_SECONDS = 1.0
 _CHECKPOINT_SECONDS = 10.0
 _REQUEST_LIMIT = 1024
@@ -81,6 +87,10 @@ class ProviderUnavailable(Exception):  # noqa: N818
     pass
 
 
+class ProviderBusy(ProviderUnavailable):
+    """The provider was still saying it is busy when the longer budget ran out."""
+
+
 class ProviderRefused(Exception):  # noqa: N818
     pass
 
@@ -109,6 +119,7 @@ class Gate:
         empty_cache_days: int,
         should_stop: Callable[[], bool] = lambda: False,
         checkpoint: Callable[[], None] = lambda: None,
+        busy: Callable[[bool], None] = lambda _waiting: None,
     ) -> None:
         self._provider = provider
         self._factory = factory
@@ -116,6 +127,9 @@ class Gate:
         self._should_stop = should_stop
         self._checkpoint = checkpoint
         self._checkpointed = time.monotonic()
+        self._busy = busy
+        #: True from a "busy" answer until the next answer of any other kind.
+        self._turned_away = False
         self._throttle_exists = False
 
     def recording(self, recording_id: str) -> Reply:
@@ -133,6 +147,7 @@ class Gate:
         Raises:
             ProviderDisabled: The owner has turned the provider off.
             ProviderUnavailable: The retry budget is spent.
+            ProviderBusy: It was spent on a provider that stayed busy.
             ProviderRefused: The provider will not serve us.
             Stopped: ``should_stop`` answered True while waiting.
         """
@@ -140,20 +155,25 @@ class Gate:
         if cached is not None:
             return cached
         self._ensure_throttle()
-        tries = 0
-        started = 0.0
+        # Busy answers and failures are counted, and their time budgeted, apart.
+        tries = {Outcome.THROTTLED: 0, Outcome.TRANSIENT: 0}
+        spent = {Outcome.THROTTLED: 0.0, Outcome.TRANSIENT: 0.0}
+        since = None
         while True:
             connection, reply = self._claim()
-            if tries == 0:
-                started = time.monotonic()
+            # From the first send: waiting for another worker's delay is not ours.
+            since = time.monotonic() if since is None else since
             if connection is not None:
                 try:
                     reply = self._provider.send(connection, request)
                 finally:
                     connection.close()
             assert reply is not None  # noqa: S101
-            tries += 1
 
+            throttled = reply.outcome is Outcome.THROTTLED
+            if not throttled and self._turned_away:
+                self._turned_away = False
+                self._busy(False)
             if reply.outcome in self._days:
                 return self._store(request, reply)
             if reply.outcome is Outcome.PERMANENT:
@@ -161,19 +181,33 @@ class Gate:
             if reply.outcome is Outcome.AUTHENTICATION:
                 raise ProviderRefused(reply.detail)
 
-            backoff = min(_MAX_BACKOFF_SECONDS, 2.0**tries) * random.uniform(0.5, 1)  # noqa: S311
-            delay = max(reply.retry_after or 0.0, backoff)
+            kind = reply.outcome
+            tries[kind] += 1
+            now = time.monotonic()
+            spent[kind] += now - since
+            since = now
+            longest = _MAX_BUSY_BACKOFF_SECONDS if throttled else _MAX_BACKOFF_SECONDS
+            # The exponent is bounded because half an hour is very many tries.
+            backoff = min(longest, 2.0 ** min(tries[kind], 10))
+            delay = max(reply.retry_after or 0.0, backoff * random.uniform(0.5, 1))  # noqa: S311
             # Every worker waits, and so does the next attempt of this job.
             with self._factory.begin() as session:
                 session.execute(_DELAY, {"provider": self._provider.key, "delay": delay})
-            _logger.warning(
-                "provider_request_failed",
-                provider=self._provider.key,
-                outcome=reply.outcome.value,
-                detail=reply.detail,
-                delay_seconds=round(delay, 1),
-            )
-            if tries >= _MAX_TRIES or time.monotonic() - started + delay > _BUDGET_SECONDS:
+            if not (throttled and self._turned_away):
+                _logger.warning(
+                    "provider_request_failed",
+                    provider=self._provider.key,
+                    outcome=kind.value,
+                    detail=reply.detail,
+                    delay_seconds=round(delay, 1),
+                )
+            if throttled:
+                if spent[kind] + delay > _BUSY_BUDGET_SECONDS:
+                    raise ProviderBusy(reply.detail)
+                if not self._turned_away:
+                    self._turned_away = True
+                    self._busy(True)
+            elif tries[kind] >= _MAX_TRIES or spent[kind] + delay > _BUDGET_SECONDS:
                 raise ProviderUnavailable(reply.detail)
 
     def _claim(self) -> tuple[HTTPConnection | None, Reply | None]:

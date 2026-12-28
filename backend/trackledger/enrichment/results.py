@@ -21,6 +21,7 @@ from trackledger.persistence.enrichment import (
     MetadataLookupItem,
     MetadataResult,
 )
+from trackledger.persistence.models import Job, JobKind
 from trackledger.persistence.planning import (
     Action,
     ActionDecision,
@@ -38,7 +39,18 @@ if TYPE_CHECKING:
 
     from trackledger.enrichment.matching import Candidate
 
-__all__ = ["State", "approvals", "counts", "drop_item", "save", "states"]
+__all__ = [
+    "REPLACED",
+    "State",
+    "approvals",
+    "counts",
+    "drop_item",
+    "replaced",
+    "save",
+    "states",
+]
+
+REPLACED = "A newer lookup replaced this one, so there is nothing left to retry."
 
 
 class State(StrEnum):
@@ -47,6 +59,34 @@ class State(StrEnum):
     UNMATCHED = "unmatched"
     OUT_OF_DATE = "out_of_date"
     NOT_LOOKED_UP = "not_looked_up"
+
+
+def replaced(session: Session, library_id: UUID, job_id: UUID) -> bool:
+    """Whether a different lookup was started after the one ``job_id`` belongs to."""
+    job = session.get_one(Job, job_id)
+    return (
+        session.scalar(
+            select(Job.id)
+            .where(
+                Job.kind == JobKind.METADATA_LOOKUP.value,
+                Job.payload["library_id"].as_string() == str(library_id),
+                Job.payload["run_id"].as_string() != job.payload["run_id"],
+                Job.created_at > _run_started(job.payload["run_id"]),
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
+def _run_started(run_id: str) -> Any:
+    """When a run's first job was queued; a Retry of it is a later job."""
+    return (
+        select(func.min(Job.created_at))
+        .where(Job.payload["run_id"].as_string() == run_id)
+        .scalar_subquery()
+        .correlate(None)
+    )
 
 
 def _no_ids() -> Any:
@@ -131,7 +171,7 @@ def counts(session: Session, library_id: UUID) -> dict[str, int]:
     """Tracks in each state. Call ``favour_hash_joins`` first (ADR-0040)."""
     source = states(library_id)
     grouped = session.execute(select(source.c.state, func.count()).group_by(source.c.state))
-    found: dict[str, int] = dict(grouped.tuples().all())
+    found: dict[str, int] = dict(grouped.all())
     return {state.value: found.get(state.value, 0) for state in State}
 
 

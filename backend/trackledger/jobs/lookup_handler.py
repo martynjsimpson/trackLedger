@@ -29,6 +29,7 @@ def make_lookup_handler(
                 provider,
                 library_id=UUID(str(payload["library_id"])),
                 run_id=UUID(str(payload["run_id"])),
+                job_id=UUID(str(payload["job_id"])),
                 files=int(str(payload["files"])),
                 should_stop=context.should_stop,
                 checkpoint=context.checkpoint,

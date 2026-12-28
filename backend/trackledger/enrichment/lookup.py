@@ -11,10 +11,11 @@ from trackledger.jobs.handlers import JobAborted, JobFailed
 from trackledger.persistence.catalogue import File, FileRevision, FileTags
 from trackledger.persistence.enrichment import MetadataLookupItem
 from trackledger.planning import projection
-from trackledger.planning.conflicts import favour_hash_joins
+from trackledger.planning.conflicts import favour_hash_joins, is_one_of
 from trackledger.providers.contract import Outcome
 from trackledger.providers.gate import (
     Gate,
+    ProviderBusy,
     ProviderDisabled,
     ProviderRefused,
     ProviderUnavailable,
@@ -37,6 +38,7 @@ _BATCH: Final = 500
 _ISRC_RECORDINGS: Final = 5
 _MAX_REFUSED_IN_A_ROW: Final = 5
 _STAGE: Final = "Asking MusicBrainz"
+_BUSY_STAGE: Final = "MusicBrainz is busy, waiting to try again"
 
 
 class _SearchRefusedError(Exception):
@@ -50,6 +52,7 @@ def run_lookup(
     *,
     library_id: UUID,
     run_id: UUID,
+    job_id: UUID,
     files: int,
     should_stop: Callable[[], bool],
     checkpoint: Callable[..., None],
@@ -67,9 +70,13 @@ def run_lookup(
         empty_cache_days=settings.metadata_empty_cache_days,
         should_stop=should_stop,
         checkpoint=checkpoint,
+        busy=lambda waiting: checkpoint(stage=_BUSY_STAGE if waiting else _STAGE),
     )
     mine = (MetadataLookupItem.library_id == library_id, MetadataLookupItem.run_id == run_id)
     with factory.begin() as session:
+        # A job left by a dead worker can come back after a newer lookup began.
+        if results.replaced(session, library_id, job_id):
+            raise JobFailed(results.REPLACED, retryable=False)
         session.execute(
             delete(MetadataLookupItem).where(
                 MetadataLookupItem.library_id == library_id, MetadataLookupItem.run_id != run_id
@@ -78,7 +85,8 @@ def run_lookup(
         remaining = session.scalar(select(func.count()).where(*mine)) or 0
 
     found = {"matched": 0, "ambiguous": 0, "unmatched": 0, "failed": 0}
-    refused = 0
+    refused: list[UUID] = []
+    in_a_row = 0
     try:
         while True:
             checkpoint(current=files - remaining, total=files, stage=_STAGE)
@@ -86,12 +94,14 @@ def run_lookup(
                 ids = list(
                     session.scalars(
                         select(MetadataLookupItem.file_id)
-                        .where(*mine)
+                        .where(*mine, ~is_one_of(MetadataLookupItem.file_id, refused))
                         .order_by(MetadataLookupItem.file_id)
                         .limit(_BATCH)
                     )
                 )
                 if not ids:
+                    if refused:
+                        results.drop_item(session, run_id, *refused)
                     return found
                 batch = _read(session, library_id, ids)
                 gone = set(ids) - {facts["file_id"] for facts in batch}
@@ -106,14 +116,13 @@ def run_lookup(
                 try:
                     status, reason, candidates = _look_up(gate, facts.pop("file"), facts)
                 except _SearchRefusedError:
-                    with factory.begin() as session:
-                        results.drop_item(session, run_id, file_id)
+                    refused.append(file_id)
                     found["failed"] += 1
-                    refused += 1
-                    if refused >= _MAX_REFUSED_IN_A_ROW:
+                    in_a_row += 1
+                    if in_a_row >= _MAX_REFUSED_IN_A_ROW:
                         raise ProviderRefused("several requests in a row were refused") from None
                 else:
-                    refused = 0
+                    in_a_row = 0
                     facts.pop("frames")
                     with factory.begin() as session:
                         results.save(
@@ -133,9 +142,9 @@ def run_lookup(
     except Stopped as exc:
         raise JobAborted("stopped while waiting to ask") from exc
     except ProviderUnavailable as exc:
+        what = "was too busy" if isinstance(exc, ProviderBusy) else "could not be reached"
         raise JobFailed(
-            f"{provider.name} could not be reached. {_waiting(factory, mine)} "
-            "Retry carries on from there.",
+            f"{provider.name} {what}. {_waiting(factory, mine)} Retry carries on from there.",
             retryable=True,
         ) from exc
     except ProviderDisabled as exc:
@@ -208,7 +217,7 @@ def _look_up(
 ) -> tuple[str, str, list[tuple[matching.Candidate, Any]]]:
     """Ask by identifier, then by search, stopping once something holds up."""
     recording_id, isrc = question.identifiers(facts["frames"])
-    query = question.search_query(file.artist, file.title, file.duration_seconds)
+    queries = question.search_queries(file.artist, file.title, file.duration_seconds)
     judged: list[tuple[matching.Candidate, Any]] = []
 
     def take(reply: Reply, source: str) -> None:
@@ -226,13 +235,15 @@ def _look_up(
         # The ISRC answer has no releases, so each recording is asked for.
         for recording in provider.by_isrc(isrc).recordings[:_ISRC_RECORDINGS]:
             take(provider.recording(recording.recording_id), "isrc")
-    if not settled() and query is not None:
+    for query in queries:
+        if settled():
+            break
         reply = provider.search(query)
         if reply.outcome is Outcome.PERMANENT:
             raise _SearchRefusedError
         take(reply, "search")
 
-    asked = recording_id is not None or isrc is not None or query is not None
+    asked = recording_id is not None or isrc is not None or bool(queries)
     status, reason, kept = matching.status_of([c for c, _at in judged], asked=asked)
     fetched = {id(candidate): at for candidate, at in judged}
     return status, reason, [(candidate, fetched[id(candidate)]) for candidate in kept]

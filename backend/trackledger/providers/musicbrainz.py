@@ -20,6 +20,8 @@ from trackledger.providers.contract import Outcome, Recording, Reply
 __all__ = ["MusicBrainz", "recording_url"]
 
 _HOST = "musicbrainz.org"
+#: Seconds. A longer wait than a day is not one to store.
+_MAX_RETRY_AFTER = 86_400.0
 _PROJECT_URL = "https://github.com/martynjsimpson/trackLedger"
 
 
@@ -102,16 +104,15 @@ def _reply(raw: transport.RawReply, *, single: bool) -> Reply:
 
 def _retry_after(raw: transport.RawReply) -> float | None:
     value = (raw.retry_after or "").strip()
-    if not value:
-        return None
-    try:
-        seconds = float(int(value))
-    except ValueError:
+    if value.isascii() and value.isdigit():
+        # Not int(): a header of any length must stay a number.
+        seconds = float(value)
+    else:
         try:
             seconds = (parsedate_to_datetime(value) - datetime.now(UTC)).total_seconds()
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, OverflowError):
             return None
-    return max(0.0, seconds)
+    return min(max(0.0, seconds), _MAX_RETRY_AFTER)
 
 
 def _text(value: Any) -> str | None:

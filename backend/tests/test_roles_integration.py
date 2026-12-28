@@ -185,6 +185,36 @@ class TestPrivilegesAreEnforced:
             api.dispose()
             worker.dispose()
 
+    def test_only_the_api_role_may_turn_a_metadata_provider_on(
+        self, catalogue: Catalogue, role_settings: Settings
+    ) -> None:
+        pair_of_copies(catalogue)
+        _ensure_twice(catalogue.engine, role_settings)
+        api = _connect_as(catalogue.engine, "trackledger_api", API_PASSWORD)
+        worker = _connect_as(catalogue.engine, "trackledger_worker", WORKER_PASSWORD)
+        app = create_app(catalogue.settings, engine=api)
+        try:
+            with TestClient(app) as client:
+                login = {"username": "owner", "password": PASSWORD}
+                assert client.post("/api/v1/auth/login", json=login).status_code == 200
+                url = "/api/v1/metadata/providers/musicbrainz"
+                for enabled in (True, False, True):
+                    assert client.put(url, json={"enabled": enabled}).status_code == 200
+                body = {"scope": "state", "state": "not_looked_up"}
+                assert client.post("/api/v1/metadata/lookups", json=body).status_code == 202
+            for statement in (
+                "UPDATE provider_consent SET enabled = true",
+                "DELETE FROM provider_consent",
+            ):
+                with (
+                    worker.connect() as connection,
+                    pytest.raises(ProgrammingError, match="permission denied"),
+                ):
+                    connection.execute(text(statement))
+        finally:
+            api.dispose()
+            worker.dispose()
+
     def test_the_api_role_can_name_and_preview_but_change_neither_once_stored(
         self, catalogue: Catalogue, role_settings: Settings
     ) -> None:

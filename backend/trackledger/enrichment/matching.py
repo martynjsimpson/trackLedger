@@ -31,6 +31,7 @@ __all__ = [
     "judge",
     "split_title",
     "status_of",
+    "unbracketed_guests",
     "verdict_of",
     "without_guests",
 ]
@@ -107,6 +108,11 @@ def split_title(title: str) -> tuple[str, list[str], list[str]]:
     return " ".join(core.split()), parts, guests
 
 
+def unbracketed_guests(title: str) -> list[str]:
+    """What follows a bare "feat" or "ft". It may be a credit or the rest of the title."""
+    return [m[2].strip() for m in _FEAT.finditer(title) if m[2]]
+
+
 def without_guests(artist: str) -> str:
     """The artist up to any "feat." part."""
     found = _FEAT.search(artist)
@@ -132,21 +138,73 @@ def _names(*values: str) -> frozenset[str]:
     )
 
 
-def _artist(artist: str | None, title_guests: list[str], credit: list[dict[str, Any]]) -> str:
+def _mentions(title: str | None, *others: str | None) -> frozenset[str]:
+    return _names(title or "", *(other or "" for other in others))
+
+
+def _disjoint(
+    mine: frozenset[str],
+    theirs: frozenset[str],
+    my_mentions: frozenset[str],
+    their_mentions: frozenset[str],
+) -> bool:
+    """Both sides name guests and neither side's are found anywhere on the other."""
+    return bool(mine and theirs) and not (mine & their_mentions or theirs & my_mentions)
+
+
+def _credited(credit: list[dict[str, Any]], key: str) -> frozenset[str]:
+    return _names(*(part[key] for part in credit))
+
+
+def _artist(file: FileFacts, recording: Recording) -> str:
+    artist, credit = file.artist, recording.artist_credit
     if not artist or not _names(artist) or not credit:
         return "unknown"
     found = _FEAT.search(artist)
     main = _names(without_guests(artist))
+    _core, _parts, title_guests = split_title(file.title or "")
+    _core, _parts, their_title_guests = split_title(recording.title)
     guests = [*title_guests, *([found[1] or found[2]] if found else [])]
+    theirs = _names(*their_title_guests)
+    credited, canonical = _credited(credit, "name"), _credited(credit, "artist_name")
+    my_mentions = _mentions(file.title, artist)
+    their_mentions = credited | canonical | _mentions(recording.title)
+    # Guests named in both titles are the title's difference, not the artist's.
+    if found and _disjoint(_names(*guests), theirs, my_mentions, their_mentions):
+        return "differs"
     everyone = _names(without_guests(artist), *guests)
-    credited = _names(*(part["name"] for part in credit))
-    canonical = _names(*(part["artist_name"] for part in credit))
-    if everyone in (credited, canonical):
-        return "agrees"
+    if everyone in (credited, canonical, credited | theirs, canonical | theirs):
+        return "agrees" if theirs <= my_mentions else "partly"
     first = (_names(credit[0]["name"]), _names(credit[0]["artist_name"]))
     if (main in first and (not guests or len(credit) == 1)) or main in (credited, canonical):
         return "partly"
     return "differs"
+
+
+def _title(file: FileFacts, recording: Recording) -> str:
+    core, _parts, guests = split_title(file.title or "")
+    their_core, _parts, their_guests = split_title(recording.title)
+    mine, theirs = normalise_for_matching(core), normalise_for_matching(their_core)
+    if not mine:
+        return "unknown"
+    if normalise_for_matching(file.title) == normalise_for_matching(recording.title):
+        return "agrees"
+
+    credit = [part[key] for part in recording.artist_credit for key in ("name", "artist_name")]
+    my_mentions = _mentions(file.title, file.artist)
+    their_mentions = _mentions(recording.title, *credit)
+    if _disjoint(_names(*guests), _names(*their_guests), my_mentions, their_mentions):
+        return "differs"
+    if mine != theirs:
+        close = fuzz.ratio(mine, theirs) >= _TITLE_RATIO
+        same_numbers = re.findall(r"\d+", mine) == re.findall(r"\d+", theirs)
+        return "partly" if close and same_numbers else "differs"
+    # Text set aside as a guest that the other side never mentions may be title.
+    unmentioned = (
+        _names(*unbracketed_guests(file.title or "")) - their_mentions
+        or _names(*unbracketed_guests(recording.title)) - my_mentions
+    )
+    return "partly" if unmentioned else "agrees"
 
 
 def _candidate_words(recording: Recording) -> frozenset[str]:
@@ -168,20 +226,7 @@ def candidate_version(recording: Recording) -> str | None:
 
 
 def compare(file: FileFacts, recording: Recording) -> dict[str, str]:
-    core, parts, guests = split_title(file.title or "")
-    theirs, _parts, _guests = split_title(recording.title)
-    mine, theirs = normalise_for_matching(core), normalise_for_matching(theirs)
-
-    if not mine:
-        title = "unknown"
-    elif mine == theirs:
-        title = "agrees"
-    elif fuzz.ratio(mine, theirs) >= _TITLE_RATIO and re.findall(r"\d+", mine) == re.findall(
-        r"\d+", theirs
-    ):
-        title = "partly"
-    else:
-        title = "differs"
+    _core, parts, _guests = split_title(file.title or "")
 
     unsaid = (
         extract_version_tokens(PurePosixPath(file.relative_path).stem)
@@ -202,8 +247,8 @@ def compare(file: FileFacts, recording: Recording) -> dict[str, str]:
         duration = "partly" if gap <= _DURATION_PARTLY else "differs"
 
     return {
-        "artist": _artist(file.artist, guests, recording.artist_credit),
-        "title": title,
+        "artist": _artist(file, recording),
+        "title": _title(file, recording),
         "version": version,
         "duration": duration,
     }
@@ -228,10 +273,12 @@ def judge(file: FileFacts, recording: Recording, source: str) -> Candidate:
     return Candidate(recording, source, comparison, verdict_of(comparison), _gap(file, recording))
 
 
-def _rank(candidate: Candidate) -> tuple[int, int, float, str]:
+def _rank(candidate: Candidate) -> tuple[int, int, int, float, str]:
     return (
         _ORDER[candidate.verdict],
         -sum(value == "agrees" for value in candidate.comparison.values()),
+        # Among equals, the recording released most is the one most likely meant.
+        -len(candidate.recording.releases),
         float("inf") if candidate.duration_gap is None else candidate.duration_gap,
         candidate.recording.recording_id,
     )

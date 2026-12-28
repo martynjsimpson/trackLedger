@@ -48,6 +48,7 @@ from trackledger.api.naming_routes import naming_router
 from trackledger.api.planning_routes import planning_router
 from trackledger.api.status import assemble_status
 from trackledger.api.workspace_routes import workspace_router
+from trackledger.enrichment.results import REPLACED, replaced
 from trackledger.jobs import queue
 from trackledger.logging import bind_context, clear_context, get_logger
 from trackledger.persistence.engine import STATEMENT_TIMEOUT_MS, create_database_engine, ping
@@ -589,7 +590,10 @@ def _install_routes(
             refuse_if_busy(session, uuid.UUID(job.payload["library_id"]), job.kind)
 
         if job.kind == JobKind.METADATA_LOOKUP:
-            refusal = lookup_refusal(session, uuid.UUID(job.payload["library_id"]))
+            library_id = uuid.UUID(job.payload["library_id"])
+            refusal = lookup_refusal(session, library_id)
+            if replaced(session, library_id, job.id):
+                refusal = ("lookup_replaced", REPLACED)
             if refusal is not None:
                 raise HTTPException(status.HTTP_409_CONFLICT, detail=refusal[1])
 

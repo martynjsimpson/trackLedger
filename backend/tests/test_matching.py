@@ -10,7 +10,7 @@ import pytest
 from mutagen.id3 import UFID
 
 from trackledger.enrichment.matching import FileFacts, judge, status_of
-from trackledger.enrichment.question import identifiers, search_query
+from trackledger.enrichment.question import identifiers, search_queries
 from trackledger.providers.contract import Recording
 
 GUESTED = [("David Guetta", " feat. "), ("Sia", "")]
@@ -91,6 +91,43 @@ GUEST = "David Guetta feat. Sia"
             "aaaa",
             "holds_up",
         ),
+        (
+            facts("Band", "Leaving Ft. Worth"),
+            recording("Leaving Ft. Lauderdale", one("Band")),
+            "pdaa",
+            "different",
+        ),
+        (
+            facts("Band", "A Feat of Arms"),
+            recording("A Feat of Daring", one("Band")),
+            "ppaa",
+            "possible",
+        ),
+        (
+            facts("Band", "A Feat of Arms"),
+            recording("A Feat of Arms", one("Band")),
+            "aaaa",
+            "holds_up",
+        ),
+        (
+            facts("Band", "Leaving Ft. Worth"),
+            recording("Leaving", one("Band")),
+            "ppaa",
+            "possible",
+        ),
+        (
+            facts("David Guetta feat. Rihanna", "Titanium"),
+            recording("Titanium (feat. Sia)", one("David Guetta")),
+            "daaa",
+            "different",
+        ),
+        (
+            facts("David Guetta", "Titanium"),
+            recording("Titanium (feat. Sia)", one("David Guetta")),
+            "paaa",
+            "holds_up",
+        ),
+        (facts("David Guetta", "Titanium feat. Sia"), recording(), "aaaa", "holds_up"),
     ],
 )
 def test_a_candidate_is_judged_fact_by_fact(
@@ -111,6 +148,20 @@ def test_two_that_hold_up_are_ambiguous() -> None:
     )
 
     assert (status, reason, len(kept)) == ("ambiguous", "several_matches", 2)
+
+
+def test_of_equals_the_most_released_comes_before_the_closest_in_length() -> None:
+    file = facts(GUEST, "Titanium")
+    release: dict[str, Any] = {"secondary_types": []}
+    single = recording(recording_id="00000000-0000-0000-0000-000000000001", releases=[release])
+    everywhere = recording(length_ms=246_000, releases=[release] * 3)
+
+    _status, reason, kept = status_of(
+        [judge(file, single, "search"), judge(file, everywhere, "search")], asked=True
+    )
+
+    assert reason == "several_matches"
+    assert [c.recording for c in kept] == [everywhere, single]
 
 
 def test_an_identifier_leading_elsewhere_is_ambiguous() -> None:
@@ -142,9 +193,26 @@ def test_only_real_recording_ids_and_codes_are_read_from_the_file() -> None:
 
 
 def test_the_search_holds_words_and_a_rounded_duration_only() -> None:
-    query = search_query('Guetta & "Co" feat. Sia', "Titanium (Extended Mix)", 244.0)
+    query = search_queries('Guetta & "Co" feat. Sia', "Titanium (Extended Mix)", 244.0)
 
-    assert query == (
+    assert query == [
         'recording:("Titanium") AND artist:("Guetta" AND "\\"Co\\"") AND dur:[232500 TO 257500]'
-    )
-    assert search_query(None, "Titanium", 244.0) is None
+    ]
+    assert search_queries(None, "Titanium", 244.0) == []
+
+
+@pytest.mark.parametrize(
+    ("artist", "title", "asked"),
+    [
+        ("Band", "Leaving Ft. Worth", ['"Leaving" AND "Ft." AND "Worth"', '"Leaving"']),
+        ("Guetta feat. Sia", "Titanium feat. Sia", ['"Titanium"']),
+    ],
+)
+def test_words_after_a_bare_ft_are_searched_for_unless_the_artist_names_them(
+    artist: str, title: str, asked: list[str]
+) -> None:
+    queries = search_queries(artist, title, None)
+
+    assert [query.split(" AND artist:")[0] for query in queries] == [
+        f"recording:({words})" for words in asked
+    ]

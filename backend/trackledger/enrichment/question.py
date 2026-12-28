@@ -10,12 +10,17 @@ from typing import TYPE_CHECKING, Any, Final
 from uuid import UUID
 
 from trackledger.analysis.text import normalise_for_matching
-from trackledger.enrichment.matching import JOINING_WORDS, split_title, without_guests
+from trackledger.enrichment.matching import (
+    JOINING_WORDS,
+    split_title,
+    unbracketed_guests,
+    without_guests,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-__all__ = ["identifiers", "rounded_duration", "search_query"]
+__all__ = ["identifiers", "rounded_duration", "search_queries"]
 
 _UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 _ISRC = re.compile(r"[A-Z]{2}[A-Z0-9]{3}\d{7}")
@@ -23,6 +28,7 @@ _UFID = "ufid:http://musicbrainz.org"
 _MAX_WORDS: Final = 12
 _DURATION_STEP: Final = 5
 _DURATION_WINDOW: Final = 12.5
+_BRACKETED = re.compile(r"[(\[{][^)\]}]*[)\]}]")
 
 
 def identifiers(frames: Sequence[dict[str, Any]]) -> tuple[str | None, str | None]:
@@ -70,18 +76,31 @@ def _words(text: str, *, drop_joining: bool) -> list[str]:
     return ['"' + w.replace("\\", "\\\\").replace('"', '\\"') + '"' for w in words[:_MAX_WORDS]]
 
 
-def search_query(artist: str | None, title: str | None, seconds: float | None) -> str | None:
-    """The Lucene query, or ``None`` without both an artist and a title."""
+def search_queries(artist: str | None, title: str | None, seconds: float | None) -> list[str]:
+    """Lucene queries to try in order; none without both an artist and a title.
+
+    A bare "feat" or "ft" followed by words the artist does not name may be part
+    of the title ("Leaving Ft. Worth"), so the whole title is asked for first.
+    """
     if not artist or not title:
-        return None
-    title_words = _words(split_title(title)[0], drop_joining=False)
+        return []
+    core = split_title(title)[0]
+    titles = [core]
+    named = set(normalise_for_matching(artist).split()) | JOINING_WORDS
+    guests = unbracketed_guests(title)
+    if any(set(normalise_for_matching(guest).split()) - named for guest in guests):
+        whole = _BRACKETED.sub(" ", title)
+        titles = [whole, core]
+
     artist_words = _words(without_guests(artist), drop_joining=True)
-    if not title_words or not artist_words:
-        return None
-    query = f"recording:({' AND '.join(title_words)}) AND artist:({' AND '.join(artist_words)})"
     # Rounded, so copies a second or two apart usually ask the same thing.
     centre = rounded_duration(seconds)
+    span = ""
     if centre is not None:
         low = max(0, round((centre - _DURATION_WINDOW) * 1000))
-        query += f" AND dur:[{low} TO {round((centre + _DURATION_WINDOW) * 1000)}]"
-    return query
+        span = f" AND dur:[{low} TO {round((centre + _DURATION_WINDOW) * 1000)}]"
+    return [
+        f"recording:({' AND '.join(words)}) AND artist:({' AND '.join(artist_words)}){span}"
+        for text in titles
+        if (words := _words(text, drop_joining=False)) and artist_words
+    ]

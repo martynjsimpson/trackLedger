@@ -33,6 +33,7 @@ _ROWS = """
                 event.detail->>'proposals_current',event.detail->>'conflicts')
                 when j.kind='metadata_lookup' and event.job_id is not null then format('Matched %s, Ambiguous %s, Unmatched %s',
                 event.detail->>'matched',event.detail->>'ambiguous',event.detail->>'unmatched')
+                || case when event.detail->>'failed' <> '0' then format(', Failed %s',event.detail->>'failed') else '' end
                 when j.kind='recording_review' and event.job_id is not null then format('Checked %s pairs', event.detail->>'checked')
                 when j.kind='peak_envelope' and event.detail->>'status'='superseded' then 'Superseded'
                 when p.status='ok' or (j.kind='peak_envelope' and event.detail->>'status'='ok') then 'Waveform recorded'
