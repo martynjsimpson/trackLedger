@@ -2,7 +2,7 @@
 
 Version: 0.5.1
 Branch: release/trackledger-0.5.1
-Status: in-progress
+Status: ready-for-release
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -66,22 +66,22 @@ Let the owner answer what 0.5.0 found, and turn the answers into changes to appr
 
 ### WORK-067 — Choose the right match, correct it by hand, or say none of these
 Source: REQ-009
-Type: feature | Priority: high | Status: ready
+Type: feature | Priority: high | Status: done
 Accept, reject, none of these, typed values and locks, each with undo, on the Metadata page. Full criteria in backlog.yml.
 
 ### WORK-068 — Turn accepted metadata into changes you can approve
 Source: REQ-009
-Type: feature | Priority: high | Status: ready
+Type: feature | Priority: high | Status: done
 A simulation proposes tag changes from answers, one per field. Full criteria in backlog.yml.
 
 ### WORK-055 — Count every accepted answer a simulation could not use, and drop a reason nothing can produce
 Source: v0.4.1 finding
-Type: bug | Priority: low | Status: ready
+Type: bug | Priority: low | Status: done
 Two small gaps in the evaluator. Full criteria in backlog.yml.
 
 ### WORK-075 — Open the count cards from the keyboard
 Source: v0.5.0 finding
-Type: bug | Priority: medium | Status: ready
+Type: bug | Priority: medium | Status: done
 The cards on Overview and Metadata only answer to a mouse. Full criteria in backlog.yml.
 
 ## Decisions

@@ -24,6 +24,8 @@ become proposals at the next simulation, to approve like any other. Nothing here
 
 - **Back up the database first.** It gains three tables, and 0.5.0 will not start on it afterwards. Your
   approvals, proposals, batch and lookup results are kept.
+- Results looked up with 0.5.0 show as out of date, because matching now tells apart letters such as カ and ガ.
+  Looking them up again mostly uses the saved answers.
 
 ### Added
 
