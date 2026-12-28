@@ -298,12 +298,14 @@ Remaining: WORK-060 - turning a preview into moves that can be approved. Best af
 Request ID: REQ-009
 Title: Fill in missing and wrong metadata from authoritative sources
 Type: feature
-Status: in-active-release
+Status: partially-done
 Priority: high
 Summary: There is no provider integration of any kind today — no HTTP client exists anywhere in the backend, and the AcoustID reference in the fingerprinting code is only Chromaprint's algorithm selector, not a lookup. The product needs a provider adapter interface, with MusicBrainz and AcoustID/Chromaprint as first integrations and optional further providers behind explicit terms and credentials, using existing identifiers before textual or fingerprint lookup and caching positive and negative results with expiry and provider provenance. Model artist credits, title, version or remix, recording identity, release identity, release track and disc number, release date, genre and identifiers independently, keeping recording and release matches separate; the single-track workflow is first-class and album matching is never forced. Retain ranked candidates, source IDs, evidence, match reasons, competing candidates and uncertainty, leaving a missing or ambiguous release unresolved, and support manual correction, rejection, field locks and per-field approval. Propose changes at field level against old values, preserving untouched frames and respecting policies such as fill-blanks-only, normalise-case or prefer-confirmed-sources, and never replacing a useful tag with an empty value by default. Identify missing, placeholder, malformed, conflicting, inconsistent and potentially incorrect metadata rather than merely empty fields, escalating through tags, filename and path hints, external textual search and acoustic identification only as needed.
 Notes: PRD priorities are P0 for META-01..04 and META-07..12, P1 for META-05 and META-06. Unblocked by WORK-018, which found that MusicBrainz and AcoustID both permit cached results with an expiry. Refined into eleven items, each citing its PRD requirement: lookups (064-066), deciding (067-068), local problems and credits (069-070), artists (071), albums (072), AcoustID (073), bulk review and rules (074). Discogs (META-05) is left out: its API terms appear to require data no older than six hours, which could not be confirmed because the page refuses automated reading.
 Work items: WORK-064, WORK-065, WORK-066, WORK-067, WORK-068, WORK-069, WORK-070, WORK-071, WORK-072, WORK-073, WORK-074
 Source: docs/PRD.md §5.3 META-01..META-12
+Remaining: Everything after finding matches: answering them and proposing changes (WORK-067, WORK-068), local tag problems and credits (WORK-069, WORK-070), artists (WORK-071), albums (WORK-072), AcoustID (WORK-073), bulk review and rules (WORK-074).
+Done in: v0.5.0 (looking tracks up)
 
 ### REQ-010
 
