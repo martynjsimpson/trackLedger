@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.stub_musicbrainz import VERSION, Answer, serve
+from tests.stub_musicbrainz import VERSION, Answer, found, recording, serve
 from trackledger.providers import http as transport
 from trackledger.providers.contract import Outcome, Reply
 
@@ -129,3 +129,31 @@ def test_an_answer_that_does_not_come_is_a_timeout(
     reply = ask(stub)
 
     assert (reply.outcome, reply.detail) == (Outcome.TRANSIENT, "TimeoutError")
+
+
+@pytest.mark.parametrize("tracks", ["track", "tracks"], ids=["search", "lookup"])
+def test_a_release_keeps_what_choosing_an_album_needs(stub: Stub, tracks: str) -> None:
+    medium = {"position": 2, "format": "Vinyl", "track-offset": 3, tracks: [{"number": "B1"}]}
+    release = {
+        "title": "Tones",
+        "status": "Official",
+        "artist-credit": [{"name": "Various", "artist": {"id": MBID, "name": "Various"}}],
+        "release-group": {"primary-type": "Album", "first-release-date": "1998-04-17"},
+    }
+    stub.answer = lambda _request: found(
+        recording("One", "A", releases=[release | {"media": [medium]}, release | {"media": []}])
+    )
+    placed, unplaced = ask(stub).recordings[0].releases
+    assert (
+        placed.items()
+        >= {
+            "status": "Official",
+            "credit": "Various",
+            "artist_ids": [MBID],
+            "group_first_date": "1998-04-17",
+            "disc": 2,
+            "track": 4,
+            "format": "Vinyl",
+        }.items()
+    )
+    assert (unplaced["disc"], unplaced["track"]) == (None, None)

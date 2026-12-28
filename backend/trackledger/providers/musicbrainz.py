@@ -160,6 +160,7 @@ def _credit(part: dict[str, Any]) -> dict[str, Any]:
 
 def _release(release: dict[str, Any]) -> dict[str, Any]:
     group = release.get("release-group") or {}
+    credit = [_credit(part) for part in release.get("artist-credit") or []]
     return {
         "id": _uuid(release.get("id")),
         "title": _text(release.get("title")),
@@ -168,4 +169,28 @@ def _release(release: dict[str, Any]) -> dict[str, Any]:
         "group_id": _uuid(group.get("id")),
         "primary_type": _text(group.get("primary-type")),
         "secondary_types": [t for v in group.get("secondary-types") or [] if (t := _text(v))],
+        # Kept so that choosing an album later rarely needs another request.
+        "status": _text(release.get("status")),
+        "credit": "".join(part["name"] + part["joinphrase"] for part in credit) or None,
+        "artist_ids": [part["artist_id"] for part in credit if part["artist_id"]],
+        "group_first_date": _text(group.get("first-release-date")),
+        **_position(release.get("media") or []),
     }
+
+
+def _position(media: list[dict[str, Any]]) -> dict[str, Any]:
+    """Where the recording is on a release, if the answer places it exactly once.
+
+    ``number`` is not used: on vinyl it is "A1".
+    """
+    found: dict[str, Any] = {"disc": None, "track": None, "format": None}
+    if len(media) != 1:
+        return found
+    medium = media[0]
+    found["format"] = _text(medium.get("format"))
+    # A search says "track" where a lookup says "tracks".
+    tracks = medium.get("tracks") or medium.get("track") or []
+    disc, offset = medium.get("position"), medium.get("track-offset")
+    if len(tracks) == 1 and isinstance(disc, int) and isinstance(offset, int):
+        found |= {"disc": disc, "track": offset + 1}
+    return found
