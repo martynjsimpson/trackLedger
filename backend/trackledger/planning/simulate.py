@@ -8,18 +8,19 @@ transaction can span either.
 from __future__ import annotations
 
 import itertools
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from sqlalchemy import delete, exists, func, select, update
+from sqlalchemy import and_, delete, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import aliased
 
 from trackledger.analysis import reservations
 from trackledger.analysis.keeper import KeeperCandidate
 from trackledger.analysis.review import lock_review, pair_group_key
+from trackledger.enrichment.matching import credit
 from trackledger.logging import get_logger
 from trackledger.persistence.analysis import (
     DuplicateGroup,
@@ -36,9 +37,12 @@ from trackledger.persistence.catalogue import (
     Asset,
     File,
     FileArtwork,
+    FileKind,
     FileRevision,
+    FileState,
     FileTags,
 )
+from trackledger.persistence.enrichment import MetadataDecision
 from trackledger.persistence.planning import (
     Action,
     ActionDecision,
@@ -52,10 +56,12 @@ from trackledger.persistence.planning import (
     Verdict,
 )
 from trackledger.planning import evaluate
-from trackledger.planning.conflicts import conflict_counts, favour_hash_joins
+from trackledger.planning.answers import Answers, Match, MatchField, answer_proposals
+from trackledger.planning.conflicts import conflict_counts, favour_hash_joins, is_one_of
 from trackledger.planning.policies import load_current
 
 if TYPE_CHECKING:
+    from sqlalchemy import Select
     from sqlalchemy.orm import Session, sessionmaker
 
     from trackledger.config import Settings
@@ -335,6 +341,9 @@ def load_units(
             suggestions[unit_of[suggestion.target_file_id]].append(evaluate.Suggestion(*suggestion))
 
     members = _members(session, sorted(revisions))
+    answers: list[dict[UUID, Answers]] = [{} for _ in units]
+    for file_id, answer in load_answers(session, library_id, file_ids).items():
+        answers[unit_of[file_id]][file_id] = answer
     by_unit: list[dict[UUID, evaluate.Member]] = [{} for _ in units]
     for revision_id, member in members.items():
         by_unit[unit_of[member.candidate.file_id]][revision_id] = member
@@ -350,9 +359,153 @@ def load_units(
             distinct=tuple(distinct[index]),
             decisions=tuple(decisions[index]),
             suggestions=tuple(suggestions[index]),
+            answers=answers[index],
         )
         for index in range(len(units))
     ]
+
+
+# ---------------------------------------------------------------------------
+# The owner's answers
+# ---------------------------------------------------------------------------
+
+
+def _answered(library_id: UUID, *columns: Any) -> Select[*tuple[Any, ...]]:
+    """Active answers about files a simulation can propose changes to."""
+    return (
+        select(*columns)
+        .select_from(MetadataDecision)
+        .join(File, File.id == MetadataDecision.file_id)
+        .where(
+            MetadataDecision.library_id == library_id,
+            MetadataDecision.revoked_at.is_(None),
+            File.state == FileState.PRESENT.value,
+            File.kind == FileKind.AUDIO_SUPPORTED.value,
+        )
+    )
+
+
+def load_answers(session: Session, library_id: UUID, file_ids: list[UUID]) -> dict[UUID, Answers]:
+    """What counts now of the owner's answers about ``file_ids``.
+
+    A lock always does; a match or a typed value only while the file is at the
+    revision it was given for (ADR-0059).
+    """
+    decision = MetadataDecision
+    current = decision.revision_id == File.current_revision_id
+    found: dict[UUID, list[Any]] = {}
+    for chunk in _chunks(file_ids, 10_000):
+        for row in session.execute(
+            _answered(
+                library_id,
+                decision.file_id,
+                decision.kind,
+                decision.subject,
+                decision.provider,
+                decision.recording_id,
+                decision.locked,
+                decision.value,
+                decision.fields,
+                decision.snapshot,
+                File.current_revision_id,
+                File.relative_path,
+                *(getattr(FileTags, name) for name in _TAGS),
+            )
+            .outerjoin(FileTags, FileTags.revision_id == File.current_revision_id)
+            .where(
+                decision.file_id.in_(chunk),
+                or_(
+                    decision.locked,
+                    and_(current, decision.value.is_not(None)),
+                    and_(current, func.jsonb_array_length(decision.fields) > 0),
+                ),
+            )
+        ):
+            found.setdefault(row.file_id, []).append(row)
+
+    answers = {}
+    for file_id, rows in found.items():
+        first = rows[0]
+        match = next(
+            (
+                Match(
+                    provider=row.provider,
+                    recording_id=str(row.recording_id),
+                    title=row.snapshot["title"],
+                    credit=credit(row.snapshot["artist_credit"]),
+                    url=row.snapshot["url"],
+                    fields=tuple(MatchField(**chosen) for chosen in row.fields),
+                )
+                for row in rows
+                if row.kind == "match"
+            ),
+            None,
+        )
+        answers[file_id] = Answers(
+            file_id=file_id,
+            revision_id=first.current_revision_id,
+            relative_path=first.relative_path,
+            tags={name: getattr(first, name) for name in _TAGS},
+            typed={row.subject: row.value for row in rows if row.value is not None},
+            locked=frozenset(row.subject for row in rows if row.locked),
+            match=match,
+        )
+    return answers
+
+
+def _files_with_answers(session: Session, library_id: UUID) -> list[UUID]:
+    """Every file whose answers may propose something."""
+    decision = MetadataDecision
+    return list(
+        session.scalars(
+            _answered(library_id, decision.file_id)
+            .where(
+                decision.revision_id == File.current_revision_id,
+                or_(
+                    decision.value.is_not(None),
+                    func.jsonb_array_length(decision.fields) > 0,
+                ),
+            )
+            .distinct()
+            .order_by(decision.file_id)
+        )
+    )
+
+
+def _unused_answers(
+    session: Session, library_id: UUID, in_units: list[UUID]
+) -> Iterator[tuple[str, str]]:
+    """What no unit could count, as ``(reason_code, example)``."""
+    decision = MetadataDecision
+    for file_id in session.scalars(
+        _answered(library_id, decision.file_id)
+        .where(
+            decision.revision_id != File.current_revision_id,
+            or_(decision.value.is_not(None), decision.recording_id.is_not(None)),
+            decision.kind != "reject",
+        )
+        .order_by(decision.file_id)
+    ):
+        yield "accepted_answer_needs_another_look", f"file:{file_id}"
+    suggestion = InheritanceSuggestion
+    for row in session.execute(
+        select(
+            suggestion.target_file_id,
+            suggestion.target_revision_id,
+            suggestion.source_revision_id,
+            suggestion.field,
+            suggestion.proposed_value,
+            suggestion.proposed_asset_sha256,
+        )
+        .where(
+            suggestion.library_id == library_id,
+            suggestion.intent == InheritanceIntent.ACCEPTED.value,
+            ~is_one_of(suggestion.target_file_id, in_units),
+        )
+        .distinct()
+        .order_by(suggestion.target_file_id, suggestion.field)
+    ):
+        yield "accepted_suggestion_not_copies", f"file:{row.target_file_id}"
 
 
 # ---------------------------------------------------------------------------
@@ -365,7 +518,6 @@ def _write_drafts(
     library_id: UUID,
     run_id: UUID,
     actions: list[evaluate.ProposedAction],
-    policy_ids: Iterable[UUID],
 ) -> int:
     """Insert new proposals as drafts and mark existing ones seen. Returns how many were new."""
     if not actions:
@@ -408,7 +560,7 @@ def _write_drafts(
         )
 
     new = [a for a in actions if a.id not in existing]
-    links = [{"action_id": a.id, "policy_id": p} for a in new for p in policy_ids]
+    links = [{"action_id": a.id, "policy_id": p} for a in new for p in a.policy_ids]
     for rows in _chunks(links):
         session.execute(pg_insert(ActionPolicy).values(list(rows)).on_conflict_do_nothing())
     edges = [
@@ -607,13 +759,30 @@ def run_simulation(
             ("sets_considered", "sets_held", "proposals_created", "proposals_reused"), 0
         )
         held: dict[str, dict[str, Any]] = {}
-        done = proposals = 0
+        done = proposals_so_far = 0
 
         def stopped(run_id: UUID) -> SimulationResult:
             _record_failure(factory, library_id, job_id, run_id, SimulationStatus.CANCELLED, None)
             return SimulationResult(run_id, SimulationStatus.CANCELLED, counters)
 
-        for batch in itertools.batched(units, settings.simulation_batch_size, strict=False):
+        def count_held(code: str, example: str) -> None:
+            entry = held.setdefault(code, {"count": 0, "examples": []})
+            entry["count"] += 1
+            if len(entry["examples"]) < _EXAMPLES:
+                entry["examples"].append(example)
+
+        with factory() as session:
+            in_units = [file_id for unit in units for file_id in unit]
+            alone = sorted(set(_files_with_answers(session, library_id)) - set(in_units))
+        total += len(alone)
+        # A file in no group is not a unit of one: each unit costs its own queries.
+        work: list[tuple[Sequence[Sequence[UUID]], Sequence[UUID]]] = [
+            (batch, ())
+            for batch in itertools.batched(units, settings.simulation_batch_size, strict=False)
+        ]
+        work += [((), chunk) for chunk in _chunks(alone)]
+
+        for batch, files in work:
             if on_progress is not None:
                 on_progress(done, total)
             if should_stop():
@@ -624,24 +793,28 @@ def run_simulation(
                 if not reservations.renew(session, reservation, lease_seconds=lease):
                     raise RuntimeError("The library reservation was reclaimed; stopping.")
                 actions: list[evaluate.ProposedAction] = []
-                for unit in load_units(session, library_id, batch):
+                for unit in load_units(session, library_id, batch) if batch else ():
                     outcome = evaluate.evaluate_unit(unit, rules)
                     actions += outcome.actions
                     counters["sets_considered"] += outcome.sets_considered
                     counters["sets_held"] += outcome.sets_held
-                    for code, group_key in outcome.held:
-                        entry = held.setdefault(code, {"count": 0, "examples": []})
-                        entry["count"] += 1
-                        if len(entry["examples"]) < _EXAMPLES:
-                            entry["examples"].append(group_key)
-                proposals += len(actions)
-                if proposals > settings.simulation_max_proposals:
+                    for code, example in outcome.held:
+                        count_held(code, example)
+                for file_id, answers in load_answers(session, library_id, list(files)).items():
+                    proposals, codes = answer_proposals(
+                        answers, library_id=library_id, policy_id=rules.policy_ids[-1]
+                    )
+                    actions += proposals
+                    for code in codes:
+                        count_held(code, f"file:{file_id}")
+                proposals_so_far += len(actions)
+                if proposals_so_far > settings.simulation_max_proposals:
                     raise ProposalLimitError(
                         f"This simulation produces more than "
                         f"{settings.simulation_max_proposals} proposals, so nothing was "
                         "published. Raise TRACKLEDGER_SIMULATION_MAX_PROPOSALS and run it again."
                     )
-                created = _write_drafts(session, library_id, run_id, actions, rules.policy_ids)
+                created = _write_drafts(session, library_id, run_id, actions)
                 counters["proposals_created"] += created
                 counters["proposals_reused"] += len(actions) - created
                 session.execute(
@@ -649,7 +822,7 @@ def run_simulation(
                     .where(SimulationRun.id == run_id)
                     .values(held=held, **counters)
                 )
-            done += sum(len(unit) for unit in batch)
+            done += len(files) + sum(len(unit) for unit in batch)
 
         if on_progress is not None:
             on_progress(done, total)
@@ -660,6 +833,8 @@ def run_simulation(
             lock_review(session, library_id)
             if not reservations.renew(session, reservation, lease_seconds=lease):
                 raise RuntimeError("The library reservation was reclaimed; nothing was published.")
+            for code, example in _unused_answers(session, library_id, in_units):
+                count_held(code, example)
             counters |= _publish(session, library_id, run_id)
             session.execute(
                 update(SimulationRun)

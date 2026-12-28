@@ -1,6 +1,6 @@
 """Tables for metadata providers: consent, limit, cache, lookup queue and results.
 
-ADR-0054 to ADR-0058.
+ADR-0054 to ADR-0059.
 """
 
 from __future__ import annotations
@@ -27,7 +27,10 @@ from sqlalchemy.orm import Mapped, mapped_column
 from trackledger.persistence.base import Base, JsonDict, utcnow_column
 
 __all__ = [
+    "MetadataAcceptPreview",
+    "MetadataAcceptPreviewItem",
     "MetadataCandidate",
+    "MetadataDecision",
     "MetadataLookupItem",
     "MetadataResult",
     "ProviderCache",
@@ -162,3 +165,107 @@ class MetadataCandidate(Base):
     comparison: Mapped[dict[str, Any]] = mapped_column(JsonDict, nullable=False)
     verdict: Mapped[str] = mapped_column(String(16), nullable=False)
     fetched_at: Mapped[datetime] = mapped_column(nullable=False)
+
+
+class MetadataDecision(Base):
+    """One answer the owner gave about a file; revoked, never deleted (ADR-0059)."""
+
+    __tablename__ = "metadata_decision"
+    __table_args__ = (
+        CheckConstraint("kind IN ('field', 'match', 'reject')", name="kind_is_known"),
+        CheckConstraint("source IN ('bulk', 'owner')", name="source_is_known"),
+        CheckConstraint(
+            "revoke_reason IN ('owner_revoked', 'replaced')", name="revoke_reason_is_known"
+        ),
+        CheckConstraint("(revoked_at IS NULL) = (revoke_reason IS NULL)", name="revocation_paired"),
+        CheckConstraint("kind <> 'reject' OR recording_id IS NOT NULL", name="reject_names_one"),
+        CheckConstraint("kind <> 'field' OR locked = (value IS NULL)", name="field_is_one_thing"),
+        CheckConstraint("btrim(value) <> ''", name="value_not_blank"),
+        Index(
+            "uq_metadata_decision_active",
+            "file_id",
+            "kind",
+            "subject",
+            unique=True,
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+        Index(
+            "ix_metadata_decision_library_id",
+            "library_id",
+            "kind",
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+        Index("ix_metadata_decision_file_id", "file_id", "decided_at"),
+        Index("ix_metadata_decision_revision_id", "revision_id"),
+        Index("ix_metadata_decision_preview_id", "preview_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    library_id: Mapped[UUID] = mapped_column(
+        ForeignKey("library.id", ondelete="CASCADE"), nullable=False
+    )
+    file_id: Mapped[UUID] = mapped_column(ForeignKey("file.id", ondelete="CASCADE"), nullable=False)
+    #: The file's current revision when it was answered.
+    revision_id: Mapped[UUID] = mapped_column(
+        ForeignKey("file_revision.id", ondelete="CASCADE"), nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    #: The recording ID for ``reject``, the field name for ``field``, else empty.
+    subject: Mapped[str] = mapped_column(String(64), nullable=False, server_default=text("''"))
+    provider: Mapped[str | None] = mapped_column(String(32))
+    #: A ``match`` without one means "none of these".
+    recording_id: Mapped[UUID | None] = mapped_column(Uuid)
+    locked: Mapped[bool] = mapped_column(nullable=False, server_default=text("false"))
+    value: Mapped[str | None] = mapped_column(Text)
+    #: An accepted match's chosen ``{field, value, replace}``.
+    fields: Mapped[list[Any]] = mapped_column(
+        JsonDict, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    #: The candidate as it was shown; a later lookup deletes the candidate.
+    snapshot: Mapped[dict[str, Any] | None] = mapped_column(JsonDict)
+    source: Mapped[str] = mapped_column(String(24), nullable=False)
+    preview_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("metadata_accept_preview.id", ondelete="SET NULL")
+    )
+    decided_at: Mapped[datetime] = mapped_column(nullable=False, server_default=text("now()"))
+    revoked_at: Mapped[datetime | None] = mapped_column()
+    revoke_reason: Mapped[str | None] = mapped_column(String(32))
+
+
+class MetadataAcceptPreview(Base):
+    """What accepting every matched track would do, before it is confirmed."""
+
+    __tablename__ = "metadata_accept_preview"
+    __table_args__ = (Index("ix_metadata_accept_preview_expires_at", "expires_at"),)
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    library_id: Mapped[UUID] = mapped_column(
+        ForeignKey("library.id", ondelete="CASCADE"), nullable=False
+    )
+    filters: Mapped[dict[str, Any]] = mapped_column(JsonDict, nullable=False)
+    #: The fields whose spelling the owner ticked.
+    respell: Mapped[list[Any]] = mapped_column(JsonDict, nullable=False)
+    matched: Mapped[int] = mapped_column(Integer, nullable=False)
+    eligible: Mapped[int] = mapped_column(Integer, nullable=False)
+    applied: Mapped[int | None] = mapped_column(Integer)
+    skipped: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(nullable=False, server_default=text("now()"))
+    expires_at: Mapped[datetime] = mapped_column(nullable=False)
+    confirmed_at: Mapped[datetime | None] = mapped_column()
+
+
+class MetadataAcceptPreviewItem(Base):
+    __tablename__ = "metadata_accept_preview_item"
+    __table_args__ = (Index("ix_metadata_accept_preview_item_file_id", "file_id"),)
+
+    preview_id: Mapped[UUID] = mapped_column(
+        ForeignKey("metadata_accept_preview.id", ondelete="CASCADE"), primary_key=True
+    )
+    file_id: Mapped[UUID] = mapped_column(
+        ForeignKey("file.id", ondelete="CASCADE"), primary_key=True
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    revision_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    recording_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    fields: Mapped[list[Any]] = mapped_column(JsonDict, nullable=False)
+    skip_reason: Mapped[str | None] = mapped_column(String(32))

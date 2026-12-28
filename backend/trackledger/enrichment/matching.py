@@ -28,6 +28,7 @@ __all__ = [
     "FileFacts",
     "candidate_version",
     "compare",
+    "credit",
     "judge",
     "split_title",
     "status_of",
@@ -216,6 +217,11 @@ def _candidate_words(recording: Recording) -> frozenset[str]:
     if recording.video:
         words |= {"video"}
     return words
+
+
+def credit(artist_credit: Sequence[dict[str, Any]]) -> str:
+    """The artists as the recording credits them."""
+    return "".join(part["name"] + part["joinphrase"] for part in artist_credit)
 
 
 def candidate_version(recording: Recording) -> str | None:

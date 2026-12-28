@@ -46,6 +46,7 @@ from trackledger.analysis.reservations import (
     close_interrupted_runs,
     close_job_runs,
 )
+from trackledger.enrichment.answers import prune_accept_previews
 from trackledger.jobs import queue
 from trackledger.jobs.analysis_handler import make_analysis_handler
 from trackledger.jobs.handlers import HANDLERS, JobAborted, JobFailed, handler_for
@@ -480,7 +481,7 @@ class Worker:
                     older_than_seconds=self.settings.worker_heartbeat_stale_seconds
                     * _HEARTBEAT_RETENTION_MULTIPLE,
                 )
-                previews = prune_previews(session)
+                previews = prune_previews(session) + prune_accept_previews(session)
                 path_previews = prune_path_previews(session)
                 batches = prune_discarded(session)
                 answers = prune_cache(session)

@@ -202,6 +202,9 @@ def test_each_outcome_is_counted_listed_and_explained(
         "unmatched": 4,
         "out_of_date": 0,
         "not_looked_up": 0,
+        "accepted": 0,
+        "none_right": 0,
+        "needs_another_look": 0,
     }
     for state, expected in totals.items():
         page = client.get(f"{API}/files", params={"state": state, "page_size": 2}).json()

@@ -86,6 +86,9 @@ EXPECTED_TABLES = {
     "metadata_lookup_item",
     "metadata_result",
     "metadata_candidate",
+    "metadata_decision",
+    "metadata_accept_preview",
+    "metadata_accept_preview_item",
 }
 
 

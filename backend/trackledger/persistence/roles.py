@@ -93,6 +93,10 @@ _API_WRITE_GRANTS: dict[str, str] = {
     # (ADR-0055). Results are written by the worker.
     "provider_consent": "INSERT, UPDATE",
     "metadata_lookup_item": "INSERT",
+    # Answers about matches are the owner's decisions (ADR-0059).
+    "metadata_decision": "INSERT, UPDATE (revoked_at, revoke_reason)",
+    "metadata_accept_preview": "INSERT, UPDATE (applied, skipped, confirmed_at)",
+    "metadata_accept_preview_item": "INSERT, UPDATE (skip_reason)",
 }
 
 
@@ -218,6 +222,19 @@ def ensure_roles(engine: Engine, settings: Settings) -> dict[str, str]:
         if _table_exists(connection, "provider_consent"):
             connection.execute(
                 text(f"REVOKE INSERT, UPDATE, DELETE ON provider_consent FROM {worker_ident}")
+            )
+
+        # Answers are the owner's alone. The worker keeps DELETE on previews to
+        # prune expired ones.
+        if _table_exists(connection, "metadata_decision"):
+            connection.execute(
+                text(f"REVOKE INSERT, UPDATE, DELETE ON metadata_decision FROM {worker_ident}")
+            )
+            connection.execute(
+                text(
+                    "REVOKE INSERT, UPDATE ON metadata_accept_preview, "
+                    f"metadata_accept_preview_item FROM {worker_ident}"
+                )
             )
 
         # --- Future tables --------------------------------------------------

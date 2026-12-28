@@ -25,6 +25,7 @@ from trackledger.persistence.analysis import (
     ReviewDecision,
 )
 from trackledger.persistence.catalogue import File, FileRevision, FileState
+from trackledger.persistence.enrichment import MetadataDecision
 from trackledger.persistence.planning import (
     Action,
     ActionPolicy,
@@ -40,7 +41,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.sql.selectable import Subquery
 
-__all__ = ["BLOCKED_MEANING", "Blocked", "validity"]
+__all__ = ["BLOCKED_MEANING", "PROPOSES", "Blocked", "validity"]
 
 
 class Blocked(StrEnum):
@@ -96,6 +97,28 @@ def _decision_changes(library_id: UUID) -> Any:
     return (
         select(every.c.file_id, func.max(every.c.changed_at).label("changed_at"))
         .group_by(every.c.file_id)
+        .cte()
+    )
+
+
+#: An answer that says something about what a proposal may hold: a typed value or
+#: a lock, or an accepted match with fields chosen from it.
+PROPOSES: Final = or_(
+    MetadataDecision.kind == "field", func.jsonb_array_length(MetadataDecision.fields) > 0
+)
+
+
+def _answer_changes(library_id: UUID) -> Any:
+    """``(file_id, changed_at)``: the latest such answer about each file.
+
+    Only the file's own tag proposals depend on it: joined to every proposal of a
+    set it would hold up removals that have nothing to do with tags (ADR-0060).
+    """
+    stamp = func.greatest(MetadataDecision.decided_at, MetadataDecision.revoked_at)
+    return (
+        select(MetadataDecision.file_id, func.max(stamp).label("changed_at"))
+        .where(MetadataDecision.library_id == library_id, PROPOSES)
+        .group_by(MetadataDecision.file_id)
         .cte()
     )
 
@@ -289,6 +312,7 @@ def validity(library_id: UUID, action_ids: Any | None = None) -> Subquery:
     target_revision, counterpart_revision = aliased(FileRevision), aliased(FileRevision)
     present = FileState.PRESENT.value
     copies = _copies(library_id, scope, changes)
+    answers = _answer_changes(library_id)
 
     code = case(
         (Action.status != ActionStatus.PROPOSED.value, Blocked.NO_LONGER_CURRENT.value),
@@ -318,6 +342,7 @@ def validity(library_id: UUID, action_ids: Any | None = None) -> Subquery:
                 target_change.c.changed_at > SimulationRun.started_at,
                 counterpart_change.c.changed_at > SimulationRun.started_at,
                 copies.c.decided,
+                answers.c.changed_at > SimulationRun.started_at,
             ),
             Blocked.DECISION_CHANGED.value,
         ),
@@ -334,6 +359,13 @@ def validity(library_id: UUID, action_ids: Any | None = None) -> Subquery:
         .outerjoin(old_rules, old_rules.c.action_id == Action.id)
         .outerjoin(target_change, target_change.c.file_id == Action.target_file_id)
         .outerjoin(counterpart_change, counterpart_change.c.file_id == Action.counterpart_file_id)
+        .outerjoin(
+            answers,
+            and_(
+                answers.c.file_id == Action.target_file_id,
+                Action.type == ActionType.SET_TAG_FIELDS.value,
+            ),
+        )
         .outerjoin(
             copies,
             and_(
