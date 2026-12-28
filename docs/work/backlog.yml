@@ -722,32 +722,6 @@ items:
   # Found by 0.4.1
   # -------------------------------------------------------------------------
 
-  - id: WORK-055
-    source_request: null
-    source_release: v0.4.1
-    title: Count every accepted answer a simulation could not use, and drop a reason nothing can produce
-    type: bug
-    capability: Planning
-    status: ready
-    priority: low
-    confidence: medium
-    summary: >-
-      Two small gaps in backend/trackledger/planning/evaluate.py. _count_unused_acceptances skips an
-      accepted suggestion whose target revision is in no settlement set, though its docstring says
-      unused acceptances are reported, so the owner is not told. And surviving_copy_quality_undecided
-      appears unreachable, because only a two-member pair can be quality-incomparable and then no
-      removal has a second survivor. Take these with the next change that bumps EVALUATOR_VERSION,
-      since every bump ends all approvals.
-    acceptance:
-      - An accepted suggestion that no settlement set could use is counted among the held reasons.
-      - surviving_copy_quality_undecided is shown reachable and tested, or removed.
-      - EVALUATOR_VERSION is bumped only if a stored conclusion changes. make verify passes.
-    remaining: Whole item; nothing built.
-    dependencies: []
-    suggested_agents: [backend-developer, test-engineer]
-    evidence: 0.4.1 release findings
-    done_in: []
-
   - id: WORK-056
     source_request: null
     source_release: v0.4.1
@@ -892,52 +866,6 @@ items:
   # 064-066, 067-068, 069-070, 071, 072, 073, 074.
   # -------------------------------------------------------------------------
 
-  - id: WORK-067
-    source_request: REQ-009
-    source_release: null
-    title: Choose the right match, correct it by hand, or say none of these
-    type: feature
-    capability: Metadata
-    status: ready
-    priority: high
-    confidence: medium
-    summary: >-
-      Owner decisions on candidates and fields. A decision outlasts later lookups.
-    acceptance:
-      - The owner can accept a candidate, reject one, say none is right, or type a value for any field, and undo each.
-      - A field can be locked so that no later lookup or rule proposes a change to it.
-      - Decisions survive a restart, a new lookup and an expired cache; a later automatic match never undoes one.
-      - A decision about a file that has since changed is shown as needing another look and is not silently applied. It works on a read-only mount and changes no music file. make verify passes, and no automated test contacts a live provider.
-    remaining: Whole item; nothing built.
-    dependencies: [WORK-066]
-    suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
-    evidence: docs/PRD.md §5.3 META-03
-    done_in: []
-
-  - id: WORK-068
-    source_request: REQ-009
-    source_release: null
-    title: Turn accepted metadata into changes you can approve
-    type: feature
-    capability: Metadata
-    status: ready
-    priority: high
-    confidence: medium
-    summary: >-
-      Accepted matches and typed values become ordinary tag proposals, field by field, in the
-      existing approval flow.
-    acceptance:
-      - A simulation proposes tag changes from accepted candidates and typed values, one approvable proposal per field or coherent group, showing old value, new value and source.
-      - By default only blanks are filled from a match; replacing an existing value takes an explicit choice. A useful value is never replaced by an empty one.
-      - Proposals from a match, a duplicate copy and a typed value never contradict silently; owner-typed wins, and any other disagreement is a named conflict.
-      - Locked fields produce no proposal. Re-running with nothing changed creates nothing new and ends no approval.
-      - Revoking a decision ends the proposals that rested on it. Batches, projections and naming previews use the approved values without special handling. It works on a read-only mount and changes no music file. make verify passes, and no automated test contacts a live provider.
-    remaining: Whole item; nothing built.
-    dependencies: [WORK-067, WORK-055]
-    suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
-    evidence: docs/PRD.md §5.3 META-04, §5.5 PLAN-03, PLAN-06
-    done_in: []
-
   - id: WORK-069
     source_request: REQ-009
     source_release: null
@@ -1080,23 +1008,3 @@ items:
     evidence: docs/PRD.md §5.3 META-05, META-11, META-12
     done_in: []
 
-  - id: WORK-075
-    source_request: null
-    source_release: v0.5.0
-    title: Open the count cards from the keyboard
-    type: bug
-    capability: UI foundations
-    status: ready
-    priority: medium
-    confidence: high
-    summary: >-
-      The count cards on Overview and Metadata open their list on a click, but cannot be reached or
-      opened from the keyboard, unlike every other control.
-    acceptance:
-      - A count that opens a list can be reached with Tab and opened with Enter, with a visible focus outline; a count that opens nothing is not a control.
-      - make verify passes.
-    remaining: Whole item; nothing built.
-    dependencies: []
-    suggested_agents: [frontend-developer]
-    evidence: frontend/src/components/MetricCard.tsx; 0.5.0 audit
-    done_in: []
