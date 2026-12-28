@@ -118,7 +118,7 @@ const CONFLICT_WORDS: Record<string, string> = {
 const CHANGED_WORDS: Record<string, string> = {
   scan: 'a scan found changed files',
   analysis: 'the library was analysed again',
-  decisions: 'you made or withdrew review decisions',
+  decisions: 'you made or withdrew decisions or answers',
   policy: 'the rules changed',
   evaluator: 'an upgrade changed how proposals are worked out',
 };

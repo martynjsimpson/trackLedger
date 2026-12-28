@@ -24,7 +24,10 @@ function summary(
 ): MetadataSummary {
   return {
     provider: { key: 'musicbrainz', name: 'MusicBrainz', enabled, changed_at: null },
-    counts: { matched: 0, ambiguous: 0, unmatched: 0, out_of_date: 0, not_looked_up: 0, ...counts },
+    counts: {
+      matched: 0, ambiguous: 0, unmatched: 0, accepted: 0, none_right: 0, needs_another_look: 0,
+      out_of_date: 0, not_looked_up: 0, ...counts,
+    },
     lookup,
   };
 }
@@ -43,14 +46,24 @@ const detail: MetadataDetail = {
   status: 'ambiguous',
   reason: 'several_matches',
   looked_up_at: '2026-12-27T09:00:00Z',
-  current: { artist: 'Old Artist', title: 'Song', album: null, duration_seconds: 200 },
+  revision_id: 'r1',
+  answers: { match: null, rejected: [], fields: {} },
+  current: {
+    artist: 'Old Artist', title: 'Song', album: null, album_artist: null, year: null,
+    track_number: null, disc_number: null, genre: null, bpm: null, musical_key: null,
+    comment: null, duration_seconds: 200,
+  },
   asked: { artist: 'New Artist', title: 'Song', duration_seconds: 200 },
   candidates: [
     {
       recording_id: 'm1', title: 'Song', version: 'live', artist: 'New Artist', length_ms: 207000,
       isrcs: ['GB28K1100036'], releases: [], source: 'search', fetched_at: '2026-12-27T09:00:00Z',
       comparison: { artist: 'agrees', title: 'partly', version: 'differs', duration: 'unknown' },
-      url: 'https://musicbrainz.org/recording/m1',
+      url: 'https://musicbrainz.org/recording/m1', rejected: false,
+      offer: {
+        artist: { value: 'New Artist', compared: 'different', approved: null },
+        title: { value: 'Song', compared: 'same', approved: null },
+      },
     },
   ],
 };
@@ -92,9 +105,9 @@ it('says what is sent before turning lookups on, then turns them on', async () =
   expect(net.sent('PUT', '/metadata/providers/musicbrainz')[0]?.body).toBe('{"enabled":true}');
 });
 
-it('opens the list behind each count and says nothing can be applied yet', async () => {
+it('opens the list behind each count and says answers change no file', async () => {
   const net = mount(<MetadataPage />, summary(true, { ambiguous: 4 }));
-  expect(await screen.findByText(/Nothing here can be applied/)).toBeTruthy();
+  expect(await screen.findByText(/Nothing here changes a file/)).toBeTruthy();
 
   // Only a count above nothing can be opened, so there is one such card.
   fireEvent.click(screen.getByText(/View these files/));
@@ -134,7 +147,7 @@ it('shows a running lookup, stops it, and offers no second one', async () => {
   await waitFor(() => expect(net.sent('POST', '/jobs/j1/cancel')).toHaveLength(1));
 });
 
-it('sets current values beside a candidate, each fact judged, with no way to apply it', async () => {
+it('sets current values beside a candidate, each fact judged', async () => {
   mount(<MetadataPage initialFile="f1" />, summary(true, { ambiguous: 1 }));
 
   const candidate = await screen.findByRole('group', { name: 'Song' });
@@ -144,10 +157,9 @@ it('sets current values beside a candidate, each fact judged, with no way to app
   const link = within(candidate).getByRole('link', { name: 'View on MusicBrainz' });
   expect(link.getAttribute('href')).toBe('https://musicbrainz.org/recording/m1');
   const drawer = screen.getByRole('dialog');
-  expect(within(drawer).getByText('Old Artist')).toBeTruthy();
+  expect(within(drawer).getAllByText('Old Artist').length).toBeGreaterThan(0);
   expect(within(drawer).getByText(/Looked up as New Artist - Song/)).toBeTruthy();
   expect(within(drawer).getByRole('button', { name: /^Play / })).toBeTruthy();
-  expect(screen.queryByRole('button', { name: /apply|accept|use this|lock|edit/i })).toBeNull();
 });
 
 it('summarises the match in the catalogue file panel and opens it', async () => {

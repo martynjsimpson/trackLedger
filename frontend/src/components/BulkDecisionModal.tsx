@@ -116,7 +116,12 @@ function Body({
             </Text>
           )}
           {result.skipped > 0 && (
-            <Rows previewId={preview.id} type={preview.type} sections={['skipped']} />
+            <Rows
+              previewId={preview.id}
+              type={preview.type}
+              sections={['skipped']}
+              grouped={preview.groups_affected > 0}
+            />
           )}
           <Group justify="flex-end">
             <Button onClick={onClose}>Close</Button>
@@ -130,7 +135,8 @@ function Body({
             </Text>
             <Text size="sm">
               {count(preview.matched, 'proposal')} matched, covering{' '}
-              {count(preview.files_affected, 'file')} in {count(preview.groups_affected, 'group')}.
+              {count(preview.files_affected, 'file')}
+              {preview.groups_affected > 0 && ` in ${count(preview.groups_affected, 'group')}`}.
             </Text>
           </Stack>
           {preview.exceptions.length > 0 && (
@@ -152,6 +158,7 @@ function Body({
             previewId={preview.id}
             type={preview.type}
             sections={preview.exceptions.length > 0 ? ['eligible', 'exceptions'] : ['eligible']}
+            grouped={preview.groups_affected > 0}
           />
           {confirm.error && (refused || expired) && (
             <Alert color="red" title="Nothing was changed">
@@ -203,7 +210,7 @@ function Body({
   );
 }
 
-function Counts({ rows }: { rows: CodeCount[] }) {
+export function Counts({ rows }: { rows: CodeCount[] }) {
   return (
     <List size="sm">
       {rows.map((row) => (
@@ -225,10 +232,12 @@ function Rows({
   previewId,
   type,
   sections,
+  grouped,
 }: {
   previewId: string;
   type: ActionType;
   sections: PreviewSection[];
+  grouped: boolean;
 }) {
   const [view, setView] = useState<PreviewView>('items');
   const [chosen, setChosen] = useState<PreviewSection | undefined>(sections[0]);
@@ -265,7 +274,7 @@ function Rows({
           }}
           data={[
             { value: 'items', label: 'Proposals' },
-            { value: 'groups', label: 'Groups' },
+            ...(grouped ? [{ value: 'groups', label: 'Groups' }] : []),
             { value: 'files', label: 'Files' },
           ]}
         />

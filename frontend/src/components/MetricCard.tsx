@@ -16,7 +16,11 @@ export function MetricCard({
   metric: Metric;
   onOpen?: (filter: string) => void;
 }) {
-  const clickable = metric.state === 'ok' && metric.filter !== null && (metric.count ?? 0) > 0;
+  const { filter } = metric;
+  const open =
+    onOpen && filter !== null && metric.state === 'ok' && (metric.count ?? 0) > 0
+      ? () => onOpen(filter)
+      : null;
 
   const body = () => {
     switch (metric.state) {
@@ -53,8 +57,14 @@ export function MetricCard({
         withBorder
         radius="md"
         padding="md"
-        onClick={clickable && onOpen ? () => onOpen(metric.filter as string) : undefined}
-        style={clickable ? { cursor: 'pointer' } : undefined}
+        // A real button, so a count that opens a list can be reached and opened by keyboard.
+        {...(open && {
+          component: 'button' as const,
+          type: 'button' as const,
+          onClick: open,
+          className: 'mantine-focus-auto',
+          style: { cursor: 'pointer', textAlign: 'left', font: 'inherit', color: 'inherit' },
+        })}
       >
         <Stack gap={6}>
           <Group justify="space-between" wrap="nowrap" gap="xs">
@@ -63,7 +73,7 @@ export function MetricCard({
             </Text>
           </Group>
           {body()}
-          {clickable && (
+          {open && (
             <Text size="xs" c="indigo">
               View these files →
             </Text>
