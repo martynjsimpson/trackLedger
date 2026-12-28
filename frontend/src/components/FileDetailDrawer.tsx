@@ -2,6 +2,7 @@ import { FileControls } from '../components/FileControls';
 import { Alert, Badge, Code, Drawer, Group, Image, Loader, Stack, Table, Text, Title } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 import { api, type FileProjection } from '../api';
+import { MatchSummary } from './MatchSummary';
 import { stateWords, VIEW_LABEL } from './projection';
 import { ChangeSummary, fieldLabel, TYPE_LABEL } from './proposalText';
 
@@ -19,9 +20,11 @@ import { ChangeSummary, fieldLabel, TYPE_LABEL } from './proposalText';
 export function FileDetailDrawer({
   fileId,
   onClose,
+  onOpenMetadata,
 }: {
   fileId: string | null;
   onClose: () => void;
+  onOpenMetadata?: (fileId: string) => void;
 }) {
   const { data, isPending, error } = useQuery({
     queryKey: ['file', fileId],
@@ -62,6 +65,12 @@ export function FileDetailDrawer({
           )}
 
           <PlannedChanges fileId={data.id} />
+
+          {data.kind === 'audio_supported' && (
+            <Section title="MusicBrainz match">
+              <MatchSummary fileId={data.id} onOpen={onOpenMetadata} />
+            </Section>
+          )}
 
           <Text size="sm" fw={600}>
             Everything below is the file as it is now.

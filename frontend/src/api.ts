@@ -184,6 +184,113 @@ export interface FileDetail extends CatalogueFile {
   }[];
 }
 
+// -- metadata lookups (0.5) --------------------------------------------------
+
+export type MetadataState = 'matched' | 'ambiguous' | 'unmatched' | 'out_of_date' | 'not_looked_up';
+export type MetadataStatus = 'matched' | 'ambiguous' | 'unmatched';
+
+export interface MetadataProvider {
+  key: string;
+  name: string;
+  enabled: boolean;
+  changed_at: string | null;
+}
+
+export interface MetadataSummary {
+  provider: MetadataProvider;
+  counts: Record<MetadataState, number>;
+  /** The pending lookup job, if there is one. */
+  lookup: {
+    job_id: string;
+    state: string;
+    done: number | null;
+    total: number | null;
+    stage: string | null;
+  } | null;
+}
+
+export type LookupRequest =
+  | { scope: 'file'; file_id: string }
+  | { scope: 'filter'; filter: CatalogueFilter }
+  | { scope: 'state'; state: MetadataState };
+
+export interface LookupPreview {
+  files: number;
+  skipped: number;
+  questions: number;
+  seconds: number;
+}
+
+export interface MetadataFile {
+  file_id: string;
+  revision_id: string;
+  relative_path: string;
+  playable: boolean;
+  artist: string | null;
+  title: string | null;
+  album: string | null;
+  duration_seconds: number | null;
+  container: string | null;
+  audio_codec: string | null;
+  codec: string | null;
+  lossless: boolean | null;
+  bitrate_bps: number | null;
+  bitrate_mode: string | null;
+  bit_depth: number | null;
+  sample_rate_hz: number | null;
+  state: MetadataState;
+  reason: string | null;
+  looked_up_at: string | null;
+  best: { title: string; artist: string; version: string | null } | null;
+}
+
+export interface MetadataFilePage {
+  total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+  files: MetadataFile[];
+}
+
+export type Agreement = 'agrees' | 'partly' | 'differs' | 'unknown';
+
+export interface MetadataCandidate {
+  recording_id: string;
+  title: string;
+  version: string | null;
+  /** The whole credit as one string. */
+  artist: string;
+  length_ms: number | null;
+  isrcs: string[];
+  releases: {
+    id: string;
+    title: string;
+    date?: string | null;
+    primary_type?: string | null;
+    secondary_types?: string[] | null;
+  }[];
+  source: 'recording_id' | 'isrc' | 'search';
+  comparison: Record<'artist' | 'title' | 'version' | 'duration', Agreement>;
+  fetched_at: string;
+  url: string;
+}
+
+export interface MetadataDetail {
+  file: MetadataFile;
+  state: MetadataState;
+  status: MetadataStatus | null;
+  reason: string | null;
+  looked_up_at: string | null;
+  current: {
+    artist: string | null;
+    title: string | null;
+    album: string | null;
+    duration_seconds: number | null;
+  };
+  asked: { artist: string | null; title: string | null; duration_seconds: number | null } | null;
+  candidates: MetadataCandidate[];
+}
+
 /** Which state of the catalogue is shown: what is on disk, or a projection. */
 export type CatalogueView = 'observed' | 'approved' | 'all_proposed';
 
@@ -1142,6 +1249,26 @@ function query(filter: Record<string, unknown>): string {
 }
 
 export const api = {
+  metadataSummary: () => request<MetadataSummary>('/metadata/summary'),
+  setMetadataProvider: (key: string, enabled: boolean) =>
+    request<MetadataProvider>(`/metadata/providers/${key}`, {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    }),
+  previewLookup: (lookup: LookupRequest) =>
+    request<LookupPreview>('/metadata/lookups/preview', {
+      method: 'POST',
+      body: JSON.stringify(lookup),
+    }),
+  startLookup: (lookup: LookupRequest) =>
+    request<{ job_id: string; state: string; files: number }>('/metadata/lookups', {
+      method: 'POST',
+      body: JSON.stringify(lookup),
+    }),
+  metadataFiles: (filter: { state: MetadataState; search: string; page: number; page_size: number }) =>
+    request<MetadataFilePage>(`/metadata/files${query(filter)}`),
+  metadataFile: (id: string) => request<MetadataDetail>(`/metadata/files/${id}`),
+
   namingTemplate: () => request<SavedNaming>('/naming/template'),
   checkTemplate: (template: PathTemplate) =>
     request<TemplateCheck>('/naming/check', { method: 'POST', body: JSON.stringify({ template }) }),

@@ -13,6 +13,7 @@ import { ProposalsPage } from './pages/ProposalsPage';
 import { BatchPage } from './pages/BatchPage';
 import { NamingPage } from './pages/NamingPage';
 import type { NamingDraft } from './components/namingText';
+import { MetadataPage } from './pages/MetadataPage';
 import { JobsPage } from './pages/JobsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { DockedPlayer, PLAYER_FOOTER_HEIGHT } from './components/DockedPlayer';
@@ -26,7 +27,7 @@ import { PlaybackProvider, usePlayback } from './playback/PlaybackProvider';
  * does, rather than sitting there disabled. Release 0.3 adds Duplicates.
  */
 
-type Page = 'overview' | 'catalogue' | 'duplicates' | 'proposals' | 'batch' | 'naming' | 'jobs' | 'settings';
+type Page = 'overview' | 'catalogue' | 'duplicates' | 'proposals' | 'batch' | 'naming' | 'metadata' | 'jobs' | 'settings';
 
 const PAGES: { key: Page; label: string; description: string }[] = [
   { key: 'overview', label: 'Overview', description: 'Issues and scan status' },
@@ -37,6 +38,7 @@ const PAGES: { key: Page; label: string; description: string }[] = [
   { key: 'proposals', label: 'Proposals', description: 'Approve or reject suggested changes' },
   { key: 'batch', label: 'Batch', description: 'Review and confirm approved changes' },
   { key: 'naming', label: 'Naming', description: 'Preview how files would be named' },
+  { key: 'metadata', label: 'Metadata', description: 'Find out what your tracks are' },
   { key: 'jobs', label: 'Jobs', description: 'Background work and scan history' },
   { key: 'settings', label: 'Settings', description: 'Library and system status' },
 ];
@@ -108,6 +110,7 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
     setTarget({ page: next, filters: nextFilters });
 
   const openCatalogue = (chosen: CatalogueTarget) => open('catalogue', { ...chosen });
+  const openMetadata = (fileId: string) => open('metadata', { file: fileId });
 
   const openIssue = (issue: string) => {
     // The Overview's duplicate tiles are not catalogue filters — they are a
@@ -186,6 +189,7 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
             initialIssue={(filters as CatalogueTarget).issue}
             initialView={(filters as CatalogueTarget).view}
             initialState={(filters as CatalogueTarget).state}
+            onOpenMetadata={openMetadata}
           />
         )}
         {page === 'duplicates' && <DuplicatesPage initial={filters} />}
@@ -210,6 +214,13 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
             onDraft={setNamingDraft}
             onOpenProposals={() => open('proposals')}
             onOpenDuplicates={() => open('duplicates')}
+            onOpenMetadata={openMetadata}
+          />
+        )}
+        {page === 'metadata' && (
+          <MetadataPage
+            key={JSON.stringify(filters)}
+            initialFile={typeof filters.file === 'string' ? filters.file : null}
           />
         )}
         {page === 'jobs' && <JobsPage />}
