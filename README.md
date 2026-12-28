@@ -13,12 +13,12 @@ change plan.
 
 ---
 
-> ## Release 0.3.5 lets you audition the copies you review
+> ## Release 0.5 finds out what your tracks are
 >
 > TrackLedger **reads** your library: it scans it, records every file with its native tags, technical
 > properties and embedded artwork, and gives you a searchable catalogue with an issue-driven overview.
-> Release 0.3 adds the next step — working out which files may be the same audio, what evidence says so,
-> and which copies to keep. In 0.3.5 you can listen to each physical copy in the browser.
+> It works out which files are the same audio, suggests which copy to keep, and turns your decisions into a
+> plan you can review and approve. From 0.5 it can also ask MusicBrainz what a track is, if you turn that on.
 >
 > **Three formats are read natively:** MP3, FLAC, and M4A containing either AAC or ALAC. Each is read
 > through its own metadata vocabulary — ID3 frames, Vorbis comments, MP4 atoms — and nothing is converted.
@@ -33,8 +33,7 @@ change plan.
 > copy "not wanted" records what you want — it moves nothing, changes nothing and deletes nothing. No release
 > ever permanently deletes music.
 >
-> **Not implemented yet:** policy simulation and approvals (0.4), metadata providers (0.5), artwork retrieval
-> and BPM/key analysis (0.6), and any ability to modify files (0.7). See [Roadmap](#roadmap).
+> **Not implemented yet:** artwork retrieval and BPM/key analysis (0.6), and any ability to modify files (0.7). See [Roadmap](#roadmap).
 >
 > **Authentication is single-owner**, from credentials you set in the deployment's environment. There is no
 > registration and no password recovery. Deploy on a trusted private network or behind an authenticating
@@ -269,6 +268,8 @@ Every setting comes from the environment, so one image serves development, CI an
 | `TRACKLEDGER_PEAKS_BUCKET_COUNT`             | `2000`               | Maximum display buckets, 100–8000                                                                        |
 | `TRACKLEDGER_PEAKS_DECODE_TIMEOUT_SECONDS`   | `300`                | Wall-clock decode deadline, 1–3600 seconds                                                               |
 | `TRACKLEDGER_PEAKS_MAX_DECODED_SECONDS`      | `7200`               | Longest audio to display, 1–43200 seconds                                                                |
+| `TRACKLEDGER_METADATA_CACHE_DAYS`            | `90`                 | Days an answer from MusicBrainz is reused before TrackLedger may ask again                               |
+| `TRACKLEDGER_METADATA_EMPTY_CACHE_DAYS`      | `14`                 | The same, for "nothing found"                                                                            |
 | `TRACKLEDGER_WORKER_HEARTBEAT_SECONDS`       | `10`                 | Seconds between worker heartbeats                                                                        |
 | `TRACKLEDGER_WORKER_HEARTBEAT_STALE_SECONDS` | `45`                 | Age at which a worker is reported stale. Must exceed the interval above                                  |
 | `TRACKLEDGER_JOB_LEASE_SECONDS`              | `60`                 | Job lease duration. Must exceed the heartbeat interval                                                   |
@@ -283,7 +284,7 @@ Every setting comes from the environment, so one image serves development, CI an
 | Variable       | Purpose                                                                                                                                                                      |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `DATABASE_URL` | Full connection URL, overriding the discrete `DB_*` variables. Only for an external PostgreSQL; you own the percent-encoding. Leaving it blank is the same as not setting it |
-| `VAULT_PATH`   | Reserved for release 0.7. Unused in 0.1                                                                                                                                      |
+| `VAULT_PATH`   | Reserved for release 0.7. Unused until then                                                                                                                                      |
 
 The stack validates these at startup and fails with a message naming the variable you would actually edit.
 To check configuration without deploying, run `trackledger config-check` inside the API container — it prints
@@ -444,6 +445,29 @@ Where another copy has a field or an image the keeper lacks, it is offered — w
 any competing values. Release-specific fields such as album and track number are treated carefully: a
 compilation copy's album is correct for the compilation and wrong for an album copy, so those are shown for
 you to choose rather than filled in. Accepting records intent. **Nothing is written to any file.**
+
+### Planning and approving changes
+
+**Proposals** simulates your rules over the library and lists what would change, each with its reason. You
+approve or reject them one at a time or in bulk, and can change your mind. **Batch** fixes what you approved
+into one list and lets you confirm it. **Naming** previews how files would be named and foldered. None of this
+changes a file: carrying a batch out arrives in 0.7.
+
+### Looking tracks up
+
+**Metadata** asks [MusicBrainz](https://musicbrainz.org) about your tracks. It is off until you turn it on, and
+the page says exactly what is sent: artist, title and approximate duration, or an identifier already in the
+file. Never audio, file names or folders. [`docs/PROVIDERS.md`](docs/PROVIDERS.md) has the terms.
+
+MusicBrainz allows one question a second, so 20,000 different tracks take about six hours. A lookup carries on
+after a restart, can be stopped, and does not hold up scans. Answers are kept, so asking again is quick.
+
+Each track ends up in one of these lists, and shows what agreed and what did not:
+
+- **Matched**: exactly one recording agrees on artist, title, version and duration.
+- **Ambiguous**: several fit equally well, or something could not be confirmed. Popular songs often land here.
+- **Unmatched**: nothing fits, or the file has no artist or title to ask about.
+- **Out of date**: the file or an approved change is newer than the result.
 
 ## Local development
 
@@ -746,8 +770,8 @@ Releases are independently deployable.
 | 0.3.6     | Duplicate analysis lease renewal, FFmpeg probe recovery and accurate coverage counts                                                                          | ✅ Released                                               |
 | 0.3.8     | Release verification reuse, job history, recording rules and resumable keeper acceptance                                                                      | Release candidate                                         |
 | 0.3.7     | Current-file candidates, side-by-side waveforms and clearer keeper review                                                                                     | Released                                                  |
-| 0.4       | Planning: policy simulation, action queue, projection, approvals                                                                                              | Next                                                      |
-| 0.5       | Metadata: provider adapters, candidates, per-field decisions                                                                                                  | Not started                                               |
+| 0.4       | Planning: policy simulation, action queue, projection, approvals                                                                                              | ✅ Released                                               |
+| 0.5       | Metadata: provider adapters, candidates, per-field decisions                                                                                                  | In progress                                              |
 | 0.6       | Enrichment: artwork, BPM and key analysis, quality hints                                                                                                      | Not started                                               |
 | 0.7       | Execution: backup, quarantine, tag writes, moves, recovery, rollback                                                                                          | Not started                                               |
 | 0.8       | Maintenance: scheduled ingestion, exports, optional AI                                                                                                        | Not started                                               |

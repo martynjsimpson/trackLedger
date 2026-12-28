@@ -2,8 +2,8 @@
 
 FastAPI API, background workers and persistence for [TrackLedger](../README.md).
 
-> **Release 0.1 performs no music processing.** There is no scanning, no tag parsing, no fingerprinting and
-> no filesystem mutation anywhere in this package. See [`../README.md`](../README.md) for what 0.1 is for.
+> **Nothing in this package can change a music file.** See [`../README.md`](../README.md) for what the
+> application does.
 
 ## Layout
 
@@ -17,11 +17,18 @@ backend/
     logging.py            structured logging, with stdlib loggers routed through it
     redaction.py          secret redaction for logs, errors and responses
     cli.py                entry point; one image, several commands
+    api/                  HTTP routes and authentication
+    catalogue/            scanning, native tag readers, embedded artwork
+    analysis/             duplicate evidence, grouping, keepers, review decisions
+    planning/             rules, simulation, proposals, batches, naming
+    providers/            outside metadata services; the only code that uses the network
+    enrichment/           lookups and how a candidate is judged
+    media/                playback paths and waveforms
+    jobs/                 the queue, the workers and their handlers
+    persistence/          models, sessions, database roles
+    migrations/           Alembic revisions
   tests/
 ```
-
-Modules are added as the work that needs them lands, rather than scaffolded in advance:
-`persistence/` (W3), `jobs/` (W4), `api/` (W5).
 
 ## Setup
 
@@ -67,9 +74,6 @@ container start order does not matter. Shuts down co-operatively on `SIGTERM` â€
 finishing the item it is on, recording the job as interrupted, then removing its heartbeat row and exiting.
 An interrupted job with more than one allowed attempt is queued again without spending one; a single-attempt
 job fails.
-
-Release 0.1 implements one job kind, `synthetic_noop`, which sleeps in checkpointed steps and touches no
-files.
 
 ## Checks
 
