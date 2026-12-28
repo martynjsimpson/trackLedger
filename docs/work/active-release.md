@@ -1,7 +1,7 @@
 # Active Release
 
-Version: TBD
-Status: none
+Version: none (spike)
+Status: in-progress
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -59,4 +59,35 @@ Section skeleton for a proposed release:
 
 ## Release goal
 
-No release is in progress. 0.4.5 finished the 0.4 Planning milestone. Run `/work-plan` to choose the next one.
+Find out what the metadata providers permit, so the 0.5 Metadata milestone can be specified. Investigation only: no code, no version. It is the one thing blocking REQ-009.
+
+## Selected work items
+
+### WORK-018 — Spike - metadata provider terms, obligations and caching constraints
+Source: REQ-015
+Type: spike | Priority: high | Status: ready
+Which of MusicBrainz, AcoustID, Cover Art Archive and Discogs 0.5 can use, under what obligations, and whether any rules out caching results with an expiry. Full criteria in backlog.yml.
+
+## Decisions
+
+- The document is committed on release/trackledger-0.5.0, cut from main, because 0.5.0 is built from its answer.
+
+## Decisions needed
+
+None.
+
+## Out of scope
+
+None.
+
+## Required agents
+
+- principal-architect - runs the investigation
+
+## Verification bar
+
+- WORK-018: docs/spikes/WORK-018.md answers every question in the item, cites each provider's terms by URL and date, and numbers its recommendations.
+
+## Blockers
+
+None.
