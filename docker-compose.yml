@@ -16,17 +16,16 @@
 # ---------------------------------------------------------------------------
 # What this stack does NOT contain, deliberately
 # ---------------------------------------------------------------------------
-# There is no executor service. Through release 0.2 the application implements
+# There is no executor service. The application implements
 # no execution and no filesystem write capability, so no container here has
 # write access to the music library. That omission is the primary deployment
 # safety gate (TECHNICAL_ARCHITECTURE.md §3), and an automated test asserts it:
 # the release workflow refuses to publish images if any container can write to
 # the library.
 #
-# Release 0.2 reads the library — traversal, hashing, ID3 tags and embedded
-# artwork — and writes only to its own database and assets volume. It performs
-# no fingerprinting, no duplicate detection, no provider lookups and no file
-# organisation.
+# The stack reads the library and writes only to its own database and assets
+# volume. It contacts nobody unless the owner turns on MusicBrainz lookups in the
+# application; docs/PROVIDERS.md lists what those send.
 
 name: trackledger
 
@@ -100,6 +99,8 @@ x-backend-env: &backend-env
   TRACKLEDGER_KEEPER_PATH_PREFERENCES: ${TRACKLEDGER_KEEPER_PATH_PREFERENCES:-}
   TRACKLEDGER_SIMULATION_BATCH_SIZE: ${TRACKLEDGER_SIMULATION_BATCH_SIZE:-50}
   TRACKLEDGER_SIMULATION_MAX_PROPOSALS: ${TRACKLEDGER_SIMULATION_MAX_PROPOSALS:-100000}
+  TRACKLEDGER_METADATA_CACHE_DAYS: ${TRACKLEDGER_METADATA_CACHE_DAYS:-90}
+  TRACKLEDGER_METADATA_EMPTY_CACHE_DAYS: ${TRACKLEDGER_METADATA_EMPTY_CACHE_DAYS:-14}
   TRACKLEDGER_WORKER_HEARTBEAT_SECONDS: ${TRACKLEDGER_WORKER_HEARTBEAT_SECONDS:-10}
   TRACKLEDGER_WORKER_HEARTBEAT_STALE_SECONDS: ${TRACKLEDGER_WORKER_HEARTBEAT_STALE_SECONDS:-45}
   TRACKLEDGER_JOB_LEASE_SECONDS: ${TRACKLEDGER_JOB_LEASE_SECONDS:-60}
@@ -296,6 +297,8 @@ services:
   metadata:
     <<: [*backend-image, *hardening]
     command: ["worker", "--pool", "metadata"]
+    # A provider request can run 30s before the worker sees SIGTERM.
+    stop_grace_period: 45s
     environment:
       <<: *backend-env
       # Reads and writes catalogue and operational data. Cannot execute DDL.
