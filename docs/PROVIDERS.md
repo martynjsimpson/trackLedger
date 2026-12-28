@@ -38,7 +38,9 @@ MusicBrainz allows one request a second from an internet address
 many workers run, so 10,000 different tracks take about three hours. Other programs on your network that use
 MusicBrainz share the same allowance.
 
-When MusicBrainz asks TrackLedger to wait, it waits at least that long. Answers are kept and reused: 90 days for a
+When MusicBrainz asks TrackLedger to wait, it waits at least that long. A question it is too
+busy to answer is asked again for up to 30 minutes. On 2026-12-28 it turned away most of our test requests with
+"currently busy". Answers are kept and reused: 90 days for a
 match and 14 days for "nothing found", unless you change them. An old answer is asked for again only when a lookup
 needs it.
 

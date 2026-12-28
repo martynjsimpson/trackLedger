@@ -26,5 +26,6 @@ prevents a match rather than risking a wrong one. A rule change makes earlier re
 
 **Verification:** Prototyped on 2026-12-28 over 25 written cases and six real MusicBrainz recordings of one
 song: the Spanish and bachata versions were refused, as was one marked live only by its releases. The other three
-all held up, which makes the file ambiguous. **Not verified:** any real library, so how often each outcome occurs
+all held up, which makes the file ambiguous. A live search in the released form, for another well-known song, gave
+four that held up: one on 100 releases and three on one each. **Not verified:** any real library, so how often each outcome occurs
 is unknown.

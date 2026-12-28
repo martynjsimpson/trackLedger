@@ -26,5 +26,5 @@ that took too long is thrown away. Other programs behind the same internet addre
 are not counted.
 
 **Verification:** Prototyped on 2026-12-28 on a disposable PostgreSQL 16 with eight processes competing for 30 s:
-27 requests, the smallest gap 1.099 s and the largest 1.114 s. **Not verified:** the finished limiter, a restart
-in the middle, or real network delay.
+27 requests, the smallest gap 1.099 s and the largest 1.114 s. The finished
+limiter is tested with three processes at the real interval. **Not verified:** real network delay.
