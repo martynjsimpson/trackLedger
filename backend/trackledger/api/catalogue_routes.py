@@ -666,15 +666,9 @@ def list_files(
     }
 
 
-@catalogue_router.post("/catalogue/selection")
-def create_selection(
-    body: SelectionRequest, session: SessionDep, _owner: OwnerDep
-) -> dict[str, Any]:
-    """Freeze the current filter into an explicit list of file ids.
-
-    CAT-09 and §10 both require this: a bulk operation must act on a snapshot
-    with a known count, not on a filter re-evaluated later. Returning the ids
-    makes what will be acted on inspectable before anything happens.
+def selection_query(session: Session, body: SelectionRequest) -> tuple[Any, Any]:
+    """Ids of the files ``body`` matches, and what :func:`~.projection.applying_once`
+    answered for its view, if it was asked.
     """
     projected = _project(
         session,
@@ -696,8 +690,23 @@ def create_selection(
         .join(FileRevision, File.current_revision_id == FileRevision.id, isouter=True)
         .join(FileTags, FileTags.revision_id == FileRevision.id, isouter=True)
     )
-    if projected is not None:
-        query = query.outerjoin(projected.changed, projected.changed.c.file_id == File.id)
+    if projected is None:
+        return query, None
+    changed = projected.changed
+    return query.outerjoin(changed, changed.c.file_id == File.id), projected.applied
+
+
+@catalogue_router.post("/catalogue/selection")
+def create_selection(
+    body: SelectionRequest, session: SessionDep, _owner: OwnerDep
+) -> dict[str, Any]:
+    """Freeze the current filter into an explicit list of file ids.
+
+    CAT-09 and §10 both require this: a bulk operation must act on a snapshot
+    with a known count, not on a filter re-evaluated later. Returning the ids
+    makes what will be acted on inspectable before anything happens.
+    """
+    query, _applied = selection_query(session, body)
 
     ids = [str(row) for row in session.execute(query.limit(MAX_SELECTION + 1)).scalars()]
     truncated = len(ids) > MAX_SELECTION

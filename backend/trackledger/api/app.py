@@ -43,6 +43,7 @@ from trackledger.api.duplicate_routes import duplicate_router
 from trackledger.api.job_table import describe_failure, library_root
 from trackledger.api.job_table import router as job_table_router
 from trackledger.api.media_routes import media_router
+from trackledger.api.metadata_routes import lookup_refusal, metadata_router
 from trackledger.api.naming_routes import naming_router
 from trackledger.api.planning_routes import planning_router
 from trackledger.api.status import assemble_status
@@ -169,6 +170,7 @@ def create_app(settings: Settings, *, engine: Engine | None = None) -> FastAPI:
     app.include_router(batch_router, prefix=API_PREFIX)
     app.include_router(workspace_router, prefix=API_PREFIX)
     app.include_router(job_table_router, prefix=API_PREFIX)
+    app.include_router(metadata_router, prefix=API_PREFIX)
     return app
 
 
@@ -585,6 +587,11 @@ def _install_routes(
         # second waits for the first to commit, then sees its queued replacement.
         if job.kind in LIBRARY_OPERATIONS:
             refuse_if_busy(session, uuid.UUID(job.payload["library_id"]), job.kind)
+
+        if job.kind == JobKind.METADATA_LOOKUP:
+            refusal = lookup_refusal(session, uuid.UUID(job.payload["library_id"]))
+            if refusal is not None:
+                raise HTTPException(status.HTTP_409_CONFLICT, detail=refusal[1])
 
         batch = None
         if job.kind == "accept_keepers":

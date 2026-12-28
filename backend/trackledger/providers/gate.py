@@ -1,0 +1,277 @@
+"""Consent, the one-request-a-second limit, retries and the cache around a provider.
+
+ADR-0054 to ADR-0056. Every transaction here is short and none is open while a
+request is on the wire.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import random
+import time
+from dataclasses import asdict
+from typing import TYPE_CHECKING
+
+from sqlalchemy import delete, func, select, text
+from sqlalchemy.dialects.postgresql import insert
+
+from trackledger.logging import get_logger
+from trackledger.persistence.enrichment import ProviderCache, ProviderConsent, ProviderThrottle
+from trackledger.providers.contract import Outcome, Recording, Reply
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from http.client import HTTPConnection
+
+    from sqlalchemy.orm import Session, sessionmaker
+
+    from trackledger.providers.contract import Provider
+
+__all__ = [
+    "Gate",
+    "ProviderDisabled",
+    "ProviderRefused",
+    "ProviderUnavailable",
+    "Stopped",
+    "is_enabled",
+    "prune_cache",
+]
+
+_logger = get_logger(__name__)
+
+#: Seconds between the starts of two requests. MusicBrainz allows one a second.
+INTERVAL = 1.1
+#: A claimed slot older than this when we are ready to send is thrown away.
+_MAX_CLAIM_AGE = 0.1
+#: Slots thrown away in a row before a try counts as failed.
+_MAX_STALE_CLAIMS = 10
+_MAX_TRIES = 5
+_BUDGET_SECONDS = 300.0
+_MAX_BACKOFF_SECONDS = 60.0
+_SLICE_SECONDS = 1.0
+_CHECKPOINT_SECONDS = 10.0
+_REQUEST_LIMIT = 1024
+
+_CLAIM = text(
+    "UPDATE provider_throttle "
+    "SET next_request_at = clock_timestamp() + make_interval(secs => :interval) "
+    "WHERE provider = :provider AND next_request_at <= clock_timestamp() "
+    "AND EXISTS (SELECT 1 FROM provider_consent WHERE provider = :provider AND enabled)"
+)
+_DUE = text(
+    "SELECT extract(epoch FROM next_request_at - clock_timestamp()) "
+    "FROM provider_throttle WHERE provider = :provider"
+)
+_DELAY = text(
+    "UPDATE provider_throttle SET next_request_at = "
+    "greatest(next_request_at, clock_timestamp() + make_interval(secs => :delay)) "
+    "WHERE provider = :provider"
+)
+
+
+class Stopped(Exception):  # noqa: N818
+    """``should_stop`` answered True while waiting to ask."""
+
+
+class ProviderDisabled(Exception):  # noqa: N818
+    pass
+
+
+class ProviderUnavailable(Exception):  # noqa: N818
+    pass
+
+
+class ProviderRefused(Exception):  # noqa: N818
+    pass
+
+
+def is_enabled(session: Session, provider: str) -> bool:
+    return bool(
+        session.scalar(select(ProviderConsent.enabled).where(ProviderConsent.provider == provider))
+    )
+
+
+def prune_cache(session: Session) -> int:
+    """Delete expired answers, returning how many. Sends nothing."""
+    result = session.execute(delete(ProviderCache).where(ProviderCache.expires_at <= func.now()))
+    return int(result.rowcount or 0)  # type: ignore[attr-defined]
+
+
+class Gate:
+    """A :class:`~trackledger.providers.contract.RecordingProvider` that behaves."""
+
+    def __init__(
+        self,
+        provider: Provider,
+        factory: sessionmaker[Session],
+        *,
+        cache_days: int,
+        empty_cache_days: int,
+        should_stop: Callable[[], bool] = lambda: False,
+        checkpoint: Callable[[], None] = lambda: None,
+    ) -> None:
+        self._provider = provider
+        self._factory = factory
+        self._days = {Outcome.FOUND: cache_days, Outcome.NO_MATCH: empty_cache_days}
+        self._should_stop = should_stop
+        self._checkpoint = checkpoint
+        self._checkpointed = time.monotonic()
+        self._throttle_exists = False
+
+    def recording(self, recording_id: str) -> Reply:
+        return self.ask(self._provider.recording_request(recording_id))
+
+    def by_isrc(self, isrc: str) -> Reply:
+        return self.ask(self._provider.isrc_request(isrc))
+
+    def search(self, query: str) -> Reply:
+        return self.ask(self._provider.search_request(query))
+
+    def ask(self, request: str) -> Reply:
+        """The cached answer, or a new one: found, no match or permanent.
+
+        Raises:
+            ProviderDisabled: The owner has turned the provider off.
+            ProviderUnavailable: The retry budget is spent.
+            ProviderRefused: The provider will not serve us.
+            Stopped: ``should_stop`` answered True while waiting.
+        """
+        cached = self._cached(request)
+        if cached is not None:
+            return cached
+        self._ensure_throttle()
+        tries = 0
+        started = 0.0
+        while True:
+            connection, reply = self._claim()
+            if tries == 0:
+                started = time.monotonic()
+            if connection is not None:
+                try:
+                    reply = self._provider.send(connection, request)
+                finally:
+                    connection.close()
+            assert reply is not None  # noqa: S101
+            tries += 1
+
+            if reply.outcome in self._days:
+                return self._store(request, reply)
+            if reply.outcome is Outcome.PERMANENT:
+                return reply
+            if reply.outcome is Outcome.AUTHENTICATION:
+                raise ProviderRefused(reply.detail)
+
+            backoff = min(_MAX_BACKOFF_SECONDS, 2.0**tries) * random.uniform(0.5, 1)  # noqa: S311
+            delay = max(reply.retry_after or 0.0, backoff)
+            # Every worker waits, and so does the next attempt of this job.
+            with self._factory.begin() as session:
+                session.execute(_DELAY, {"provider": self._provider.key, "delay": delay})
+            _logger.warning(
+                "provider_request_failed",
+                provider=self._provider.key,
+                outcome=reply.outcome.value,
+                detail=reply.detail,
+                delay_seconds=round(delay, 1),
+            )
+            if tries >= _MAX_TRIES or time.monotonic() - started + delay > _BUDGET_SECONDS:
+                raise ProviderUnavailable(reply.detail)
+
+    def _claim(self) -> tuple[HTTPConnection | None, Reply | None]:
+        """A connection holding the next slot, or the failure to connect."""
+        key = self._provider.key
+        stale = 0
+        while True:
+            self._wait()
+            try:
+                connection = self._provider.connect()
+            except OSError as exc:
+                return None, Reply(Outcome.TRANSIENT, detail=type(exc).__name__)
+            claimed = False
+            try:
+                began = time.monotonic()
+                with self._factory.begin() as session:
+                    # Losing this row in a database crash costs one interval, and
+                    # waiting on a slow disk here would cost the slot itself.
+                    session.execute(text("SET LOCAL synchronous_commit = off"))
+                    result = session.execute(_CLAIM, {"provider": key, "interval": INTERVAL})
+                    claimed = result.rowcount == 1  # type: ignore[attr-defined]
+                if claimed and time.monotonic() - began > _MAX_CLAIM_AGE:
+                    claimed = False
+                    stale += 1
+            finally:
+                if not claimed:
+                    connection.close()
+            if claimed:
+                return connection, None
+            if stale >= _MAX_STALE_CLAIMS:
+                return None, Reply(Outcome.TRANSIENT, detail="the database is too slow")
+
+    def _wait(self) -> None:
+        """Sleep until a request is due, staying cancellable and keeping the lease."""
+        key = self._provider.key
+        while True:
+            if self._should_stop():
+                raise Stopped
+            if time.monotonic() - self._checkpointed >= _CHECKPOINT_SECONDS:
+                self._checkpoint()
+                self._checkpointed = time.monotonic()
+            with self._factory() as session:
+                if not is_enabled(session, key):
+                    raise ProviderDisabled
+                due = float(session.execute(_DUE, {"provider": key}).scalar_one())
+            if due <= 0:
+                return
+            time.sleep(min(due, _SLICE_SECONDS))
+
+    def _ensure_throttle(self) -> None:
+        if self._throttle_exists:
+            return
+        with self._factory.begin() as session:
+            session.execute(
+                insert(ProviderThrottle)
+                .values(provider=self._provider.key)
+                .on_conflict_do_nothing()
+            )
+        self._throttle_exists = True
+
+    def _cached(self, request: str) -> Reply | None:
+        with self._factory() as session:
+            row = session.execute(
+                select(ProviderCache).where(
+                    ProviderCache.provider == self._provider.key,
+                    ProviderCache.request == _key(request),
+                    ProviderCache.expires_at > func.now(),
+                )
+            ).scalar_one_or_none()
+            if row is None:
+                return None
+            return Reply(
+                Outcome(row.outcome),
+                [Recording(**item) for item in row.recordings],
+                fetched_at=row.fetched_at,
+            )
+
+    def _store(self, request: str, reply: Reply) -> Reply:
+        values = {
+            "outcome": reply.outcome.value,
+            "recordings": [asdict(recording) for recording in reply.recordings],
+            "fetched_at": func.now(),
+            "expires_at": func.now() + func.make_interval(0, 0, 0, self._days[reply.outcome]),
+        }
+        statement = insert(ProviderCache).values(
+            provider=self._provider.key, request=_key(request), **values
+        )
+        with self._factory.begin() as session:
+            fetched_at = session.execute(
+                statement.on_conflict_do_update(
+                    index_elements=["provider", "request"], set_=values
+                ).returning(ProviderCache.fetched_at)
+            ).scalar_one()
+        return Reply(reply.outcome, reply.recordings, fetched_at=fetched_at)
+
+
+def _key(request: str) -> str:
+    """The request, or a digest of one too long for the column."""
+    if len(request) <= _REQUEST_LIMIT:
+        return request
+    return "sha256:" + hashlib.sha256(request.encode()).hexdigest()

@@ -79,6 +79,13 @@ EXPECTED_TABLES = {
     "path_preview",
     "path_preview_item",
     "path_preview_clash",
+    # release 0.5 — metadata providers
+    "provider_consent",
+    "provider_throttle",
+    "provider_cache",
+    "metadata_lookup_item",
+    "metadata_result",
+    "metadata_candidate",
 }
 
 
@@ -94,22 +101,20 @@ class TestReleaseScope:
         assert set(Base.metadata.tables) == EXPECTED_TABLES
 
     def test_defines_no_release_0_4_plus_tables(self) -> None:
-        """Planning, metadata and execution belong to later releases.
+        """Field decisions, release matching and execution belong to later releases.
 
         0.3 added duplicate grouping, evidence and review decisions, so those
         tables are no longer forbidden — they are in ``EXPECTED_TABLES`` above,
         which is the deliberate act this tripwire exists to require.
 
-        0.4 added rules, proposals and the batch. A journal is still later work.
+        0.4 added rules, proposals and the batch, 0.5 provider lookups. A journal
+        is still later work.
         """
         forbidden = {
-            # 0.5 metadata
-            "metadata_candidate",
+            # later metadata
             "field_decision",
             "release",
             "release_track",
-            "provider_cache",
-            "provider_throttle",
             # 0.7 execution
             "operation_journal",
             "backup",
@@ -125,9 +130,8 @@ class TestReleaseScope:
     def test_defines_only_the_expected_job_kinds(self) -> None:
         """0.2 adds library_scan, 0.3 duplicate_analysis. Beyond these is later work.
 
-        No ``execute_batch`` and no ``provider_lookup``: the first is 0.7 and
-        the second 0.5, and a job kind is the most visible way either would
-        arrive early.
+        0.5 adds metadata_lookup. No ``execute_batch``: that is 0.7, and a job
+        kind is the most visible way it would arrive early.
         """
         assert {kind.value for kind in JobKind} == {
             "peak_envelope",
@@ -135,6 +139,7 @@ class TestReleaseScope:
             "library_scan",
             "duplicate_analysis",
             "policy_simulation",
+            "metadata_lookup",
         }
 
     def test_no_column_references_music_file_mutation(self) -> None:

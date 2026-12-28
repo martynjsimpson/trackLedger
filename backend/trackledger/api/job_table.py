@@ -31,6 +31,8 @@ _ROWS = """
                 when j.kind='accept_keepers' then j.progress_stage
                 when j.kind='policy_simulation' and event.job_id is not null then format('%s proposals · %s conflicts',
                 event.detail->>'proposals_current',event.detail->>'conflicts')
+                when j.kind='metadata_lookup' and event.job_id is not null then format('Matched %s, Ambiguous %s, Unmatched %s',
+                event.detail->>'matched',event.detail->>'ambiguous',event.detail->>'unmatched')
                 when j.kind='recording_review' and event.job_id is not null then format('Checked %s pairs', event.detail->>'checked')
                 when j.kind='peak_envelope' and event.detail->>'status'='superseded' then 'Superseded'
                 when p.status='ok' or (j.kind='peak_envelope' and event.detail->>'status'='ok') then 'Waveform recorded'
@@ -56,6 +58,7 @@ _TASKS = {
     "library_scan": ("Library scan", "the whole library"),
     "duplicate_analysis": ("Duplicate analysis", "the whole library"),
     "policy_simulation": ("Policy simulation", "the whole library"),
+    "metadata_lookup": ("Metadata lookup", "the chosen tracks"),
     "recording_review": ("Recording review", "candidate pairs"),
     "accept_keepers": ("Accept suggested keepers", "the previewed duplicate groups"),
     "peak_envelope": ("Waveform", "one file"),

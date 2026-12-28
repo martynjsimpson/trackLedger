@@ -101,6 +101,9 @@ class JobKind(StrEnum):
     #: Release 0.4. Turns evidence and decisions into proposals.
     POLICY_SIMULATION = "policy_simulation"
 
+    #: Release 0.5. Asks a metadata provider about chosen files.
+    METADATA_LOOKUP = "metadata_lookup"
+
 
 class JobEventKind(StrEnum):
     """Lifecycle events recorded against a job."""
