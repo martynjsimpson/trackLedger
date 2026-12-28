@@ -2,7 +2,7 @@
 
 Version: 0.5.0
 Branch: release/trackledger-0.5.0
-Status: in-progress
+Status: ready-for-release
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -66,17 +66,17 @@ Look tracks up in MusicBrainz and show what was found, with the reasons for and 
 
 ### WORK-064 — Ask MusicBrainz politely, and remember the answers
 Source: REQ-009
-Type: feature | Priority: high | Status: ready
+Type: feature | Priority: high | Status: done
 Adapter contract, MusicBrainz adapter, one shared rate limit and a cache with expiry and origin. Off until the owner turns it on. Full criteria in backlog.yml.
 
 ### WORK-065 — Look up the library and keep every possible match with its reasons
 Source: REQ-009
-Type: feature | Priority: high | Status: ready
+Type: feature | Priority: high | Status: done
 A resumable lookup job storing ranked candidates, and a verdict of matched, ambiguous or unmatched. Full criteria in backlog.yml.
 
 ### WORK-066 — A Metadata page that shows what was found and why
 Source: REQ-009
-Type: feature | Priority: high | Status: ready
+Type: feature | Priority: high | Status: done
 Turn lookups on, start one, follow it, and compare each track with its candidates. Full criteria in backlog.yml.
 
 ### WORK-061 — Make job and scan records say only what happened
