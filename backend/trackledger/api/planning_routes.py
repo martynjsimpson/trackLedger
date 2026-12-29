@@ -11,7 +11,7 @@ import uuid
 from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, status
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import aliased
 
 from trackledger.api.admission import refuse_if_busy
@@ -123,7 +123,10 @@ HELD_MEANING: dict[str, str] = {
     "accepted_answer_needs_another_look": (
         "You accepted or typed this for an earlier version of the file."
     ),
-    "field_locked": "A copy could fill this, but you locked the field.",
+    "field_locked": "Something could change this, but you locked the field.",
+    "credit_waits_for_copy": ("The credit is not tidied while a copy offers an artist or title."),
+    "credit_typed_value_kept": "Tidying the credit would change a value you typed.",
+    "credit_approved_change_kept": ("Tidying the credit would replace a change you have approved."),
     "typed_value_disagrees": ("You chose a release and typed a value that does not agree with it."),
     "match_on_copy_to_remove": (
         "You accepted a match for a copy that is itself proposed for removal."
@@ -568,6 +571,7 @@ _EVIDENCE_LABEL = {
     EvidenceClass.RULE_ACCEPTED.value: "Accepted by your rules",
     EvidenceClass.METADATA_MATCH.value: "Match you accepted",
     EvidenceClass.OWNER_TYPED.value: "Typed by you",
+    EvidenceClass.CREDIT_FORMAT.value: "Tidied credit",
 }
 _STATUS_LABEL = {
     "undecided": "Undecided",
@@ -580,7 +584,12 @@ _GROUP_LABELS: dict[str, dict[str, str]] = {
     "evidence_class": _EVIDENCE_LABEL,
     "confidence": {c.value: label for c, label in CONFIDENCE_LABEL.items()},
     "status": _STATUS_LABEL,
-    "facet": {"state": "File state", "artwork": "Artwork", "release": "Release details"},
+    "facet": {
+        "state": "File state",
+        "artwork": "Artwork",
+        "release": "Release details",
+        "credit": "Tidied credit",
+    },
 }
 
 
@@ -729,7 +738,11 @@ def inputs_changed(session: Session, library_id: uuid.UUID, run: SimulationRun) 
         )
         or any_row(
             MetadataDecision.library_id == library_id,
-            PROPOSES,
+            # An accepted match can change how a credit is tidied, chosen fields or not.
+            or_(
+                PROPOSES,
+                and_(MetadataDecision.kind == "match", MetadataDecision.recording_id.is_not(None)),
+            ),
             or_(MetadataDecision.decided_at > since, MetadataDecision.revoked_at > since),
         )
     ):

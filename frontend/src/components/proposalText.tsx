@@ -20,6 +20,7 @@ export const EVIDENCE_LABEL: Record<EvidenceClass, string> = {
   rule_accepted: 'Accepted by your rules',
   metadata_match: 'Match you accepted',
   owner_typed: 'Typed by you',
+  credit_format: 'Tidied credit',
 };
 
 export const CONFIDENCE_LABEL: Record<Confidence, string> = {
@@ -31,7 +32,7 @@ export const CONFIDENCE_LABEL: Record<Confidence, string> = {
 export const CONFIDENCE_CLASSES: Record<Confidence, EvidenceClass[]> = {
   proven: ['bytes', 'payload', 'decoded'],
   confirmed: ['owner_confirmed', 'metadata_match', 'owner_typed'],
-  rule_accepted: ['rule_accepted'],
+  rule_accepted: ['rule_accepted', 'credit_format'],
 };
 
 const REVOKE_REASON: Record<string, string> = {

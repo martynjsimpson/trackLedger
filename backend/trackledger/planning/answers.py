@@ -1,22 +1,39 @@
-"""Proposals from the owner's answers about one file, as a pure function.
+"""Proposals from the owner's answers about one file, and the tidying that follows them.
 
-Their identity comes from the file, the field, its present value and the answer,
+Both are pure. Their identity comes from the file, the field, its present value and the answer,
 never from what is known about other copies (ADR-0060).
 """
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from typing import Any
 from uuid import UUID, uuid5
 
+from trackledger.catalogue.text import column_limit
 from trackledger.enrichment.albums import REASON_WORDS, agrees, unchanged
+from trackledger.persistence.catalogue import FileTags
 from trackledger.persistence.planning import ActionBasis, ActionType, EvidenceClass
 from trackledger.planning.canonical import digest
+from trackledger.planning.credits import ENGINE, Rewrite, key, rewrite
 from trackledger.planning.proposal import ACTION_NAMESPACE, EVALUATOR_VERSION, ProposedAction
 
-__all__ = ["Answers", "Match", "MatchField", "Release", "answer_proposals"]
+__all__ = [
+    "Answers",
+    "Match",
+    "MatchField",
+    "Release",
+    "TidyError",
+    "Tidying",
+    "answer_proposals",
+    "tidy",
+]
+
+_TIDIED = ("artist", "title")
+#: A change from copies, rather than from an answer about this file.
+_ANSWERED = (EvidenceClass.METADATA_MATCH.value, EvidenceClass.OWNER_TYPED.value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,6 +52,9 @@ class Match:
     credit: str
     url: str
     fields: tuple[MatchField, ...]
+    #: The credit's names, each with the words that join it to the next.
+    names: tuple[tuple[str, str], ...] = ()
+    version: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -242,11 +262,7 @@ def _proposal(
         which = {"provider": match.provider, "recording_id": match.recording_id}
         answer = {"kind": "match", **which, "value": value, "replace": chosen.replace}
         parameters |= which
-        evidence["match"] = which | {
-            "title": match.title,
-            "credit": match.credit,
-            "url": match.url,
-        }
+        evidence["match"] = _match_evidence(match)
         reasons = [
             {
                 "code": "accepted_match",
@@ -278,6 +294,16 @@ def _proposal(
     )
 
 
+def _match_evidence(match: Match) -> dict[str, str]:
+    return {
+        "provider": match.provider,
+        "recording_id": match.recording_id,
+        "title": match.title,
+        "credit": match.credit,
+        "url": match.url,
+    }
+
+
 def _action(
     answers: Answers,
     library_id: UUID,
@@ -290,6 +316,7 @@ def _action(
     fingerprint: str,
     evidence: dict[str, Any],
     reasons: list[dict[str, str]],
+    basis: ActionBasis = ActionBasis.OWNER,
 ) -> ProposedAction:
     action_key = digest(
         {
@@ -316,10 +343,213 @@ def _action(
         counterpart_revision_id=answers.revision_id,
         parameters=parameters,
         changes=changes,
-        basis=ActionBasis.OWNER.value,
+        basis=basis.value,
         evidence_class=evidence_class.value,
         evidence_fingerprint=fingerprint,
         evidence=evidence,
         reasons=reasons,
         policy_ids=(policy_id,),
+    )
+
+
+class TidyError(RuntimeError):
+    """A run produced two proposals for one field of one file."""
+
+
+@dataclass(frozen=True, slots=True)
+class Tidying:
+    """What tidying made of one file's proposals."""
+
+    proposals: list[ProposedAction]
+    held: str | None = None
+    #: Why the credit needs the owner to look, if it does.
+    review: str | None = None
+    #: Ids of the match's proposals this replaced, with the tidying one's.
+    replaced: dict[UUID, UUID] = dataclass_field(default_factory=dict)
+
+
+def tidy(
+    answers: Answers,
+    proposals: list[ProposedAction],
+    *,
+    library_id: UUID,
+    policy_id: UUID,
+    approved: Collection[UUID] = (),
+    rejected: Collection[UUID] = (),
+    known: Callable[[str], bool] = lambda _key: False,
+) -> Tidying:
+    """Featured artists and versions of one file in one form (ADR-0074).
+
+    ``proposals`` are everything else this run proposes for the file; ``approved``
+    and ``rejected`` the match proposals the owner has decided.
+    """
+    if any(p.type == ActionType.QUARANTINE_FILE.value for p in proposals):
+        return Tidying(proposals)
+    own = {name: _present(answers, name) for name in _TIDIED}
+    mine = [p for p in proposals if p.type == ActionType.SET_TAG_FIELDS.value]
+    from_copies = any(
+        change["field"] in _TIDIED
+        for p in mine
+        if p.evidence_class not in _ANSWERED
+        for change in p.changes
+    )
+    turned_down = {p.facet for p in mine if p.id in rejected}
+
+    match = answers.match
+    matched: dict[str, str] = {}
+    for chosen in match.fields if match else ():
+        name = chosen.field
+        if (
+            name not in answers.typed
+            and name not in answers.locked
+            and name not in turned_down
+            and (own[name] is None or chosen.replace)
+            and own[name] != chosen.value
+        ):
+            matched[name] = chosen.value
+    typed = {name: answers.typed[name] for name in _TIDIED if name in answers.typed}
+
+    def rewritten(values: Mapping[str, str | None], used: Match | None) -> Rewrite:
+        limit = column_limit(FileTags, "title")
+        assert limit is not None  # noqa: S101
+        return rewrite(
+            values["artist"],
+            values["title"],
+            used.names if used else (),
+            used.version if used else None,
+            known,
+            limit - 1,
+        )
+
+    def changed(result: Rewrite) -> dict[str, str]:
+        return {
+            name: value
+            for name in _TIDIED
+            if (value := getattr(result, name)) is not None and value != own[name]
+        }
+
+    values: dict[str, str | None] = {**own, **matched, **typed}
+    result = rewritten(values, match)
+    if result.status == "nothing":
+        return Tidying(proposals)
+    if from_copies:
+        return Tidying(proposals, held="credit_waits_for_copy")
+    if result.status == "review":
+        return Tidying(proposals, review=result.reason)
+    after = changed(result)
+    if not after:
+        return Tidying(proposals)
+    if match is not None:
+        # A match that changes nothing here must not change the proposal's identity.
+        plain = rewritten(own | typed, None)
+        if plain.status == "rewrite" and changed(plain) == after:
+            match, matched, result, values = None, {}, plain, {**own, **typed}
+    if after.keys() & typed.keys():
+        return Tidying(proposals, held="credit_typed_value_kept")
+    if after.keys() & answers.locked:
+        return Tidying(proposals, held="field_locked")
+    dropped = [
+        p
+        for p in mine
+        if p.evidence_class == EvidenceClass.METADATA_MATCH.value and p.facet in after
+    ]
+    if any(p.id in approved for p in dropped):
+        return Tidying(proposals, held="credit_approved_change_kept")
+
+    action = _credit_proposal(
+        answers,
+        result,
+        after,
+        values,
+        match,
+        carries_match=bool(after.keys() & matched.keys()),
+        library_id=library_id,
+        policy_id=policy_id,
+    )
+    kept = [p for p in proposals if p not in dropped]
+    # Conflicts are found by facet, so this pair would not be seen as one.
+    if any(
+        change["field"] in after
+        for p in kept
+        if p.type == ActionType.SET_TAG_FIELDS.value
+        for change in p.changes
+    ):
+        raise TidyError(f"Two proposals for one field of file {answers.file_id}.")
+    return Tidying([*kept, action], replaced={p.id: action.id for p in dropped})
+
+
+def _credit_proposal(
+    answers: Answers,
+    result: Rewrite,
+    after: Mapping[str, str],
+    values: Mapping[str, str | None],
+    match: Match | None,
+    *,
+    carries_match: bool,
+    library_id: UUID,
+    policy_id: UUID,
+) -> ProposedAction:
+    described = _described(answers)
+    evidence: dict[str, Any] = {
+        "target": described,
+        "counterpart": described,
+        "credit": {
+            "guests": result.guests,
+            "from": dict(values),
+            "moved": result.moved,
+            "version_changed": result.version_changed,
+        },
+    }
+    identity: dict[str, Any] = {
+        "revision_id": answers.revision_id,
+        "before": {name: _present(answers, name) for name in _TIDIED},
+        "engine": ENGINE,
+    }
+    if match is not None:
+        evidence["match"] = _match_evidence(match)
+        identity["match"] = {
+            "recording_id": match.recording_id,
+            "credit": [[key(name), joinphrase] for name, joinphrase in match.names],
+        }
+    reasons = []
+    if result.moved:
+        reasons.append(
+            {
+                "code": "credit_moved",
+                "message": f"Moved {result.guests} from the artist to the title.",
+            }
+        )
+    elif result.guests:
+        reasons.append(
+            {
+                "code": "credit_form",
+                "message": f"Wrote the featured artist as (feat. {result.guests}).",
+            }
+        )
+    if result.version_changed:
+        reasons.append(
+            {"code": "version_in_parentheses", "message": "Put the version in parentheses."}
+        )
+    if carries_match:
+        reasons.append(
+            {
+                "code": "match_spelling",
+                "message": "This also uses the MusicBrainz spelling you accepted.",
+            }
+        )
+    return _action(
+        answers,
+        library_id,
+        policy_id,
+        facet="credit",
+        parameters={"fields": dict(after)},
+        changes=[
+            {"field": name, "before": _before(answers, name), "after": value}
+            for name, value in after.items()
+        ],
+        evidence_class=EvidenceClass.CREDIT_FORMAT,
+        fingerprint=digest(identity),
+        evidence=evidence,
+        reasons=reasons,
+        basis=ActionBasis.OWNER if carries_match else ActionBasis.POLICY,
     )

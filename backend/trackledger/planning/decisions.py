@@ -95,6 +95,7 @@ _CONFIDENCE: Final[dict[EvidenceClass, Confidence]] = {
     EvidenceClass.RULE_ACCEPTED: Confidence.RULE_ACCEPTED,
     EvidenceClass.METADATA_MATCH: Confidence.CONFIRMED,
     EvidenceClass.OWNER_TYPED: Confidence.CONFIRMED,
+    EvidenceClass.CREDIT_FORMAT: Confidence.RULE_ACCEPTED,
 }
 
 

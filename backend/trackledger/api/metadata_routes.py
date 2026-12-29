@@ -1,4 +1,5 @@
-"""Metadata provider consent, lookups, what they found, albums and the owner's answers.
+"""Metadata provider consent, lookups, what they found, albums, the owner's answers,
+tag problems and the credit format.
 
 Counts, lists and the detail all read one definition of a file's state. Only
 choosing what to look up reads the approved catalogue, which takes seconds.
@@ -7,12 +8,12 @@ choosing what to look up reads the approved catalogue, which takes seconds.
 from __future__ import annotations
 
 import uuid
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import and_, func, insert, literal, or_, select
+from sqlalchemy import and_, any_, func, insert, literal, or_, select, true
 from sqlalchemy.dialects.postgresql import distinct_on
 
 from trackledger.api.admission import pending_job
@@ -23,13 +24,14 @@ from trackledger.api.catalogue_routes import (
     split_search_terms,
 )
 from trackledger.api.deps import OwnerDep, SessionDep
-from trackledger.api.planning_routes import current_library
+from trackledger.api.planning_routes import current_library, inputs_changed
 from trackledger.enrichment import albums, answers, question, results
 from trackledger.enrichment.matching import credit
 from trackledger.enrichment.results import AlbumState, State
 from trackledger.jobs import queue
+from trackledger.logging import get_logger
 from trackledger.media.resolution import playable
-from trackledger.persistence.catalogue import File, FileRevision, FileTags
+from trackledger.persistence.catalogue import File, FileRevision, FileState, FileTags
 from trackledger.persistence.enrichment import (
     MetadataAcceptPreview,
     MetadataAcceptPreviewItem,
@@ -46,11 +48,22 @@ from trackledger.persistence.planning import (
     Action,
     ActionDecision,
     ActionStatus,
+    ActionType,
     EvidenceClass,
+    MetadataProblem,
+    PolicyKind,
+    SimulationRun,
+    SimulationStatus,
     Verdict,
 )
 from trackledger.planning import projection
 from trackledger.planning.conflicts import favour_hash_joins, is_one_of
+from trackledger.planning.policies import (
+    TemplateChangedError,
+    current_policies,
+    save_template,
+)
+from trackledger.planning.problems import reason_words
 from trackledger.planning.rules import RELEASE_FIELDS
 from trackledger.providers.gate import INTERVAL, is_enabled
 from trackledger.providers.musicbrainz import MusicBrainz, recording_url, release_url
@@ -64,6 +77,8 @@ if TYPE_CHECKING:
 
 __all__ = ["lookup_refusal", "metadata_router"]
 
+_logger = get_logger(__name__)
+
 metadata_router = APIRouter(tags=["metadata"])
 
 _PROVIDER = MusicBrainz.key
@@ -72,6 +87,7 @@ _LOOKUP_ATTEMPTS = 5
 #: The album states a run can be asked to take.
 _ASKABLE = (AlbumState.TO_FIND, AlbumState.OUT_OF_DATE, AlbumState.UNRESOLVED)
 _JUDGED = (AlbumState.CLEAR, AlbumState.REVIEW, AlbumState.UNRESOLVED)
+_ProblemKind = Literal["placeholder", "malformed", "conflicting", "spelled", "credit"]
 
 
 class _Body(BaseModel):
@@ -557,17 +573,21 @@ def _in_state(library_id: uuid.UUID, state: State | AlbumState, terms: list[str]
         .join(source, source.c.file_id == File.id)
         .where(source.c.state == state.value)
     )
-    if terms:
-        query = query.outerjoin(FileTags, FileTags.revision_id == File.current_revision_id)
-        fields = (
-            FileTags.artist_normalised,
-            FileTags.title_normalised,
-            FileTags.album_normalised,
-            File.normalised_path,
-        )
-        for term in terms:
-            pattern = f"%{escape_like(term)}%"
-            query = query.where(or_(*(field.like(pattern, escape="/") for field in fields)))
+    return _searched(query, terms) if terms else query
+
+
+def _searched(query: Any, terms: list[str]) -> Any:
+    """``query`` over files, narrowed to those matching every term."""
+    query = query.outerjoin(FileTags, FileTags.revision_id == File.current_revision_id)
+    fields = (
+        FileTags.artist_normalised,
+        FileTags.title_normalised,
+        FileTags.album_normalised,
+        File.normalised_path,
+    )
+    for term in terms:
+        pattern = f"%{escape_like(term)}%"
+        query = query.where(or_(*(field.like(pattern, escape="/") for field in fields)))
     return query
 
 
@@ -909,6 +929,7 @@ def _file_detail(session: Session, library: Library, file_id: uuid.UUID) -> dict
         .where(MetadataCandidate.file_id == file_id)
         .order_by(MetadataCandidate.position)
     ).all()
+    problems = _file_problems(session, library.id, file_id)
     tags = projection.projected_tags(session, library.id, file_id, projection.View.OBSERVED)
     revision_id = None if file["revision_id"] is None else uuid.UUID(file["revision_id"])
     active, history = _answers(session, file_id, revision_id)
@@ -943,6 +964,7 @@ def _file_detail(session: Session, library: Library, file_id: uuid.UUID) -> dict
         "answers": active,
         "history": history,
         "album": _album(session, library.id, file_id, revision_id, tags),
+        "problems": problems,
         "candidates": [
             {
                 column.key: getattr(candidate, column.key)
@@ -1267,3 +1289,279 @@ def confirm_accept_preview(
     }
     session.commit()
     return content
+
+
+# ---------------------------------------------------------------------------
+# Tag problems
+# ---------------------------------------------------------------------------
+
+
+def _last_run(session: Session, library_id: uuid.UUID) -> SimulationRun | None:
+    return session.scalar(
+        select(SimulationRun)
+        .where(
+            SimulationRun.library_id == library_id,
+            SimulationRun.status == SimulationStatus.COMPLETED.value,
+        )
+        .order_by(SimulationRun.started_at.desc())
+        .limit(1)
+    )
+
+
+def _found(library_id: uuid.UUID, run_id: uuid.UUID, *columns: Any) -> Any:
+    """What a run found about files that are still as it saw them."""
+    problem = MetadataProblem
+    return (
+        select(*columns)
+        .select_from(problem)
+        .join(
+            File,
+            and_(
+                File.id == problem.file_id,
+                File.current_revision_id == problem.revision_id,
+                File.state == FileState.PRESENT.value,
+            ),
+        )
+        .where(problem.library_id == library_id, problem.run_id == run_id)
+    )
+
+
+def _once_approved(library_id: uuid.UUID, query: Any) -> tuple[Any, Any]:
+    """``query`` joined to the approvals, and what still holds once they are applied.
+
+    An approved removal or change of the field settles a problem; an approved
+    change that writes a bad value brings one.
+    """
+    change = func.jsonb_array_elements(Action.changes).table_valued("value")
+    approved = (
+        select(
+            Action.target_file_id.label("file_id"),
+            func.bool_or(Action.type == ActionType.QUARANTINE_FILE.value).label("removed"),
+            func.array_agg(change.c.value.op("->>")("field")).label("fields"),
+            func.array_agg(Action.id).label("ids"),
+        )
+        .select_from(Action)
+        .join(
+            ActionDecision,
+            and_(
+                ActionDecision.action_id == Action.id,
+                ActionDecision.revoked_at.is_(None),
+                ActionDecision.verdict == Verdict.APPROVED.value,
+            ),
+        )
+        .join(change, true())
+        .where(Action.library_id == library_id, Action.status == ActionStatus.PROPOSED.value)
+        .group_by(Action.target_file_id)
+        .cte("approved_changes")
+        .prefix_with("MATERIALIZED")
+    )
+    problem = MetadataProblem
+    changed = func.coalesce(
+        or_(
+            and_(
+                problem.kind == "credit",
+                or_(*(literal(name) == any_(approved.c.fields) for name in ("artist", "title"))),
+            ),
+            problem.field == any_(approved.c.fields),
+        ),
+        False,
+    )
+    kept = approved.c.removed.is_not(True)
+    still = and_(
+        kept,
+        or_(
+            and_(problem.action_id.is_(None), ~changed),
+            func.coalesce(problem.action_id == any_(approved.c.ids), False),
+        ),
+    )
+    return query.outerjoin(approved, approved.c.file_id == problem.file_id), still
+
+
+def _problem(row: MetadataProblem) -> dict[str, Any]:
+    return {
+        "field": row.field,
+        "kind": row.kind,
+        "reason": row.reason,
+        "reason_text": reason_words(row.field, row.reason, row.other, row.other_tracks),
+        "value": row.value,
+        "other": row.other,
+        "other_file_id": None if row.other_file_id is None else str(row.other_file_id),
+    }
+
+
+def _file_problems(
+    session: Session, library_id: uuid.UUID, file_id: uuid.UUID
+) -> list[dict[str, Any]]:
+    run = _last_run(session, library_id)
+    if run is None:
+        return []
+    rows = session.scalars(
+        _found(library_id, run.id, MetadataProblem)
+        .where(MetadataProblem.file_id == file_id, MetadataProblem.action_id.is_(None))
+        .order_by(MetadataProblem.id)
+    )
+    return [_problem(row) for row in rows]
+
+
+@metadata_router.get("/metadata/problems/summary")
+def problem_summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
+    """Tracks with each kind of problem, now and once approved."""
+    library = resolve_library(session)
+    counts = {kind: {"now": 0, "once_approved": 0} for kind in get_args(_ProblemKind)}
+    run = None if library is None else _last_run(session, library.id)
+    behind = False
+    if library is not None and run is not None:
+        behind = bool(inputs_changed(session, library.id, run))
+        favour_hash_joins(session)
+        problem = MetadataProblem
+        tracks = func.count(problem.file_id.distinct())
+        query, still = _once_approved(library.id, _found(library.id, run.id, problem.kind))
+        for row in session.execute(
+            query.add_columns(
+                tracks.filter(problem.action_id.is_(None)).label("now"),
+                tracks.filter(still).label("once_approved"),
+            ).group_by(problem.kind)
+        ):
+            counts[row.kind] = {"now": row.now, "once_approved": row.once_approved}
+    return {
+        "kinds": counts,
+        "simulated_at": None if run is None else run.finished_at,
+        "behind": behind,
+    }
+
+
+@metadata_router.get("/metadata/problems")
+def list_problems(
+    session: SessionDep,
+    _owner: OwnerDep,
+    kind: _ProblemKind,
+    field: Annotated[str | None, Query(max_length=32)] = None,
+    view: Literal["now", "approved"] = "now",
+    search: Annotated[str | None, Query(max_length=256)] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=_MAX_PAGE_SIZE)] = 50,
+) -> dict[str, Any]:
+    library = resolve_library(session)
+    terms = _terms(search)
+    run = None if library is None else _last_run(session, library.id)
+    total, files = 0, []
+    if library is not None and run is not None:
+        favour_hash_joins(session)
+        problem = MetadataProblem
+
+        def wanted(*columns: Any) -> Any:
+            query = _found(library.id, run.id, *columns).where(problem.kind == kind)
+            if field is not None:
+                query = query.where(problem.field == field)
+            if view == "now":
+                return query.where(problem.action_id.is_(None))
+            query, still = _once_approved(library.id, query)
+            return query.where(still)
+
+        listed = wanted(problem.file_id).distinct().subquery()
+        matching = select(File.id).join(listed, listed.c.file_id == File.id)
+        if terms:
+            matching = _searched(matching, terms)
+        total = session.scalar(select(func.count()).select_from(matching.subquery())) or 0
+        ids = list(
+            session.scalars(
+                matching.order_by(File.relative_path, File.id)
+                .offset((page - 1) * page_size)
+                .limit(page_size)
+            )
+        )
+        found: dict[uuid.UUID, list[dict[str, Any]]] = {file_id: [] for file_id in ids}
+        for row in session.scalars(
+            wanted(problem).where(is_one_of(problem.file_id, ids)).order_by(problem.id)
+        ):
+            found[row.file_id].append(_problem(row))
+        shown = {
+            row.id: row
+            for row in session.execute(
+                select(File.id, File.relative_path, FileTags.artist, FileTags.title)
+                .outerjoin(FileTags, FileTags.revision_id == File.current_revision_id)
+                .where(is_one_of(File.id, ids))
+            )
+        }
+        files = [
+            {
+                "file_id": str(file_id),
+                "relative_path": shown[file_id].relative_path,
+                "artist": shown[file_id].artist,
+                "title": shown[file_id].title,
+                "problems": found[file_id],
+            }
+            for file_id in ids
+        ]
+    return {
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "pages": (total + page_size - 1) // page_size,
+        "files": files,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Credit format
+# ---------------------------------------------------------------------------
+
+
+class CreditFormatRequest(_Body):
+    mode: Literal["feat_in_title", "keep"]
+    expected_version: int
+
+
+def _credit_format(session: Session, library_id: uuid.UUID) -> dict[str, Any]:
+    current = current_policies(session, library_id).get(PolicyKind.CREDIT_FORMAT)
+    if current is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No credit format yet.")
+    resting = session.scalar(
+        select(func.count())
+        .select_from(ActionDecision)
+        .join(Action, Action.id == ActionDecision.action_id)
+        .where(
+            ActionDecision.library_id == library_id,
+            ActionDecision.verdict == Verdict.APPROVED.value,
+            ActionDecision.revoked_at.is_(None),
+            Action.status == ActionStatus.PROPOSED.value,
+            Action.evidence_class == EvidenceClass.CREDIT_FORMAT.value,
+        )
+    )
+    return {
+        "mode": current.rules["mode"],
+        "version": current.version,
+        "approvals_resting": resting or 0,
+    }
+
+
+@metadata_router.get("/metadata/credit-format")
+def get_credit_format(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
+    return _credit_format(session, current_library(session).id)
+
+
+@metadata_router.put("/metadata/credit-format", response_model=None)
+def put_credit_format(
+    body: CreditFormatRequest, request: Request, session: SessionDep, _owner: OwnerDep
+) -> dict[str, Any] | JSONResponse:
+    """Turn credit tidying on or off. Only tidying approvals rest on it."""
+    library = current_library(session)
+    try:
+        saved = save_template(
+            session,
+            library.id,
+            {"schema": 1, "mode": body.mode, "engine": 1},
+            body.expected_version,
+            kind=PolicyKind.CREDIT_FORMAT,
+        )
+    except TemplateChangedError:
+        session.rollback()
+        return _refused(
+            request,
+            "credit_format_changed",
+            "This setting has changed since you opened it. Load it again.",
+        )
+    version = saved.version
+    session.commit()
+    _logger.info("credit_format_saved", version=version)
+    return _credit_format(session, library.id)

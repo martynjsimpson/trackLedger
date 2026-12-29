@@ -330,6 +330,11 @@ function Body({
             </Anchor>
           </Text>
         )}
+        {data.evidence_class === 'credit_format' && data.evidence?.match && (
+          <Text size="sm">
+            This also uses the MusicBrainz spelling you accepted. Rejecting it turns that down too.
+          </Text>
+        )}
         {release && (
           <Text size="sm">
             Release:{' '}

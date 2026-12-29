@@ -48,6 +48,7 @@ WRITTEN_BY_SIMULATION = {
     "action_policy",
     "action_dependency",
     "simulation_run",
+    "metadata_problem",
     "library_operation",
     "job",
     "job_event",

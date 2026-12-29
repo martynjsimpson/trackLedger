@@ -40,7 +40,7 @@ from trackledger.persistence.planning import ActionDecision, Batch, DecisionVerb
 from trackledger.persistence.schema import alembic_config, current_revision, expected_head
 from trackledger.planning.batches import assemble
 from trackledger.planning.decisions import confirm_preview, create_preview, decide
-from trackledger.planning.policies import save_template
+from trackledger.planning.policies import ensure_policies, save_template
 from trackledger.planning.previews import create_preview as create_preview_of_paths
 from trackledger.planning.rules import default_template
 
@@ -360,6 +360,10 @@ class TestUpgradeFrom051:
         for row in after[0]:
             assert row.pop("release_id") is None
         assert after == before
+        # As ``trackledger migrate`` does after upgrading.
+        with catalogue.factory.begin() as session:
+            library = session.get_one(Library, catalogue.library_id)
+            ensure_policies(session, library, catalogue.settings)
         catalogue.run()
         with catalogue.factory() as session:
             counted = album_counts(session, catalogue.library_id)

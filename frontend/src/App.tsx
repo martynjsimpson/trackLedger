@@ -224,6 +224,7 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
             key={JSON.stringify(filters)}
             initialFile={typeof filters.file === 'string' ? filters.file : null}
             onOpenProposals={(proposal) => open('proposals', proposal ? { proposal } : {})}
+            onOpenCatalogue={openCatalogue}
           />
         )}
         {page === 'jobs' && <JobsPage />}

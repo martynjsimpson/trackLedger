@@ -49,14 +49,24 @@ from trackledger.persistence.planning import (
     ActionDependency,
     ActionPolicy,
     ActionStatus,
+    ActionType,
+    EvidenceClass,
+    MetadataProblem,
     PolicyKind,
     SimulationRun,
     SimulationStatus,
     StaleReason,
     Verdict,
 )
-from trackledger.planning import evaluate
-from trackledger.planning.answers import Answers, Match, MatchField, Release, answer_proposals
+from trackledger.planning import evaluate, findings
+from trackledger.planning.answers import (
+    Answers,
+    Match,
+    MatchField,
+    Release,
+    answer_proposals,
+    tidy,
+)
 from trackledger.planning.conflicts import conflict_counts, favour_hash_joins, is_one_of
 from trackledger.planning.policies import load_current
 from trackledger.providers.musicbrainz import release_url
@@ -419,6 +429,8 @@ def load_answers(session: Session, library_id: UUID, file_ids: list[UUID]) -> di
                 or_(
                     decision.locked,
                     and_(current, decision.value.is_not(None)),
+                    # An accepted match can bear on a credit without filling a field.
+                    and_(current, decision.kind == "match", decision.recording_id.is_not(None)),
                     and_(current, func.jsonb_array_length(decision.fields) > 0),
                 ),
             )
@@ -437,9 +449,13 @@ def load_answers(session: Session, library_id: UUID, file_ids: list[UUID]) -> di
                     credit=credit(row.snapshot["artist_credit"]),
                     url=row.snapshot["url"],
                     fields=tuple(MatchField(**chosen) for chosen in row.fields),
+                    names=tuple(
+                        (part["name"], part["joinphrase"]) for part in row.snapshot["artist_credit"]
+                    ),
+                    version=row.snapshot.get("version"),
                 )
                 for row in rows
-                if row.kind == "match"
+                if row.kind == "match" and row.recording_id is not None
             ),
             None,
         )
@@ -473,23 +489,100 @@ def _chosen_release(row: Any) -> Release:
     )
 
 
-def _files_with_answers(session: Session, library_id: UUID) -> list[UUID]:
-    """Every file whose answers may propose something."""
-    decision = MetadataDecision
+def _present_files(session: Session, library_id: UUID) -> list[UUID]:
+    """Every file whose tags a simulation reads for tidying and problems."""
     return list(
         session.scalars(
-            _answered(library_id, decision.file_id)
+            select(File.id)
             .where(
-                decision.revision_id == File.current_revision_id,
-                or_(
-                    decision.value.is_not(None),
-                    func.jsonb_array_length(decision.fields) > 0,
-                ),
+                File.library_id == library_id,
+                File.state == FileState.PRESENT.value,
+                File.kind == FileKind.AUDIO_SUPPORTED.value,
+                File.current_revision_id.is_not(None),
             )
-            .distinct()
-            .order_by(decision.file_id)
+            .order_by(File.id)
         )
     )
+
+
+def _load_tracks(
+    session: Session, library_id: UUID, file_ids: list[UUID], answers: dict[UUID, Answers]
+) -> dict[UUID, Answers]:
+    """Each present file's current tags, with the owner's answers about it."""
+    tracks = {}
+    for chunk in _chunks(file_ids, 10_000):
+        for row in session.execute(
+            select(
+                File.id,
+                File.current_revision_id,
+                File.relative_path,
+                *(getattr(FileTags, name) for name in _TAGS),
+            )
+            .outerjoin(FileTags, FileTags.revision_id == File.current_revision_id)
+            .where(
+                is_one_of(File.id, list(chunk)),
+                File.library_id == library_id,
+                File.state == FileState.PRESENT.value,
+                File.kind == FileKind.AUDIO_SUPPORTED.value,
+                File.current_revision_id.is_not(None),
+            )
+        ):
+            tracks[row.id] = answers.get(row.id) or Answers(
+                file_id=row.id,
+                revision_id=row.current_revision_id,
+                relative_path=row.relative_path,
+                tags={name: getattr(row, name) for name in _TAGS},
+                typed={},
+                locked=frozenset(),
+                match=None,
+            )
+    return tracks
+
+
+def _decided_matches(
+    session: Session, library_id: UUID, file_ids: list[UUID]
+) -> tuple[set[UUID], set[UUID]]:
+    """``(approved, rejected)`` proposals of an accepted artist or title."""
+    approved: set[UUID] = set()
+    rejected: set[UUID] = set()
+    for action_id, verdict in session.execute(
+        select(Action.id, ActionDecision.verdict)
+        .join(ActionDecision, ActionDecision.action_id == Action.id)
+        .where(
+            Action.library_id == library_id,
+            is_one_of(Action.target_file_id, file_ids),
+            Action.facet.in_(("artist", "title")),
+            Action.evidence_class == EvidenceClass.METADATA_MATCH.value,
+            ActionDecision.revoked_at.is_(None),
+        )
+    ):
+        (approved if verdict == Verdict.APPROVED.value else rejected).add(action_id)
+    return approved, rejected
+
+
+def _keep_approved(
+    session: Session, library_id: UUID, run_id: UUID, replaced: dict[UUID, UUID]
+) -> None:
+    """A match's change approved while the run was going is kept, not tidied over."""
+    approved = session.scalars(
+        select(Action.id)
+        .join(ActionDecision, ActionDecision.action_id == Action.id)
+        .where(
+            Action.library_id == library_id,
+            is_one_of(Action.id, list(replaced)),
+            Action.status == ActionStatus.PROPOSED.value,
+            ActionDecision.verdict == Verdict.APPROVED.value,
+            ActionDecision.revoked_at.is_(None),
+        )
+    ).all()
+    if not approved:
+        return
+    session.execute(update(Action).where(Action.id.in_(approved)).values(last_run_id=run_id))
+    tidied = [replaced[action_id] for action_id in approved]
+    session.execute(
+        delete(Action).where(Action.id.in_(tidied), Action.status == ActionStatus.DRAFT.value)
+    )
+    session.execute(update(Action).where(Action.id.in_(tidied)).values(last_run_id=None))
 
 
 def _unused_answers(
@@ -550,8 +643,15 @@ def _write_drafts(
     for chunk in _chunks([a.id for a in actions]):
         existing.update(session.scalars(select(Action.id).where(Action.id.in_(chunk))))
 
+    statement = pg_insert(Action)
+    statement = statement.on_conflict_do_update(
+        index_elements=["action_key"],
+        set_={"last_run_id": statement.excluded.last_run_id},
+    )
     for chunk in _chunks(actions):
-        statement = pg_insert(Action).values(
+        # Rows as parameters, not in the statement: compiling it would dominate the run.
+        session.connection().execute(
+            statement,
             [
                 {
                     "id": a.id,
@@ -574,13 +674,7 @@ def _write_drafts(
                     "last_run_id": run_id,
                 }
                 for a in chunk
-            ]
-        )
-        session.execute(
-            statement.on_conflict_do_update(
-                index_elements=["action_key"],
-                set_={"last_run_id": statement.excluded.last_run_id},
-            )
+            ],
         )
 
     new = [a for a in actions if a.id not in existing]
@@ -665,6 +759,85 @@ def _publish(session: Session, library_id: UUID, run_id: UUID) -> dict[str, int]
 
 
 # ---------------------------------------------------------------------------
+# One batch
+# ---------------------------------------------------------------------------
+
+
+def _evaluate_batch(
+    session: Session,
+    rules: evaluate.Rules,
+    library: findings.LibraryTags,
+    batch: Sequence[Sequence[UUID]],
+    files: Sequence[UUID],
+    counters: dict[str, int],
+    replaced: dict[UUID, UUID],
+) -> tuple[list[evaluate.ProposedAction], list[tuple[str, str]], list[findings.Row]]:
+    """``(proposals, held, problems)`` for some units and some files in none.
+
+    Each file is settled from copies, then from answers, then tidied, then checked.
+    """
+    library_id = rules.library_id
+    actions: list[evaluate.ProposedAction] = []
+    held: list[tuple[str, str]] = []
+    copies: dict[UUID, set[UUID]] = {}
+    for unit in load_units(session, library_id, batch) if batch else ():
+        outcome = evaluate.evaluate_unit(unit, rules)
+        actions += outcome.actions
+        held += outcome.held
+        counters["sets_considered"] += outcome.sets_considered
+        counters["sets_held"] += outcome.sets_held
+        for members in evaluate.copy_sets(unit):
+            for file_id in members:
+                copies.setdefault(file_id, set()).update(set(members) - {file_id})
+
+    file_ids = [*files, *(file_id for unit in batch for file_id in unit)]
+    answers = load_answers(session, library_id, file_ids)
+    for file_id in files:
+        if file_id in answers:
+            proposals, codes = answer_proposals(
+                answers[file_id],
+                library_id=library_id,
+                policy_id=rules.policy_ids[-1],
+            )
+            actions += proposals
+            held += [(code, f"file:{file_id}") for code in codes]
+
+    tracks = _load_tracks(session, library_id, file_ids, answers)
+    by_file: dict[UUID, list[evaluate.ProposedAction]] = {}
+    for action in actions:
+        by_file.setdefault(action.target_file_id, []).append(action)
+    removed = {a.target_file_id for a in actions if a.type == ActionType.QUARANTINE_FILE.value}
+
+    problems: list[findings.Row] = []
+    policy_id = rules.credit_policy_id
+    approved, rejected = (
+        _decided_matches(session, library_id, list(tracks)) if policy_id else (set(), set())
+    )
+    for file_id, track in sorted(tracks.items()):
+        if policy_id is not None:
+            tidied = tidy(
+                track,
+                by_file.get(file_id, []),
+                library_id=library_id,
+                policy_id=policy_id,
+                approved=approved,
+                rejected=rejected,
+                known=library.knows,
+            )
+            by_file[file_id] = tidied.proposals
+            replaced |= tidied.replaced
+            if tidied.held is not None:
+                held.append((tidied.held, f"file:{file_id}"))
+            if tidied.review is not None:
+                problems.append(findings.credit_row(track, tidied.review))
+        theirs = () if file_id in removed else copies.get(file_id, ())
+        problems += findings.track_rows(library, track, [tracks[i] for i in theirs if i in tracks])
+        for action in by_file.get(file_id, []):
+            problems += findings.proposed_rows(library, track, action)
+    return [a for found in by_file.values() for a in found], held, problems
+
+
+# ---------------------------------------------------------------------------
 # The run
 # ---------------------------------------------------------------------------
 
@@ -685,6 +858,17 @@ def _start(session: Session, library_id: UUID, job_id: UUID | None) -> tuple[UUI
     session.execute(
         delete(Action).where(
             Action.library_id == library_id, Action.status == ActionStatus.DRAFT.value
+        )
+    )
+    session.execute(
+        delete(MetadataProblem).where(
+            MetadataProblem.library_id == library_id,
+            MetadataProblem.run_id.in_(
+                select(SimulationRun.id).where(
+                    SimulationRun.library_id == library_id,
+                    SimulationRun.status != SimulationStatus.COMPLETED.value,
+                )
+            ),
         )
     )
     policies = load_current(session, library_id)
@@ -714,6 +898,11 @@ def _start(session: Session, library_id: UUID, job_id: UUID | None) -> tuple[UUI
         eligibility=policies[PolicyKind.DUPLICATE_ELIGIBILITY].rules,
         ranking=policies[PolicyKind.KEEPER_RANKING].rules,
         metadata=policies[PolicyKind.METADATA_PREFERENCE].rules,
+        credit_policy_id=(
+            policies[PolicyKind.CREDIT_FORMAT].id
+            if policies[PolicyKind.CREDIT_FORMAT].rules["mode"] == "feat_in_title"
+            else None
+        ),
     )
 
 
@@ -744,6 +933,7 @@ def _record_failure(
                 .where(SimulationRun.id == run_id)
                 .values(finished_at=func.now(), **values)
             )
+            session.execute(delete(MetadataProblem).where(MetadataProblem.run_id == run_id))
 
 
 def run_simulation(
@@ -800,7 +990,9 @@ def run_simulation(
             # nothing would later say that the run had missed it.
             lock_review(session, library_id)
             in_units = [file_id for unit in units for file_id in unit]
-            alone = sorted(set(_files_with_answers(session, library_id)) - set(in_units))
+            alone = sorted(set(_present_files(session, library_id)) - set(in_units))
+            library = findings.read_library(session, library_id, utc_now().year + 1)
+        replaced: dict[UUID, UUID] = {}
         total += len(alone)
         # A file in no group is not a unit of one: each unit costs its own queries.
         work: list[tuple[Sequence[Sequence[UUID]], Sequence[UUID]]] = [
@@ -819,21 +1011,11 @@ def run_simulation(
                 lock_review(session, library_id)
                 if not reservations.renew(session, reservation, lease_seconds=lease):
                     raise RuntimeError("The library reservation was reclaimed; stopping.")
-                actions: list[evaluate.ProposedAction] = []
-                for unit in load_units(session, library_id, batch) if batch else ():
-                    outcome = evaluate.evaluate_unit(unit, rules)
-                    actions += outcome.actions
-                    counters["sets_considered"] += outcome.sets_considered
-                    counters["sets_held"] += outcome.sets_held
-                    for code, example in outcome.held:
-                        count_held(code, example)
-                for file_id, answers in load_answers(session, library_id, list(files)).items():
-                    proposals, codes = answer_proposals(
-                        answers, library_id=library_id, policy_id=rules.policy_ids[-1]
-                    )
-                    actions += proposals
-                    for code in codes:
-                        count_held(code, f"file:{file_id}")
+                actions, held_files, problems = _evaluate_batch(
+                    session, rules, library, batch, files, counters, replaced
+                )
+                for code, example in held_files:
+                    count_held(code, example)
                 proposals_so_far += len(actions)
                 if proposals_so_far > settings.simulation_max_proposals:
                     raise ProposalLimitError(
@@ -844,6 +1026,7 @@ def run_simulation(
                 created = _write_drafts(session, library_id, run_id, actions)
                 counters["proposals_created"] += created
                 counters["proposals_reused"] += len(actions) - created
+                findings.write(session, library_id, run_id, problems)
                 session.execute(
                     update(SimulationRun)
                     .where(SimulationRun.id == run_id)
@@ -862,7 +1045,13 @@ def run_simulation(
                 raise RuntimeError("The library reservation was reclaimed; nothing was published.")
             for code, example in _unused_answers(session, library_id, in_units):
                 count_held(code, example)
+            _keep_approved(session, library_id, run_id, replaced)
             counters |= _publish(session, library_id, run_id)
+            session.execute(
+                delete(MetadataProblem).where(
+                    MetadataProblem.library_id == library_id, MetadataProblem.run_id != run_id
+                )
+            )
             session.execute(
                 update(SimulationRun)
                 .where(SimulationRun.id == run_id)

@@ -67,6 +67,7 @@ function detail(album: Partial<AlbumDetail>, year: string | null = null): Metada
     },
     asked: null,
     candidates: [],
+    problems: [],
     album: {
       state: 'review', reason_text: null, suggestion: null, alternatives: [], release_count: 0,
       proposal_id: null, answer: null, ...album,
