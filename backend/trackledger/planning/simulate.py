@@ -8,7 +8,7 @@ transaction can span either.
 from __future__ import annotations
 
 import itertools
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -72,7 +72,7 @@ from trackledger.planning.answers import (
 )
 from trackledger.planning.artists import Book
 from trackledger.planning.conflicts import conflict_counts, favour_hash_joins, is_one_of
-from trackledger.planning.policies import load_current
+from trackledger.planning.policies import LoadedPolicy, load_current
 from trackledger.providers.musicbrainz import release_url
 
 if TYPE_CHECKING:
@@ -733,9 +733,10 @@ def _write_drafts(
     links = [{"action_id": a.id, "policy_id": p} for a in new for p in a.policy_ids]
     for rows in _chunks(links):
         session.execute(pg_insert(ActionPolicy).values(list(rows)).on_conflict_do_nothing())
+    # A removal proposed before can have gained something to wait for.
     edges = [
         {"successor_id": a.id, "predecessor_id": p, "reason": "metadata_transfer"}
-        for a in new
+        for a in actions
         for p in a.depends_on
     ]
     for rows in _chunks(edges):
@@ -743,7 +744,9 @@ def _write_drafts(
     return len(new)
 
 
-def _publish(session: Session, library_id: UUID, run_id: UUID) -> dict[str, int]:
+def _publish(
+    session: Session, library_id: UUID, run_id: UUID, unremoved: list[UUID]
+) -> dict[str, int]:
     """Make this run's proposals the current ones, all at once."""
     favour_hash_joins(session)
     proposed, stale = ActionStatus.PROPOSED.value, ActionStatus.STALE.value
@@ -798,6 +801,19 @@ def _publish(session: Session, library_id: UUID, run_id: UUID) -> dict[str, int]
         .execution_options(synchronize_session=False)
     )
     counts["approvals_ended"] = int(getattr(ended, "rowcount", 0) or 0)
+    # A removal held back because it would lose a value says so (ADR-0084).
+    session.execute(
+        update(ActionDecision)
+        .where(
+            ActionDecision.action_id == Action.id,
+            ActionDecision.library_id == library_id,
+            ActionDecision.revoked_at == now,
+            Action.type == ActionType.QUARANTINE_FILE.value,
+            is_one_of(Action.target_file_id, unremoved),
+        )
+        .values(revoke_reason="does_not_fit_format")
+        .execution_options(synchronize_session=False)
+    )
     counts["proposals_current"] = (
         session.scalar(
             select(func.count())
@@ -824,6 +840,7 @@ def _evaluate_batch(
     files: Sequence[UUID],
     counters: dict[str, int],
     replaced: dict[UUID, UUID],
+    unremoved: list[tuple[UUID, str]],
 ) -> tuple[list[evaluate.ProposedAction], list[tuple[str, str]], list[findings.Row]]:
     """``(proposals, held, problems)`` for some units and some files in none.
 
@@ -837,6 +854,7 @@ def _evaluate_batch(
         outcome = evaluate.evaluate_unit(unit, rules)
         actions += outcome.actions
         held += outcome.held
+        unremoved += outcome.unremoved
         counters["sets_considered"] += outcome.sets_considered
         counters["sets_held"] += outcome.sets_held
         for members in evaluate.copy_sets(unit):
@@ -894,6 +912,51 @@ def _evaluate_batch(
     return [a for found in by_file.values() for a in found], held, problems
 
 
+def would_end(
+    session: Session,
+    library_id: UUID,
+    approved: Sequence[tuple[UUID, UUID, str]],
+    changed: Collection[UUID],
+) -> list[UUID]:
+    """Which approved proposals a simulation would no longer make. Writes nothing.
+
+    ``approved`` is ``(action_id, target_file_id, evidence_class)`` and ``changed``
+    the files whose answers differ from those they were proposed with.
+    """
+    if not approved or not changed:
+        return []
+    units = evaluation_units(session, library_id)
+    unit_of = {file_id: unit for unit in units for file_id in unit}
+    # Knowing another artist can change how any track's names are tidied.
+    tidied = {EvidenceClass.CREDIT_FORMAT.value, EvidenceClass.ARTIST_MAPPING.value}
+    wanted = [
+        (action_id, file_id)
+        for action_id, file_id, evidence_class in approved
+        if evidence_class in tidied
+        or any(one in changed for one in unit_of.get(file_id, [file_id]))
+    ]
+    if not wanted:
+        return []
+    targets = {file_id for _, file_id in wanted}
+    mine = list({tuple(unit_of[f]): unit_of[f] for f in targets if f in unit_of}.values())
+    alone = sorted(targets - unit_of.keys())
+    _policies, rules = _evaluation_rules(session, library_id)
+    artists = findings.read_artists(session, library_id, None)
+    library = findings.read_library(session, library_id, utc_now().year + 1, artists)
+    counters = {"sets_considered": 0, "sets_held": 0}
+    work: list[tuple[Sequence[Sequence[UUID]], Sequence[UUID]]] = [
+        (batch, ()) for batch in itertools.batched(mine, _CHUNK, strict=False)
+    ]
+    work += [((), chunk) for chunk in _chunks(alone)]
+    produced: set[UUID] = set()
+    for batch, files in work:
+        actions, _held, _problems = _evaluate_batch(
+            session, rules, library, artists.book, batch, files, counters, {}, []
+        )
+        produced.update(action.id for action in actions)
+    return [action_id for action_id, _ in wanted if action_id not in produced]
+
+
 # ---------------------------------------------------------------------------
 # The run
 # ---------------------------------------------------------------------------
@@ -939,7 +1002,7 @@ def _start(session: Session, library_id: UUID, job_id: UUID | None) -> tuple[UUI
             ),
         )
     )
-    policies = load_current(session, library_id)
+    policies, rules = _evaluation_rules(session, library_id)
     run = SimulationRun(
         library_id=library_id,
         job_id=job_id,
@@ -955,12 +1018,19 @@ def _start(session: Session, library_id: UUID, job_id: UUID | None) -> tuple[UUI
     )
     session.add(run)
     session.flush()
+    return run.id, rules
+
+
+def _evaluation_rules(
+    session: Session, library_id: UUID
+) -> tuple[dict[PolicyKind, LoadedPolicy], evaluate.Rules]:
+    policies = load_current(session, library_id)
     governing = (
         PolicyKind.DUPLICATE_ELIGIBILITY,
         PolicyKind.KEEPER_RANKING,
         PolicyKind.METADATA_PREFERENCE,
     )
-    return run.id, evaluate.Rules(
+    return policies, evaluate.Rules(
         library_id=library_id,
         policy_ids=tuple(policies[kind].id for kind in governing),
         eligibility=policies[PolicyKind.DUPLICATE_ELIGIBILITY].rules,
@@ -1066,6 +1136,7 @@ def run_simulation(
             artists = findings.read_artists(session, library_id, run_id)
             library = findings.read_library(session, library_id, utc_now().year + 1, artists)
         replaced: dict[UUID, UUID] = {}
+        unremoved: list[tuple[UUID, str]] = []
         total += len(alone)
         # A file in no group is not a unit of one: each unit costs its own queries.
         work: list[tuple[Sequence[Sequence[UUID]], Sequence[UUID]]] = [
@@ -1085,7 +1156,15 @@ def run_simulation(
                 if not reservations.renew(session, reservation, lease_seconds=lease):
                     raise RuntimeError("The library reservation was reclaimed; stopping.")
                 actions, held_files, problems = _evaluate_batch(
-                    session, rules, library, artists.book, batch, files, counters, replaced
+                    session,
+                    rules,
+                    library,
+                    artists.book,
+                    batch,
+                    files,
+                    counters,
+                    replaced,
+                    unremoved,
                 )
                 for code, example in held_files:
                     count_held(code, example)
@@ -1119,7 +1198,12 @@ def run_simulation(
             for code, example in _unused_answers(session, library_id, in_units):
                 count_held(code, example)
             _keep_approved(session, library_id, run_id, replaced)
-            counters |= _publish(session, library_id, run_id)
+            counters |= _publish(
+                session, library_id, run_id, sorted({file_id for file_id, _ in unremoved})
+            )
+            if unremoved:
+                named = sorted({value for _, value in unremoved})
+                held["does_not_fit_format"]["values"] = named[:_EXAMPLES]
             session.execute(
                 delete(MetadataProblem).where(
                     MetadataProblem.library_id == library_id, MetadataProblem.run_id != run_id

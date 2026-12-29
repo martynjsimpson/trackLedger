@@ -5,17 +5,37 @@ from __future__ import annotations
 import itertools
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from sqlalchemy import func, select, update
+from pydantic import SecretStr
+from sqlalchemy import create_engine, func, select, update
 
 from tests.stub_musicbrainz import found, recording, serve
-from tests.test_metadata_answers import approve_all, look_up, proposals, standing
+from tests.test_albums import find, offered, release
+from tests.test_metadata_answers import (
+    accept,
+    approve_all,
+    last_run,
+    look_up,
+    proposals,
+    rescanned,
+    standing,
+    typed,
+    undo,
+)
 from tests.test_metadata_lookup import API, detail, track, turn, work
 from tests.test_planning_decisions import signed_in
 from trackledger.persistence.catalogue import File
-from trackledger.persistence.planning import SimulationRun
+from trackledger.persistence.enrichment import MetadataCandidate
+from trackledger.persistence.planning import (
+    Action,
+    ActionDecision,
+    ActionDependency,
+    SimulationRun,
+)
+from trackledger.persistence.roles import ensure_roles
 from trackledger.providers import gate as gating
 
 if TYPE_CHECKING:
@@ -263,3 +283,183 @@ def test_a_search_by_hand_sends_only_what_was_typed_and_stops_when_turned_off(
     search = detail(client, fid)["search"]
     assert (search["status"], search["reason"]) == ("stopped", "provider_off")
     assert stub.requests == []
+
+
+def test_a_number_is_written_as_the_format_writes_it_and_its_copy_waits(
+    catalogue: Catalogue,
+) -> None:
+    keeper = catalogue.file("a/1.m4a", artist="A", title="T", album="L")
+    copy = catalogue.file("a/2.m4a", artist="A", title="T", track_number="05/12")
+    catalogue.group(keeper, copy)
+    catalogue.run()
+
+    now = proposals(catalogue)
+    with catalogue.factory() as session:
+        filled = session.get_one(Action, now[keeper[0], "release"])
+        assert [c["after"] for c in filled.changes] == ["5/12"]
+        waits = session.scalars(
+            select(ActionDependency.predecessor_id).where(
+                ActionDependency.successor_id == now[copy[0], "state"]
+            )
+        ).all()
+    assert waits == [filled.id]
+    catalogue.run()
+    assert proposals(catalogue) == now
+
+
+def test_a_copy_is_not_removed_while_only_it_holds_a_value_the_keeper_cannot(
+    catalogue: Catalogue, client: TestClient
+) -> None:
+    keeper = catalogue.file("a/1.m4a", artist="A", title="T", album="L")
+    copy = catalogue.file("a/2.m4a", artist="A", title="T", track_number="A1")
+    catalogue.group(keeper, copy)
+    said = typed(client, keeper[0], "track_number", "3")
+    catalogue.run()
+    removal = proposals(catalogue)[copy[0], "state"]
+    approve_all(catalogue)
+
+    undo(client, keeper[0], said["answers"]["fields"]["track_number"]["id"])
+    catalogue.run()
+
+    assert (copy[0], "state") not in proposals(catalogue)
+    run = last_run(catalogue)
+    assert run.sets_held == 1
+    assert run.held["does_not_fit_format"]["values"] == ["track number A1"]
+    with catalogue.factory() as session:
+        ended = session.scalar(
+            select(ActionDecision.revoke_reason).where(ActionDecision.action_id == removal)
+        )
+    assert ended == "does_not_fit_format"
+
+
+def test_confirming_takes_nothing_that_is_no_longer_what_was_shown(
+    catalogue: Catalogue, client: TestClient, stub: Stub
+) -> None:
+    ids = seed(catalogue, client, stub)
+    body = {"kind": "match", "strength": "agrees", "respell": ["artist"]}
+    preview = ok(client.post(f"{API}/accept-previews", json=body), 201)
+    with catalogue.factory.begin() as session:
+        session.execute(
+            update(MetadataCandidate)
+            .where(MetadataCandidate.file_id == ids["House/a.mp3"])
+            .values(artist_credit=[{"name": "Somebody Else", "joinphrase": ""}])
+        )
+
+    done = ok(
+        client.post(
+            f"{API}/accept-previews/{preview['id']}/confirm",
+            json={"expected_count": preview["eligible"]},
+        )
+    )
+
+    assert done["applied"] == preview["eligible"] - 1
+    assert detail(client, ids["House/a.mp3"])["answers"]["match"] is None
+
+
+def test_confirming_an_old_preview_leaves_what_a_rule_has_accepted_since(
+    catalogue: Catalogue, client: TestClient, stub: Stub
+) -> None:
+    ids = seed(catalogue, client, stub)
+    old = ok(client.post(f"{API}/accept-previews", json={"kind": "match", "respell": []}), 201)
+    match_rule(client, None, ["artist"], name="Spelling")
+    catalogue.run()
+    approve_all(catalogue)
+
+    done = ok(
+        client.post(
+            f"{API}/accept-previews/{old['id']}/confirm",
+            json={"expected_count": old["eligible"]},
+        )
+    )
+    catalogue.run()
+
+    assert done["applied"] == 1  # the partly one, which no rule takes
+    assert rule_of(client, ids["House/a.mp3"]) == "Spelling"
+    with catalogue.factory() as session:
+        ran = session.scalars(select(SimulationRun).order_by(SimulationRun.started_at.desc()))
+        assert ran.first().approvals_ended == 0
+
+
+def test_revoking_an_album_rule_counts_only_what_rests_on_the_album(
+    catalogue: Catalogue, client: TestClient, stub: Stub
+) -> None:
+    fid = track(catalogue, "a/one.mp3", "solo", "Song")[0]
+    look_up(catalogue, client, stub, {"Song": [offered("Song", release("Album"))]})
+    accept(client, fid, artist="replace")
+    find(catalogue, client, stub)
+    rule = save(client, "accept_album", {})
+    catalogue.run()
+    approve_all(catalogue)
+
+    by = {"accepted_by": rule["rule_key"]}
+    for path, more in (("albums", {"state": "chosen"}), ("review/files", {})):
+        assert ok(client.get(f"{API}/{path}", params=by | more))["total"] == 1
+    kept = ok(client.post(f"{API}/accept-previews", json=by | {"kind": "album"}), 201)
+    assert kept["eligible"] == 1
+    seen = ok(client.get(f"{API}/rules/{rule['rule_key']}/revoke-preview"))
+    revoke(client, rule["rule_key"])
+    catalogue.run()
+
+    with catalogue.factory() as session:
+        ran = session.scalars(
+            select(SimulationRun).order_by(SimulationRun.started_at.desc())
+        ).first()
+    assert ran is not None
+    assert (seen["tracks"], seen["albums"]) == (0, 1)
+    assert seen["approvals_ending"] == ran.approvals_ended > 0
+    assert len(standing(catalogue)) > 0  # what the owner's match gave stays
+
+
+def test_a_hand_found_result_is_marked_so_and_is_offered_only_for_the_file_searched(
+    catalogue: Catalogue, client: TestClient, stub: Stub
+) -> None:
+    fid = track(catalogue, "a/one.mp3", "solo", "Song")[0]
+    turn(client, True)
+    stub.answer = lambda _request: found(recording("Song", "Solo"))
+    words = {"artist": "solo", "title": "Song"}
+    ok(client.post(f"{API}/files/{fid}/searches", json=words), 202)
+    work(catalogue, stub)
+    assert [one["source"] for one in detail(client, fid)["search"]["candidates"]] == ["manual"]
+
+    rescanned(catalogue, fid)
+    search = detail(client, fid)["search"]
+    assert (search["status"], search["reason"]) == ("done", "file_changed")
+    assert search["reason_text"] == "The file has changed since this search. Search again."
+
+    with catalogue.factory.begin() as session:
+        session.execute(update(File).where(File.id == fid).values(state="missing"))
+    refused = ok(client.post(f"{API}/files/{fid}/searches", json=words), 409)
+    assert refused["code"] == "file_missing"
+
+
+def test_the_api_role_can_preview_and_revoke_a_rule_it_cannot_apply(
+    catalogue: Catalogue, client: TestClient, stub: Stub
+) -> None:
+    ids = seed(catalogue, client, stub)
+    secret = SecretStr("test-api-password")
+    ensure_roles(
+        catalogue.engine,
+        catalogue.settings.model_copy(
+            update={"db_api_password": secret, "db_worker_password": secret}
+        ),
+    )
+    url = catalogue.engine.url.set(username="trackledger_api", password=secret.get_secret_value())
+    restricted = create_engine(url)
+    try:
+        with signed_in(replace(catalogue, engine=restricted)) as api:
+            rule = match_rule(api, None, ["artist"], name="Spelling")
+            catalogue.run()
+            approve_all(catalogue)
+            assert rule_of(api, ids["House/a.mp3"]) == "Spelling"
+            seen = ok(api.get(f"{API}/rules/{rule['rule_key']}/revoke-preview"))
+            revoke(api, rule["rule_key"])
+    finally:
+        restricted.dispose()
+    catalogue.run()
+
+    with catalogue.factory() as session:
+        ran = session.scalars(
+            select(SimulationRun).order_by(SimulationRun.started_at.desc())
+        ).first()
+    assert ran is not None
+    assert seen["approvals_ending"] == ran.approvals_ended > 0

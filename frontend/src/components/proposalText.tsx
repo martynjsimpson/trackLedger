@@ -41,6 +41,7 @@ const REVOKE_REASON: Record<string, string> = {
   replaced: 'you changed your answer',
   superseded: 'a newer proposal replaced this one',
   no_longer_proposed: 'it is no longer proposed',
+  does_not_fit_format: 'the kept file cannot hold a value only this copy has',
 };
 
 export function fieldLabel(field: string): string {

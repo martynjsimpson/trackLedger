@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Card, Group, Loader, Progress, Stack, Text, Tabs, Title } from '@mantine/core';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, type ArtistRef, type MetadataState, type MetadataSummary } from '../api';
+import {
+  api, type ArtistRef, type MetadataState, type MetadataSummary, type RuleRef,
+} from '../api';
 import { Albums } from '../components/Albums';
 import { Artists } from '../components/Artists';
 import { type MatchFilters, Matches, STARTING_FILTERS } from '../components/Matches';
@@ -174,6 +176,7 @@ function Sections({
 }) {
   // Held here because the rules link to the tracks one of them accepted.
   const [filters, setFilters] = useState<MatchFilters>(STARTING_FILTERS);
+  const [albumRule, setAlbumRule] = useState<RuleRef | null>(null);
 
   return (
     <>
@@ -202,7 +205,13 @@ function Sections({
           />
         </Tabs.Panel>
         <Tabs.Panel value="albums">
-          <Albums summary={summary} onOpen={onOpen} onOpenProposals={onOpenProposals} />
+          <Albums
+            summary={summary}
+            rule={albumRule}
+            onClearRule={() => setAlbumRule(null)}
+            onOpen={onOpen}
+            onOpenProposals={onOpenProposals}
+          />
         </Tabs.Panel>
         <Tabs.Panel value="artists">
           <Artists
@@ -223,9 +232,14 @@ function Sections({
         </Tabs.Panel>
         <Tabs.Panel value="rules">
           <Rules
-            onShowTracks={(rule_key) => {
-              setFilters({ accepted_by: rule_key });
-              onPick('matches');
+            onShowTracks={(rule) => {
+              if (rule.kind === 'accept_album') {
+                setAlbumRule(rule);
+                onPick('albums');
+              } else {
+                setFilters({ accepted_by: rule.rule_key });
+                onPick('matches');
+              }
             }}
             onOpenArtists={() => onPick('artists')}
             onOpenTidying={() => onPick('problems')}

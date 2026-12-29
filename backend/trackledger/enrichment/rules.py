@@ -25,6 +25,7 @@ from sqlalchemy import (
     literal,
     or_,
     select,
+    text,
     true,
     update,
 )
@@ -36,7 +37,6 @@ from trackledger.catalogue.traversal import normalise_path
 from trackledger.enrichment import answers, results
 from trackledger.enrichment.effective import effective_answers, strength_of
 from trackledger.enrichment.matching import credit
-from trackledger.persistence.base import utc_now
 from trackledger.persistence.catalogue import File, FileKind, FileState, FileTags
 from trackledger.persistence.enrichment import (
     MetadataAlbum,
@@ -45,7 +45,7 @@ from trackledger.persistence.enrichment import (
     MetadataRule,
     MetadataRuleAnswer,
 )
-from trackledger.persistence.planning import Action, EvidenceClass
+from trackledger.persistence.planning import Action
 from trackledger.planning import projection
 from trackledger.planning.canonical import digest
 from trackledger.planning.conflicts import favour_hash_joins, is_one_of
@@ -53,7 +53,7 @@ from trackledger.planning.projection import TAG_FIELDS
 from trackledger.planning.rules import RELEASE_FIELDS
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping, Sequence
+    from collections.abc import Callable, Collection, Mapping, Sequence
 
     from sqlalchemy.orm import Session
 
@@ -558,8 +558,10 @@ class Preview:
     sentence: str
     #: Tracks the rule covers now.
     covers: int
-    #: Tracks that go back to waiting.
+    #: Tracks whose accepted match goes back to waiting.
     tracks: int
+    #: Tracks whose accepted album goes back to waiting.
+    albums: int
     approvals_ending: int
 
 
@@ -574,81 +576,113 @@ def _accepted_now(session: Session, library_id: UUID) -> dict[tuple[UUID, str], 
     }
 
 
-def _approved(session: Session, library_id: UUID, file_ids: Collection[UUID]) -> list[Any]:
-    """The approvals of changes to ``file_ids`` that count (``planning/validity.py``)."""
-    if not file_ids:
-        return []
+def _approved(session: Session, library_id: UUID) -> list[tuple[UUID, UUID, str]]:
+    """``(action, file, evidence class)`` for each approval that counts now."""
     source = projection.applying(session, library_id)
-    return list(
+    rows = session.execute(
+        select(Action.id, Action.target_file_id, Action.evidence_class)
+        .join(source, source.c.action_id == Action.id)
+        .where(source.c.approved)
+    )
+    return [(row.id, row.target_file_id, row.evidence_class) for row in rows]
+
+
+def _content(row: Any) -> tuple[Any, ...]:
+    return row.recording_id, row.release_id, row.fields
+
+
+@dataclass(frozen=True)
+class _Foreseen:
+    #: Tracks whose accepted match, and accepted album, go back to waiting.
+    matches: set[UUID]
+    albums: set[UUID]
+    ending: list[UUID]
+    #: What the rule in question accepts, as ``(file_id, content)``.
+    accepted: list[list[str]]
+
+
+def _shadow(session: Session, library_id: UUID) -> None:
+    """Stand private copies in front of the rule tables until the savepoint ends.
+
+    The API role may not write what rules accept, and need not to try a change.
+    """
+    for table in (MetadataRule.__tablename__, MetadataRuleAnswer.__tablename__):
         session.execute(
-            select(
-                Action.id,
-                Action.target_file_id,
-                Action.changes,
-                Action.evidence,
-                Action.evidence_class,
-            )
-            .join(source, source.c.action_id == Action.id)
-            .where(source.c.approved, is_one_of(Action.target_file_id, list(file_ids)))
+            text(f"CREATE TEMP TABLE {table} (LIKE public.{table} INCLUDING ALL) ON COMMIT DROP")
+        )
+        session.execute(
+            text(
+                f"INSERT INTO pg_temp.{table} "  # noqa: S608
+                f"SELECT * FROM public.{table} WHERE library_id = :library_id"
+            ),
+            {"library_id": library_id},
+        )
+    # Changing the path also makes statements already prepared resolve their names again.
+    session.execute(
+        text(
+            "SELECT set_config('search_path', 'pg_temp, ' || current_setting('search_path'), true)"
         )
     )
 
 
-def _would_end(
-    session: Session, library_id: UUID, lost: Mapping[UUID, set[str] | None]
-) -> list[UUID]:
-    """Approvals that rest on what a file would lose.
+def _foresee(
+    session: Session,
+    library_id: UUID,
+    change: Callable[[], None],
+    kept: Collection[str | None],
+    rule_id: UUID | None = None,
+) -> _Foreseen:
+    """Make ``change``, see what the next simulation would do with it, and undo it.
 
-    ``lost`` holds None for a file that loses its match or album, else the fields
-    no longer respelled.
+    ``kept`` are the folders of the keep rules the change adds or ends.
     """
-    ending = []
-    for row in _approved(session, library_id, lost.keys()):
-        match = row.evidence.get("match")
-        fields = lost[row.target_file_id]
-        if match is None:
-            continue
-        if fields is None or any(change["field"] in fields for change in row.changes):
-            ending.append(row.id)
-    return ending
+    # simulate imports this module.
+    from trackledger.planning.simulate import would_end
 
-
-def _lost(
-    now: Mapping[tuple[UUID, str], Any],
-    planned: Mapping[tuple[UUID, str], _Accepts],
-    owned: Collection[UUID],
-) -> tuple[set[UUID], dict[UUID, set[str] | None]]:
-    """``(tracks that go back to waiting, what each file loses)``."""
-    waiting: set[UUID] = set()
-    lost: dict[UUID, set[str] | None] = {}
-    # Matches first: an album goes with its match.
-    for (file_id, kind), old in sorted(now.items(), key=lambda item: item[0][1] != "match"):
-        new = planned.get((file_id, kind))
-        gone = new is None or (new.recording_id, new.release_id) != (
-            old.recording_id,
-            old.release_id,
-        )
-        if kind == "album" and file_id in waiting and file_id not in owned:
-            gone = True
-        if gone:
-            waiting.add(file_id)
-            lost[file_id] = None
-        elif new is not None:
-            fields = {f["field"] for f in old.fields} - {f["field"] for f in new.fields}
-            if fields and lost.get(file_id, set()) is not None:
-                lost[file_id] = (lost.get(file_id) or set()) | fields
-    return waiting, lost
-
-
-def _owned_matches(session: Session, library_id: UUID) -> set[UUID]:
-    return set(
-        session.scalars(
-            select(MetadataDecision.file_id).where(
-                MetadataDecision.library_id == library_id,
-                MetadataDecision.kind == "match",
-                MetadataDecision.revoked_at.is_(None),
+    now = _accepted_now(session, library_id)
+    approved = _approved(session, library_id)
+    savepoint = session.begin_nested()
+    try:
+        _shadow(session, library_id)
+        change()
+        apply_rules(session, library_id)
+        after = _accepted_now(session, library_id)
+        changed = {
+            file_id
+            for file_id, kind in now.keys() | after.keys()
+            if (file_id, kind) not in now
+            or (file_id, kind) not in after
+            or _content(now[file_id, kind]) != _content(after[file_id, kind])
+        }
+        targets = [file_id for _, file_id, _ in approved]
+        for folder in kept:
+            changed |= set(
+                session.scalars(select(File.id).where(is_one_of(File.id, targets), covered(folder)))
             )
-        )
+        ending = would_end(session, library_id, approved, changed)
+        held = MetadataRuleAnswer
+        accepted = [
+            [str(row.file_id), str(row.revision_id), str(_content(row))]
+            for row in session.execute(
+                select(
+                    held.file_id,
+                    held.revision_id,
+                    held.recording_id,
+                    held.release_id,
+                    held.fields,
+                )
+                .where(held.rule_id == rule_id)
+                .order_by(held.file_id, held.kind)
+            )
+        ]
+    finally:
+        savepoint.rollback()
+    gone = now.keys() - after.keys()
+    return _Foreseen(
+        {file_id for file_id, kind in gone if kind == "match"},
+        {file_id for file_id, kind in gone if kind == "album"},
+        sorted(ending),
+        accepted,
     )
 
 
@@ -670,20 +704,6 @@ def _with_value(session: Session, library_id: UUID, spec: Spec) -> set[UUID]:
     )
 
 
-def _compare(
-    session: Session, library_id: UUID, rules: Sequence[Rule]
-) -> tuple[list[_Accepts], set[UUID], list[UUID]]:
-    """What ``rules`` would accept, against what is accepted now."""
-    matches = _planned_matches(session, library_id, rules)
-    albums = _planned_albums(session, library_id, rules)
-    planned = {(one.file_id, "match"): one for one in matches}
-    planned |= {(one.file_id, "album"): one for one in albums}
-    waiting, lost = _lost(
-        _accepted_now(session, library_id), planned, _owned_matches(session, library_id)
-    )
-    return [*matches, *albums], waiting, _would_end(session, library_id, lost)
-
-
 def preview(session: Session, library_id: UUID, spec: Spec, rule_key: UUID | None) -> Preview:
     """What saving ``spec``, as a new rule or in place of ``rule_key``, would do now.
 
@@ -696,30 +716,27 @@ def preview(session: Session, library_id: UUID, spec: Spec, rule_key: UUID | Non
     old = next((r for r in rules if r.rule_key == rule_key), None)
     if rule_key is not None and old is None:
         raise LookupError("No such rule.")
-    draft = Rule(
-        uuid4(),
-        rule_key or uuid4(),
-        "",
-        spec,
-        utc_now() if old is None else old.first,
+    rule_id, key = uuid4(), rule_key or uuid4()
+
+    def change() -> None:
+        if old is not None:
+            _end(session, old.id, "replaced")
+        _store(session, library_id, rule_id, key, str(rule_id), spec)
+
+    keeping = [spec, *([] if old is None else [old.spec])]
+    found = _foresee(
+        session,
+        library_id,
+        change,
+        {one.folder for one in keeping if one.kind == KEEP_VALUE},
+        rule_id,
     )
-    hypothetical = sorted([*(r for r in rules if r is not old), draft], key=_priority)
-    planned, waiting, ending = _compare(session, library_id, hypothetical)
     if spec.kind == KEEP_VALUE:
         covers = _with_value(session, library_id, spec)
-        name = spec.settings["field"]
-        ending += [
-            row.id
-            for row in _approved(session, library_id, covers)
-            if row.evidence_class != EvidenceClass.OWNER_TYPED.value
-            and any(c["field"] == name and c["before"] is not None for c in row.changes)
-        ]
         shown: list[Any] = sorted(str(file_id) for file_id in covers)
     else:
-        mine = [one for one in planned if one.rule_id == draft.id]
-        covers = {one.file_id for one in mine}
-        shown = sorted([str(one.file_id), *map(str, one.content)] for one in mine)
-    ending = sorted(set(ending))
+        covers = {UUID(one[0]) for one in found.accepted}
+        shown = found.accepted
     return Preview(
         digest(
             {
@@ -728,15 +745,23 @@ def preview(session: Session, library_id: UUID, spec: Spec, rule_key: UUID | Non
                 "folder": spec.folder,
                 "settings": spec.settings,
                 "covers": shown,
-                "waiting": sorted(str(file_id) for file_id in waiting),
-                "approvals": [str(action_id) for action_id in ending],
+                **_as_digested(found),
             }
         ),
         sentence(spec),
         len(covers),
-        len(waiting),
-        len(ending),
+        len(found.matches),
+        len(found.albums),
+        len(found.ending),
     )
+
+
+def _as_digested(found: _Foreseen) -> dict[str, list[str]]:
+    return {
+        "waiting": sorted(str(file_id) for file_id in found.matches),
+        "albums": sorted(str(file_id) for file_id in found.albums),
+        "approvals": [str(action_id) for action_id in found.ending],
+    }
 
 
 def preview_revoke(session: Session, library_id: UUID, rule_key: UUID) -> Preview:
@@ -750,20 +775,19 @@ def preview_revoke(session: Session, library_id: UUID, rule_key: UUID) -> Previe
     old = next((r for r in rules if r.rule_key == rule_key), None)
     if old is None:
         raise LookupError("No such rule.")
-    _planned, waiting, ending = _compare(session, library_id, [r for r in rules if r is not old])
+    found = _foresee(
+        session,
+        library_id,
+        lambda: _end(session, old.id, "owner_revoked"),
+        {old.spec.folder} if old.spec.kind == KEEP_VALUE else set(),
+    )
     return Preview(
-        digest(
-            {
-                "revoke": str(rule_key),
-                "version": str(old.id),
-                "waiting": sorted(str(file_id) for file_id in waiting),
-                "approvals": sorted(str(action_id) for action_id in ending),
-            }
-        ),
+        digest({"revoke": str(rule_key), "version": str(old.id), **_as_digested(found)}),
         sentence(old.spec),
         0,
-        len(waiting),
-        len(set(ending)),
+        len(found.matches),
+        len(found.albums),
+        len(found.ending),
     )
 
 
@@ -821,9 +845,16 @@ def save(
     if old is not None:
         _end(session, old.id, "replaced")
     key = rule_key or uuid4()
+    _store(session, library_id, uuid4(), key, name, spec)
+    return key
+
+
+def _store(
+    session: Session, library_id: UUID, rule_id: UUID, key: UUID, name: str, spec: Spec
+) -> None:
     session.add(
         MetadataRule(
-            id=uuid4(),
+            id=rule_id,
             rule_key=key,
             library_id=library_id,
             name=name,
@@ -835,7 +866,6 @@ def save(
         )
     )
     session.flush()
-    return key
 
 
 def revoke(session: Session, library_id: UUID, rule_key: UUID, shown: str) -> None:

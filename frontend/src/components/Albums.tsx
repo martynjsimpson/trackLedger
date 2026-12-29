@@ -4,7 +4,9 @@ import {
   Title, UnstyledButton,
 } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
-import { api, type AlbumState, type LookupRequest, type MetadataSummary } from '../api';
+import {
+  api, type AlbumState, type LookupRequest, type MetadataSummary, type RuleRef,
+} from '../api';
 import { filename } from '../playback/describe';
 import { AcceptDialog } from './AcceptDialog';
 import { LookupDialog } from './LookupDialog';
@@ -20,9 +22,19 @@ interface Opening {
   onOpenProposals?: (proposalId: string) => void;
 }
 
-export function Albums({ summary, ...opening }: { summary: MetadataSummary } & Opening) {
+export function Albums({
+  summary,
+  rule,
+  onClearRule,
+  ...opening
+}: {
+  summary: MetadataSummary;
+  /** Only the albums this rule chose. */
+  rule: RuleRef | null;
+  onClearRule: () => void;
+} & Opening) {
   const counts = useQuery({ queryKey: ['album-summary'], queryFn: api.albumSummary });
-  const [state, setState] = useState<AlbumState>('to_find');
+  const [state, setState] = useState<AlbumState>(rule ? 'chosen' : 'to_find');
   const data = counts.data;
 
   if (counts.error) {
@@ -53,12 +65,24 @@ export function Albums({ summary, ...opening }: { summary: MetadataSummary } & O
               detail: null,
               filter: key,
             }}
-            onOpen={() => setState(key)}
+            onOpen={() => {
+              onClearRule();
+              setState(key);
+            }}
           />
         ))}
       </SimpleGrid>
+      {rule && (
+        <Group gap="xs">
+          <Text size="sm">Chosen by your rule {rule.name}</Text>
+          <Button size="compact-xs" variant="default" onClick={onClearRule}>
+            All albums
+          </Button>
+        </Group>
+      )}
       <AlbumTracks
-        key={state}
+        key={`${state} ${rule?.rule_key ?? ''}`}
+        ruleKey={rule?.rule_key}
         state={state}
         count={data.counts[state]}
         summary={summary}
@@ -72,14 +96,20 @@ function AlbumTracks({
   state,
   count,
   summary,
+  ruleKey,
   onOpen,
   onOpenProposals,
-}: { state: AlbumState; count: number; summary: MetadataSummary } & Opening) {
+}: {
+  state: AlbumState;
+  count: number;
+  summary: MetadataSummary;
+  ruleKey?: string;
+} & Opening) {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [lookup, setLookup] = useState<LookupRequest | null>(null);
   const [accepting, setAccepting] = useState(false);
-  const filter = { state, search, page, page_size: 50 };
+  const filter = { state, search, page, page_size: 50, accepted_by: ruleKey };
   const { data, error, isPending } = useQuery({
     queryKey: ['albums', filter],
     queryFn: () => api.albums(filter),
@@ -117,7 +147,8 @@ function AlbumTracks({
         }}
         maw={320}
       />
-      {state === 'clear' && data && data.total > 0 && (
+      {/* A rule's own albums can be accepted too, to keep them once it is revoked. */}
+      {(state === 'clear' || ruleKey) && data && data.total > 0 && (
         <Group>
           <Button onClick={() => setAccepting(true)}>
             {data.total === 1
@@ -213,7 +244,7 @@ function AlbumTracks({
       <LookupDialog request={lookup} onClose={() => setLookup(null)} />
       <AcceptDialog
         kind="album"
-        filter={accepting ? { search } : null}
+        filter={accepting ? { search, accepted_by: ruleKey } : null}
         onClose={() => setAccepting(false)}
       />
     </Stack>

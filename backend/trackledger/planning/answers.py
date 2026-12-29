@@ -187,11 +187,14 @@ def _release_proposal(
             if not agrees(name, answers.typed[name], chosen.value):
                 codes.append("typed_value_disagrees")
             continue
-        if unchanged(name, present, chosen.value) or not (present is None or chosen.replace):
+        # A number the format writes without its zeros loses nothing (ADR-0084).
+        value = portable.plain(answers.relative_path, name, chosen.value, answers.versions)
+        value = chosen.value if value is None else value
+        if unchanged(name, present, value) or not (present is None or chosen.replace):
             continue
         if name in answers.locked:
             codes.append("kept_by_rule" if name in answers.kept else "field_locked")
-        changes.append({"field": name, "before": _before(answers, name), "after": chosen.value})
+        changes.append({"field": name, "before": _before(answers, name), "after": value})
     if codes:
         return None, sorted(set(codes))
     if not changes or frozenset((c["field"], c["after"]) for c in changes) in already:

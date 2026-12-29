@@ -14,7 +14,7 @@ export function ManualSearch({
   data: MetadataDetail;
   /** False while MusicBrainz is off: what was found stays on show. */
   offered: boolean;
-  result: (candidate: MetadataCandidate) => ReactNode;
+  result: (candidate: MetadataCandidate, acceptable: boolean) => ReactNode;
 }) {
   const client = useQueryClient();
   const fileId = data.file.file_id;
@@ -38,6 +38,8 @@ export function ManualSearch({
     if (search.kind === 'recording') return { recording: search.recording_id ?? '' };
     return { artist: search.artist ?? '', title: search.title ?? '' };
   };
+  // The cursor goes to the first field still to be filled in.
+  const titleFirst = !!data.current.artist && !data.current.title;
   const open = (next: 'words' | 'link') => {
     ask.reset();
     setMode(next);
@@ -71,12 +73,14 @@ export function ManualSearch({
                   <TextInput
                     w="100%"
                     label="Artist"
+                    autoFocus={!titleFirst}
                     value={artist}
                     onChange={(event) => setArtist(event.currentTarget.value)}
                   />
                   <TextInput
                     w="100%"
                     label="Title"
+                    autoFocus={titleFirst}
                     value={title}
                     onChange={(event) => setTitle(event.currentTarget.value)}
                   />
@@ -85,6 +89,7 @@ export function ManualSearch({
                 <TextInput
                   w="100%"
                   label="MusicBrainz recording link or ID"
+                  autoFocus
                   value={link}
                   onChange={(event) => setLink(event.currentTarget.value)}
                 />
@@ -140,11 +145,13 @@ export function ManualSearch({
             {search.joined && (
               <Text size="sm">MusicBrainz now uses another ID for this recording.</Text>
             )}
-            {search.candidates.length === 0 ? (
+            {/* A reason beside results says why they can no longer be accepted. */}
+            {(search.reason_text || search.candidates.length === 0) && (
               <Text size="sm">{search.reason_text ?? 'Nothing was found.'}</Text>
-            ) : (
+            )}
+            {search.candidates.length > 0 && (
               <Stack gap="xs" w="100%" role="group" aria-label="Search results">
-                {search.candidates.map(result)}
+                {search.candidates.map((candidate) => result(candidate, !search.reason_text))}
               </Stack>
             )}
           </>

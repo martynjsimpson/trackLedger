@@ -20,6 +20,8 @@ _ID = "4447a8b7-439c-434e-9937-34231d4eb7cd"
         f"  {_ID.upper()}  ",
         f"https://musicbrainz.org/recording/{_ID}",
         f"http://beta.musicbrainz.org/recording/{_ID}/fingerprints?x=1",
+        f"https://MusicBrainz.org/recording/{_ID} (live)",
+        f"musicbrainz.org/recording/{_ID}.",
     ],
 )
 def test_only_the_id_is_taken_from_what_is_pasted(text: str) -> None:
@@ -40,6 +42,20 @@ def test_anything_else_pasted_is_refused(text: str, code: str) -> None:
     with pytest.raises(AnswerRefusedError) as refused:
         manual.read_recording(text)
     assert refused.value.code == code
+
+
+@pytest.mark.parametrize(
+    ("path", "message"),
+    [
+        ("artist", "That link is for an artist."),
+        ("work", "That link is for a work."),
+        ("ws", "That is not a recording link."),
+    ],
+)
+def test_a_link_to_something_else_says_what(path: str, message: str) -> None:
+    with pytest.raises(AnswerRefusedError) as refused:
+        manual.read_recording(f"https://musicbrainz.org/{path}/{_ID}")
+    assert str(refused.value).startswith(message)
 
 
 @pytest.mark.parametrize(

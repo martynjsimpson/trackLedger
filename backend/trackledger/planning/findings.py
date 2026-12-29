@@ -149,7 +149,7 @@ def credited(artist_credit: Iterable[Mapping[str, Any]]) -> tuple[Credited, ...]
     )
 
 
-def read_artists(session: Session, library_id: UUID, run_id: UUID) -> Artists:
+def read_artists(session: Session, library_id: UUID, run_id: UUID | None) -> Artists:
     """Find every track's artists, store them for this run and return what tidying needs."""
     mappings = {
         (row.provider, str(row.artist_id)): Chosen(
@@ -241,7 +241,8 @@ def read_artists(session: Session, library_id: UUID, run_id: UUID) -> Artists:
                         track.recording_id,
                     )
                 )
-    _copy(session, "track_artist", _ARTIST_COLUMNS, rows)
+    if run_id is not None:
+        _copy(session, "track_artist", _ARTIST_COLUMNS, rows)
     return Artists(
         book=Book.of(mappings, known),
         kept=frozenset(spelling for chosen in mappings.values() for spelling in chosen.keep),

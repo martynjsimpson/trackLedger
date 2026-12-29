@@ -758,6 +758,14 @@ def _problem_tracks(session: Session, library_id: uuid.UUID, kind: str) -> Any:
     )
 
 
+def _album_accepted(library_id: uuid.UUID, rule_key: uuid.UUID) -> Any:
+    """The ids of the tracks whose album the rule accepted."""
+    answered = effective_answers(library_id)
+    return select(answered.c.file_id).where(
+        answered.c.kind == "album", answered.c.rule_id.in_(_rule_ids(rule_key))
+    )
+
+
 def _reviewed(session: Session, library_id: uuid.UUID, source: Any, filters: _Filters) -> Any:
     """The ids of the tracks in ``source``, a :func:`results.review`, that pass."""
     query = (
@@ -780,7 +788,12 @@ def _reviewed(session: Session, library_id: uuid.UUID, source: Any, filters: _Fi
     if filters.accepted_by == "owner":
         query = query.where(source.c.state == State.ACCEPTED.value, source.c.rule_id.is_(None))
     elif filters.accepted_by is not None:
-        query = query.where(source.c.rule_id.in_(_rule_ids(filters.accepted_by)))
+        query = query.where(
+            or_(
+                source.c.rule_id.in_(_rule_ids(filters.accepted_by)),
+                File.id.in_(_album_accepted(library_id, filters.accepted_by)),
+            )
+        )
     terms = _terms(filters.search)
     return _searched(query, terms) if terms else query
 
@@ -788,7 +801,11 @@ def _reviewed(session: Session, library_id: uuid.UUID, source: Any, filters: _Fi
 def _acceptable(source: Any, filters: _Filters) -> Any:
     """Which of them bulk acceptance takes: never an ambiguous one (ADR-0081)."""
     if isinstance(filters.accepted_by, uuid.UUID):
-        return source.c.state.in_((State.MATCHED.value, State.ACCEPTED.value))
+        # Not one the owner accepted: that is theirs already.
+        return or_(
+            source.c.state == State.MATCHED.value,
+            and_(source.c.state == State.ACCEPTED.value, source.c.rule_id.is_not(None)),
+        )
     return source.c.state == State.MATCHED.value
 
 
@@ -1042,6 +1059,7 @@ def list_albums(
     _owner: OwnerDep,
     state: AlbumState,
     search: Annotated[str | None, Query(max_length=256)] = None,
+    accepted_by: uuid.UUID | None = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=_MAX_PAGE_SIZE)] = 50,
 ) -> dict[str, Any]:
@@ -1051,6 +1069,8 @@ def list_albums(
     if library is not None:
         favour_hash_joins(session)
         query = _in_state(library.id, state, terms)
+        if accepted_by is not None:
+            query = query.where(File.id.in_(_album_accepted(library.id, accepted_by)))
         total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
         ids = list(
             session.scalars(
@@ -1283,7 +1303,7 @@ def _file_detail(session: Session, library: Library, file_id: uuid.UUID) -> dict
     revision_id = None if file["revision_id"] is None else uuid.UUID(file["revision_id"])
     active, history = _answers(session, library.id, file_id, revision_id)
     rejected = {row["recording_id"] for row in active["rejected"]}
-    search = _search(session, library.id, file_id)
+    search = _search(session, library.id, file_id, revision_id)
     approved: dict[str, str | None] = {}
     if (candidates or search) and any(
         not (tags[name] or "").strip() for name in ("artist", "title")
@@ -1324,6 +1344,8 @@ def _file_detail(session: Session, library: Library, file_id: uuid.UUID) -> dict
             "candidates": [
                 found
                 | {
+                    # Stored is how it was asked for; the owner's asking is what counts.
+                    "source": "manual",
                     "artist": credit(found["artist_credit"]),
                     "url": recording_url(found["recording_id"]),
                     "rejected": found["recording_id"] in rejected,
@@ -1355,7 +1377,9 @@ def _file_detail(session: Session, library: Library, file_id: uuid.UUID) -> dict
     }
 
 
-def _search(session: Session, library_id: uuid.UUID, file_id: uuid.UUID) -> dict[str, Any] | None:
+def _search(
+    session: Session, library_id: uuid.UUID, file_id: uuid.UUID, revision_id: uuid.UUID | None
+) -> dict[str, Any] | None:
     """The newest search by hand for a file."""
     search = session.scalar(
         select(MetadataManualSearch)
@@ -1369,6 +1393,9 @@ def _search(session: Session, library_id: uuid.UUID, file_id: uuid.UUID) -> dict
     # Its job was cancelled before it ran, or died.
     if status_shown == "waiting" and not _answering(session, library_id):
         status_shown, reason = "stopped", "stopped"
+    # What it found was compared with a file that is no longer there to accept it for.
+    if status_shown == "done" and search.revision_id != revision_id:
+        reason = "file_changed"
     asked = None if search.recording_id is None else str(search.recording_id)
     return {
         "id": str(search.id),
@@ -1555,14 +1582,8 @@ def create_accept_preview(
     favour_hash_joins(session)
     if body.kind == "album":
         if isinstance(body.accepted_by, uuid.UUID):
-            answered = effective_answers(library.id)
-            files = (
-                select(File.id)
-                .join(answered, answered.c.file_id == File.id)
-                .where(
-                    answered.c.kind == "album",
-                    answered.c.rule_id.in_(_rule_ids(body.accepted_by)),
-                )
+            files = select(File.id).where(
+                File.id.in_(_album_accepted(library.id, body.accepted_by))
             )
             if terms := _terms(body.search):
                 files = _searched(files, terms)
@@ -1967,6 +1988,7 @@ def preview_revoke_rule(
         return {
             "digest": found.digest,
             "tracks": found.tracks,
+            "albums": found.albums,
             "approvals_ending": found.approvals_ending,
         }
 

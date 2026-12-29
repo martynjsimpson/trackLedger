@@ -479,7 +479,9 @@ export interface RulePreview {
 
 export interface RevokePreview {
   digest: string;
+  /** Whose accepted match, and whose accepted album, goes back to waiting. */
   tracks: number;
+  albums: number;
   approvals_ending: number;
 }
 
@@ -1812,14 +1814,20 @@ export const api = {
       body: JSON.stringify({ mode, expected_version: expectedVersion }),
     }),
   albumSummary: () => request<AlbumSummary>('/metadata/albums/summary'),
-  albums: (filter: { state: AlbumState; search: string; page: number; page_size: number }) =>
+  albums: (filter: {
+    state: AlbumState;
+    search: string;
+    page: number;
+    page_size: number;
+    accepted_by?: string;
+  }) =>
     request<AlbumPage>(`/metadata/albums${query(filter)}`),
   previewAccept: (filter: ReviewFilter, respell: MatchField[], kind: 'match' | 'album' = 'match') =>
     request<AcceptPreview>('/metadata/accept-previews', {
       method: 'POST',
       body: JSON.stringify(
         kind === 'album'
-          ? { kind, search: filter.search || undefined }
+          ? { kind, search: filter.search || undefined, accepted_by: filter.accepted_by }
           : { ...filter, search: filter.search || undefined, respell },
       ),
     }),

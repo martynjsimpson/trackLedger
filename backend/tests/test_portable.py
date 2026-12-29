@@ -189,3 +189,18 @@ def test_the_tag_named_is_the_one_the_file_would_take() -> None:
 def test_a_refused_number_says_what_would_fit() -> None:
     assert portable.refusal("a.m4a", "track_number", "05/12").endswith("Use 5/12.")
     assert portable.refusal("a.m4a", "track_number", "A1").endswith("track number A1.")
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "written"),
+    [
+        ("track_number", "05", "5"),
+        ("disc_number", "01/02", "1/2"),
+        ("track_number", "A1", None),
+        ("bpm", "127.98", None),
+        ("bpm", "0128", None),
+    ],
+)
+def test_only_a_number_loses_its_zeros_to_fit(name: str, value: str, written: str | None) -> None:
+    assert portable.plain("a.m4a", name, value) == written
+    assert portable.plain("a.flac", name, value) == value

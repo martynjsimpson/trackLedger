@@ -28,7 +28,16 @@ const STRENGTHS: Strength[] = ['named', 'agrees'];
 
 export type RuleStart = RuleDraft & { name: string; rule_key?: string };
 
-export function RuleForm({ initial, onClose }: { initial: RuleStart; onClose: () => void }) {
+export function RuleForm({
+  initial,
+  leftOut = 0,
+  onClose,
+}: {
+  initial: RuleStart;
+  /** Tracks the owner left out of the acceptance this rule follows. */
+  leftOut?: number;
+  onClose: () => void;
+}) {
   const client = useQueryClient();
   const [name, setName] = useState(initial.name);
   const [kind, setKind] = useState(initial.kind);
@@ -162,6 +171,12 @@ export function RuleForm({ initial, onClose }: { initial: RuleStart; onClose: ()
             <Text size="sm">
               Covers {data.covers.toLocaleString()} {data.covers === 1 ? 'track' : 'tracks'} now.
             </Text>
+            {leftOut > 0 && kind === 'accept_match' && (
+              <Text size="sm">
+                This also accepts the {leftOut === 1 ? 'track' : `${leftOut.toLocaleString()} tracks`}{' '}
+                you left out.
+              </Text>
+            )}
             {data.approvals_ending > 0 && (
               <Text size="sm">
                 {data.approvals_ending.toLocaleString()}{' '}

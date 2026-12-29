@@ -16,7 +16,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from trackledger.catalogue.text import clean
 from trackledger.enrichment import matching, question
 from trackledger.enrichment.answers import AnswerRefusedError
-from trackledger.persistence.catalogue import File, FileRevision, FileTags
+from trackledger.persistence.catalogue import File, FileRevision, FileState, FileTags
 from trackledger.persistence.enrichment import MetadataManualSearch
 from trackledger.persistence.models import Job
 from trackledger.providers.contract import Outcome
@@ -39,10 +39,23 @@ __all__ = [
 ]
 
 _ID: Final = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
-_LINK: Final = re.compile(
-    rf"(?:https?://(?:(?:www|beta)\.)?musicbrainz\.org/recording/)?({_ID})(?:[/?#].*)?"
-)
-_OTHER_LINK: Final = re.compile(r"https?://(?:(?:www|beta)\.)?musicbrainz\.org/([a-z-]+)/.*")
+_SITE: Final = r"(?i:(?:https?://)?(?:(?:www|beta)\.)?musicbrainz\.org)"
+#: What may follow the ID: more of the address, or what was copied along with it.
+_LINK: Final = re.compile(rf"(?:{_SITE}/recording/)?({_ID})(?:[/?#.,)\s].*)?")
+_OTHER_LINK: Final = re.compile(rf"{_SITE}/([a-z-]+)/.*")
+_OTHER_KINDS: Final = {
+    "area": "an area",
+    "artist": "an artist",
+    "event": "an event",
+    "genre": "a genre",
+    "instrument": "an instrument",
+    "label": "a label",
+    "place": "a place",
+    "release": "a release",
+    "release-group": "a release group",
+    "series": "a series",
+    "work": "a work",
+}
 _LONGEST: Final = 256
 _KEPT_FOR: Final = timedelta(days=30)
 
@@ -54,6 +67,7 @@ REASON_WORDS: Final = {
     "provider_off": "MusicBrainz was turned off.",
     "unreachable": "MusicBrainz could not be reached.",
     "stopped": "The search was stopped before it was asked.",
+    "file_changed": "The file has changed since this search. Search again.",
 }
 
 
@@ -66,14 +80,16 @@ def read_recording(text: str) -> str:
     text = text.strip()
     if found := _LINK.fullmatch(text):
         return str(uuid.UUID(found[1]))
-    if other := _OTHER_LINK.fullmatch(text):
-        what = other[1].replace("-", " ")
-        raise AnswerRefusedError(
-            "not_a_recording",
-            f"That link is for a {what}. Open the track on MusicBrainz and copy the "
-            "recording link.",
-            invalid=True,
+    other = _OTHER_LINK.match(text)
+    if other is not None and other[1] != "recording":
+        kind = _OTHER_KINDS.get(other[1])
+        message = (
+            "That is not a recording link."
+            if kind is None
+            else f"That link is for {kind}. Open the track on MusicBrainz and copy the "
+            "recording link."
         )
+        raise AnswerRefusedError("not_a_recording", message, invalid=True)
     raise AnswerRefusedError(
         "invalid_recording", "Paste a MusicBrainz recording ID or link.", invalid=True
     )
@@ -107,11 +123,18 @@ def request(
         AnswerRefusedError: The words or the link cannot be used, or one is waiting.
     """
     search = MetadataManualSearch
-    revision_id = session.scalar(
-        select(File.current_revision_id).where(File.id == file_id, File.library_id == library_id)
-    )
-    if revision_id is None:
+    found = session.execute(
+        select(File.current_revision_id, File.state).where(
+            File.id == file_id, File.library_id == library_id
+        )
+    ).first()
+    if found is None or found.current_revision_id is None:
         raise LookupError("No such file.")
+    revision_id = found.current_revision_id
+    if found.state != FileState.PRESENT.value:
+        raise AnswerRefusedError(
+            "file_missing", "This file is missing, so it cannot be searched for."
+        )
     if recording is None:
         values: dict[str, Any] = {"kind": "words", "artist": _typed(artist), "title": _typed(title)}
     else:

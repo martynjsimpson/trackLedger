@@ -183,9 +183,10 @@ function Track({
       <ManualSearch
         data={data}
         offered={summary?.provider.enabled ?? false}
-        result={(candidate) => (
+        result={(candidate, acceptable) => (
           <Candidate
             key={candidate.recording_id}
+            acceptable={acceptable}
             candidate={candidate}
             data={data}
             answering={answering}
@@ -224,16 +225,18 @@ function Candidate({
   candidate,
   data,
   answering,
+  acceptable = true,
 }: {
   candidate: MetadataCandidate;
   data: MetadataDetail;
   answering: Answering;
+  acceptable?: boolean;
 }) {
   const [choosing, setChoosing] = useState(false);
   const { comparison, rejected } = candidate;
   const accepted = data.answers.match?.recording_id === candidate.recording_id;
   // A rule's acceptance is stopped on one track by answering it, so the buttons stay.
-  const open = !rejected && (!accepted || data.answers.match?.id === null);
+  const open = acceptable && !rejected && (!accepted || data.answers.match?.id === null);
   // A search result is only accepted or left; it is not one of the track's own matches.
   const manual = candidate.source === 'manual';
   const differs = Object.values(candidate.comparison).some(

@@ -15,7 +15,7 @@ export function Rules({
   onOpenTidying,
   onOpenNaming,
 }: {
-  onShowTracks: (ruleKey: string) => void;
+  onShowTracks: (rule: Rule) => void;
   onOpenArtists: () => void;
   onOpenTidying: () => void;
   onOpenNaming?: () => void;
@@ -49,7 +49,7 @@ export function Rules({
           key={rule.rule_key}
           rule={rule}
           onEdit={() => setEditing(rule)}
-          onShowTracks={() => onShowTracks(rule.rule_key)}
+          onShowTracks={() => onShowTracks(rule)}
         />
       ))}
       {data && data.revoked.length > 0 && (
@@ -130,6 +130,8 @@ function RuleCard({
         {revoking && (
           <Revoke
             ruleKey={rule.rule_key}
+            // A kept value has nothing to accept in its place.
+            keepable={rule.kind !== 'keep_value'}
             onShowTracks={onShowTracks}
             onClose={() => setRevoking(false)}
           />
@@ -142,10 +144,12 @@ function RuleCard({
 
 function Revoke({
   ruleKey,
+  keepable,
   onShowTracks,
   onClose,
 }: {
   ruleKey: string;
+  keepable: boolean;
   onShowTracks: () => void;
   onClose: () => void;
 }) {
@@ -175,19 +179,29 @@ function Revoke({
     <Alert color="yellow" w="100%">
       <Stack gap="xs" align="flex-start">
         {!data && !preview.error && <Loader size="sm" />}
-        {data && (
+        {!!data?.tracks && (
           <Text size="sm">
             {data.tracks.toLocaleString()}{' '}
-            {data.tracks === 1 ? 'track goes' : 'tracks go'} back to waiting.{' '}
+            {data.tracks === 1 ? 'match goes' : 'matches go'} back to waiting.
+          </Text>
+        )}
+        {!!data?.albums && (
+          <Text size="sm">
+            {data.albums.toLocaleString()} {data.albums === 1 ? 'album goes' : 'albums go'} back to
+            waiting.
+          </Text>
+        )}
+        {!!data?.approvals_ending && (
+          <Text size="sm">
             {data.approvals_ending.toLocaleString()}{' '}
             {data.approvals_ending === 1 ? 'approval stops' : 'approvals stop'} counting.
           </Text>
         )}
-        {!!data?.tracks && (
+        {keepable && !!data && data.tracks + data.albums > 0 && (
           <Text size="sm">
             To keep them,{' '}
             <Anchor component="button" type="button" size="sm" onClick={onShowTracks}>
-              accept these tracks
+              accept these
             </Anchor>{' '}
             first.
           </Text>

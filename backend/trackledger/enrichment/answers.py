@@ -99,11 +99,14 @@ SKIP_MEANING: Final[dict[str, str]] = {
     "field_locked": "A field that would change is locked.",
     "typed_disagrees": "You typed a value that does not agree with the release.",
     "suggestion_changed": "This is no longer the suggested album.",
+    "rule_accepted": "A rule has accepted this track since the preview.",
+    "match_changed": "What is offered for this track has changed since the preview.",
 }
 
 _PREVIEW_ITEM: Final = ("file_id", "position", "revision_id", "recording_id")
 
 _RESPELLABLE: Final = ("artist", "title")
+_STRENGTHS: Final = (None, "partly", "agrees", "named")
 _YEAR: Final = re.compile(r"\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?")
 _NUMBER_OF: Final = re.compile(r"\d+(/\d+)?")
 _DECIMAL: Final = re.compile(r"\d+(\.\d+)?")
@@ -668,23 +671,10 @@ def _held_by_rules(
     return {row.file_id: row for row in rows}
 
 
-def create_preview(
-    session: Session,
-    library_id: UUID,
-    *,
-    files: Select[UUID],
-    filters: dict[str, Any],
-    respell: Sequence[str],
-) -> tuple[MetadataAcceptPreview, dict[str, int]]:
-    """Store what accepting ``files`` would record.
-
-    Each is in state matched, or accepted by a rule whose fields it then keeps.
-    Returns the preview and how many tracks differ only in spelling, per field.
-    Nothing but spelling is ever changed in bulk, and never a locked or typed field.
-    """
-    lock_review(session, library_id)
-    favour_hash_joins(session)
-    chosen = list(session.scalars(files))
+def _offered_matches(
+    session: Session, library_id: UUID, chosen: list[UUID], respell: Sequence[str]
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """What accepting ``chosen`` would record now, and how many differ only in spelling."""
     settled = answered_fields(session, library_id)
     ruled = _held_by_rules(session, library_id, "match", chosen)
     candidate = MetadataCandidate
@@ -739,13 +729,35 @@ def create_preview(
                 "recording_id": str(row.recording_id),
                 "fields": fields,
                 "strength": row.strength,
+                "offered": {**offered, "ruled": rule is not None},
             }
         )
+    return items, respelled
+
+
+def create_preview(
+    session: Session,
+    library_id: UUID,
+    *,
+    files: Select[UUID],
+    filters: dict[str, Any],
+    respell: Sequence[str],
+) -> tuple[MetadataAcceptPreview, dict[str, int]]:
+    """Store what accepting ``files`` would record.
+
+    Each is in state matched, or accepted by a rule whose fields it then keeps.
+    Returns the preview and how many tracks differ only in spelling, per field.
+    Nothing but spelling is ever changed in bulk, and never a locked or typed field.
+    """
+    lock_review(session, library_id)
+    favour_hash_joins(session)
+    chosen = list(session.scalars(files))
+    items, respelled = _offered_matches(session, library_id, chosen, respell)
 
     preview = _store_preview(
         session,
         items,
-        (*_PREVIEW_ITEM, "fields", "strength"),
+        (*_PREVIEW_ITEM, "fields", "strength", "offered"),
         library_id=library_id,
         filters=filters,
         respell=sorted(respell),
@@ -869,21 +881,10 @@ def album_snapshot(match: Any) -> Any:
     )
 
 
-def create_album_preview(
-    session: Session,
-    library_id: UUID,
-    *,
-    files: Select[UUID],
-    filters: dict[str, Any],
-) -> tuple[MetadataAcceptPreview, dict[str, int]]:
-    """Store what accepting the suggestion for ``files``, all in state clear, would record.
-
-    Only blanks and placeholder albums are filled (ADR-0069). Returns the
-    preview and how many tracks were left out, by reason.
-    """
-    lock_review(session, library_id)
-    favour_hash_joins(session)
-    chosen = list(session.scalars(files))
+def _offered_albums(
+    session: Session, library_id: UUID, chosen: list[UUID]
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """What accepting the suggestion for ``chosen`` would record now, and what it leaves."""
     settled = settled_fields(session, library_id)
     ruled = _held_by_rules(session, library_id, "album", chosen)
     stored = MetadataAlbum
@@ -918,12 +919,32 @@ def create_album_preview(
                 "recording_id": str(row.recording_id),
                 "release_id": row.release["id"],
                 "fields": fields,
+                "offered": {"ruled": rule is not None},
             }
         )
+    return items, left_out
+
+
+def create_album_preview(
+    session: Session,
+    library_id: UUID,
+    *,
+    files: Select[UUID],
+    filters: dict[str, Any],
+) -> tuple[MetadataAcceptPreview, dict[str, int]]:
+    """Store what accepting the suggestion for ``files``, all in state clear, would record.
+
+    Only blanks and placeholder albums are filled (ADR-0069). Returns the
+    preview and how many tracks were left out, by reason.
+    """
+    lock_review(session, library_id)
+    favour_hash_joins(session)
+    chosen = list(session.scalars(files))
+    items, left_out = _offered_albums(session, library_id, chosen)
     preview = _store_preview(
         session,
         items,
-        (*_PREVIEW_ITEM, "release_id", "fields"),
+        (*_PREVIEW_ITEM, "release_id", "fields", "offered"),
         library_id=library_id,
         kind="album",
         filters=filters,
@@ -1020,6 +1041,51 @@ def _rule_accepted(session: Session, library_id: UUID, kind: str) -> list[UUID]:
     )
 
 
+def _skip_changed(session: Session, library_id: UUID, preview: MetadataAcceptPreview) -> int:
+    """Skip each item that is no longer what was shown, returning how many."""
+    item = MetadataAcceptPreviewItem
+    rows = session.execute(
+        select(
+            item.file_id,
+            item.recording_id,
+            item.release_id,
+            item.fields,
+            item.strength,
+            item.offered,
+        ).where(item.preview_id == preview.id, ~item.left_out, item.skip_reason.is_(None))
+    ).all()
+    chosen = [row.file_id for row in rows]
+    ruled = _held_by_rules(session, library_id, preview.kind, chosen)
+    settled = answered_fields(session, library_id)
+    if preview.kind == "album":
+        offered, _left_out = _offered_albums(session, library_id, chosen)
+    else:
+        offered, _respelled = _offered_matches(session, library_id, chosen, preview.respell)
+    now = {one["file_id"]: one for one in offered}
+    changed: dict[str, list[UUID]] = {"rule_accepted": [], "match_changed": []}
+    for row in rows:
+        current = now.get(str(row.file_id))
+        if row.file_id in ruled and not row.offered["ruled"]:
+            changed["rule_accepted"].append(row.file_id)
+        elif current is None or not (
+            current["recording_id"] == str(row.recording_id)
+            and current.get("release_id") == (row.release_id and str(row.release_id))
+            and current["offered"] == row.offered
+            and _STRENGTHS.index(current.get("strength")) >= _STRENGTHS.index(row.strength)
+            # A field locked or typed since is left alone, and is no change to the offer.
+            and current["fields"]
+            == [f for f in row.fields if (row.file_id, f["field"]) not in settled]
+        ):
+            changed["match_changed"].append(row.file_id)
+    if not any(changed.values()):
+        return 0
+    return _skip(
+        session,
+        preview,
+        case(*((is_one_of(item.file_id, ids), name) for name, ids in changed.items())),
+    )
+
+
 def _accept_albums(
     session: Session, library_id: UUID, preview: MetadataAcceptPreview, now: Any
 ) -> tuple[int, int]:
@@ -1062,6 +1128,7 @@ def _accept_albums(
         ),
     )
     skipped = _skip(session, preview, skip)
+    skipped += _skip_changed(session, library_id, preview)
 
     match = effective_answers(library_id)
     snapshot = album_snapshot(match.c.snapshot)
@@ -1128,6 +1195,7 @@ def _accept_matches(
         (~and_(offered, is_one_of(item.file_id, matched)), "no_longer_matched"),
     )
     skipped = _skip(session, preview, code)
+    skipped += _skip_changed(session, library_id, preview)
 
     # A field locked or typed since the preview is left alone. Gathered first: looked
     # up per row, it would scan the table the rows are being written to.

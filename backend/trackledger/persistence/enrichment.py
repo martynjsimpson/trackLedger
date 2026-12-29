@@ -324,6 +324,8 @@ class MetadataAcceptPreviewItem(Base):
     skip_reason: Mapped[str | None] = mapped_column(String(32))
     #: A match's strength (ADR-0082); null for an album.
     strength: Mapped[str | None] = mapped_column(String(8))
+    #: What else the owner was shown, which confirming checks is still so.
+    offered: Mapped[dict[str, Any] | None] = mapped_column(JsonDict)
     left_out: Mapped[bool] = mapped_column(nullable=False, server_default=text("false"))
 
 

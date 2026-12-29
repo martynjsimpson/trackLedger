@@ -12,7 +12,7 @@ from typing import Final
 
 from trackledger.catalogue.formats import Container, support_for
 
-__all__ = ["TAGS", "fits", "refusal", "tag_for"]
+__all__ = ["TAGS", "fits", "plain", "refusal", "tag_for"]
 
 TAGS: Final[Mapping[Container, Mapping[str, str]]] = MappingProxyType(
     {
@@ -111,9 +111,19 @@ def fits(path: str, name: str, value: str, versions: Collection[str] = ()) -> bo
     return True
 
 
+def plain(path: str, name: str, value: str, versions: Collection[str] = ()) -> str | None:
+    """``value`` as the file can hold it, leading zeros dropped from a number if need be."""
+    if fits(path, name, value, versions):
+        return value
+    if name not in ("track_number", "disc_number"):
+        return None
+    shorter = "/".join(part.lstrip("0") for part in value.split("/"))
+    return shorter if fits(path, name, shorter, versions) else None
+
+
 def refusal(path: str, name: str, value: str) -> str:
     container = _container(path)
     assert container is not None  # noqa: S101
     message = f"{_ARTICLE[container]} file cannot hold {name.replace('_', ' ')} {value}."
-    plain = "/".join(part.lstrip("0") for part in value.split("/"))
-    return f"{message} Use {plain}." if plain != value and fits(path, name, plain) else message
+    shorter = plain(path, name, value)
+    return message if shorter is None or shorter == value else f"{message} Use {shorter}."

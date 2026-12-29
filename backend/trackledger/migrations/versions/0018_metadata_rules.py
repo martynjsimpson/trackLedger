@@ -146,6 +146,10 @@ def upgrade() -> None:
     )
     op.add_column(
         "metadata_accept_preview_item",
+        sa.Column("offered", postgresql.JSONB, nullable=True),
+    )
+    op.add_column(
+        "metadata_accept_preview_item",
         sa.Column("left_out", sa.Boolean, nullable=False, server_default=sa.text("false")),
     )
     # SQL written without a database cannot read the rows; a later lookup fills them.
@@ -215,6 +219,7 @@ def _fill_compared() -> None:
 
 def downgrade() -> None:
     op.drop_column("metadata_accept_preview_item", "left_out")
+    op.drop_column("metadata_accept_preview_item", "offered")
     op.drop_column("metadata_accept_preview_item", "strength")
     op.drop_column("metadata_candidate", "compared")
     op.drop_table("metadata_manual_search")

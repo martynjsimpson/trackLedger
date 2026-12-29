@@ -120,7 +120,13 @@ function Body({
   const refused = wasRefused(confirm.error);
 
   if (ruling && data?.rule_suggestion) {
-    return <RuleForm initial={{ ...data.rule_suggestion, name: '' }} onClose={onClose} />;
+    return (
+      <RuleForm
+        initial={{ ...data.rule_suggestion, name: '' }}
+        leftOut={result?.left_out}
+        onClose={onClose}
+      />
+    );
   }
 
   if (result) {

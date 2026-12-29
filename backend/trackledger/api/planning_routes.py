@@ -134,7 +134,10 @@ HELD_MEANING: dict[str, str] = {
     "field_locked": "Something could change this, but you locked the field.",
     "credit_waits_for_copy": ("The credit is not tidied while a copy offers an artist or title."),
     "credit_typed_value_kept": "Tidying the credit would change a value you typed.",
-    "does_not_fit_format": "The file's format cannot hold a proposed value.",
+    "does_not_fit_format": (
+        "The file's format cannot hold a value, so it is not written, and a copy holding "
+        "one that no other file has is not removed."
+    ),
     "kept_by_rule": "A rule of yours keeps the value already in the file.",
     "credit_approved_change_kept": ("Tidying the credit would replace a change you have approved."),
     "typed_value_disagrees": ("You chose a release and typed a value that does not agree with it."),
@@ -198,6 +201,12 @@ def _iso(value: Any) -> str | None:
 # ---------------------------------------------------------------------------
 
 
+def _held_message(reason: str, entry: dict[str, Any]) -> str:
+    message = HELD_MEANING.get(reason, reason)
+    values = entry.get("values")
+    return f"{message} Held back for: {'; '.join(values)}." if values else message
+
+
 def _run_summary(session: Session, run: SimulationRun) -> dict[str, Any]:
     state, error = run.status, run.error
     if state == SimulationStatus.RUNNING.value and run.job_id is not None:
@@ -231,7 +240,7 @@ def _run_summary(session: Session, run: SimulationRun) -> dict[str, Any]:
         "held": [
             {
                 "reason": reason,
-                "message": HELD_MEANING.get(reason, reason),
+                "message": _held_message(reason, entry),
                 "count": entry["count"],
                 "examples": entry["examples"],
             }
