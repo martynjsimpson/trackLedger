@@ -1,6 +1,7 @@
 # 0060. A metadata answer makes its own proposal and leaves the identity of every other proposal alone
 
-**Status:** Accepted — extended by [0068](0068-a-chosen-release-is-one-answer-and-one-proposal.md)
+**Status:** Accepted — extended by [0068](0068-a-chosen-release-is-one-answer-and-one-proposal.md),
+[0092](0092-a-decline-removes-proposals-and-changes-no-other.md)
 **Date:** 2026-12-28
 **Deviates from specification:** No — extends [ADR-0029](0029-proposal-identity-is-derived.md)
 
