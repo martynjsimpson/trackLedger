@@ -29,6 +29,14 @@ const ALL: Shown = { spelling: '', unmatched: false };
 const counted = (count: number) =>
   `${count.toLocaleString()} ${count === 1 ? 'track' : 'tracks'}`;
 
+/** Case, punctuation and accents do not count; only on Latin letters is a mark an accent. */
+const letters = (value: string) =>
+  value
+    .normalize('NFD')
+    .replace(/(\p{Script=Latin})\p{M}+/gu, '$1')
+    .replace(/[^\p{L}\p{M}\p{N}]/gu, '')
+    .toLowerCase() || value.trim();
+
 export function ArtistView({
   artist,
   onBack,
@@ -149,7 +157,11 @@ function Choice({
 
   const choiceFor = (row: ArtistSpelling): SpellingChoice =>
     picked[row.spelling] ??
-    (row.action === 'change' || row.action === 'keep' ? row.action : row.default);
+    (row.action === 'change' || row.action === 'keep'
+      ? row.action
+      : letters(row.spelling) === letters(name)
+        ? 'change'
+        : row.default);
   const others = data.spellings.filter((row) => row.spelling !== name.trim());
   const listed = new Set(data.unmatched.map((row) => row.spelling));
   const choice: ArtistChoice = {

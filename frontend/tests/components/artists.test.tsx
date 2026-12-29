@@ -205,3 +205,23 @@ it('goes from a spelling problem to the artist without opening the track', async
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(net.requests.some((r) => r.url.includes('/metadata/files/'))).toBe(false);
 });
+
+it('changes spellings of a newly typed name unless told otherwise', async () => {
+  const one = detail('one', 'DJ Tiesto', {
+    spellings: [spelling('TIESTO', 'keep'), spelling('カ', 'keep'), spelling('Other', 'keep')],
+  });
+  mount({ [`${ARTISTS}/musicbrainz/one`]: () => json(one), [`${ARTISTS}/musicbrainz/one/tracks`]: tracks });
+  fireEvent.click(await screen.findByRole('tab', { name: 'Artists' }));
+  await click('Artist one');
+  const chosen = (name: string) =>
+    within(screen.getByRole('radiogroup', { name: `${name}: change or keep` }))
+      .getByRole('radio', { checked: true })
+      .getAttribute('value');
+  const box = await screen.findByLabelText('Name to use');
+  expect(chosen('TIESTO')).toBe('keep');
+  fireEvent.change(box, { target: { value: 'Tiësto' } });
+  expect(chosen('TIESTO')).toBe('change');
+  expect(chosen('Other')).toBe('keep');
+  fireEvent.change(box, { target: { value: 'ガ' } });
+  expect(chosen('カ')).toBe('keep');
+});
