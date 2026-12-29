@@ -1,8 +1,7 @@
 # Active Release
 
-Version: 0.5.2
-Branch: release/trackledger-0.5.2
-Status: ready-for-release
+Version: 0.5.3
+Status: approved
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -60,30 +59,25 @@ Section skeleton for a proposed release:
 
 ## Release goal
 
-Fill in missing albums. For a track whose recording the owner has accepted and whose album is blank, find the earliest real release and propose its album, album artist, year, track and disc number together. An album that is already there is left alone. WORK-072 comes first. WORK-062 and WORK-063 make what TrackLedger says about the disk true.
+Improve the tags already in the library without asking anyone. Find values that are stand-ins, damaged, contradictory or spelled several ways, and propose one consistent form for featured artists and versions. WORK-069 and WORK-070 share the same reading of a track's tags, so they ship together.
 
 ## Selected work items
 
-### WORK-072 — Fill in missing albums from the earliest real release
+### WORK-069 — Find what is wrong with the tags you already have
 Source: REQ-009
-Type: feature | Priority: high | Status: done
-Find, review and accept an album for each track that has none. Full criteria in backlog.yml.
+Type: feature | Priority: high | Status: ready
+List each problem with its field, value and reason, now and once approved. Full criteria in backlog.yml.
 
-### WORK-062 — Notice a swapped library mount when a batch is confirmed
-Source: REQ-007
-Type: bug | Priority: medium | Status: done
-Refuse a batch against a different music folder from the one scanned. Full criteria in backlog.yml.
-
-### WORK-063 — Make exclusions and change notices match what is really on disk
-Source: v0.4.4 finding
-Type: bug | Priority: low | Status: done
-Exclusions ignore capitals and accent form, and an interrupted scan counts as a change. Full criteria in backlog.yml.
+### WORK-070 — Tidy featured artists and version labels into one consistent form
+Source: REQ-009
+Type: feature | Priority: high | Status: ready
+Propose "Title (feat. Name) (Version)" with nobody lost, and hold back whatever is unclear. Full criteria in backlog.yml.
 
 ## Decisions
 
-- Only a blank or placeholder album is looked for. Any other album is valid, a compilation included.
-- The releases stored with an accepted match are used first; MusicBrainz is asked only when they cannot settle it.
-- Nothing is accepted automatically.
+- Problems are found by the simulation. Spelling differences are reported, never merged.
+- Only a written marker, or an accepted match that says so, makes someone a guest.
+- Tidying is on by default and can be switched off. It only makes proposals.
 
 ## Decisions needed
 
@@ -91,22 +85,20 @@ None.
 
 ## Out of scope
 
-- Cover art for the chosen release, which is 0.6.
-- Judging whether an existing album is the right one.
+- Putting artist spellings right across the library, which is WORK-071.
+- Changing genres.
 
 ## Required agents
 
-- principal-architect - ADR-0064 to 0069 and the data model
-- backend-developer - all three items
-- frontend-developer - the Albums tab and the Batch page
-- devops-engineer - the wording in .env.example
+- principal-architect - ADR-0070 to 0075 and the data model
+- backend-developer - both items
+- frontend-developer - the Problems tab and the tidying switch
 - test-engineer - tests, and an audit against the criteria
 
 ## Verification bar
 
-- WORK-072: the policy tested on more than 25 releases, unclear dates and compilations; choosing an album in a set of copies ends no other approval.
-- WORK-062: a changed mount identity refuses a confirmation; read-only against read-write does not.
-- WORK-063: a killed scan reads as behind before and after it is closed.
+- WORK-069: unusual but real names are not reported; list totals equal the counts in both views.
+- WORK-070: no word is lost over generated credits, a second run changes nothing, and every approval made on 0.5.2 survives.
 - All: used in a browser on the container stack; make verify passes and source files are unchanged.
 
 ## Blockers

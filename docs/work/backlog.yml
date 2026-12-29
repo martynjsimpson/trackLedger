@@ -813,54 +813,6 @@ items:
     evidence: docs/PRD.md §5.6 EXEC-01; docs/adr/0052
     done_in: []
 
-  - id: WORK-062
-    source_request: REQ-007
-    source_release: v0.4.5
-    title: Notice a swapped library mount when a batch is confirmed
-    type: bug
-    capability: Planning
-    status: ready
-    priority: medium
-    confidence: high
-    summary: >-
-      Found by the WORK-012 audit against WORK-010. Confirming a batch checks every file against the last
-      scan but not that the library mount is still the one that was scanned, which analysis does check.
-      Nothing can be carried out yet, so no file is at risk. The second half of the gap, a file changed on
-      disk since the last scan, belongs to the 0.7 pre-flight (EXEC-02) and should be stated there.
-    acceptance:
-      - Confirming a batch while the library's mount identity differs from the scanned one is refused with a reason, verified by test.
-      - Changing between read-only and read-write is still not treated as a different mount.
-      - The Batch page says that files are checked against the last scan, and when that was.
-      - make verify passes.
-    remaining: Whole item; nothing built.
-    dependencies: []
-    suggested_agents: [backend-developer, frontend-developer, test-engineer]
-    evidence: docs/PRD.md §5.5 PLAN-09, §5.6 EXEC-02; 0.4.5 audit
-    done_in: []
-
-  - id: WORK-063
-    source_request: null
-    source_release: v0.4.4
-    title: Make exclusions and change notices match what is really on disk
-    type: bug
-    capability: Scanning
-    status: ready
-    priority: low
-    confidence: high
-    summary: >-
-      Two small faults found while planning 0.4.4 and 0.4.5. A scan exclusion matches exact capitals only,
-      so on a share that ignores case "incoming" does not exclude "Incoming". And the "Simulate again"
-      notice ignores changes saved by a scan that was interrupted, because it looks only at completed ones.
-    acceptance:
-      - An exclusion that differs from the folder only in capitals or accent form excludes it, and the docs say so.
-      - Files changed by an interrupted scan make the simulation read as behind.
-      - make verify passes.
-    remaining: Whole item; nothing built.
-    dependencies: []
-    suggested_agents: [backend-developer, test-engineer]
-    evidence: 0.4.4 and 0.4.5 design findings
-    done_in: []
-
   # -------------------------------------------------------------------------
   # 0.5 Metadata (REQ-009), refined once WORK-018 reported. Intended order:
   # 064-066, 067-068, 069-070, 071, 072, 073, 074.
@@ -934,30 +886,6 @@ items:
     dependencies: [WORK-068]
     suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
     evidence: docs/PRD.md §5.3 META-08, META-12
-    done_in: []
-
-  - id: WORK-072
-    source_request: REQ-009
-    source_release: null
-    title: Fill in missing albums from the earliest real release
-    type: feature
-    capability: Metadata
-    status: ready
-    priority: medium
-    confidence: medium
-    summary: >-
-      Applies the album policy: keep a valid album, else take one from an identical copy, else the
-      earliest verified artist album, else a verified single or EP, else leave it blank.
-    acceptance:
-      - A valid existing album, including a compilation, is never replaced because an earlier one exists.
-      - The full release list is read before the earliest is chosen; an incomplete list leaves the album unresolved.
-      - Album, album artist, year, track and disc number come from one release and are approved together.
-      - No artist album falls back to a verified single or EP; ambiguous dates or releases go to review. Every choice shows its reason and the alternatives.
-      - Tests cover a valid compilation, a missing album, single and EP fallback, conflicting releases and more than 25 releases. It works on a read-only mount and changes no music file. make verify passes, and no automated test contacts a live provider.
-    remaining: Whole item; nothing built.
-    dependencies: [WORK-068]
-    suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
-    evidence: docs/PRD.md §5.3 META-09; docs/spikes/WORK-018.md R8
     done_in: []
 
   - id: WORK-073
