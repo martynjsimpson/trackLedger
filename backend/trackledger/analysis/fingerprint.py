@@ -40,6 +40,7 @@ looked at, never accepted.
 
 from __future__ import annotations
 
+import base64
 import json
 import time
 from dataclasses import dataclass, field
@@ -81,6 +82,7 @@ __all__ = [
     "FingerprintTooShortError",
     "block_keys",
     "compare",
+    "compress",
     "decode_fingerprint",
     "encode_fingerprint",
     "generate",
@@ -125,6 +127,9 @@ MIN_OVERLAP = 10
 #: so a 40-second file yields about 7.5 per second while a 4-second file yields
 #: under 3 per second. Measured, not assumed — a 4-second fixture produced 11.
 MIN_FINGERPRINT_LENGTH = 12
+
+#: The sub-fingerprints in the first 120 seconds, which is what AcoustID holds.
+_ACOUSTID_LENGTH = 948
 
 
 class FingerprintFailedError(Exception):
@@ -194,6 +199,46 @@ def encode_fingerprint(values: tuple[int, ...] | list[int]) -> str:
     because the alternative saves space in a column that is not the problem.
     """
     return ",".join(str(value) for value in values)
+
+
+def compress(values: tuple[int, ...] | list[int]) -> str:
+    """The form AcoustID takes, as ``fpcalc`` prints it without ``-raw`` (ADR-0086)."""
+    values = values[:_ACOUSTID_LENGTH]
+    normal: list[int] = []
+    exceptional: list[int] = []
+    previous = 0
+    for value in values:
+        diff, previous = value ^ previous, value
+        bit, last = 1, 0
+        while diff:
+            if diff & 1:
+                gap, last = bit - last, bit
+                normal.append(min(gap, 7))
+                if gap >= 7:
+                    exceptional.append(gap - 7)
+            diff >>= 1
+            bit += 1
+        normal.append(0)
+    # The algorithm is written zero-based.
+    header = bytes([CHROMAPRINT_ALGORITHM - 1]) + len(values).to_bytes(3, "big")
+    packed = header + _packed(normal, 3) + _packed(exceptional, 5)
+    return base64.urlsafe_b64encode(packed).decode("ascii").rstrip("=")
+
+
+def _packed(numbers: list[int], width: int) -> bytes:
+    """``width`` bits each, least significant first, padded to a whole byte."""
+    out = bytearray()
+    held, bits = 0, 0
+    for number in numbers:
+        held |= number << bits
+        bits += width
+        while bits >= 8:
+            out.append(held & 0xFF)
+            held >>= 8
+            bits -= 8
+    if bits:
+        out.append(held)
+    return bytes(out)
 
 
 def decode_fingerprint(stored: str) -> tuple[int, ...]:

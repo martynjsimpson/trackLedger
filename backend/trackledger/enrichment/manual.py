@@ -16,6 +16,8 @@ from sqlalchemy.dialects.postgresql import JSONB
 from trackledger.catalogue.text import clean
 from trackledger.enrichment import matching, question
 from trackledger.enrichment.answers import AnswerRefusedError
+from trackledger.enrichment.sound import stored_fingerprints
+from trackledger.persistence.analysis import FileEvidence
 from trackledger.persistence.catalogue import File, FileRevision, FileState, FileTags
 from trackledger.persistence.enrichment import MetadataManualSearch
 from trackledger.persistence.models import Job
@@ -26,6 +28,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session, sessionmaker
 
+    from trackledger.enrichment.sound import Listener
     from trackledger.providers.contract import RecordingProvider
 
 __all__ = [
@@ -68,6 +71,21 @@ REASON_WORDS: Final = {
     "unreachable": "MusicBrainz could not be reached.",
     "stopped": "The search was stopped before it was asked.",
     "file_changed": "The file has changed since this search. Search again.",
+    "no_fingerprint": "This track has not been analysed yet. Run an analysis, then try again.",
+    "sound_nothing": "AcoustID does not know this recording.",
+    "sound_off": "Identifying by sound was turned off.",
+    "sound_refused": "AcoustID refused the key.",
+    "sound_unavailable": "AcoustID could not be reached or was too busy.",
+    "sound_unusable": "AcoustID could not use this track's fingerprint.",
+}
+#: How a search by sound ends when AcoustID named nothing: ``(status, reason)``.
+_UNHEARD: Final = {
+    None: ("stopped", "sound_off"),
+    "no_fingerprint": ("failed", "no_fingerprint"),
+    "nothing": ("done", "sound_nothing"),
+    "refused": ("failed", "sound_refused"),
+    "unavailable": ("failed", "sound_unavailable"),
+    "unusable": ("failed", "sound_unusable"),
 }
 
 
@@ -112,6 +130,7 @@ def request(
     artist: str | None = None,
     title: str | None = None,
     recording: str | None = None,
+    sound: bool = False,
     answering: bool,
 ) -> None:
     """Queue one search for a file. ``answering`` says a job will take it.
@@ -135,8 +154,17 @@ def request(
         raise AnswerRefusedError(
             "file_missing", "This file is missing, so it cannot be searched for."
         )
-    if recording is None:
-        values: dict[str, Any] = {"kind": "words", "artist": _typed(artist), "title": _typed(title)}
+    values: dict[str, Any]
+    if sound:
+        analysed = stored_fingerprints().where(FileEvidence.revision_id == revision_id)
+        seconds = session.scalar(
+            select(FileRevision.duration_seconds).where(FileRevision.id == revision_id)
+        )
+        if not seconds or session.execute(analysed).first() is None:
+            raise AnswerRefusedError("no_fingerprint", REASON_WORDS["no_fingerprint"])
+        values = {"kind": "sound"}
+    elif recording is None:
+        values = {"kind": "words", "artist": _typed(artist), "title": _typed(title)}
     else:
         values = {"kind": "recording", "recording_id": uuid.UUID(read_recording(recording))}
     waiting = (search.file_id == file_id, search.status == "waiting")
@@ -169,12 +197,16 @@ def admission_lock(session: Session, library_id: UUID) -> None:
 
 
 def close_run(
-    factory: sessionmaker[Session], gate: RecordingProvider, library_id: UUID, job_id: UUID
+    factory: sessionmaker[Session],
+    gate: RecordingProvider,
+    library_id: UUID,
+    job_id: UUID,
+    listener: Listener | None = None,
 ) -> None:
     """Answer what is waiting, then say the job will take no more."""
     search = MetadataManualSearch
     while True:
-        answer_waiting(factory, gate, library_id)
+        answer_waiting(factory, gate, library_id, listener)
         with factory.begin() as session:
             admission_lock(session, library_id)
             more = session.scalar(
@@ -203,7 +235,10 @@ def stop_waiting(factory: sessionmaker[Session], library_id: UUID, reason: str) 
 
 
 def answer_waiting(
-    factory: sessionmaker[Session], gate: RecordingProvider, library_id: UUID
+    factory: sessionmaker[Session],
+    gate: RecordingProvider,
+    library_id: UUID,
+    listener: Listener | None = None,
 ) -> None:
     """Ask every search that is waiting, oldest first."""
     search = MetadataManualSearch
@@ -213,6 +248,7 @@ def answer_waiting(
                 select(
                     search.id,
                     search.file_id,
+                    search.revision_id,
                     search.kind,
                     search.artist,
                     search.title,
@@ -231,7 +267,7 @@ def answer_waiting(
             ).first()
         if found is None:
             return
-        status, reason, candidates = _ask(gate, found)
+        status, reason, candidates = _ask(gate, listener, found)
         with factory.begin() as session:
             session.execute(
                 update(search)
@@ -267,9 +303,13 @@ def _prune(session: Session, file_id: UUID) -> None:
     )
 
 
-def _ask(gate: RecordingProvider, asked: Any) -> tuple[str, str | None, list[dict[str, Any]]]:
+def _ask(
+    gate: RecordingProvider, listener: Listener | None, asked: Any
+) -> tuple[str, str | None, list[dict[str, Any]]]:
     """``(status, reason, candidates)`` for one search."""
     seconds = asked.duration_seconds
+    if asked.kind == "sound":
+        return _ask_by_sound(gate, listener, asked)
     if asked.kind == "recording":
         reply = gate.recording(str(asked.recording_id))
         source = "recording_id"
@@ -293,27 +333,52 @@ def _ask(gate: RecordingProvider, asked: Any) -> tuple[str, str | None, list[dic
     if not reply.recordings:
         reason = "no_such_recording" if source == "recording_id" else "nothing_found"
         return "done", reason, []
-    judged = [matching.judge(file, recording, source) for recording in reply.recordings]
-    _status, _reason, best = matching.status_of(judged, asked=True)
-    fetched_at = (reply.fetched_at or datetime.now(UTC)).isoformat()
-    return (
-        "done",
-        None,
-        [
-            {
-                "provider": "musicbrainz",
-                "recording_id": c.recording.recording_id,
-                "title": c.recording.title,
-                "version": matching.candidate_version(c.recording),
-                "artist_credit": c.recording.artist_credit,
-                "length_ms": c.recording.length_ms,
-                "isrcs": c.recording.isrcs,
-                "releases": c.recording.releases,
-                "source": c.source,
-                "comparison": c.comparison,
-                "verdict": c.verdict,
-                "fetched_at": fetched_at,
-            }
-            for c in best
-        ],
-    )
+    judged = [
+        (matching.judge(file, recording, source), reply.fetched_at)
+        for recording in reply.recordings
+    ]
+    return "done", None, _stored(judged)
+
+
+def _ask_by_sound(
+    gate: RecordingProvider, listener: Listener | None, asked: Any
+) -> tuple[str, str | None, list[dict[str, Any]]]:
+    seconds = asked.duration_seconds
+    answer, named = (None, []) if listener is None else listener.asked(asked.revision_id, seconds)
+    if answer != "heard":
+        return *_UNHEARD[answer], []
+    file = matching.FileFacts(asked.file_artist, asked.file_title, seconds, asked.relative_path)
+    judged: list[tuple[matching.Candidate, datetime | None]] = []
+    for recording_id in named:
+        reply = gate.recording(recording_id)
+        judged.extend(
+            (matching.judge(file, recording, "sound", heard=True), reply.fetched_at)
+            for recording in reply.recordings
+        )
+    if not judged:
+        return "done", "nothing_found", []
+    return "done", None, _stored(judged)
+
+
+def _stored(judged: list[tuple[matching.Candidate, datetime | None]]) -> list[dict[str, Any]]:
+    """The candidates as a search keeps them, best first."""
+    _status, _reason, best = matching.status_of([c for c, _at in judged], asked=True)
+    fetched = {id(candidate): at or datetime.now(UTC) for candidate, at in judged}
+    return [
+        {
+            "provider": "musicbrainz",
+            "recording_id": c.recording.recording_id,
+            "title": c.recording.title,
+            "version": matching.candidate_version(c.recording),
+            "artist_credit": c.recording.artist_credit,
+            "length_ms": c.recording.length_ms,
+            "isrcs": c.recording.isrcs,
+            "releases": c.recording.releases,
+            "source": c.source,
+            "comparison": c.comparison,
+            "verdict": c.verdict,
+            "heard": c.heard,
+            "fetched_at": fetched[id(c)].isoformat(),
+        }
+        for c in best
+    ]

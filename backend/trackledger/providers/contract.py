@@ -10,7 +10,15 @@ if TYPE_CHECKING:
     from datetime import datetime
     from http.client import HTTPConnection
 
-__all__ = ["Outcome", "Provider", "Recording", "RecordingProvider", "Reply"]
+__all__ = [
+    "Outcome",
+    "Provider",
+    "Recording",
+    "RecordingProvider",
+    "Reply",
+    "Sender",
+    "SoundProvider",
+]
 
 
 class Outcome(StrEnum):
@@ -60,19 +68,30 @@ class RecordingProvider(Protocol):
     def search(self, query: str) -> Reply: ...
 
 
-class Provider(Protocol):
-    """An adapter: how one provider's requests are written, sent and read.
+class Sender(Protocol):
+    """What it takes to send a request and read the answer.
 
-    A request is the path and query, which is also what identifies a cached answer.
+    A request is whatever identifies the question, and so also a cached answer.
     """
 
     key: str
     name: str
+
+    def connect(self) -> HTTPConnection: ...
+    def send(self, connection: HTTPConnection, request: str) -> Reply: ...
+
+
+class Provider(Sender, Protocol):
+    """An adapter for a provider of recordings and releases."""
 
     def recording_request(self, recording_id: str) -> str: ...
     def isrc_request(self, isrc: str) -> str: ...
     def search_request(self, query: str) -> str: ...
     def releases_request(self, recording_id: str, offset: int) -> str: ...
     def release_request(self, release_id: str) -> str: ...
-    def connect(self) -> HTTPConnection: ...
-    def send(self, connection: HTTPConnection, request: str) -> Reply: ...
+
+
+class SoundProvider(Sender, Protocol):
+    """An adapter for a provider that names recordings from a fingerprint."""
+
+    def fingerprint_request(self, fingerprint: str, seconds: float) -> str: ...

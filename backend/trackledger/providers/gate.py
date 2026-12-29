@@ -1,4 +1,4 @@
-"""Consent, the one-request-a-second limit, retries and the cache around a provider.
+"""Consent, the request limit, retries and the cache around a provider.
 
 ADR-0054 to ADR-0056. Every transaction here is short and none is open while a
 request is on the wire.
@@ -10,9 +10,9 @@ import hashlib
 import random
 import time
 from dataclasses import asdict, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 
 from trackledger.logging import get_logger
@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session, sessionmaker
 
-    from trackledger.providers.contract import Provider
+    from trackledger.providers.contract import Provider, Sender
 
 __all__ = [
     "Gate",
@@ -112,7 +112,7 @@ class Gate:
 
     def __init__(
         self,
-        provider: Provider,
+        provider: Sender,
         factory: sessionmaker[Session],
         *,
         cache_days: int,
@@ -120,7 +120,11 @@ class Gate:
         should_stop: Callable[[], bool] = lambda: False,
         checkpoint: Callable[[], None] = lambda: None,
         busy: Callable[[bool], None] = lambda _waiting: None,
+        interval: float | None = None,
+        busy_budget: float | None = None,
     ) -> None:
+        self._interval = interval
+        self._busy_budget = busy_budget
         self._provider = provider
         self._factory = factory
         self._days = {Outcome.FOUND: cache_days, Outcome.NO_MATCH: empty_cache_days}
@@ -132,24 +136,29 @@ class Gate:
         self._turned_away = False
         self._throttle_exists = False
 
+    @property
+    def _requests(self) -> Provider:
+        """The adapter, for the questions only a provider of recordings is asked."""
+        return cast("Provider", self._provider)
+
     def recording(self, recording_id: str) -> Reply:
-        return self.ask(self._provider.recording_request(recording_id))
+        return self.ask(self._requests.recording_request(recording_id))
 
     def by_isrc(self, isrc: str) -> Reply:
-        return self.ask(self._provider.isrc_request(isrc))
+        return self.ask(self._requests.isrc_request(isrc))
 
     def search(self, query: str) -> Reply:
-        return self.ask(self._provider.search_request(query))
+        return self.ask(self._requests.search_request(query))
 
     def releases(self, recording_id: str, offset: int) -> Reply:
-        return self.ask(self._provider.releases_request(recording_id, offset))
+        return self.ask(self._requests.releases_request(recording_id, offset))
 
     def release(self, release_id: str) -> Reply:
-        return self.ask(self._provider.release_request(release_id))
+        return self.ask(self._requests.release_request(release_id))
 
     def forget_releases(self, recording_id: str, offsets: list[int]) -> None:
         """Drop cached pages that did not add up, so that they are asked for again."""
-        requests = [_key(self._provider.releases_request(recording_id, o)) for o in offsets]
+        requests = [_key(self._requests.releases_request(recording_id, o)) for o in offsets]
         with self._factory.begin() as session:
             session.execute(
                 delete(ProviderCache).where(
@@ -196,6 +205,7 @@ class Gate:
             if reply.outcome is Outcome.PERMANENT:
                 return reply
             if reply.outcome is Outcome.AUTHENTICATION:
+                self._refused(reply.detail)
                 raise ProviderRefused(reply.detail)
 
             kind = reply.outcome
@@ -219,7 +229,8 @@ class Gate:
                     delay_seconds=round(delay, 1),
                 )
             if throttled:
-                if spent[kind] + delay > _BUSY_BUDGET_SECONDS:
+                budget = _BUSY_BUDGET_SECONDS if self._busy_budget is None else self._busy_budget
+                if spent[kind] + delay > budget:
                     raise ProviderBusy(reply.detail)
                 if not self._turned_away:
                     self._turned_away = True
@@ -244,7 +255,8 @@ class Gate:
                     # Losing this row in a database crash costs one interval, and
                     # waiting on a slow disk here would cost the slot itself.
                     session.execute(text("SET LOCAL synchronous_commit = off"))
-                    result = session.execute(_CLAIM, {"provider": key, "interval": INTERVAL})
+                    interval = INTERVAL if self._interval is None else self._interval
+                    result = session.execute(_CLAIM, {"provider": key, "interval": interval})
                     claimed = result.rowcount == 1  # type: ignore[attr-defined]
                 if claimed and time.monotonic() - began > _MAX_CLAIM_AGE:
                     claimed = False
@@ -273,6 +285,15 @@ class Gate:
             if due <= 0:
                 return
             time.sleep(min(due, _SLICE_SECONDS))
+
+    def _refused(self, why: str) -> None:
+        """Remember a refusal for the owner to see (ADR-0090)."""
+        with self._factory.begin() as session:
+            session.execute(
+                update(ProviderThrottle)
+                .where(ProviderThrottle.provider == self._provider.key)
+                .values(refused_at=func.clock_timestamp(), refused_for=why[:32])
+            )
 
     def _ensure_throttle(self) -> None:
         if self._throttle_exists:
@@ -322,6 +343,14 @@ class Gate:
                     index_elements=["provider", "request"], set_=values
                 ).returning(ProviderCache.fetched_at)
             ).scalar_one()
+            session.execute(
+                update(ProviderThrottle)
+                .where(
+                    ProviderThrottle.provider == self._provider.key,
+                    ProviderThrottle.refused_at.is_not(None),
+                )
+                .values(refused_at=None, refused_for=None)
+            )
         return replace(reply, fetched_at=fetched_at)
 
 

@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, Final
 from sqlalchemy import delete, func, select
 
 from trackledger.analysis.review import lock_review
-from trackledger.enrichment import albums, manual, matching, question, results, rules
+from trackledger.enrichment import albums, manual, matching, question, results, rules, sound
 from trackledger.enrichment.effective import effective_answers
 from trackledger.jobs.handlers import JobAborted, JobFailed
 from trackledger.persistence.catalogue import File, FileRevision, FileTags
@@ -21,6 +21,7 @@ from trackledger.persistence.enrichment import MetadataLookupItem
 from trackledger.planning import projection
 from trackledger.planning.conflicts import favour_hash_joins, is_one_of
 from trackledger.planning.rules import RELEASE_FIELDS
+from trackledger.providers import acoustid
 from trackledger.providers.contract import Outcome
 from trackledger.providers.gate import (
     Gate,
@@ -38,7 +39,12 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session, sessionmaker
 
     from trackledger.config import Settings
-    from trackledger.providers.contract import Provider, RecordingProvider, Reply
+    from trackledger.providers.contract import (
+        Provider,
+        RecordingProvider,
+        Reply,
+        SoundProvider,
+    )
 
 __all__ = ["held_releases", "run_lookup"]
 
@@ -64,6 +70,7 @@ _KEPT: Final = (
 )
 _STAGE: Final = "Asking MusicBrainz"
 _BUSY_STAGE: Final = "MusicBrainz is busy, waiting to try again"
+_SOUND_BUSY_STAGE: Final = "AcoustID is busy, waiting to try again"
 
 
 class _RequestRefusedError(Exception):
@@ -135,6 +142,7 @@ def run_lookup(
     checkpoint: Callable[..., None],
     question: str = "recording",
     states: Sequence[str] | None = None,
+    sound_provider: SoundProvider | None = None,
 ) -> dict[str, int]:
     """Look up every file still queued for ``run_id`` and count what was found.
 
@@ -154,6 +162,23 @@ def run_lookup(
         checkpoint=checkpoint,
         busy=lambda waiting: checkpoint(stage=_BUSY_STAGE if waiting else _STAGE),
     )
+    listener = None
+    if sound_provider is not None:
+        listener = sound.Listener(
+            factory,
+            sound_provider,
+            Gate(
+                sound_provider,
+                factory,
+                cache_days=settings.metadata_cache_days,
+                empty_cache_days=settings.metadata_empty_cache_days,
+                should_stop=should_stop,
+                checkpoint=checkpoint,
+                busy=lambda waiting: checkpoint(stage=_SOUND_BUSY_STAGE if waiting else _STAGE),
+                interval=acoustid.INTERVAL,
+                busy_budget=acoustid.BUSY_BUDGET_SECONDS,
+            ),
+        )
     mine = (MetadataLookupItem.library_id == library_id, MetadataLookupItem.run_id == run_id)
     remaining = 0
     if question != "manual":
@@ -181,7 +206,7 @@ def run_lookup(
         outcomes,
         should_stop,
         checkpoint,
-        lambda: manual.answer_waiting(factory, gate, library_id),
+        lambda: manual.answer_waiting(factory, gate, library_id, listener),
     )
 
     def stopped(reason: str) -> str:
@@ -190,15 +215,15 @@ def run_lookup(
         return "Try the search again." if question == "manual" else _waiting(factory, mine)
 
     try:
-        manual.answer_waiting(factory, gate, library_id)
+        manual.answer_waiting(factory, gate, library_id, listener)
         if question == "album":
             _ask_albums(factory, gate, run, library_id, run_id, states)
         elif question == "recording":
-            _ask_recordings(factory, gate, run, provider.key, library_id, run_id)
+            _ask_recordings(factory, gate, listener, run, provider.key, library_id, run_id)
         if question != "manual":
             with factory.begin() as session:
                 rules.apply_rules(session, library_id)
-        manual.close_run(factory, gate, library_id, job_id)
+        manual.close_run(factory, gate, library_id, job_id, listener)
         return run.found
     except Stopped as exc:
         stopped("stopped")
@@ -254,6 +279,7 @@ def _drop_gone(
 def _ask_recordings(
     factory: sessionmaker[Session],
     gate: Gate,
+    listener: sound.Listener | None,
     run: _Run,
     provider: str,
     library_id: UUID,
@@ -274,7 +300,7 @@ def _ask_recordings(
             run.before_a_file()
             file_id = facts.pop("file_id")
             try:
-                status, reason, candidates = _look_up(gate, facts.pop("file"), facts)
+                status, reason, candidates = _look_up(gate, facts.pop("file"), facts, listener)
             except _RequestRefusedError:
                 run.refuse(file_id)
                 continue
@@ -577,9 +603,16 @@ def _read(session: Session, library_id: UUID, ids: list[UUID]) -> list[dict[str,
 
 
 def _look_up(
-    provider: RecordingProvider, file: matching.FileFacts, facts: dict[str, Any]
+    provider: RecordingProvider,
+    file: matching.FileFacts,
+    facts: dict[str, Any],
+    listener: sound.Listener | None = None,
 ) -> tuple[str, str, list[tuple[matching.Candidate, Any]]]:
-    """Ask by identifier, then by search, stopping once something holds up."""
+    """Ask by identifier, then by search, stopping once something holds up.
+
+    A file those do not settle is then asked about by sound. ``facts["sound"]``
+    is set to what that came to.
+    """
     recording_id, isrc = question.identifiers(facts["frames"])
     queries = question.search_queries(file.artist, file.title, file.duration_seconds)
     judged: list[tuple[matching.Candidate, Any]] = []
@@ -607,5 +640,46 @@ def _look_up(
 
     asked = recording_id is not None or isrc is not None or bool(queries)
     status, reason, kept = matching.status_of([c for c, _at in judged], asked=asked)
+    facts["sound"] = None
+    if listener is not None and status != "matched":
+        answer, named = listener.listen(facts["revision_id"], facts["asked_duration_seconds"])
+        facts["sound"] = answer
+        _add_heard(provider, file, judged, named)
+        # AcoustID having answered is a question asked, even of a file with no tags.
+        asked = asked or answer in ("heard", "nothing")
+        status, reason, kept = matching.status_of([c for c, _at in judged], asked=asked)
     fetched = {id(candidate): at for candidate, at in judged}
     return status, reason, [(candidate, fetched[id(candidate)]) for candidate in kept]
+
+
+def _add_heard(
+    provider: RecordingProvider,
+    file: matching.FileFacts,
+    judged: list[tuple[matching.Candidate, Any]],
+    named: list[str],
+) -> None:
+    """Mark what AcoustID also names, and fetch the rest only if nothing holds up."""
+    heard = set(named)
+
+    def mark() -> None:
+        judged[:] = [
+            (matching.judge(file, c.recording, c.source, heard=True), at)
+            if c.recording.recording_id in heard
+            else (c, at)
+            for c, at in judged
+        ]
+
+    mark()
+    if any(candidate.verdict == "holds_up" for candidate, _at in judged):
+        return
+    held = {candidate.recording.recording_id for candidate, _at in judged}
+    for recording_id in named:
+        if recording_id in held:
+            continue
+        reply = provider.recording(recording_id)
+        for recording in reply.recordings:
+            # MusicBrainz answers for a merged recording with the one it joined.
+            heard.add(recording.recording_id)
+            candidate = matching.judge(file, recording, "sound", heard=True)
+            judged.append((candidate, reply.fetched_at))
+    mark()
