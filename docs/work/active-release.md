@@ -2,7 +2,7 @@
 
 Version: 0.5.5
 Branch: release/trackledger-0.5.5
-Status: in-progress
+Status: ready-for-release
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -66,7 +66,7 @@ Make a large library practical to finish. Review matches in groups, accept a who
 
 ### WORK-074 — Settle metadata in bulk, and turn a decision into a rule
 Source: REQ-009
-Type: feature | Priority: high | Status: ready
+Type: feature | Priority: high | Status: done
 Grouped review, sampled bulk acceptance, named rules and search by hand. Full criteria in backlog.yml.
 
 ## Decisions
