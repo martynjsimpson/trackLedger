@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import shutil
 import time
+import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -20,10 +21,12 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import sessionmaker
 
 from tests.planning_catalogue import pair_of_copies
+from tests.test_batches import approve_everything
 from trackledger.analysis.reservations import acquire, release
 from trackledger.catalogue.scanner import Scanner
 from trackledger.config import load_settings
-from trackledger.enrichment.answers import type_value
+from trackledger.enrichment.answers import lock, type_value
+from trackledger.enrichment.results import album_counts
 from trackledger.persistence.analysis import (
     EvidenceMechanism,
     EvidenceStatus,
@@ -31,6 +34,7 @@ from trackledger.persistence.analysis import (
     OperationKind,
 )
 from trackledger.persistence.catalogue import File, FileRevision, Library, ScanMode
+from trackledger.persistence.enrichment import MetadataDecision
 from trackledger.persistence.library import ensure_library
 from trackledger.persistence.planning import ActionDecision, Batch, DecisionVerb, Verdict
 from trackledger.persistence.schema import alembic_config, current_revision, expected_head
@@ -306,3 +310,57 @@ class TestUpgradeFrom044:
             made = create_preview_of_paths(session, library, default_template())
             # The approved removal still counts, so only the keeper is a track.
             assert (made.counts["tracks"], made.basis["set_aside"]) == (1, 1)
+
+
+class TestUpgradeFrom051:
+    def test_answers_and_approvals_survive_and_albums_start_as_to_find(
+        self, catalogue: Catalogue, test_database_url: str
+    ) -> None:
+        keeper = catalogue.file("a/keeper.mp3", artist="A", title="T", album="L")
+        catalogue.group(keeper, catalogue.file("a/copy.mp3", artist="A", title="T"))
+        accepted, revision_id = catalogue.file("b.mp3", artist="Old", title="Song")
+        snapshot: dict[str, object] = {"title": "Song", "artist_credit": [], "url": "u"}
+        with catalogue.factory.begin() as session:
+            session.add(
+                MetadataDecision(
+                    library_id=catalogue.library_id,
+                    file_id=accepted,
+                    revision_id=revision_id,
+                    kind="match",
+                    provider="musicbrainz",
+                    recording_id=uuid.uuid4(),
+                    fields=[{"field": "artist", "value": "New", "replace": True}],
+                    snapshot=snapshot,
+                    source="owner",
+                )
+            )
+            type_value(session, catalogue.library_id, accepted, revision_id, "genre", "Dub")
+            lock(session, catalogue.library_id, accepted, revision_id, "album_artist")
+        catalogue.run()
+        approve_everything(catalogue)
+        with catalogue.factory.begin() as session:
+            assemble(session, catalogue.library_id)
+        config = alembic_config(test_database_url)
+        alembic_command.downgrade(config, "0014")
+        # 0.5.1's schema and what it held; the columns added since are not among them.
+        query = text(
+            "SELECT (SELECT json_agg(m ORDER BY m.id) FROM metadata_decision m), "
+            "(SELECT json_agg(d ORDER BY d.id) FROM action_decision d), "
+            "(SELECT json_agg(a ORDER BY a.id) FROM action a), "
+            "(SELECT json_agg(b) FROM batch b)"
+        )
+        with catalogue.engine.connect() as connection:
+            before = tuple(connection.execute(query).one())
+        assert all(before)
+
+        alembic_command.upgrade(config, "head")
+
+        with catalogue.engine.connect() as connection:
+            after = tuple(connection.execute(query).one())
+        for row in after[0]:
+            assert row.pop("release_id") is None
+        assert after == before
+        catalogue.run()
+        with catalogue.factory() as session:
+            counted = album_counts(session, catalogue.library_id)
+        assert {state: n for state, n in counted.items() if n} == {"to_find": 1}

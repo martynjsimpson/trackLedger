@@ -125,6 +125,16 @@ HITS = release("Hits", "Album", "2010", ("Compilation",), artists=(albums.VARIOU
         pytest.param(
             [release("A", "Album", None)], "clear", "earliest_album", "A", id="sole undated"
         ),
+        pytest.param(
+            [
+                release("A", "Album", None, first="1990"),
+                release("A", "Album", "2010", first="1990"),
+            ],
+            "review",
+            "dates_unclear",
+            None,
+            id="reissue beside an undated original",
+        ),
         pytest.param([], "unresolved", "no_releases", None, id="empty"),
     ],
 )
@@ -160,6 +170,8 @@ def test_what_the_file_has_is_compared_as_it_is_meant() -> None:
         ("[Unknown Album]", False),
         ("No Album", False),
         ("Untitled", True),
+        ("+", True),
+        ("!!!", True),
         ("Now 70", True),
     ],
 )

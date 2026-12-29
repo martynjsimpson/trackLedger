@@ -393,10 +393,7 @@ def still_right(
     if decision.kind == "album":
         _accepted_match(session, file_id, revision_id, decision.recording_id)
         if decision.release_id is not None:
-            # Again, for the file as it is now: the five values are applied whole.
-            fields = _chosen_fields(
-                session, file_id, _observed(session, revision_id), decision.snapshot
-            )
+            fields = _same_release_again(session, decision, revision_id)
     elif decision.value is None and (decision.kind != "match" or decision.recording_id is None):
         raise AnswerRefusedError("not_confirmable", "That answer cannot be confirmed again.")
     _record(
@@ -486,6 +483,32 @@ def _chosen_fields(
         if name in locked and not unchanged(name, present, value):
             raise AnswerRefusedError("field_locked", "A field that would change is locked.")
         fields.append(_field(name, value, present))
+    return fields
+
+
+def _same_release_again(
+    session: Session, decision: MetadataDecision, revision_id: UUID
+) -> list[dict[str, Any]]:
+    """The release's values for the file as it is now, replacing nothing new.
+
+    The owner agreed to replace what the file held then, and nothing else.
+    """
+    assert decision.snapshot is not None  # noqa: S101
+    then, now = _observed(session, decision.revision_id), _observed(session, revision_id)
+    agreed = {field["field"]: field for field in decision.fields}
+    fields = []
+    for field in _chosen_fields(session, decision.file_id, now, decision.snapshot):
+        name = field["field"]
+        if now[name] == then[name] and name in agreed:
+            fields.append(agreed[name])
+        elif field["replace"]:
+            raise AnswerRefusedError(
+                "would_replace",
+                "The file now has other details, which this release would replace."
+                " Undo this answer, then find the album again to see them.",
+            )
+        else:
+            fields.append(field)
     return fields
 
 

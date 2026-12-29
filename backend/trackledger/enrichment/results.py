@@ -404,8 +404,7 @@ def _names_album(value: Any) -> Any:
     """:func:`~trackledger.enrichment.albums.valid_album`, never null."""
     return and_(
         value.is_not(None),
-        value.op("!~")("^[[:punct:][:space:]]*$"),
-        func.lower(func.btrim(value, TRIMMED)).not_in(PLACEHOLDERS),
+        func.lower(func.btrim(value, TRIMMED)).not_in(("", *PLACEHOLDERS)),
     )
 
 

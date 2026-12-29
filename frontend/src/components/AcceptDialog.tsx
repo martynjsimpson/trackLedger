@@ -169,9 +169,10 @@ async function sampleRows(kind: Kind, previewId: string, page: number) {
           <>
             <Change field="Album" before={row.album} after={row.release.title} />
             {RELEASE_FIELDS.map((field) => {
-              const { value } = row.release.offer[field];
+              // A value the file already has is not replaced here.
+              const { value, compared } = row.release.offer[field];
               return (
-                value !== null && (
+                compared === 'blank' && (
                   <Text key={field} size="xs">
                     {fieldLabel(field)}: <b>{value}</b>
                   </Text>

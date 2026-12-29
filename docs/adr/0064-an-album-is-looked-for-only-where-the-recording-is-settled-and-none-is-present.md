@@ -6,7 +6,8 @@
 
 **Decision:** TrackLedger looks for an album only for a track whose recording the owner has accepted, whose
 album is blank or a placeholder such as "Unknown Album", and to which no copy offers one. Any other album value
-is valid and is left alone. The owner can still ask for one particular track.
+is valid and is left alone, symbols such as "+" and "!!!" included. Only empty brackets, dashes, dots and
+underscores count as blank. The owner can still ask for one particular track.
 
 **Forced-by:** A question costs at least a second and MusicBrainz refuses many, so thousands take hours. An album
 chosen for the wrong recording is wrong in five fields at once.

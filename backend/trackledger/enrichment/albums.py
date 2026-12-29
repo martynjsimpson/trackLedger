@@ -38,8 +38,9 @@ ALBUM_RULES_VERSION: Final = 1
 VARIOUS_ARTISTS: Final = "89ad4ac3-39f7-470e-963a-56509c546377"
 #: Album values that say there is no album. "Untitled" is a real title.
 PLACEHOLDERS: Final = ("unknown album", "unknown", "no album", "n/a")
-#: Ignored around a placeholder.
-TRIMMED: Final = " []()<>{}"
+#: Ignored around a placeholder, and no album when nothing else is there. Few on purpose:
+#: "+", "?" and "!!!" are real albums.
+TRIMMED: Final = " []()<>{}-_."
 MAX_GROUPS: Final = 20
 _MAX_EDITIONS: Final = 5
 _FORMATS: Final = {"Digital Media": 0, "CD": 1}
@@ -68,8 +69,8 @@ Release = dict[str, Any]
 
 def valid_album(value: str | None) -> bool:
     """Whether a present album names one. A valid album is never questioned (ADR-0064)."""
-    text = (value or "").strip()
-    return any(c.isalnum() for c in text) and text.strip(TRIMMED).lower() not in PLACEHOLDERS
+    text = (value or "").strip(TRIMMED).lower()
+    return text not in ("", *PLACEHOLDERS)
 
 
 def values_of(release: Mapping[str, Any]) -> dict[str, str | None]:
@@ -215,8 +216,15 @@ def choose(
     ]
     if not first:
         return "review", "dates_unclear", None
+    members = groups[first[0]]
+    edition = _edition(members)
+    year, group_first = values_of(edition)["year"], _bounds(edition.get("group_first_date"))
+    undated = any(_bounds(r.get("date")) is None for r in members)
+    if undated and year and group_first and group_first[0][:4] < year:
+        # The undated edition may be the original, and this one a reissue.
+        return "review", "dates_unclear", None
     reason = "earliest_album" if name == "album" else "earliest_single"
-    return "clear", reason, _edition(groups[first[0]])
+    return "clear", reason, edition
 
 
 def alternatives(

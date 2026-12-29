@@ -44,6 +44,9 @@ from trackledger.persistence.catalogue import (
     ScanRun,
     ScanStatus,
 )
+from trackledger.persistence.catalogue import (
+    Library as LibraryRow,
+)
 from trackledger.persistence.library import ensure_library
 
 if TYPE_CHECKING:
@@ -747,3 +750,35 @@ class TestScanJobReportsItsProgress:
         payload = {"library_id": str(library.library_id), "mode": "incremental"}
         handler(_Context(payload))
         handler(_Context(payload))  # would raise if the first run still held the reservation
+
+
+# ---------------------------------------------------------------------------
+# The mount the catalogue was read from
+# ---------------------------------------------------------------------------
+
+
+def test_only_a_complete_full_scan_accepts_a_different_mount(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    observed: list[str] = []
+    monkeypatch.setattr(scanner_module, "identity_of", lambda _root: observed.pop(0))
+
+    def recorded(mode: ScanMode, start: str, end: str | None = None) -> str | None:
+        observed[:] = [start, end or start]
+        library.scan(mode)
+        with library.factory() as session:
+            return session.get_one(LibraryRow, library.library_id).mount_identity
+
+    library.add("a.mp3")
+    assert recorded(ScanMode.INCREMENTAL, "1:ext4") == "1:ext4"
+    assert recorded(ScanMode.INCREMENTAL, "2:ext4") == "1:ext4"
+    assert recorded(ScanMode.FULL, "2:ext4", "3:ext4") == "1:ext4"
+    locked = library.root / "locked"
+    locked.mkdir()
+    locked.chmod(0o000)
+    try:
+        _skip_if_still_readable(locked)
+        assert recorded(ScanMode.FULL, "2:ext4") == "1:ext4"
+    finally:
+        locked.chmod(0o755)
+    assert recorded(ScanMode.FULL, "2:ext4") == "2:ext4"

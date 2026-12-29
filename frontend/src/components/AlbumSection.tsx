@@ -42,7 +42,9 @@ export function AlbumSection({
         ...album.alternatives.filter((other) => other.release_id !== suggestion?.release_id),
       ]
     : [];
-  const find = FIND[album.state];
+  // A typed album is the answer until it is withdrawn.
+  const typed = Boolean(data.answers.fields.album?.value);
+  const find = typed ? undefined : FIND[album.state];
 
   return (
     <Card withBorder radius="md" padding="sm" role="group" aria-label="Album">

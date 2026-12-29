@@ -1,29 +1,43 @@
 """An album from the owner's click to the proposal, against a stub provider."""
 
+# mypy: disable-error-code="no-untyped-call, union-attr, attr-defined"
+# mutagen ships no type information; calls into it from this file are untyped.
+
 from __future__ import annotations
 
 import json
+import shutil
 import uuid
+from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 import pytest
+from mutagen.easyid3 import EasyID3
+from mutagen.mp3 import MP3
 from sqlalchemy import delete, select, update
 
 from tests.stub_musicbrainz import Answer, found, recording, serve
 from tests.test_metadata_answers import (
     accept,
     approve_all,
+    lock,
     proposals,
     reply,
+    rescanned,
     standing,
+    typed,
     undo,
 )
 from tests.test_metadata_lookup import API, detail, start, track, turn, waiting, work
 from tests.test_planning_decisions import signed_in
-from trackledger.persistence.catalogue import File
+from trackledger.catalogue.scanner import Scanner
+from trackledger.persistence.analysis import ReviewDecision
+from trackledger.persistence.catalogue import File, FileTags, Library, ScanMode
 from trackledger.persistence.enrichment import MetadataDecision, ProviderThrottle
 from trackledger.persistence.models import Job
+from trackledger.persistence.planning import Action
 from trackledger.providers import gate as gating
 
 if TYPE_CHECKING:
@@ -283,9 +297,9 @@ def test_an_answer_follows_its_match_and_is_held_by_a_lock_or_a_typed_value(
     assert (shown["state"], shown["reason"]) == ("review", "disagrees_with_file")
     chosen = {"answer": "album", "release_id": shown["suggestion"]["release_id"]}
 
-    lock = reply(client, file_id, {"answer": "lock", "field": "year"})
+    locked = lock(client, file_id, "year")
     assert reply(client, file_id, dict(chosen), status=409)["code"] == "field_locked"
-    undo(client, file_id, lock["answers"]["fields"]["year"]["id"])
+    undo(client, file_id, locked["answers"]["fields"]["year"]["id"])
     given = reply(client, file_id, dict(chosen))
     assert given["album"]["state"] == "chosen"
     assert given["album"]["answer"]["release"]["offer"]["year"]["compared"] == "different"
@@ -306,6 +320,39 @@ def test_an_answer_follows_its_match_and_is_held_by_a_lock_or_a_typed_value(
         ).all()
     assert list(ended) == ["replaced"]
     assert detail(client, file_id)["album"] is None
+
+
+def test_still_right_never_replaces_what_the_owner_has_not_seen(
+    catalogue: Catalogue, client: TestClient, stub: Stub
+) -> None:
+    files = {title: track(catalogue, f"{title}.mp3", "Solo", title)[0] for title in ("One", "Two")}
+    matched(
+        catalogue,
+        client,
+        stub,
+        *(offered(title, release(f"First {title}", "2010")) for title in files),
+    )
+    find(catalogue, client, stub)
+    assert confirm(client, preview(client))["applied"] == 2
+    for file_id in files.values():
+        rescanned(catalogue, file_id)
+    with catalogue.factory.begin() as session:
+        session.get_one(
+            FileTags, session.get_one(File, files["One"]).current_revision_id
+        ).album = "Now 70"
+
+    for file_id, status in ((files["One"], 409), (files["Two"], 200)):
+        # The album can be confirmed once its match is.
+        for kind in ("match", "album"):
+            shown = detail(client, file_id)
+            answer = shown["answers"]["match"] if kind == "match" else shown["album"]["answer"]
+            again = client.post(
+                f"{API}/files/{file_id}/answers/{answer['id']}/still-right",
+                json={"revision_id": shown["revision_id"]},
+            )
+        assert again.status_code == status, again.text
+    catalogue.run()
+    assert set(proposals(catalogue)) == {(files["Two"], "release")}
 
 
 def test_the_sql_for_what_needs_a_request_agrees_with_the_run(
@@ -330,3 +377,168 @@ def test_the_sql_for_what_needs_a_request_agrees_with_the_run(
         ).json()["questions"]
     }
     assert needing == {"undated", "only"}
+
+
+def releases(catalogue: Catalogue, file_id: uuid.UUID) -> list[Action]:
+    """The file's current release proposals."""
+    with catalogue.factory() as session:
+        return list(
+            session.scalars(
+                select(Action).where(
+                    Action.status == "proposed",
+                    Action.facet == "release",
+                    Action.target_file_id == file_id,
+                )
+            )
+        )
+
+
+@pytest.mark.parametrize("theirs", ["First", "Other"])
+def test_a_chosen_release_beside_a_copys_is_proposed_once_or_as_a_conflict(
+    catalogue: Catalogue, client: TestClient, stub: Stub, theirs: str
+) -> None:
+    keeper = track(catalogue, "a/keeper.mp3", "Solo", "Song")[0]
+    values = {"album": theirs, "album_artist": "Solo", "year": "2010"}
+    values |= {"track_number": "3", "disc_number": "1"}
+    copy = track(catalogue, "a/copy.mp3", "Solo", "Song", 200.0, **values)[0]
+    with catalogue.factory() as session:
+        revisions = [session.get_one(File, f).current_revision_id for f in (keeper, copy)]
+    key = catalogue.group(*zip((keeper, copy), revisions, strict=True))
+    # The bare copy is the one to keep, so the other's album is offered to it.
+    with catalogue.factory.begin() as session:
+        session.add(
+            ReviewDecision(
+                library_id=catalogue.library_id,
+                group_key=key,
+                file_id=keeper,
+                revision_id=revisions[0],
+                disposition="keeper",
+                source="owner",
+            )
+        )
+    matched(catalogue, client, stub, offered("Song", release("First", track=3)))
+    find(catalogue, client, stub)
+    catalogue.run()
+    assert album(client, keeper)["state"] == "copy_offers"
+    (row,) = client.get(f"{API}/albums", params={"state": "copy_offers"}).json()["files"]
+    assert row["proposal_id"] == str(proposals(catalogue)[keeper, "release"])
+
+    chosen = album(client, keeper)["suggestion"]
+    assert chosen is not None
+    reply(client, keeper, {"answer": "album", "release_id": chosen["release_id"]})
+    catalogue.run()
+
+    found = [
+        (action.evidence_class, {c["field"]: c["after"] for c in action.changes})
+        for action in releases(catalogue, keeper)
+    ]
+    offers = [
+        client.get(f"/api/v1/actions/{action.id}").json()["conflicts"]
+        for action in releases(catalogue, keeper)
+    ]
+    if theirs == "First":
+        assert [(kind == "metadata_match", new) for kind, new in found] == [(False, values)]
+        assert offers == [[]]
+    else:
+        assert sorted(new["album"] for _kind, new in found) == ["First", "Other"]
+        assert len(offers) == 2 and all(offers)
+
+
+def test_bulk_accept_applies_the_previewed_count_and_skips_only_what_changed(
+    catalogue: Catalogue, client: TestClient, stub: Stub
+) -> None:
+    names = ("plain", "blank", "lock", "typed", "changed", "named", "locked", "disagrees")
+    ids = {name: track(catalogue, f"{name}.mp3", "Solo", "Song")[0] for name in names}
+    ids["compilation"] = track(catalogue, "comp.mp3", "Solo", "Song", album="Now 70")[0]
+    matched(catalogue, client, stub, offered("Song", release("First", track=3)))
+    find(catalogue, client, stub)
+    # Named by the owner, so it is judged, and may be listed as clear.
+    start(client, {"scope": "file", "file_id": str(ids["compilation"]), "question": "album"})
+    work(catalogue, stub)
+    lock(client, ids["locked"], "year")
+    typed(client, ids["disagrees"], "year", "1999")
+
+    made = preview(client)
+    assert (made["matched"], made["eligible"]) == (9, 6)
+    assert {row["code"]: row["count"] for row in made["exceptions"]} == {
+        "has_album": 1,
+        "field_locked": 1,
+        "typed_disagrees": 1,
+    }
+
+    reply(client, ids["blank"], {"answer": "no_album"})
+    lock(client, ids["lock"], "year")
+    typed(client, ids["typed"], "year", "1999")
+    rescanned(catalogue, ids["changed"])
+    typed(client, ids["named"], "album", "Mine")
+    done = confirm(client, made)
+
+    assert (done["applied"], done["skipped"]) == (1, 5)
+    assert {row["code"]: row["count"] for row in done["skips"]} == {
+        "already_answered": 1,
+        "field_locked": 1,
+        "typed_disagrees": 1,
+        "file_changed": 1,
+        "album_appeared": 1,
+    }
+    with catalogue.factory() as session:
+        answered = dict(
+            session.execute(
+                select(MetadataDecision.file_id, MetadataDecision.release_id).where(
+                    MetadataDecision.kind == "album", MetadataDecision.revoked_at.is_(None)
+                )
+            ).all()
+        )
+    assert set(answered) == {ids["plain"], ids["blank"]}
+    assert answered[ids["blank"]] is None
+
+
+def test_an_album_from_scan_to_confirmed_batch_never_needs_to_write_the_music(
+    catalogue: Catalogue, stub: Stub, tmp_path: Path
+) -> None:
+    music = tmp_path / "music"
+    music.mkdir()
+    fixtures = Path(__file__).resolve().parents[2] / "fixtures" / "music"
+    source = next(p for p in sorted(fixtures.rglob("*.mp3")) if "malformed" not in p.name)
+    shutil.copy(source, music / "song.mp3")
+    tags = EasyID3(music / "song.mp3")
+    tags.delete()
+    tags["artist"], tags["title"] = "Solo", "Song"
+    tags.save(music / "song.mp3")
+    seconds = MP3(music / "song.mp3").info.length
+    (music / "song.mp3").chmod(0o400)
+    music.chmod(0o500)
+
+    def on_disk() -> list[tuple[str, int, int, bytes]]:
+        return [
+            (str(p), p.stat().st_mode, p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else b"")
+            for p in [music, *sorted(music.rglob("*"))]
+        ]
+
+    before = on_disk()
+    catalogue = replace(
+        catalogue, settings=catalogue.settings.model_copy(update={"music_dir": music})
+    )
+    with catalogue.factory.begin() as session:
+        session.get_one(Library, catalogue.library_id).root_path = str(music)
+    try:
+        Scanner(catalogue.factory, assets_dir=tmp_path / "assets").scan(
+            catalogue.library_id, mode=ScanMode.FULL
+        )
+        with signed_in(catalogue) as client:
+            song = offered("Song", release("First", track=3))
+            song["length"] = round(seconds * 1000)
+            matched(catalogue, client, stub, song)
+            find(catalogue, client, stub)
+            assert confirm(client, preview(client))["applied"] == 1
+            catalogue.run()
+            approve_all(catalogue)
+            batch = client.post("/api/v1/batches").json()
+            confirmed = client.post(
+                f"/api/v1/batches/{batch['id']}/confirm",
+                json={"manifest_hash": batch["manifest_hash"]},
+            )
+            assert confirmed.status_code == 200, confirmed.text
+        assert on_disk() == before
+    finally:
+        music.chmod(0o755)

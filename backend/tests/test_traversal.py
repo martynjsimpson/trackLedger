@@ -156,6 +156,24 @@ class TestClassification:
         found, _ = _walk(root, ExclusionRules.build(exclusions=["skip"]))
         assert not any(path.startswith("skip") for path in found)
 
+    @pytest.mark.parametrize(
+        ("excluded", "on_disk"),
+        [("skip", "SKIP"), ("Bj\u00f6rk", "Bjo\u0308rk"), ("Bjo\u0308rk", "BJ\u00d6RK")],
+    )
+    def test_exclusions_ignore_capitals_and_accent_form(
+        self, tmp_path: Path, excluded: str, on_disk: str
+    ) -> None:
+        root = _library(tmp_path)
+        (root / on_disk).mkdir()
+        (root / on_disk / "x.mp3").write_bytes(b"x")
+
+        for rules in (
+            ExclusionRules.build(exclusions=[excluded]),
+            ExclusionRules.build(quarantine_path=excluded),
+        ):
+            found, _ = _walk(root, rules)
+            assert not any(path.endswith("x.mp3") for path in found)
+
 
 class TestNormalisation:
     def test_casefolds_and_normalises(self) -> None:
