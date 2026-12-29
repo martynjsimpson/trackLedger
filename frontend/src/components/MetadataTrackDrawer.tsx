@@ -189,6 +189,7 @@ function Track({
           <Candidate
             key={candidate.recording_id}
             acceptable={acceptable}
+            soundSearch={data.search?.kind === 'sound'}
             candidate={candidate}
             data={data}
             answering={answering}
@@ -237,11 +238,14 @@ function Candidate({
   data,
   answering,
   acceptable = true,
+  soundSearch = false,
 }: {
   candidate: MetadataCandidate;
   data: MetadataDetail;
   answering: Answering;
   acceptable?: boolean;
+  /** A result of "Identify by sound", which arrives as `manual` like any search by hand. */
+  soundSearch?: boolean;
 }) {
   const [choosing, setChoosing] = useState(false);
   const { comparison, rejected } = candidate;
@@ -331,10 +335,10 @@ function Candidate({
           </div>
         )}
         <Text size="xs" c="dimmed">
-          Found by {SOURCE[candidate.source]} on{' '}
+          Found by {soundSearch ? `${SOURCE.sound},` : SOURCE[candidate.source]} on{' '}
           {new Date(candidate.fetched_at).toLocaleDateString()}
         </Text>
-        {candidate.heard && candidate.source !== 'sound' && (
+        {candidate.heard && candidate.source !== 'sound' && !soundSearch && (
           <Text size="xs" c="dimmed">
             Its sound matches too
           </Text>
