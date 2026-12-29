@@ -37,6 +37,7 @@ from trackledger.persistence.planning import (
     ActionPolicy,
     ActionStatus,
     ActionType,
+    ArtistMapping,
     EvidenceClass,
     Policy,
     PolicyKind,
@@ -122,6 +123,12 @@ HELD_MEANING: dict[str, str] = {
     ),
     "accepted_answer_needs_another_look": (
         "You accepted or typed this for an earlier version of the file."
+    ),
+    "artist_name_shared": (
+        "Another artist is written the same way, so an unmatched track was left alone."
+    ),
+    "artist_name_waits_for_release": (
+        "An album artist name waits until a proposed release change has been carried out."
     ),
     "field_locked": "Something could change this, but you locked the field.",
     "credit_waits_for_copy": ("The credit is not tidied while a copy offers an artist or title."),
@@ -572,6 +579,7 @@ _EVIDENCE_LABEL = {
     EvidenceClass.METADATA_MATCH.value: "Match you accepted",
     EvidenceClass.OWNER_TYPED.value: "Typed by you",
     EvidenceClass.CREDIT_FORMAT.value: "Tidied credit",
+    EvidenceClass.ARTIST_MAPPING.value: "Artist name you chose",
 }
 _STATUS_LABEL = {
     "undecided": "Undecided",
@@ -744,6 +752,10 @@ def inputs_changed(session: Session, library_id: uuid.UUID, run: SimulationRun) 
                 and_(MetadataDecision.kind == "match", MetadataDecision.recording_id.is_not(None)),
             ),
             or_(MetadataDecision.decided_at > since, MetadataDecision.revoked_at > since),
+        )
+        or any_row(
+            ArtistMapping.library_id == library_id,
+            or_(ArtistMapping.decided_at > since, ArtistMapping.revoked_at > since),
         )
     ):
         changed.append("decisions")

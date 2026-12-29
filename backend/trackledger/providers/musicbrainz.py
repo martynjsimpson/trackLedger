@@ -192,6 +192,7 @@ def _credit(part: dict[str, Any]) -> dict[str, Any]:
     artist = part.get("artist") or {}
     name = _text(part.get("name")) or _text(artist.get("name")) or ""
     joinphrase = part.get("joinphrase")
+    disambiguation = _text(artist.get("disambiguation"))
     return {
         "name": name,
         "artist_id": _uuid(artist.get("id")),
@@ -200,7 +201,7 @@ def _credit(part: dict[str, Any]) -> dict[str, Any]:
         "joinphrase": joinphrase.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
         if isinstance(joinphrase, str)
         else "",
-    }
+    } | ({"disambiguation": disambiguation} if disambiguation else {})
 
 
 def _release(release: dict[str, Any]) -> dict[str, Any]:

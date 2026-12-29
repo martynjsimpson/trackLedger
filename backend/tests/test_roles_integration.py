@@ -425,6 +425,36 @@ def test_the_worker_cannot_give_or_withdraw_the_owners_answers(
         engine.dispose()
 
 
+def test_only_the_api_role_maps_artists_and_only_the_worker_lists_them(
+    catalogue: Catalogue, role_settings: Settings
+) -> None:
+    _ensure_twice(catalogue.engine, role_settings)
+    denied = {
+        ("trackledger_worker", WORKER_PASSWORD): [
+            "INSERT INTO artist_mapping SELECT * FROM artist_mapping",
+            "UPDATE artist_mapping SET revoked_at = now()",
+            "DELETE FROM artist_mapping",
+        ],
+        ("trackledger_api", API_PASSWORD): [
+            "INSERT INTO track_artist SELECT * FROM track_artist",
+            "DELETE FROM track_artist",
+            "UPDATE artist_mapping SET name = 'x'",
+            "DELETE FROM artist_mapping",
+        ],
+    }
+    for (role, password), statements in denied.items():
+        engine = _connect_as(catalogue.engine, role, password)
+        try:
+            for statement in statements:
+                with (
+                    engine.connect() as connection,
+                    pytest.raises(ProgrammingError, match="permission denied"),
+                ):
+                    connection.execute(text(statement))
+        finally:
+            engine.dispose()
+
+
 class TestPasswordRotation:
     """Changing a configured password must change the role, not leave the old one valid.
 

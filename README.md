@@ -486,6 +486,13 @@ It proposes featured artists as `(feat. Name)` in the title, then the version in
 listed instead. You can turn this off on the same tab. These proposals count towards
 `TRACKLEDGER_SIMULATION_MAX_PROPOSALS`.
 
+### One name for each artist
+
+The **Artists** tab lists artists written more than one way in tracks with an accepted match. Choose the name to
+use and which other spellings to change; a simulation then proposes it, also for tracks you add later. Artists
+are told apart by their MusicBrainz identity, so two with the same name stay apart. A track without a match is
+included only if you tick its spelling.
+
 ## Local development
 
 ### Prerequisites

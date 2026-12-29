@@ -4,7 +4,7 @@ import {
 } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 import {
-  api, type LookupRequest, type MetadataCandidate, type MetadataDetail,
+  api, type ArtistRef, type LookupRequest, type MetadataCandidate, type MetadataDetail,
 } from '../api';
 import { filename, formatClock } from '../playback/describe';
 import { AlbumSection } from './AlbumSection';
@@ -21,10 +21,12 @@ export function MetadataTrackDrawer({
   fileId,
   onClose,
   onOpenProposals,
+  onOpenArtist,
 }: {
   fileId: string | null;
   onClose: () => void;
   onOpenProposals?: (proposalId?: string) => void;
+  onOpenArtist?: (artist: ArtistRef) => void;
 }) {
   const { data, error } = useQuery({
     queryKey: ['metadata-file', fileId],
@@ -36,7 +38,14 @@ export function MetadataTrackDrawer({
     <Drawer opened={fileId !== null} onClose={onClose} position="right" size="xl" title="Track">
       {error && <Alert color="red">{error.message}</Alert>}
       {!data && !error && <Loader />}
-      {data && <Track key={data.file.file_id} data={data} onOpenProposals={onOpenProposals} />}
+      {data && (
+        <Track
+          key={data.file.file_id}
+          data={data}
+          onOpenProposals={onOpenProposals}
+          onOpenArtist={onOpenArtist}
+        />
+      )}
     </Drawer>
   );
 }
@@ -44,9 +53,11 @@ export function MetadataTrackDrawer({
 function Track({
   data,
   onOpenProposals,
+  onOpenArtist,
 }: {
   data: MetadataDetail;
   onOpenProposals?: (proposalId?: string) => void;
+  onOpenArtist?: (artist: ArtistRef) => void;
 }) {
   const answering = useAnswering(data);
   const summary = useMetadataSummary().data;
@@ -81,7 +92,11 @@ function Track({
           <Stack gap="xs">
             <Title order={5}>Problems</Title>
             {data.problems.map((problem) => (
-              <ProblemText key={`${problem.field}-${problem.kind}`} problem={problem} />
+              <ProblemText
+                key={`${problem.field}-${problem.kind}`}
+                problem={problem}
+                onOpenArtist={onOpenArtist}
+              />
             ))}
           </Stack>
         </Card>

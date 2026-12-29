@@ -37,6 +37,7 @@ __all__ = [
     "ActionPolicy",
     "ActionStatus",
     "ActionType",
+    "ArtistMapping",
     "Batch",
     "BatchAction",
     "DecisionPreview",
@@ -55,6 +56,7 @@ __all__ = [
     "SimulationRun",
     "SimulationStatus",
     "StaleReason",
+    "TrackArtist",
     "Verdict",
 ]
 
@@ -122,6 +124,8 @@ class EvidenceClass(StrEnum):
     OWNER_TYPED = "owner_typed"
     #: Tags rewritten into one form by a rule (ADR-0074).
     CREDIT_FORMAT = "credit_format"
+    #: An artist's name the owner chose (ADR-0078).
+    ARTIST_MAPPING = "artist_mapping"
 
 
 class Verdict(StrEnum):
@@ -594,3 +598,83 @@ class MetadataProblem(Base):
     other_file_id: Mapped[UUID | None] = mapped_column(ForeignKey("file.id", ondelete="SET NULL"))
     #: How many tracks have the other spelling.
     other_tracks: Mapped[int | None] = mapped_column(Integer)
+
+
+class TrackArtist(Base):
+    """One credited name of one track, as a simulation found it (ADR-0076).
+
+    A track with no accepted match has one row for each name field, with no id.
+    """
+
+    __tablename__ = "track_artist"
+    __table_args__ = (
+        CheckConstraint("field IN ('album_artist', 'artist', 'title')", name="field_is_known"),
+        Index("ix_track_artist_artist", "library_id", "provider", "artist_id"),
+        Index("ix_track_artist_written", "library_id", "written"),
+        Index("ix_track_artist_run_id", "run_id"),
+        Index("ix_track_artist_file_id", "file_id"),
+        Index("ix_track_artist_revision_id", "revision_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    library_id: Mapped[UUID] = mapped_column(
+        ForeignKey("library.id", ondelete="CASCADE"), nullable=False
+    )
+    run_id: Mapped[UUID] = mapped_column(
+        ForeignKey("simulation_run.id", ondelete="CASCADE"), nullable=False
+    )
+    file_id: Mapped[UUID] = mapped_column(ForeignKey("file.id", ondelete="CASCADE"), nullable=False)
+    revision_id: Mapped[UUID] = mapped_column(
+        ForeignKey("file_revision.id", ondelete="CASCADE"), nullable=False
+    )
+    field: Mapped[str] = mapped_column(String(16), nullable=False)
+    #: NULL when the artist was not found in the text.
+    written: Mapped[str | None] = mapped_column(Text)
+    provider: Mapped[str | None] = mapped_column(String(32))
+    artist_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    credited: Mapped[str | None] = mapped_column(Text)
+    provider_name: Mapped[str | None] = mapped_column(Text)
+    disambiguation: Mapped[str | None] = mapped_column(Text)
+    recording_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+
+
+class ArtistMapping(Base):
+    """The name the owner chose for one artist (ADR-0077). Replaced, never deleted."""
+
+    __tablename__ = "artist_mapping"
+    __table_args__ = (
+        CheckConstraint("btrim(name) <> ''", name="name_is_not_blank"),
+        CheckConstraint(
+            "(revoked_at IS NULL) = (revoke_reason IS NULL)", name="revocation_has_reason"
+        ),
+        CheckConstraint(
+            "revoke_reason IS NULL OR revoke_reason IN ('owner_revoked', 'replaced')",
+            name="revoke_reason_is_known",
+        ),
+        Index(
+            "uq_artist_mapping_active",
+            "library_id",
+            "provider",
+            "artist_id",
+            unique=True,
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+        Index("ix_artist_mapping_artist", "library_id", "provider", "artist_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    library_id: Mapped[UUID] = mapped_column(
+        ForeignKey("library.id", ondelete="CASCADE"), nullable=False
+    )
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    artist_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    #: Exact spellings.
+    change: Mapped[list[Any]] = mapped_column(JsonDict, nullable=False)
+    keep: Mapped[list[Any]] = mapped_column(JsonDict, nullable=False)
+    unmatched: Mapped[list[Any]] = mapped_column(JsonDict, nullable=False)
+    #: The artist as it was shown when the name was chosen.
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JsonDict, nullable=False)
+    decided_at: Mapped[datetime] = mapped_column(nullable=False, server_default=utcnow_column())
+    revoked_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    revoke_reason: Mapped[str | None] = mapped_column(String(16), nullable=True)

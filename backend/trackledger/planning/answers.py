@@ -6,8 +6,9 @@ never from what is known about other copies (ADR-0060).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass
+import re
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
 from itertools import pairwise
 from typing import Any
@@ -17,6 +18,7 @@ from trackledger.catalogue.text import column_limit
 from trackledger.enrichment.albums import REASON_WORDS, agrees, unchanged
 from trackledger.persistence.catalogue import FileTags
 from trackledger.persistence.planning import ActionBasis, ActionType, EvidenceClass
+from trackledger.planning.artists import EMPTY, Book, Credited, Named, NameUse, apply_names
 from trackledger.planning.canonical import digest
 from trackledger.planning.credits import (
     ENGINE,
@@ -41,6 +43,7 @@ __all__ = [
 ]
 
 _TIDIED = ("artist", "title")
+_NAMED = ("artist", "title", "album_artist")
 #: A change from copies, rather than from an answer about this file.
 _ANSWERED = (EvidenceClass.METADATA_MATCH.value, EvidenceClass.OWNER_TYPED.value)
 
@@ -64,6 +67,8 @@ class Match:
     #: The credit's names, each with the words that join it to the next.
     names: tuple[tuple[str, str], ...] = ()
     version: str | None = None
+    #: The credit's artists, as ``names`` has them.
+    artists: tuple[Credited, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -316,7 +321,7 @@ def _match_evidence(match: Match) -> dict[str, str]:
 def _action(
     answers: Answers,
     library_id: UUID,
-    policy_id: UUID,
+    policy_id: UUID | None,
     *,
     facet: str,
     parameters: dict[str, Any],
@@ -327,6 +332,7 @@ def _action(
     reasons: list[dict[str, str]],
     basis: ActionBasis = ActionBasis.OWNER,
 ) -> ProposedAction:
+    policy_ids = () if policy_id is None else (policy_id,)
     action_key = digest(
         {
             "identity": 1,
@@ -337,7 +343,7 @@ def _action(
             "target_file_id": answers.file_id,
             "target_revision_id": answers.revision_id,
             "parameters": parameters,
-            "policies": [str(policy_id)],
+            "policies": [str(one) for one in policy_ids],
             "evidence_fingerprint": fingerprint,
         }
     )
@@ -357,7 +363,7 @@ def _action(
         evidence_fingerprint=fingerprint,
         evidence=evidence,
         reasons=reasons,
-        policy_ids=(policy_id,),
+        policy_ids=policy_ids,
     )
 
 
@@ -367,7 +373,7 @@ class TidyError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class Tidying:
-    """What tidying made of one file's proposals."""
+    """What tidying and chosen names made of one file's proposals."""
 
     proposals: list[ProposedAction]
     held: str | None = None
@@ -375,6 +381,8 @@ class Tidying:
     review: str | None = None
     #: Ids of the match's proposals this replaced, with the tidying one's.
     replaced: dict[UUID, UUID] = dataclass_field(default_factory=dict)
+    #: Why a chosen name was not written.
+    names_held: tuple[str, ...] = ()
 
 
 def tidy(
@@ -382,15 +390,17 @@ def tidy(
     proposals: list[ProposedAction],
     *,
     library_id: UUID,
-    policy_id: UUID,
+    policy_id: UUID | None,
     approved: Collection[UUID] = (),
     rejected: Collection[UUID] = (),
     known: Callable[[str], bool] = lambda _key: False,
+    book: Book = EMPTY,
 ) -> Tidying:
-    """Featured artists and versions of one file in one form (ADR-0074).
+    """Chosen names, then featured artists and versions in one form (ADR-0074, ADR-0078).
 
     ``proposals`` are everything else this run proposes for the file; ``approved``
-    and ``rejected`` the match proposals the owner has decided.
+    and ``rejected`` the match proposals the owner has decided. ``policy_id`` is
+    None when tidying is off.
     """
     if any(p.type == ActionType.QUARANTINE_FILE.value for p in proposals):
         return Tidying(proposals)
@@ -424,15 +434,15 @@ def tidy(
     ]
 
     def rewritten(values: Mapping[str, str | None], used: Match | None) -> Rewrite:
-        limit = column_limit(FileTags, "title")
-        assert limit is not None  # noqa: S101
+        if policy_id is None:
+            return Rewrite("nothing")
         return rewrite(
             values["artist"],
             values["title"],
             used.names if used else (),
             used.version if used else None,
             known,
-            limit - 1,
+            _limit("title"),
         )
 
     def changed(result: Rewrite) -> dict[str, str]:
@@ -443,31 +453,79 @@ def tidy(
         }
 
     values: dict[str, str | None] = {**own, **matched, **typed}
-    lost = _lost_guests(own, values, match) if matched else []
+    # With tidying off no guest is moved or added: the match's change stands as it is.
+    lost = _lost_guests(own, values, match, book) if matched and policy_id is not None else []
+    if lost and "title" not in typed:
+        values["title"] = " ".join([values["title"] or "", *(f"(feat. {g})" for g in lost)])
+
+    # An album artist that something else sets, or that the owner settled, is left.
+    others = {change["field"] for p in mine for change in p.changes}
+    album_artist = _present(answers, "album_artist")
+    settled = "album_artist" in {*answers.typed, *answers.locked, *others}
+    named = _named(values | {"album_artist": None if settled else album_artist}, match, book)
+    notes = ["artist_name_shared"] if named.shared else []
+    released = any(
+        p.facet == "release" and any(c["field"] == "album_artist" for c in p.changes) for p in mine
+    )
+    if released:
+        would = _named(values | {"album_artist": album_artist}, match, book)
+        if any(use.field == "album_artist" for use in would.used):
+            notes.append("artist_name_waits_for_release")
+    used = named.used
+    # With tidying off and no name to write, nothing here has a say.
+    if policy_id is None and not used:
+        return Tidying(proposals, names_held=tuple(notes))
+
+    def left(proposed: list[ProposedAction], **why: Any) -> Tidying:
+        return Tidying(proposed, names_held=tuple(notes), **why)
+
     # Without tidying's own proposal these would take a featured artist away.
     unsafe = [p for p in of_match if lost != [] and p.id not in {*approved, *rejected}]
     safe = [p for p in proposals if p not in unsafe]
     if lost is None:
-        return Tidying(safe, review="credit_unclear")
-    if lost and "title" not in typed:
-        values["title"] = " ".join([values["title"] or "", *(f"(feat. {g})" for g in lost)])
-    result = rewritten(values, match)
+        return left(safe, review="credit_unclear")
+    as_named = {name: named.values[name] for name in _TIDIED}
+    # Tidying reads the credit under the names the values now have, on this run and the next.
+    credit = None if match is None else _renamed(match, as_named, book)
+    if used:
+        match = credit
+    result = rewritten(as_named, credit)
     carried = bool(lost) and result.status == "nothing"
-    if carried:
-        result = Rewrite(
-            "rewrite", values["artist"], values["title"], guests=" & ".join(lost or ())
-        )
-    if result.status == "nothing":
-        return Tidying(safe)
+    tidied = carried or result.status == "rewrite"
+    if result.status == "nothing" and not tidied and not used:
+        return left(safe)
     if from_copies:
-        return Tidying(safe, held="credit_waits_for_copy")
+        return left(safe, held="credit_waits_for_copy")
+    review = None
     if result.status == "review":
-        return Tidying(safe, review=result.reason)
+        # A name can be written on its own, as long as no guest rides on the rewrite.
+        if not used or lost:
+            return left(safe, review=result.reason)
+        review, result = result.reason, Rewrite("nothing")
+    if result.status == "nothing":
+        result = Rewrite(
+            "rewrite",
+            as_named["artist"],
+            as_named["title"],
+            guests=" & ".join(lost) if carried else None,
+        )
+    if any(
+        len(value) > _limit(use.field)
+        or len(answers.tags.get(use.field) or "") >= _limit(use.field)
+        for use in used
+        if (value := named.values[use.field]) is not None
+    ):
+        return left(safe, review="too_long")
     after = changed(result)
-    if carried:
+    if not tidied:
+        # Only what a name changed; the rest stays with its own proposal.
+        after = {name: value for name, value in after.items() if name in {u.field for u in used}}
+    if carried or not tidied:
         # The owner's own proposal writes what was typed.
         after = {name: value for name, value in after.items() if value != typed.get(name)}
-    if match is not None and not lost:
+    if any(use.field == "album_artist" for use in used):
+        after["album_artist"] = named.values["album_artist"] or ""
+    if match is not None and not lost and not used:
         # A match that changes nothing here must not change the proposal's identity.
         plain = rewritten(own | typed, None)
         if plain.status == "rewrite" and changed(plain) == after:
@@ -477,9 +535,9 @@ def tidy(
         if p.id in approved and after.get(p.facet) == p.changes[0]["after"]:
             del after[p.facet]
     if after.keys() & typed.keys():
-        return Tidying(safe, held="credit_typed_value_kept")
+        return left(safe, held="credit_typed_value_kept")
     if after.keys() & answers.locked:
-        return Tidying(safe, held="field_locked")
+        return left(safe, held="field_locked")
     # A match proposal that says otherwise than the result would undo it.
     dropped = [
         p
@@ -491,9 +549,9 @@ def tidy(
         )
     ]
     if any(p.id in approved for p in dropped):
-        return Tidying(safe, held="credit_approved_change_kept") if after else Tidying(safe)
+        return left(safe, held="credit_approved_change_kept") if after else left(safe)
     if not after:
-        return Tidying([p for p in proposals if p not in dropped])
+        return left([p for p in proposals if p not in dropped], review=review)
 
     action = _credit_proposal(
         answers,
@@ -501,9 +559,11 @@ def tidy(
         after,
         values,
         match,
+        used,
         carries_match=bool(after.keys() & matched.keys()),
         library_id=library_id,
-        policy_id=policy_id,
+        # A proposal rests on the credit rule set only if tidying changed something.
+        policy_id=policy_id if tidied else None,
     )
     kept = [p for p in proposals if p not in dropped]
     # Conflicts are found by facet, so this pair would not be seen as one.
@@ -514,11 +574,56 @@ def tidy(
         for change in p.changes
     ):
         raise TidyError(f"Two proposals for one field of file {answers.file_id}.")
-    return Tidying([*kept, action], replaced={p.id: action.id for p in dropped})
+    return left([*kept, action], replaced={p.id: action.id for p in dropped}, review=review)
+
+
+def _limit(name: str) -> int:
+    """The longest value of ``name`` that is certainly whole."""
+    limit = column_limit(FileTags, name)
+    assert limit is not None  # noqa: S101
+    return limit - 1
+
+
+def _named(values: Mapping[str, str | None], match: Match | None, book: Book) -> Named:
+    if match is None:
+        return apply_names(values, None, "", book)
+    return apply_names(values, match.artists, match.provider, book)
+
+
+def _renamed(match: Match, values: Mapping[str, str | None], book: Book) -> Match:
+    """The match with each chosen name the values hold in its credit."""
+    text = f"{values['artist'] or ''} {values['title'] or ''}"
+    names = list(match.names)
+    for number, artist in enumerate(match.artists):
+        chosen = book.mappings.get((match.provider, artist.artist_id or ""))
+        if chosen is not None and chosen.name in text:
+            names[number] = (chosen.name, names[number][1])
+    return replace(match, names=tuple(names))
+
+
+def _one_name_each(match: Match | None, book: Book) -> Callable[[str], list[str]]:
+    """The words of a value, with every name of a mapped artist as one word."""
+    tokens: dict[str, str] = {}
+    for number, artist in enumerate(match.artists if match else ()):
+        identity = (match.provider if match else "", artist.artist_id or "")
+        chosen = book.mappings.get(identity)
+        if chosen is None:
+            continue
+        for name in (artist.name, artist.provider_name, chosen.name, *chosen.change, *chosen.keep):
+            if said := " ".join(words(name)):
+                tokens[said] = f"\x00{number}"
+    if not tokens:
+        return words
+    longest = "|".join(map(re.escape, sorted(tokens, key=len, reverse=True)))
+    pattern = re.compile(rf"(?<!\S)(?:{longest})(?!\S)")
+    return lambda value: pattern.sub(lambda m: tokens[m[0]], " ".join(words(value))).split()
 
 
 def _lost_guests(
-    own: Mapping[str, str | None], values: Mapping[str, str | None], match: Match | None
+    own: Mapping[str, str | None],
+    values: Mapping[str, str | None],
+    match: Match | None,
+    book: Book,
 ) -> list[str] | None:
     """Featured artists of the file or the match that ``values`` no longer name.
 
@@ -529,12 +634,13 @@ def _lost_guests(
     if written is None:
         return [] if guests_in(values["artist"], values["title"]) else None
     written += by_role(match.names)[1] if match else []
-    said = words(after)
+    read = _one_name_each(match, book)
+    said = read(after)
     found = {*said, *(one + two for one, two in pairwise(said))}
     lost: list[str] = []
     for guest in written:
-        if not (set(words(guest)) <= found or key(guest) in found) and all(
-            key(guest) != key(other) for other in lost
+        if not (set(read(guest)) <= found or key(guest) in found) and all(
+            read(guest) != read(other) and key(guest) != key(other) for other in lost
         ):
             lost.append(guest)
     return lost
@@ -546,10 +652,11 @@ def _credit_proposal(
     after: Mapping[str, str],
     values: Mapping[str, str | None],
     match: Match | None,
+    used: Sequence[NameUse],
     *,
     carries_match: bool,
     library_id: UUID,
-    policy_id: UUID,
+    policy_id: UUID | None,
 ) -> ProposedAction:
     described = _described(answers)
     evidence: dict[str, Any] = {
@@ -573,7 +680,24 @@ def _credit_proposal(
             "recording_id": match.recording_id,
             "credit": [[key(name), joinphrase] for name, joinphrase in match.names],
         }
-    reasons = []
+    reasons: list[dict[str, str]] = []
+    if used:
+        named = [
+            {
+                "provider": use.identity[0],
+                "artist_id": use.identity[1],
+                "from": use.written,
+                "to": use.name,
+            }
+            for use in used
+        ]
+        evidence["artists"] = sorted({":".join(use.identity) for use in used})
+        evidence["names"] = named
+        identity["names"] = [[n["provider"], n["artist_id"], n["from"], n["to"]] for n in named]
+        reasons += [
+            {"code": "chosen_name", "message": f"You chose {name} as this artist's name."}
+            for name in dict.fromkeys(use.name for use in used)
+        ]
     if result.moved:
         reasons.append(
             {
@@ -609,9 +733,9 @@ def _credit_proposal(
             {"field": name, "before": _before(answers, name), "after": value}
             for name, value in after.items()
         ],
-        evidence_class=EvidenceClass.CREDIT_FORMAT,
+        evidence_class=EvidenceClass.ARTIST_MAPPING if used else EvidenceClass.CREDIT_FORMAT,
         fingerprint=digest(identity),
         evidence=evidence,
         reasons=reasons,
-        basis=ActionBasis.OWNER if carries_match else ActionBasis.POLICY,
+        basis=ActionBasis.OWNER if carries_match or used else ActionBasis.POLICY,
     )

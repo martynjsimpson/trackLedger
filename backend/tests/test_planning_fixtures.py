@@ -49,6 +49,7 @@ WRITTEN_BY_SIMULATION = {
     "action_dependency",
     "simulation_run",
     "metadata_problem",
+    "track_artist",
     "library_operation",
     "job",
     "job_event",

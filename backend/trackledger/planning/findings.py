@@ -3,15 +3,24 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 
 from trackledger.persistence.catalogue import File, FileKind, FileState, FileTags
-from trackledger.persistence.planning import ActionType
+from trackledger.persistence.enrichment import MetadataDecision
+from trackledger.persistence.planning import ActionType, ArtistMapping
+from trackledger.planning.artists import (
+    Book,
+    Chosen,
+    Credited,
+    Identity,
+    locate,
+    name_key,
+)
 from trackledger.planning.credits import key, main_artist
 from trackledger.planning.problems import (
     VALUE_FIELDS,
@@ -34,7 +43,9 @@ __all__ = [
     "LibraryTags",
     "Row",
     "credit_row",
+    "credited",
     "proposed_rows",
+    "read_artists",
     "read_library",
     "track_rows",
     "write",
@@ -98,7 +109,149 @@ def _album_artist_key(artist: str | None, album_artist: str | None) -> str:
     return key(main_artist(album_artist or artist))
 
 
-def read_library(session: Session, library_id: UUID, latest_year: int) -> LibraryTags:
+_ARTIST_COLUMNS = (
+    "library_id",
+    "run_id",
+    "file_id",
+    "revision_id",
+    "field",
+    "written",
+    "provider",
+    "artist_id",
+    "credited",
+    "provider_name",
+    "disambiguation",
+    "recording_id",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Artists:
+    """What one run knows of the library's artists."""
+
+    book: Book
+    #: Exact spellings the owner keeps.
+    kept: Collection[str]
+    #: The artists found written as each spelling.
+    owners: Mapping[str, set[Identity]]
+
+
+def credited(artist_credit: Iterable[Mapping[str, Any]]) -> tuple[Credited, ...]:
+    """The artists of a stored match's credit."""
+    return tuple(
+        Credited(
+            artist_id=part.get("artist_id"),
+            name=part["name"],
+            provider_name=part.get("artist_name") or part["name"],
+            disambiguation=part.get("disambiguation"),
+        )
+        for part in artist_credit
+    )
+
+
+def read_artists(session: Session, library_id: UUID, run_id: UUID) -> Artists:
+    """Find every track's artists, store them for this run and return what tidying needs."""
+    mappings = {
+        (row.provider, str(row.artist_id)): Chosen(
+            row.name, frozenset(row.change), frozenset(row.keep), frozenset(row.unmatched)
+        )
+        for row in session.scalars(
+            select(ArtistMapping).where(
+                ArtistMapping.library_id == library_id, ArtistMapping.revoked_at.is_(None)
+            )
+        )
+    }
+    looking = Book.of(mappings)
+    decision = MetadataDecision
+    rows: list[tuple[Any, ...]] = []
+    known: dict[str, set[Identity]] = {}
+    owners: dict[str, set[Identity]] = {}
+    for track in session.execute(
+        select(
+            File.id,
+            File.current_revision_id,
+            FileTags.artist,
+            FileTags.title,
+            FileTags.album_artist,
+            decision.provider,
+            decision.recording_id,
+            decision.snapshot["artist_credit"].label("credit"),
+        )
+        .join(FileTags, FileTags.revision_id == File.current_revision_id)
+        # The accepted match that counts, as a simulation loads it.
+        .outerjoin(
+            decision,
+            and_(
+                decision.file_id == File.id,
+                decision.revision_id == File.current_revision_id,
+                decision.kind == "match",
+                decision.recording_id.is_not(None),
+                decision.revoked_at.is_(None),
+            ),
+        )
+        .where(
+            File.library_id == library_id,
+            File.state == FileState.PRESENT.value,
+            File.kind == FileKind.AUDIO_SUPPORTED.value,
+        )
+    ):
+        head = (library_id, run_id, track.id, track.current_revision_id)
+        tags = {
+            "artist": (track.artist or "").strip(),
+            "title": (track.title or "").strip(),
+            "album_artist": (track.album_artist or "").strip(),
+        }
+        if track.recording_id is None:
+            for name in ("artist", "album_artist"):
+                if main := main_artist(tags[name]):
+                    rows.append((*head, name, main, None, None, None, None, None, None))
+            continue
+        parts = credited(track.credit)
+        places = locate(
+            tags["artist"],
+            tags["title"],
+            tags["album_artist"],
+            parts,
+            track.provider,
+            looking,
+        )
+        found: dict[int, list[tuple[str, str | None]]] = {}
+        for place in places:
+            written = tags[place.field][place.start : place.end]
+            found.setdefault(place.index, []).append((place.field, written))
+        for index, part in enumerate(parts):
+            if part.artist_id is None:
+                continue
+            identity = (track.provider, part.artist_id)
+            for value in (part.name, part.provider_name):
+                known.setdefault(name_key(value), set()).add(identity)
+            for name, written in found.get(index, [("artist", None)]):
+                if written is not None:
+                    known.setdefault(name_key(written), set()).add(identity)
+                    owners.setdefault(written, set()).add(identity)
+                rows.append(
+                    (
+                        *head,
+                        name,
+                        written,
+                        *identity,
+                        part.name,
+                        part.provider_name,
+                        part.disambiguation,
+                        track.recording_id,
+                    )
+                )
+    _copy(session, "track_artist", _ARTIST_COLUMNS, rows)
+    return Artists(
+        book=Book.of(mappings, known),
+        kept=frozenset(spelling for chosen in mappings.values() for spelling in chosen.keep),
+        owners=owners,
+    )
+
+
+def read_library(
+    session: Session, library_id: UUID, latest_year: int, known_artists: Artists
+) -> LibraryTags:
     def grouped(*columns: Any, where: Any = None) -> list[Any]:
         query = (
             select(*columns, func.count().label("tracks"))
@@ -151,7 +304,7 @@ def read_library(session: Session, library_id: UUID, latest_year: int) -> Librar
     )
     return LibraryTags(
         artists=artists,
-        names=spellings(names),
+        names=spellings(names, known_artists.kept, known_artists.owners),
         genres=spellings(genres),
         albums={
             (artist, album): other
@@ -260,27 +413,39 @@ def credit_row(track: Answers, reason: str) -> Row:
     return Row(track, "credit", Problem("credit", reason), _value(track, "title"))
 
 
-def write(session: Session, library_id: UUID, run_id: UUID, rows: list[Row]) -> None:
-    if not rows:
-        return
-    statement = f"COPY metadata_problem ({', '.join(_COLUMNS)}) FROM STDIN"
+def _copy(
+    session: Session, table: str, columns: tuple[str, ...], rows: Iterable[tuple[Any, ...]]
+) -> None:
+    statement = f"COPY {table} ({', '.join(columns)}) FROM STDIN"
     # COPY is the driver's own, which the pooled connection passes through.
     cursor = cast("psycopg.Cursor[Any]", session.connection().connection.cursor())
     with cursor, cursor.copy(statement) as copy:
         for row in rows:
-            copy.write_row(
-                (
-                    library_id,
-                    run_id,
-                    row.track.file_id,
-                    row.track.revision_id,
-                    row.action_id,
-                    row.field,
-                    row.problem.kind,
-                    row.problem.reason,
-                    row.value,
-                    row.problem.other,
-                    row.other_file_id,
-                    row.other_tracks,
-                )
+            copy.write_row(row)
+
+
+def write(session: Session, library_id: UUID, run_id: UUID, rows: list[Row]) -> None:
+    if not rows:
+        return
+    _copy(
+        session,
+        "metadata_problem",
+        _COLUMNS,
+        (
+            (
+                library_id,
+                run_id,
+                row.track.file_id,
+                row.track.revision_id,
+                row.action_id,
+                row.field,
+                row.problem.kind,
+                row.problem.reason,
+                row.value,
+                row.problem.other,
+                row.other_file_id,
+                row.other_tracks,
             )
+            for row in rows
+        ),
+    )

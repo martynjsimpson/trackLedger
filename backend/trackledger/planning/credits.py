@@ -19,6 +19,7 @@ __all__ = [
     "Rewrite",
     "by_role",
     "core_title",
+    "guest_lists",
     "guests_in",
     "is_dashed_version",
     "is_version",
@@ -34,6 +35,8 @@ ENGINE: Final = 1
 _MARK = r"(?:feat|ft|featuring)"
 _IN_BRACKET = re.compile(rf"\s*[(\[{{]\s*{_MARK}\b[.:]?\s*([^()\[\]{{}}]*)[)\]}}]", re.I)
 _BARE = re.compile(rf"(?<=\S)\s+({_MARK})\b(\.?)\s+(\S.*)$", re.I)
+_GUEST_LIST = re.compile(rf"(?:([(\[{{])\s*|\s){_MARK}\b[.:]?\s*", re.I)
+_DASH = re.compile(r"\s[-\u2013\u2014]\s")
 _ANY = re.compile(rf"(?<!\w){_MARK}\b", re.I)
 _DOTTED = re.compile(r"(?<!\w)(?:feat|ft)\.", re.I)
 _ANY_BRACKETED = re.compile(rf"[(\[{{].*\b{_MARK}\b", re.I)
@@ -432,6 +435,40 @@ def guests_in(artist: str | None, title: str | None) -> list[str] | None:
     except _Unclear:
         return None
     return [guest.translate(_HIDDEN) for guest in found]
+
+
+def guest_lists(title: str) -> list[tuple[int, int]]:
+    """``(start, end)`` of each list of featured artists in a title."""
+    hidden = _hide(title)
+    # A bracket too many belongs to a name, such as "Sunn O)))".
+    spare = not _balanced(hidden)
+    found = []
+    for marker in _GUEST_LIST.finditer(hidden):
+        start, depth, end = marker.end(), 0, len(hidden)
+        for position in range(start, len(hidden)):
+            char = hidden[position]
+            if char in "([{":
+                # Without a bracket of its own, the next one starts something else.
+                if not marker[1] and position > start and hidden[position - 1].isspace():
+                    end = position
+                    break
+                depth += 1
+            elif char in ")]}":
+                if depth:
+                    depth -= 1
+                    continue
+                # The last of a run of brackets is the one that closes the list.
+                if spare and hidden[position + 1 : position + 2] in (")", "]", "}"):
+                    continue
+                if spare and not marker[1]:
+                    continue
+                end = position
+                break
+            elif not depth and _DASH.match(hidden, position):
+                end = position
+                break
+        found.append((start, end))
+    return found
 
 
 def by_role(credit: Sequence[tuple[str, str]]) -> tuple[list[str], list[str]]:

@@ -56,6 +56,7 @@ from trackledger.persistence.planning import (
     SimulationRun,
     SimulationStatus,
     StaleReason,
+    TrackArtist,
     Verdict,
 )
 from trackledger.planning import evaluate, findings
@@ -67,6 +68,7 @@ from trackledger.planning.answers import (
     answer_proposals,
     tidy,
 )
+from trackledger.planning.artists import Book
 from trackledger.planning.conflicts import conflict_counts, favour_hash_joins, is_one_of
 from trackledger.planning.policies import load_current
 from trackledger.providers.musicbrainz import release_url
@@ -453,6 +455,7 @@ def load_answers(session: Session, library_id: UUID, file_ids: list[UUID]) -> di
                         (part["name"], part["joinphrase"]) for part in row.snapshot["artist_credit"]
                     ),
                     version=row.snapshot.get("version"),
+                    artists=findings.credited(row.snapshot["artist_credit"]),
                 )
                 for row in rows
                 if row.kind == "match" and row.recording_id is not None
@@ -767,6 +770,7 @@ def _evaluate_batch(
     session: Session,
     rules: evaluate.Rules,
     library: findings.LibraryTags,
+    book: Book,
     batch: Sequence[Sequence[UUID]],
     files: Sequence[UUID],
     counters: dict[str, int],
@@ -810,11 +814,13 @@ def _evaluate_batch(
 
     problems: list[findings.Row] = []
     policy_id = rules.credit_policy_id
+    # Chosen names are written even with tidying off.
+    tidying = policy_id is not None or bool(book.mappings)
     approved, rejected = (
-        _decided_matches(session, library_id, list(tracks)) if policy_id else (set(), set())
+        _decided_matches(session, library_id, list(tracks)) if tidying else (set(), set())
     )
     for file_id, track in sorted(tracks.items()):
-        if policy_id is not None:
+        if tidying:
             tidied = tidy(
                 track,
                 by_file.get(file_id, []),
@@ -823,11 +829,13 @@ def _evaluate_batch(
                 approved=approved,
                 rejected=rejected,
                 known=library.knows,
+                book=book,
             )
             by_file[file_id] = tidied.proposals
             replaced |= tidied.replaced
             if tidied.held is not None:
                 held.append((tidied.held, f"file:{file_id}"))
+            held += [(code, f"file:{file_id}") for code in tidied.names_held]
             if tidied.review is not None:
                 problems.append(findings.credit_row(track, tidied.review))
         theirs = () if file_id in removed else copies.get(file_id, ())
@@ -864,6 +872,17 @@ def _start(session: Session, library_id: UUID, job_id: UUID | None) -> tuple[UUI
         delete(MetadataProblem).where(
             MetadataProblem.library_id == library_id,
             MetadataProblem.run_id.in_(
+                select(SimulationRun.id).where(
+                    SimulationRun.library_id == library_id,
+                    SimulationRun.status != SimulationStatus.COMPLETED.value,
+                )
+            ),
+        )
+    )
+    session.execute(
+        delete(TrackArtist).where(
+            TrackArtist.library_id == library_id,
+            TrackArtist.run_id.in_(
                 select(SimulationRun.id).where(
                     SimulationRun.library_id == library_id,
                     SimulationRun.status != SimulationStatus.COMPLETED.value,
@@ -934,6 +953,7 @@ def _record_failure(
                 .values(finished_at=func.now(), **values)
             )
             session.execute(delete(MetadataProblem).where(MetadataProblem.run_id == run_id))
+            session.execute(delete(TrackArtist).where(TrackArtist.run_id == run_id))
 
 
 def run_simulation(
@@ -991,7 +1011,8 @@ def run_simulation(
             lock_review(session, library_id)
             in_units = [file_id for unit in units for file_id in unit]
             alone = sorted(set(_present_files(session, library_id)) - set(in_units))
-            library = findings.read_library(session, library_id, utc_now().year + 1)
+            artists = findings.read_artists(session, library_id, run_id)
+            library = findings.read_library(session, library_id, utc_now().year + 1, artists)
         replaced: dict[UUID, UUID] = {}
         total += len(alone)
         # A file in no group is not a unit of one: each unit costs its own queries.
@@ -1012,7 +1033,7 @@ def run_simulation(
                 if not reservations.renew(session, reservation, lease_seconds=lease):
                     raise RuntimeError("The library reservation was reclaimed; stopping.")
                 actions, held_files, problems = _evaluate_batch(
-                    session, rules, library, batch, files, counters, replaced
+                    session, rules, library, artists.book, batch, files, counters, replaced
                 )
                 for code, example in held_files:
                     count_held(code, example)
@@ -1050,6 +1071,11 @@ def run_simulation(
             session.execute(
                 delete(MetadataProblem).where(
                     MetadataProblem.library_id == library_id, MetadataProblem.run_id != run_id
+                )
+            )
+            session.execute(
+                delete(TrackArtist).where(
+                    TrackArtist.library_id == library_id, TrackArtist.run_id != run_id
                 )
             )
             session.execute(

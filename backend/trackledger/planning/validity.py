@@ -13,7 +13,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Final
 
-from sqlalchemy import Integer, Uuid, and_, case, cast, func, or_, select, true, union_all
+from sqlalchemy import Integer, String, Uuid, and_, case, cast, func, or_, select, true, union_all
 from sqlalchemy.orm import aliased
 
 from trackledger.persistence.analysis import (
@@ -31,6 +31,8 @@ from trackledger.persistence.planning import (
     ActionPolicy,
     ActionStatus,
     ActionType,
+    ArtistMapping,
+    EvidenceClass,
     Policy,
     SimulationRun,
 )
@@ -243,6 +245,56 @@ def _copies(library_id: UUID, scope: list[Any], changes: Any) -> Any:
     )
 
 
+def _renamed_since(library_id: UUID, scope: list[Any]) -> Any:
+    """Proposals of a chosen name whose mapping, or track's match, has changed since."""
+    identity = func.jsonb_array_elements_text(Action.evidence["artists"]).table_valued("value")
+    # Expanded first, and materialised, as ``sources`` is.
+    named = (
+        select(
+            Action.id.label("action_id"),
+            Action.last_run_id.label("run_id"),
+            Action.target_file_id.label("file_id"),
+            identity.c.value.label("identity"),
+        )
+        .select_from(Action)
+        .join(identity, true())
+        .where(*scope, Action.evidence_class == EvidenceClass.ARTIST_MAPPING.value)
+        .cte()
+        .prefix_with("MATERIALIZED")
+    )
+    mapped = (
+        select(named.c.action_id)
+        .join(SimulationRun, SimulationRun.id == named.c.run_id)
+        .join(
+            ArtistMapping,
+            and_(
+                ArtistMapping.library_id == library_id,
+                func.concat(ArtistMapping.provider, ":", cast(ArtistMapping.artist_id, String))
+                == named.c.identity,
+            ),
+        )
+        .where(
+            func.greatest(ArtistMapping.decided_at, ArtistMapping.revoked_at)
+            > SimulationRun.started_at
+        )
+    )
+    # A match with no fields chosen is still what says who the artist is.
+    rematched = (
+        select(named.c.action_id)
+        .join(SimulationRun, SimulationRun.id == named.c.run_id)
+        .join(
+            MetadataDecision,
+            and_(MetadataDecision.file_id == named.c.file_id, MetadataDecision.kind == "match"),
+        )
+        .where(
+            func.greatest(MetadataDecision.decided_at, MetadataDecision.revoked_at)
+            > SimulationRun.started_at
+        )
+    )
+    changed = union_all(mapped, rematched).subquery()
+    return select(changed.c.action_id).distinct().cte()
+
+
 def validity(library_id: UUID, action_ids: Any | None = None) -> Subquery:
     """``(action_id, code)`` for published proposals; ``code`` is NULL when approvable.
 
@@ -313,6 +365,7 @@ def validity(library_id: UUID, action_ids: Any | None = None) -> Subquery:
     present = FileState.PRESENT.value
     copies = _copies(library_id, scope, changes)
     answers = _answer_changes(library_id)
+    renamed = _renamed_since(library_id, scope)
 
     code = case(
         (Action.status != ActionStatus.PROPOSED.value, Blocked.NO_LONGER_CURRENT.value),
@@ -343,6 +396,7 @@ def validity(library_id: UUID, action_ids: Any | None = None) -> Subquery:
                 counterpart_change.c.changed_at > SimulationRun.started_at,
                 copies.c.decided,
                 answers.c.changed_at > SimulationRun.started_at,
+                renamed.c.action_id.is_not(None),
             ),
             Blocked.DECISION_CHANGED.value,
         ),
@@ -357,6 +411,7 @@ def validity(library_id: UUID, action_ids: Any | None = None) -> Subquery:
         .join(counterpart_revision, counterpart_revision.id == Action.counterpart_revision_id)
         .outerjoin(moved_source, moved_source.c.action_id == Action.id)
         .outerjoin(old_rules, old_rules.c.action_id == Action.id)
+        .outerjoin(renamed, renamed.c.action_id == Action.id)
         .outerjoin(target_change, target_change.c.file_id == Action.target_file_id)
         .outerjoin(counterpart_change, counterpart_change.c.file_id == Action.counterpart_file_id)
         .outerjoin(

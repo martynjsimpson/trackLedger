@@ -330,7 +330,9 @@ function Body({
             </Anchor>
           </Text>
         )}
-        {data.evidence_class === 'credit_format' && data.evidence?.match && (
+        {((data.evidence_class === 'credit_format' && data.evidence?.match) ||
+          (data.evidence_class === 'artist_mapping' &&
+            data.reasons.some((reason) => reason.code === 'match_spelling'))) && (
           <Text size="sm">
             This also uses the MusicBrainz spelling you accepted. Rejecting it turns that down too.
           </Text>

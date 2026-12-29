@@ -21,6 +21,7 @@ export const EVIDENCE_LABEL: Record<EvidenceClass, string> = {
   metadata_match: 'Match you accepted',
   owner_typed: 'Typed by you',
   credit_format: 'Tidied credit',
+  artist_mapping: 'Artist name you chose',
 };
 
 export const CONFIDENCE_LABEL: Record<Confidence, string> = {
@@ -31,7 +32,7 @@ export const CONFIDENCE_LABEL: Record<Confidence, string> = {
 
 export const CONFIDENCE_CLASSES: Record<Confidence, EvidenceClass[]> = {
   proven: ['bytes', 'payload', 'decoded'],
-  confirmed: ['owner_confirmed', 'metadata_match', 'owner_typed'],
+  confirmed: ['owner_confirmed', 'metadata_match', 'owner_typed', 'artist_mapping'],
   rule_accepted: ['rule_accepted', 'credit_format'],
 };
 

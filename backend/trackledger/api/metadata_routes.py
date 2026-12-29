@@ -56,14 +56,15 @@ from trackledger.persistence.planning import (
     SimulationStatus,
     Verdict,
 )
-from trackledger.planning import projection
+from trackledger.planning import artist_list, projection
 from trackledger.planning.conflicts import conflicted_ids, favour_hash_joins, is_one_of
+from trackledger.planning.credits import main_artist
 from trackledger.planning.policies import (
     TemplateChangedError,
     current_policies,
     save_template,
 )
-from trackledger.planning.problems import reason_words
+from trackledger.planning.problems import reason_words, spelling_group
 from trackledger.planning.rules import RELEASE_FIELDS
 from trackledger.providers.gate import INTERVAL, is_enabled
 from trackledger.providers.musicbrainz import MusicBrainz, recording_url, release_url
@@ -1383,6 +1384,21 @@ def _once_approved(approvals: list[uuid.UUID], query: Any) -> tuple[Any, Any]:
     return query.outerjoin(approved, approved.c.file_id == problem.file_id), still
 
 
+def _spelled_name(row: MetadataProblem) -> str:
+    """The group of spellings a row is about, when it is about an artist's name."""
+    if row.kind != "spelled" or row.field not in ("artist", "album_artist"):
+        return ""
+    return spelling_group(main_artist(row.value))
+
+
+def _problems(
+    session: Session, library_id: uuid.UUID, run_id: uuid.UUID, rows: list[MetadataProblem]
+) -> list[dict[str, Any]]:
+    groups = {group for row in rows if (group := _spelled_name(row))}
+    links = artist_list.linked(session, library_id, run_id, groups) if groups else {}
+    return [_problem(row) | {"artists": links.get(_spelled_name(row), [])} for row in rows]
+
+
 def _problem(row: MetadataProblem) -> dict[str, Any]:
     return {
         "field": row.field,
@@ -1406,7 +1422,7 @@ def _file_problems(
         .where(MetadataProblem.file_id == file_id, MetadataProblem.action_id.is_(None))
         .order_by(MetadataProblem.id)
     )
-    return [_problem(row) for row in rows]
+    return _problems(session, library_id, run.id, list(rows))
 
 
 @metadata_router.get("/metadata/problems/summary")
@@ -1479,10 +1495,13 @@ def list_problems(
             )
         )
         found: dict[uuid.UUID, list[dict[str, Any]]] = {file_id: [] for file_id in ids}
-        for row in session.scalars(
-            wanted(problem).where(is_one_of(problem.file_id, ids)).order_by(problem.id)
-        ):
-            found[row.file_id].append(_problem(row))
+        rows = list(
+            session.scalars(
+                wanted(problem).where(is_one_of(problem.file_id, ids)).order_by(problem.id)
+            )
+        )
+        for row, body in zip(rows, _problems(session, library.id, run.id, rows), strict=True):
+            found[row.file_id].append(body)
         shown = {
             row.id: row
             for row in session.execute(

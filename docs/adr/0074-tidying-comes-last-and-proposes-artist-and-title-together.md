@@ -1,6 +1,6 @@
 # 0074. Tidying comes last and proposes artist and title together
 
-**Status:** Accepted
+**Status:** Accepted — extended by [0078](0078-chosen-names-go-through-the-one-artist-and-title-rewrite.md)
 **Date:** 2026-12-28
 **Deviates from specification:** No. Refines [ADR-0039](0039-the-simulator-reads-only-observed-state.md) and
 extends [ADR-0062](0062-accepting-a-match-fills-blanks-unless-told-to-replace.md)

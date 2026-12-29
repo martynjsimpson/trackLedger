@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 from trackledger.__about__ import __version__
 from trackledger.api.admission import LIBRARY_OPERATIONS, refuse_if_busy
 from trackledger.api.analysis_routes import analysis_router
+from trackledger.api.artist_routes import artist_router
 from trackledger.api.auth import (
     SESSION_COOKIE,
     AuthenticationError,
@@ -172,6 +173,7 @@ def create_app(settings: Settings, *, engine: Engine | None = None) -> FastAPI:
     app.include_router(workspace_router, prefix=API_PREFIX)
     app.include_router(job_table_router, prefix=API_PREFIX)
     app.include_router(metadata_router, prefix=API_PREFIX)
+    app.include_router(artist_router, prefix=API_PREFIX)
     return app
 
 

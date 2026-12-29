@@ -97,6 +97,8 @@ _API_WRITE_GRANTS: dict[str, str] = {
     "metadata_decision": "INSERT, UPDATE (revoked_at, revoke_reason)",
     "metadata_accept_preview": "INSERT, UPDATE (applied, skipped, confirmed_at)",
     "metadata_accept_preview_item": "INSERT, UPDATE (skip_reason)",
+    # The names the owner chose for artists (ADR-0077).
+    "artist_mapping": "INSERT, UPDATE (revoked_at, revoke_reason)",
 }
 
 
@@ -235,6 +237,11 @@ def ensure_roles(engine: Engine, settings: Settings) -> dict[str, str]:
                     "REVOKE INSERT, UPDATE ON metadata_accept_preview, "
                     f"metadata_accept_preview_item FROM {worker_ident}"
                 )
+            )
+
+        if _table_exists(connection, "artist_mapping"):
+            connection.execute(
+                text(f"REVOKE INSERT, UPDATE, DELETE ON artist_mapping FROM {worker_ident}")
             )
 
         # --- Future tables --------------------------------------------------
