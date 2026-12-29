@@ -497,7 +497,7 @@ included only if you tick its spelling.
 
 The **Matches** tab groups tracks by what they need from you. **Accept these matches** shows the exact number and a
 sample before anything is recorded; unclear matches are never included. To cover tracks you add later, save a
-**rule**, for the library or one folder. A rule only accepts matches: the changes still wait for your approval, and
+**rule**, for the library or one folder. A rule never approves anything: the changes still wait for you, and
 your own answer always wins.
 
 If nothing fits, search MusicBrainz from the track, by artist and title or by a recording's link or ID.

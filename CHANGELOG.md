@@ -24,8 +24,9 @@ changes a file.
 
 - **Back up the database first.** 0.5.4 will not start on it afterwards. Your answers, approvals, proposals and
   batch are kept.
-- **A few approvals may end at the next simulation**, where the file's format has no place for the value: an M4A
-  file cannot hold track "A1" or "05", or a tempo of 127.98. Type "5" or 128 instead.
+- **A few approvals may end at the next simulation**, where the kept file's format has no place for a value. An M4A
+  file cannot hold track "05", "A1" or a tempo of 127.98. "05" is proposed again as "5" for you to approve.
+- **Redeploy the whole stack**, not only the image: the database container now gets more shared memory.
 
 ### Added
 
@@ -40,9 +41,10 @@ changes a file.
 
 ### Good to know
 
-- A rule only accepts matches. The changes that follow still wait for your approval.
+- A rule never approves anything. The changes that follow still wait for your approval.
 - Your own answer always wins over a rule.
 - TrackLedger no longer proposes a value that the file's format has no standard place for. It says so instead.
+- A copy is no longer set aside when it alone holds a value that the kept file cannot take.
 
 ## 0.5.4 — One name for each artist
 
