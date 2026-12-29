@@ -9,6 +9,7 @@ keeps a misconfigured container from restarting forever with a misleading error.
 from __future__ import annotations
 
 import json
+import traceback
 from typing import TYPE_CHECKING
 from urllib.parse import unquote, urlsplit
 
@@ -16,7 +17,7 @@ import pytest
 
 from tests.conftest import AWKWARD_PASSWORD
 from trackledger.config import ConfigurationError, Settings, get_settings, load_settings
-from trackledger.redaction import PLACEHOLDER
+from trackledger.redaction import PLACEHOLDER, redact
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -269,6 +270,40 @@ class TestSafeSummary:
 
     def test_is_json_serialisable(self, settings: Settings) -> None:
         json.dumps(settings.safe_summary())
+
+
+class TestAcoustIDKeys:
+    """Two secrets that go into request headers (ADR-0089)."""
+
+    def test_both_are_needed_stripped_and_never_printed(
+        self, make_settings: SettingsFactory
+    ) -> None:
+        from trackledger.config import settings_as_json
+
+        settings = make_settings(
+            TRACKLEDGER_ACOUSTID_APP_KEY=" app-key-S3CRET\n", TRACKLEDGER_ACOUSTID_USER_KEY="  "
+        )
+
+        assert settings.acoustid_missing == ["TRACKLEDGER_ACOUSTID_USER_KEY"]
+        assert settings.acoustid_app_key is not None
+        assert settings.acoustid_app_key.get_secret_value() == "app-key-S3CRET"
+        assert "S3CRET" not in settings_as_json(settings) + repr(settings) + str(settings)
+        assert "S3CRET" not in redact("refused app-key-S3CRET")
+
+    @pytest.mark.parametrize("value", ["S3CRET with-space", "S3CRET\r\nInjected: 1", "S3CRETé"])
+    @pytest.mark.parametrize(
+        "variable", ["TRACKLEDGER_ACOUSTID_APP_KEY", "TRACKLEDGER_ACOUSTID_USER_KEY"]
+    )
+    def test_a_key_no_header_can_hold_is_refused_without_repeating_it(
+        self, make_settings: SettingsFactory, variable: str, value: str
+    ) -> None:
+        with pytest.raises(ConfigurationError) as raised:
+            make_settings(**{variable: value})
+
+        # What an operator reads, and what a traceback in a container log would show.
+        shown = "".join(traceback.format_exception(raised.value))
+        assert variable in str(raised.value)
+        assert "S3CRET" not in shown
 
 
 class TestGetSettings:

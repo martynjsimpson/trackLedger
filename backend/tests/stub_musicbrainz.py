@@ -1,10 +1,14 @@
-"""A MusicBrainz stand-in on the loopback interface that keeps the bytes it was sent."""
+"""A provider stand-in on the loopback interface that keeps the bytes it was sent.
+
+It answers as MusicBrainz unless a test says otherwise; AcoustID is stood in for by a second one.
+"""
 
 from __future__ import annotations
 
 import contextlib
 import http.client
 import json
+import re
 import socketserver
 import threading
 import time
@@ -41,6 +45,10 @@ class Request:
     @property
     def target(self) -> str:
         return self.raw.split(b" ", 2)[1].decode("ascii")
+
+    @property
+    def body(self) -> bytes:
+        return self.raw.split(b"\r\n\r\n", 1)[1]
 
     @property
     def query(self) -> dict[str, list[str]]:
@@ -94,6 +102,12 @@ def serve() -> Iterator[Stub]:
                 if not chunk:
                     return  # connected, then hung up without asking anything
                 raw += chunk
+            fields, _, sent = raw.partition(b"\r\n\r\n")
+            length = re.search(rb"(?i)\r\ncontent-length: *(\d+)", fields)
+            missing = int(length[1]) - len(sent) if length else 0
+            while missing > 0 and (chunk := self.request.recv(65536)):
+                raw += chunk
+                missing -= len(chunk)
             request = Request(raw, time.monotonic())
             stub.requests.append(request)
             answer = stub.answer(request)

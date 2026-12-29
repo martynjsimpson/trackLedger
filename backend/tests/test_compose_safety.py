@@ -251,6 +251,13 @@ def _pass_through(name: str, value: object) -> re.Match[str] | None:
     return re.fullmatch(rf"\$\{{{name}(?:(:?[-?])(.*))?\}}", str(value))
 
 
+#: Secrets given only to the services that use them (ADR-0089).
+ONLY_FOR = {
+    "TRACKLEDGER_ACOUSTID_APP_KEY": ("api", "metadata"),
+    "TRACKLEDGER_ACOUSTID_USER_KEY": ("api", "metadata"),
+}
+
+
 @pytest.mark.parametrize("compose", [PRODUCTION_COMPOSE, DEV_COMPOSE], ids=lambda p: p.name)
 class TestDocumentedSettingsReachTheBackend:
     """A setting the owner can put in ``.env`` but no container receives does nothing."""
@@ -265,6 +272,8 @@ class TestDocumentedSettingsReachTheBackend:
         for service in BACKEND_SERVICES:
             environment = services[service]["environment"]
             for name in sorted(documented):
+                if service not in ONLY_FOR.get(name, BACKEND_SERVICES):
+                    continue  # its absence is asserted below, for every service
                 if name in NOT_PASSED:
                     if name in environment:
                         problems.append(f"{service}: stale exception, {name} is passed")
@@ -273,6 +282,16 @@ class TestDocumentedSettingsReachTheBackend:
                 elif bool(_pass_through(name, environment[name])) == (name in fixed):
                     problems.append(f"{service}: {name} is {environment[name]!r}")
         assert not problems, "\n".join(problems)
+
+    def test_a_secret_reaches_only_the_services_that_use_it(self, compose: Path) -> None:
+        services = _services(compose)
+        assert set(ONLY_FOR) <= _documented_settings()
+        # ``env_file`` would hand a container every setting there is.
+        assert not [name for name, service in services.items() if "env_file" in service]
+        for setting, wanted in ONLY_FOR.items():
+            # Anywhere in the service, so that a build argument or command counts too.
+            given = tuple(sorted(n for n, service in services.items() if setting in str(service)))
+            assert given == wanted, setting
 
     def test_an_unset_setting_takes_the_application_default(
         self, compose: Path, monkeypatch: pytest.MonkeyPatch
