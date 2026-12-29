@@ -2,7 +2,7 @@
 
 Version: 0.5.6
 Branch: release/trackledger-0.5.6
-Status: in-progress
+Status: ready-for-release
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -66,12 +66,12 @@ Identify a track from its sound when its tags are too poor to search with, using
 
 ### WORK-073 — Identify tracks by how they sound
 Source: REQ-009
-Type: feature | Priority: medium | Status: ready
+Type: feature | Priority: medium | Status: done
 A second provider beside MusicBrainz, used only after identifiers and text have failed or conflicted, or when asked for one track. Full criteria in backlog.yml.
 
 ### WORK-038 — Bring the two bare job-handle storage keys into the namespaced store
 Source: v0.3.10
-Type: refactor | Priority: low | Status: ready
+Type: refactor | Priority: low | Status: done
 Upkeep in the same interface. Full criteria in backlog.yml.
 
 ## Decisions
