@@ -52,19 +52,6 @@ a decision — do it, reject it, or park it against a named trigger.
 
 ## Inbox / needs refinement
 
-### REQ-048
-Request ID: REQ-048
-Title: Identifying songs by sound needs an AcoustID key that only you can get
-Type: chore
-Status: needs-refinement
-Priority: medium
-Summary: AcoustID can name a track from its sound, which helps most where tags are blank. It needs two free keys: one for the application, registered once, and one for your own account. AcoustID's documentation says lookups without a user key are refused from 1 January 2027. An agent cannot register either. Should TrackLedger ship one application key for everybody, or should each person who installs it register their own?
-Notes: docs/spikes/WORK-018.md R3 and R4. The recommendation is to read both keys from environment settings first, and to ship a default application key later if you approve. WORK-073 builds on the settings, so it does not wait for this; without keys the feature stays switched off. Register at https://acoustid.org/new-application, and find the user key at https://acoustid.org/api-key.
-Work items: none yet
-Source: docs/spikes/WORK-018.md R3
-Parked since: 0.4.5
-Reviewed: 0
-
 ### REQ-046
 Request ID: REQ-046
 Title: Should saying no to a tag value apply to every copy that offers it?
@@ -222,6 +209,17 @@ Reviewed: 2 - last 0.4.5, unchanged; waiting on the question in the Summary.
 ---
 
 ## Refined requests
+
+### REQ-048
+Request ID: REQ-048
+Title: Identifying songs by sound needs an AcoustID key that only you can get
+Type: chore
+Status: refined
+Priority: medium
+Summary: AcoustID can name a track from its sound, which helps most where tags are blank. It needs two free keys: one for the application, registered once, and one for your own account. AcoustID's documentation says lookups without a user key are refused from 1 January 2027. An agent cannot register either. Each person who installs TrackLedger registers their own keys; none is shipped.
+Notes: docs/spikes/WORK-018.md R3 and R4. Decided by the owner on 2026-12-29: option B in R3, no shared application key. Both keys come from environment settings, and without them the feature stays switched off. Register at https://acoustid.org/new-application, and find the user key at https://acoustid.org/api-key.
+Work items: WORK-073
+Source: docs/spikes/WORK-018.md R3
 
 ### REQ-040
 Request ID: REQ-040

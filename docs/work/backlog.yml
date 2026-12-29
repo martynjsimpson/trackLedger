@@ -809,6 +809,7 @@ items:
       the owner and stays off without them.
     acceptance:
       - Both keys come from deployment settings, are treated as secrets and are sent as headers. Without them the page says identification by sound is not set up and everything else works.
+      - TrackLedger ships no key. The setup guide says how each person registers their own application key and finds their user key.
       - It is used only after identifiers and text have failed or conflicted, or on request for a track. It has its own switch and says that lookups are tied to the account of the user.
       - Only a compressed fingerprint and the whole duration are sent. Audio never leaves and submit is never called. Requests stay under three a second.
       - A refused key is an authentication failure and is never "no match". Tests cover AcoustID errors 14 and 21.

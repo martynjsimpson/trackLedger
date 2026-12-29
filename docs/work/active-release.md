@@ -77,7 +77,7 @@ Grouped review, sampled bulk acceptance, named rules and search by hand. Full cr
 
 ## Decisions needed
 
-None. WORK-073 (identifying tracks by sound) waits for REQ-048.
+None. REQ-048 is answered, so WORK-073 (identifying tracks by sound) can be built next.
 
 ## Out of scope
 
