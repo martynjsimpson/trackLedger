@@ -18,7 +18,8 @@ change plan.
 > TrackLedger **reads** your library: it scans it, records every file with its native tags, technical
 > properties and embedded artwork, and gives you a searchable catalogue with an issue-driven overview.
 > It works out which files are the same audio, suggests which copy to keep, and turns your decisions into a
-> plan you can review and approve. From 0.5 it can also ask MusicBrainz what a track is, if you turn that on.
+> plan you can review and approve. From 0.5 it can also ask MusicBrainz what a track is, if you turn that on,
+> and, with your own AcoustID keys, identify a track with poor tags by how it sounds.
 >
 > **Three formats are read natively:** MP3, FLAC, and M4A containing either AAC or ALAC. Each is read
 > through its own metadata vocabulary — ID3 frames, Vorbis comments, MP4 atoms — and nothing is converted.
@@ -281,10 +282,12 @@ Every setting comes from the environment, so one image serves development, CI an
 
 ### Optional
 
-| Variable       | Purpose                                                                                                                                                                      |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL` | Full connection URL, overriding the discrete `DB_*` variables. Only for an external PostgreSQL; you own the percent-encoding. Leaving it blank is the same as not setting it |
-| `VAULT_PATH`   | Reserved for release 0.7. Unused until then                                                                                                                                      |
+| Variable                        | Purpose                                                                                                                                                                      |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                  | Full connection URL, overriding the discrete `DB_*` variables. Only for an external PostgreSQL; you own the percent-encoding. Leaving it blank is the same as not setting it |
+| `TRACKLEDGER_ACOUSTID_APP_KEY`  | Your AcoustID application key. Needed, with the user key, to [identify tracks by sound](#identifying-tracks-by-how-they-sound)                                               |
+| `TRACKLEDGER_ACOUSTID_USER_KEY` | Your AcoustID user key. A different key from the application key                                                                                                             |
+| `VAULT_PATH`                    | Reserved for release 0.7. Unused until then                                                                                                                                  |
 
 The stack validates these at startup and fails with a message naming the variable you would actually edit.
 To check configuration without deploying, run `trackledger config-check` inside the API container — it prints
@@ -475,6 +478,31 @@ proposals at the next simulation. Accepting a match fills blanks, and replaces a
 The **Albums** tab finds the album for accepted tracks that have none: the earliest official album by the
 artist, or the earliest single or EP. Unclear cases wait for you to choose. Album, album artist, year, track and
 disc number are taken from one release and proposed together. An album already in the file is left alone.
+
+### Identifying tracks by how they sound
+
+For tracks whose tags are too poor to search with, TrackLedger can ask [AcoustID](https://acoustid.org) which
+recording a file sounds like. It is used when MusicBrainz cannot settle a track, or when you choose **Identify
+by sound** on one, and only while MusicBrainz is on too. Sound alone never makes a match: you decide.
+
+TrackLedger ships no key, so you need your own. The free service is for **non-commercial use** only. You need
+two **different** keys, both from acoustid.org once you have signed in:
+
+1. [Register an application](https://acoustid.org/new-application) to get the **application key**.
+2. Copy your **user key** from [your API key](https://acoustid.org/api-key).
+3. In the Portainer stack environment, set `TRACKLEDGER_ACOUSTID_APP_KEY` to the application key and
+   `TRACKLEDGER_ACOUSTID_USER_KEY` to the user key.
+4. Redeploy the stack.
+5. Turn AcoustID on from the **Metadata** page.
+
+Run the duplicate analysis first: the fingerprints it stores are what is sent, so a track it has not analysed
+cannot be identified by sound. Each request carries a fingerprint of the sound, the track's length and your two
+keys, never audio, tags, file names or folders. Lookups are tied to your AcoustID account.
+[`docs/PROVIDERS.md`](docs/PROVIDERS.md#acoustid) has the details.
+
+If AcoustID refuses a key, the **Metadata** page shows a red notice saying what it refused and when, and the
+affected tracks say they were not identified by sound. Check the setting, redeploy, then look the tracks up
+again. MusicBrainz lookups still work, and so does everything else: nothing depends on AcoustID.
 
 ### Problems in the tags you have
 
@@ -807,7 +835,7 @@ Releases are independently deployable.
 | 0.3.8     | Release verification reuse, job history, recording rules and resumable keeper acceptance                                                                      | Release candidate                                         |
 | 0.3.7     | Current-file candidates, side-by-side waveforms and clearer keeper review                                                                                     | Released                                                  |
 | 0.4       | Planning: policy simulation, action queue, projection, approvals                                                                                              | ✅ Released                                               |
-| 0.5       | Metadata: provider adapters, candidates, per-field decisions                                                                                                  | In progress                                              |
+| 0.5       | Metadata: provider adapters, candidates, per-field decisions                                                                                                  | ✅ Released                                               |
 | 0.6       | Enrichment: artwork, BPM and key analysis, quality hints                                                                                                      | Not started                                               |
 | 0.7       | Execution: backup, quarantine, tag writes, moves, recovery, rollback                                                                                          | Not started                                               |
 | 0.8       | Maintenance: scheduled ingestion, exports, optional AI                                                                                                        | Not started                                               |
