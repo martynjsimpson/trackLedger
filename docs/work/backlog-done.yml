@@ -1658,7 +1658,7 @@ items:
     done_in: ["v0.5.2"]
 
   - id: WORK-062
-    source_request: REQ-007
+    source_request: null
     source_release: v0.4.5
     title: Notice a swapped library mount when a batch is confirmed
     type: bug
