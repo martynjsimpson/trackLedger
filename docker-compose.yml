@@ -223,6 +223,9 @@ services:
       TRACKLEDGER_DB_ROLE: api
       TRACKLEDGER_API_HOST: 0.0.0.0
       TRACKLEDGER_API_PORT: 8000
+      # Secrets. Only api and metadata receive them, so not in the shared block.
+      TRACKLEDGER_ACOUSTID_APP_KEY: ${TRACKLEDGER_ACOUSTID_APP_KEY:-}
+      TRACKLEDGER_ACOUSTID_USER_KEY: ${TRACKLEDGER_ACOUSTID_USER_KEY:-}
     volumes:
       - *music-mount
       # Read-only: the API reads assets but never writes them. Writability is
@@ -305,6 +308,9 @@ services:
       <<: *backend-env
       # Reads and writes catalogue and operational data. Cannot execute DDL.
       TRACKLEDGER_DB_ROLE: worker
+      # Secrets. Only api and metadata receive them, so not in the shared block.
+      TRACKLEDGER_ACOUSTID_APP_KEY: ${TRACKLEDGER_ACOUSTID_APP_KEY:-}
+      TRACKLEDGER_ACOUSTID_USER_KEY: ${TRACKLEDGER_ACOUSTID_USER_KEY:-}
     # No music mount at all. The metadata worker has no business reading the
     # library, so it is not given the opportunity.
     volumes:

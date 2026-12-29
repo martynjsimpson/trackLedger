@@ -164,6 +164,9 @@ services:
       TRACKLEDGER_DB_ROLE: api
       TRACKLEDGER_API_HOST: 0.0.0.0
       TRACKLEDGER_API_PORT: 8000
+      # Secrets. Only api and metadata receive them, so not in the shared block.
+      TRACKLEDGER_ACOUSTID_APP_KEY: ${TRACKLEDGER_ACOUSTID_APP_KEY:-}
+      TRACKLEDGER_ACOUSTID_USER_KEY: ${TRACKLEDGER_ACOUSTID_USER_KEY:-}
     volumes:
       # Read-only, exactly as in production. The API never writes to either.
       - ./fixtures/music:/music:ro
@@ -240,6 +243,9 @@ services:
     environment:
       <<: *backend-env
       TRACKLEDGER_DB_ROLE: worker
+      # Secrets. Only api and metadata receive them, so not in the shared block.
+      TRACKLEDGER_ACOUSTID_APP_KEY: ${TRACKLEDGER_ACOUSTID_APP_KEY:-}
+      TRACKLEDGER_ACOUSTID_USER_KEY: ${TRACKLEDGER_ACOUSTID_USER_KEY:-}
     # The backend image's HEALTHCHECK probes the API's HTTP endpoint. A worker
     # serves no HTTP, so inheriting it would mark the container permanently
     # unhealthy and hide a real problem behind a false one. Worker liveness is
