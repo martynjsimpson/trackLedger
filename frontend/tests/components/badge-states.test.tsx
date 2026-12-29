@@ -121,7 +121,7 @@ describe('a file whose review has gone stale', () => {
       [`${API}/duplicates/group`]: () => json({
         group_key: 'bytes:g', relation: 'bytes', meaning: { label: 'Identical files' }, member_count: 2,
         members: [member('a', { disposition: 'keeper' }), member('b', { disposition: 'unwanted', decision_is_stale: true })],
-        recommendation: null, stale_decisions: ['b'], inheritance: [], decision_history: [],
+        recommendation: null, stale_decisions: ['b'], inheritance: [], decision_history: [], declined: [],
       }),
     });
     renderPage(<DuplicatesPage />);

@@ -185,7 +185,7 @@ describe('the drawers keep the controls beside the text they belong to (WORK-034
       [`${API}/duplicates/group`]: () => json({
         group_key: 'bytes:g', relation: 'bytes', meaning: { label: 'Identical files' }, member_count: 2,
         members: [member('a', 'keeper'), member('b', 'unwanted')], recommendation: null, stale_decisions: [],
-        inheritance: [], decision_history: [],
+        inheritance: [], decision_history: [], declined: [],
       }),
     });
     renderPage(<DuplicatesPage />);

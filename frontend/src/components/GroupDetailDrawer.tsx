@@ -5,7 +5,7 @@ import {
   Table, Text, Title, Tooltip,
 } from '@mantine/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ApiError, api, type Disposition, type GroupMember } from '../api';
+import { ApiError, api, type DeclinedValue, type Disposition, type GroupMember } from '../api';
 
 /**
  * One review group, with its members compared side by side.
@@ -107,7 +107,20 @@ function GroupBody({ groupKey }: { groupKey: string }) {
   const inherit = useMutation({
     mutationFn: ({ id, intent }: { id: string; intent: 'accepted' | 'declined' }) =>
       api.decideInheritance(id, intent),
-    onSuccess: refresh,
+    onSuccess: () => {
+      setRefusal(null);
+      refresh();
+    },
+    onError: (err) => setRefusal(err instanceof ApiError ? err : null),
+  });
+
+  const takeBack = useMutation({
+    mutationFn: (ids: string[]) => api.takeBackDeclined(ids),
+    onSuccess: () => {
+      setRefusal(null);
+      refresh();
+    },
+    onError: (err) => setRefusal(err instanceof ApiError ? err : null),
   });
 
   const recommended = data?.recommendation?.recommended_file_id ?? null;
@@ -230,6 +243,14 @@ function GroupBody({ groupKey }: { groupKey: string }) {
               members={data.members}
               onDecide={(id, intent) => inherit.mutate({ id, intent })}
               pending={inherit.isPending}
+            />
+          )}
+
+          {data.declined.length > 0 && (
+            <Declined
+              rows={data.declined}
+              onTakeBack={(ids) => takeBack.mutate(ids)}
+              pending={takeBack.isPending}
             />
           )}
 
@@ -590,7 +611,8 @@ function Inheritance({
       <Title order={5}>Metadata the keeper is missing</Title>
       <Text size="xs" c="dimmed">
         Accepting records what you want. Nothing is written to any file: simulate on the
-        Proposals page to see it as a proposed change.
+        Proposals page to see it as a proposed change. Declining covers the value from every copy
+        of this track.
       </Text>
       {rows.map((row) => (
         <Card key={row.id} withBorder radius="sm" padding="xs">
@@ -605,8 +627,8 @@ function Inheritance({
                     competing values
                   </Badge>
                 )}
-                {row.intent !== 'proposed' && (
-                  <Badge size="xs" color={row.intent === 'accepted' ? 'green' : 'gray'}>
+                {row.intent === 'accepted' && (
+                  <Badge size="xs" color="green">
                     {row.intent}
                   </Badge>
                 )}
@@ -653,6 +675,65 @@ function Inheritance({
                 </Button>
               </Group>
             )}
+          </Group>
+        </Card>
+      ))}
+    </Stack>
+  );
+}
+
+function Declined({
+  rows,
+  onTakeBack,
+  pending,
+}: {
+  rows: DeclinedValue[];
+  onTakeBack: (ids: string[]) => void;
+  pending: boolean;
+}) {
+  return (
+    <Stack gap="xs">
+      <Title order={5}>What you declined</Title>
+      <Text size="xs" c="dimmed">
+        These are not suggested for this track again, whichever copy has them. A different value
+        still is. If you take one back, it can be suggested again after the next analysis.
+      </Text>
+      {rows.map((row) => (
+        <Card key={row.ids.join()} withBorder radius="sm" padding="xs">
+          <Group justify="space-between" align="flex-start" wrap="nowrap">
+            <Group gap="xs" style={{ flex: 1, minWidth: 0 }}>
+              <Badge size="xs" variant="light">
+                {row.field}
+              </Badge>
+              {row.asset_sha256 ? (
+                <Group gap={4} wrap="nowrap">
+                  <img
+                    src={api.artworkUrl(row.asset_sha256)}
+                    alt=""
+                    width={28}
+                    height={28}
+                    style={{ borderRadius: 3, objectFit: 'cover' }}
+                  />
+                  <Text fz="xs">embedded artwork</Text>
+                </Group>
+              ) : (
+                <Text fz="xs" fw={700} style={{ overflowWrap: 'anywhere', minWidth: 0 }}>
+                  {row.value}
+                </Text>
+              )}
+            </Group>
+            {/* Every row reads "Take back", so the accessible name carries the value. */}
+            <Button
+              size="compact-xs"
+              variant="subtle"
+              color="gray"
+              loading={pending}
+              style={{ flexShrink: 0 }}
+              aria-label={`Take back ${row.field}: ${row.value ?? `image ${row.asset_sha256?.slice(0, 8) ?? ''}`}`}
+              onClick={() => onTakeBack(row.ids)}
+            >
+              Take back
+            </Button>
           </Group>
         </Card>
       ))}

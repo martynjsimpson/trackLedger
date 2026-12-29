@@ -990,9 +990,19 @@ export interface InheritanceRow {
   conflict: boolean;
   conflicting_values: { value: string; sources: string[] }[];
   rationale: string | null;
-  intent: 'proposed' | 'accepted' | 'declined';
+  intent: 'proposed' | 'accepted';
   /** False when the answer no longer matches this group; it is kept, not asked again. */
   applies: boolean;
+}
+
+export interface DeclinedValue {
+  field: string;
+  /** Null for artwork, which is identified by `asset_sha256`. */
+  value: string | null;
+  asset_sha256: string | null;
+  /** Every recorded decline of this value; taking it back needs them all. */
+  ids: string[];
+  declined_at: string;
 }
 
 export interface GroupDetail {
@@ -1007,6 +1017,7 @@ export interface GroupDetail {
   }) | null;
   stale_decisions: string[];
   inheritance: InheritanceRow[];
+  declined: DeclinedValue[];
   decision_history: {
     id: string;
     file_id: string;
@@ -2083,6 +2094,12 @@ export const api = {
     request<{ intent: string; note: string }>(`/duplicates/inheritance/${id}`, {
       method: 'POST',
       body: JSON.stringify({ intent }),
+    }),
+
+  takeBackDeclined: (ids: string[]) =>
+    request<{ revoked: number }>('/duplicates/declined/revoke', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
     }),
 
   artworkUrl: (sha256: string, thumbnail = true) =>
