@@ -15,6 +15,37 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+## 0.5.6 — Identify tracks by how they sound
+
+When a track's tags are too poor to search with, TrackLedger can ask AcoustID which recording it sounds like. This
+completes 0.5. Nothing here changes a file.
+
+### Check before upgrading
+
+- **Back up the database first.** 0.5.5 will not start on it afterwards. Your answers, approvals, proposals and
+  batch are kept.
+- **It stays off until you add two free keys.** Without them nothing else changes. The README says how to get them:
+  [Identifying tracks by how they sound](README.md#identifying-tracks-by-how-they-sound).
+
+### Added
+
+- **Identify tracks by how they sound**, with its own switch on the Metadata page. It is used only when the file's
+  own IDs and tags did not settle the track.
+- **"Identify by sound"** on a track asks for that one track.
+- **"Its sound matches too"** marks a match that the sound also supports.
+
+### Good to know
+
+- A track must have been analysed first. The fingerprint that analysis made is what is sent, with the track's
+  length. Your audio, tags and file names are not.
+- Sound alone never settles a match. Without tags that agree, it waits for you and is never accepted in bulk or by a
+  rule.
+- If AcoustID refuses a key, the page says which one. It never reports that as "no match".
+
+### Changed
+
+- A keeper batch or recording check that is running while you upgrade is still followed afterwards.
+
 ## 0.5.5 — Settle metadata in bulk
 
 Accept many matches at once, make a rule for tracks you add later, and search MusicBrainz yourself. Nothing here
