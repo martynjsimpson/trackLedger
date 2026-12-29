@@ -176,6 +176,15 @@ CASES: list[tuple[str | None, str | None, dict[str, Any], Any]] = [
     ("A feat. B &", "T", {}, R),
     ("A feat. Sammy Davis Jr.", "T", {}, ("A", "T (feat. Sammy Davis Jr.)")),
     ("Malcolm X feat. B", "T", {}, ("Malcolm X", "T (feat. B)")),
+    ("A", "T (feat. B) (feat. C)", {}, ("A", "T (feat. B & C)")),
+    ("Chase & Status ft. Plan B", "T", {}, ("Chase & Status", "T (feat. Plan B)")),
+    ("米津玄師", "打上花火(feat.DAOKO)", {}, ("米津玄師", "打上花火 (feat. DAOKO)")),
+    ("米津玄師", "打上花火 ft.DAOKO", {}, R),
+    ("IU", "에잇 (Prod. & Feat. SUGA of BTS)", {}, R),
+    ("Shakira con Maluma", "T", {}, N),
+    ("A", "A Feat for Crows", {}, N),
+    ("A", "T ft. B Radio Version", {}, R),
+    ("A", "T1 feat. B / T2", {}, R),
 ]
 
 

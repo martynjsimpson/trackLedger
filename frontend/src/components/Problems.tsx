@@ -189,7 +189,10 @@ function Listed({
   if (data && page > Math.max(1, data.pages)) setPage(Math.max(1, data.pages));
   // The table may be a screen above on a phone.
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.scrollIntoView?.({ block: 'nearest' }), []);
+  useEffect(() => {
+    // Braces: Chrome returns a promise here, and React would call it when closing.
+    heading.current?.scrollIntoView?.({ block: 'nearest' });
+  }, []);
 
   return (
     <Stack gap="sm">

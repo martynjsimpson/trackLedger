@@ -198,7 +198,8 @@ def filename_problem(
     ``known`` says whether the key of a name is another track's artist.
     """
     stem = path.rsplit("/", 1)[-1].rsplit(".", 1)[0].replace("_", " ")
-    stem = re.sub(r"^\s*\d{1,3}\s*[-._)\]]\s*", "", stem)
+    # A track number, or a side of a record such as "A - " or "B2 - ".
+    stem = re.sub(r"^\s*(?:\d{1,3}\s*[-._)\]]\s*|[a-h]\d{0,2}\s+-\s+)", "", stem, flags=re.I)
     parts = [part.strip() for part in stem.split(" - ")]
     if len(parts) == 3 and is_version(parts[2]):
         parts = parts[:2]
