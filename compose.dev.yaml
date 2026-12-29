@@ -102,6 +102,8 @@ x-hardening: &hardening
 services:
   db:
     image: postgres:16
+    # Docker's 64 MB runs out when PostgreSQL shares a large hash between workers.
+    shm_size: 256m
     security_opt:
       - no-new-privileges:true
     # PostgreSQL's entrypoint starts as root and drops to the postgres user, so
