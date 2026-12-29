@@ -3,7 +3,7 @@
 The outside services TrackLedger can contact, what it sends them, and the terms their data comes under. A provider
 is listed here only once TrackLedger uses it.
 
-Terms last checked: 2026-12-28. This is a reading of published pages, not legal advice.
+Terms last checked: MusicBrainz 2026-12-28, AcoustID 2026-12-29. This is a reading of published pages, not legal advice.
 
 ## MusicBrainz
 
@@ -62,3 +62,59 @@ needs it.
 
 TrackLedger names MusicBrainz beside what came from it and links to the entry, although CC0 does not require it.
 No account or key is needed.
+
+## AcoustID
+
+A free service that recognises a recording by how it sounds. TrackLedger uses it for tracks whose tags are too poor to
+search with. It answers with MusicBrainz recording IDs only; everything shown about them comes from MusicBrainz.
+
+**Not set up until you add two keys, and then off until you turn it on.** It has its own switch on the Metadata page.
+TrackLedger ships no key. AcoustID is used only while MusicBrainz is on too.
+
+### Keys
+
+| Key | Setting | Where it comes from |
+|---|---|---|
+| Application key | `TRACKLEDGER_ACOUSTID_APP_KEY` | Sign in at acoustid.org and [register an application](https://acoustid.org/new-application) |
+| User key | `TRACKLEDGER_ACOUSTID_USER_KEY` | Sign in at acoustid.org and open [your API key](https://acoustid.org/api-key) |
+
+They are different keys and both are needed: from 1 January 2027 AcoustID refuses lookups without a user key. They are
+treated as passwords: never shown, never logged, and sent only in request headers, never in an address.
+
+### What is sent
+
+Only `api.acoustid.org` is contacted, over HTTPS, and only while a lookup you started is running or a search by hand is
+waiting.
+
+| Sent | When |
+|---|---|
+| A compressed fingerprint of at most the first two minutes | Identifiers and text did not leave exactly one match, or you asked for one track to be identified by sound |
+| The track's whole duration, in seconds | With every fingerprint |
+| Your two keys | Every request |
+| TrackLedger's name, version and project address | Every request |
+
+A fingerprint is a list of numbers describing the sound. It cannot be played. It is made from the one the analysis
+already stored, so a track must have been analysed first.
+
+**Never sent:** audio, tags, file names, folder names or paths, or anything about your NAS. TrackLedger never submits
+anything to AcoustID's database.
+
+**Lookups are tied to your AcoustID account**, because they carry your user key. AcoustID also sees your internet
+address. When last checked, it kept daily counts for 90 days and server logs for 14
+([privacy](https://acoustid.org/privacy)).
+
+### Limits
+
+AcoustID allows about three requests a second for each user ([rules](https://acoustid.org/webservice)). TrackLedger
+makes at most two and a half, however many workers run. If AcoustID stays busy for five minutes, or refuses a key,
+the lookup carries on without it and the tracks concerned say so. Answers are kept for as long as MusicBrainz's are.
+
+### Licence
+
+| Data | Licence | Used |
+|---|---|---|
+| Which MusicBrainz recordings a fingerprint belongs to | [CC0](https://acoustid.org/license): free to use and keep, no credit required | Yes |
+| Other fingerprints and metadata in the database | [CC BY-SA 3.0](https://acoustid.org/license): credit, share alike | Never requested |
+
+The free service is for **non-commercial use only**. Anyone using TrackLedger commercially needs their own arrangement
+with AcoustID.

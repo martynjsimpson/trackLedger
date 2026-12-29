@@ -1,6 +1,6 @@
 # 0082. The strength of a match is one of three named reasons, not a score
 
-**Status:** Accepted
+**Status:** Accepted — extended by [0088](0088-sound-alone-never-settles-a-match.md)
 **Date:** 2026-12-28
 **Deviates from specification:** No. Applies [ADR-0057](0057-a-match-is-judged-by-comparison-never-by-the-provider-score.md) to review
 
