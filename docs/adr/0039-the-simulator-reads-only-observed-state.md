@@ -1,6 +1,6 @@
 # 0039. The simulator and duplicate analysis read observed state, and only later work reads the projection
 
-**Status:** Accepted — refined by [0052](0052-moves-are-planned-from-a-preview-and-give-way-to-removals.md)
+**Status:** Accepted — refined by [0052](0052-moves-are-planned-from-a-preview-and-give-way-to-removals.md), [0074](0074-tidying-comes-last-and-proposes-artist-and-title-together.md)
 **Date:** 2026-12-27
 **Deviates from specification:** No — settles what "subsequent metadata analysis" means in PLAN-06
 

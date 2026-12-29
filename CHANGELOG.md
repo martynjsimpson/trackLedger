@@ -15,6 +15,35 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+## 0.5.3 — Find what is wrong with your tags
+
+A simulation now also checks the tags you already have, and proposes one tidy form for featured artists and
+versions. It asks nobody, so it works with MusicBrainz off. Nothing here changes a file.
+
+### Check before upgrading
+
+- **Back up the database first.** 0.5.2 will not start on it afterwards. Your answers, approvals, proposals and
+  batch are kept.
+- **Expect many new proposals** if your library has featured artists or versions written in different ways. They
+  wait for your approval. To have none, turn **Credit tidying** off on the Problems tab before you simulate.
+- Simulations read every track now, so they take about twice as long.
+
+### Added
+
+- **A Problems tab on Metadata.** It counts and lists stand-in values such as "Track 01", damaged text,
+  impossible numbers, values that disagree with the file name or a copy, and names spelled several ways. Each
+  gives its reason, and the counts show what your approved changes would leave.
+- **Tidy credits.** "David Guetta Ft. Sia" with "Titanium - Radio Edit" becomes "David Guetta" with "Titanium
+  (feat. Sia) (Radio Edit)". Both changes are one proposal. Filter by **Tidied credit** to approve them together.
+- **Featured artist unclear**: a credit that cannot be read safely is listed for you, never proposed.
+
+### Good to know
+
+- Joint credits are left alone: "Simon & Garfunkel" and "Earth, Wind & Fire" stay as they are. Someone is moved
+  to the title only if the tag says "feat." or a match you accepted does.
+- An unusual name is not called wrong, and different spellings are listed but never merged.
+- What you typed or locked is never tidied.
+
 ## 0.5.2 — Find the missing albums
 
 For a track whose match you accepted and which has no album, TrackLedger now finds the earliest real release:

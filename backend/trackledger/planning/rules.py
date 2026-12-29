@@ -16,6 +16,7 @@ __all__ = [
     "RECORDING_FIELDS",
     "RELEASE_FIELDS",
     "RULE_MODELS",
+    "CreditFormat",
     "DuplicateEligibility",
     "KeeperRanking",
     "MetadataPreference",
@@ -57,6 +58,13 @@ class MetadataPreference(_Rules):
     artwork: Literal["fill_when_absent"]
     artwork_choice: Literal["front-cover-then-largest-v1"]
     max_competing_values: int = Field(ge=1)
+
+
+class CreditFormat(_Rules):
+    """Whether featured artists and versions are tidied (ADR-0075)."""
+
+    mode: Literal["feat_in_title", "keep"]
+    engine: Literal[1] = 1
 
 
 class PathNaming(_Rules):
@@ -111,6 +119,7 @@ RULE_MODELS: dict[PolicyKind, type[_Rules]] = {
     PolicyKind.KEEPER_RANKING: KeeperRanking,
     PolicyKind.METADATA_PREFERENCE: MetadataPreference,
     PolicyKind.PATH_NAMING: PathNaming,
+    PolicyKind.CREDIT_FORMAT: CreditFormat,
 }
 
 
@@ -184,3 +193,5 @@ def default_rules(kind: PolicyKind, settings: Settings) -> dict[str, Any]:
             }
         case PolicyKind.PATH_NAMING:
             return {"schema": 1, "mode": "preserve"}
+        case PolicyKind.CREDIT_FORMAT:
+            return {"schema": 1, "mode": "feat_in_title", "engine": 1}

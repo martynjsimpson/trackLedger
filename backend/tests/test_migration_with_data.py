@@ -22,6 +22,14 @@ from sqlalchemy.orm import sessionmaker
 
 from tests.planning_catalogue import pair_of_copies
 from tests.test_batches import approve_everything
+from tests.test_planning_tidying import (
+    accepted,
+    chosen_album,
+    counted,
+    current,
+    tidying,
+    typed,
+)
 from trackledger.analysis.reservations import acquire, release
 from trackledger.catalogue.scanner import Scanner
 from trackledger.config import load_settings
@@ -36,11 +44,11 @@ from trackledger.persistence.analysis import (
 from trackledger.persistence.catalogue import File, FileRevision, Library, ScanMode
 from trackledger.persistence.enrichment import MetadataDecision
 from trackledger.persistence.library import ensure_library
-from trackledger.persistence.planning import ActionDecision, Batch, DecisionVerb, Verdict
+from trackledger.persistence.planning import Action, ActionDecision, Batch, DecisionVerb, Verdict
 from trackledger.persistence.schema import alembic_config, current_revision, expected_head
 from trackledger.planning.batches import assemble
 from trackledger.planning.decisions import confirm_preview, create_preview, decide
-from trackledger.planning.policies import save_template
+from trackledger.planning.policies import ensure_policies, save_template
 from trackledger.planning.previews import create_preview as create_preview_of_paths
 from trackledger.planning.rules import default_template
 
@@ -360,7 +368,55 @@ class TestUpgradeFrom051:
         for row in after[0]:
             assert row.pop("release_id") is None
         assert after == before
+        # As ``trackledger migrate`` does after upgrading.
+        with catalogue.factory.begin() as session:
+            library = session.get_one(Library, catalogue.library_id)
+            ensure_policies(session, library, catalogue.settings)
         catalogue.run()
         with catalogue.factory() as session:
             counted = album_counts(session, catalogue.library_id)
         assert {state: n for state, n in counted.items() if n} == {"to_find": 1}
+
+
+class TestUpgradeFrom052:
+    def test_every_approval_still_counts_once_credits_are_tidied(
+        self, catalogue: Catalogue, test_database_url: str
+    ) -> None:
+        # One approval of each class, each on a track whose credit could be tidied.
+        keeper = catalogue.file("a/keeper.mp3", artist="A feat. B", title="T", genre="Dub")
+        catalogue.group(keeper, catalogue.file("a/copy.mp3", artist="A feat. B", title="T"))
+        other = catalogue.file("c/keeper.mp3", artist="C feat. D", title="U", album="L")
+        catalogue.group(
+            other, catalogue.file("c/copy.mp3", artist="C feat. D", title="U", genre="House")
+        )
+        typed_track = catalogue.file("typed.mp3", artist="E ft. F", title="V")
+        typed(catalogue, typed_track, "artist", "E feat. G")
+        matched = catalogue.file("matched.mp3", artist="H feat. I", title="Old")
+        accepted(catalogue, matched, [("H", " feat. "), ("I", "")], title="New")
+        album = catalogue.file("album.mp3", artist="J feat. K", title="W")
+        chosen_album(catalogue, album, "Chosen")
+        tidying(catalogue, False)
+        catalogue.run()
+        approve_everything(catalogue)
+        approved = counted(catalogue)
+        with catalogue.factory() as session:
+            classes = {
+                (a.type, a.facet, a.evidence_class)
+                for a in session.scalars(select(Action).where(Action.id.in_(approved)))
+            }
+        assert {kind for kind, _facet, _class in classes} == {"quarantine_file", "set_tag_fields"}
+        assert {"owner_typed", "metadata_match"} <= {c for _kind, _facet, c in classes}
+        assert {"genre", "artist", "title", "release"} <= {facet for _kind, facet, _ in classes}
+        config = alembic_config(test_database_url)
+
+        alembic_command.downgrade(config, "0015")
+        alembic_command.upgrade(config, "head")
+        with catalogue.factory.begin() as session:
+            library = session.get_one(Library, catalogue.library_id)
+            ensure_policies(session, library, catalogue.settings)
+        assert counted(catalogue) == approved
+        catalogue.run()
+
+        assert counted(catalogue) == approved
+        # Tidying did run: the album change does not touch the credit beside it.
+        assert album[0] in {a.target_file_id for a in current(catalogue) if a.facet == "credit"}

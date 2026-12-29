@@ -470,6 +470,48 @@ export interface MetadataDetail {
   asked: { artist: string | null; title: string | null; duration_seconds: number | null } | null;
   candidates: MetadataCandidate[];
   album: AlbumDetail | null;
+  problems: MetadataProblem[];
+}
+
+export type ProblemKind = 'placeholder' | 'malformed' | 'conflicting' | 'spelled' | 'credit';
+
+export interface MetadataProblem {
+  field: string;
+  kind: ProblemKind;
+  reason: string;
+  reason_text: string;
+  value: string | null;
+  other: string | null;
+  other_file_id: string | null;
+}
+
+export interface ProblemSummary {
+  /** In tracks. */
+  kinds: Record<ProblemKind, { now: number; once_approved: number }>;
+  simulated_at: string | null;
+  behind: boolean;
+}
+
+export type ProblemView = 'now' | 'approved';
+
+export interface ProblemPage {
+  total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+  files: {
+    file_id: string;
+    relative_path: string;
+    artist: string | null;
+    title: string | null;
+    problems: MetadataProblem[];
+  }[];
+}
+
+export interface CreditFormat {
+  mode: 'feat_in_title' | 'keep';
+  version: number;
+  approvals_resting: number;
 }
 
 /** Which state of the catalogue is shown: what is on disk, or a projection. */
@@ -1021,7 +1063,7 @@ export interface GroupFilter {
 
 export type ActionType = 'quarantine_file' | 'set_tag_fields' | 'set_artwork';
 export type EvidenceClass = 'bytes' | 'payload' | 'decoded' | 'owner_confirmed' | 'rule_accepted'
-  | 'metadata_match' | 'owner_typed';
+  | 'metadata_match' | 'owner_typed' | 'credit_format';
 export type Confidence = 'proven' | 'confirmed' | 'rule_accepted';
 export type Verdict = 'approved' | 'rejected';
 export type BulkVerb = 'approve' | 'reject' | 'revoke';
@@ -1462,6 +1504,15 @@ export const api = {
     request<MetadataDetail>(`/metadata/files/${fileId}/answers/${answerId}/still-right`, {
       method: 'POST',
       body: JSON.stringify({ revision_id: revisionId }),
+    }),
+  problemSummary: () => request<ProblemSummary>('/metadata/problems/summary'),
+  problems: (filter: { kind: ProblemKind; view: ProblemView; search: string; page: number }) =>
+    request<ProblemPage>(`/metadata/problems${query(filter)}`),
+  creditFormat: () => request<CreditFormat>('/metadata/credit-format'),
+  saveCreditFormat: (mode: CreditFormat['mode'], expectedVersion: number) =>
+    request<CreditFormat>('/metadata/credit-format', {
+      method: 'PUT',
+      body: JSON.stringify({ mode, expected_version: expectedVersion }),
     }),
   albumSummary: () => request<AlbumSummary>('/metadata/albums/summary'),
   albums: (filter: { state: AlbumState; search: string; page: number; page_size: number }) =>

@@ -29,7 +29,7 @@ class Catalogue:
     factory: sessionmaker[Any]
     library_id: uuid.UUID
 
-    def file(self, path: str, **tags: str) -> tuple[uuid.UUID, uuid.UUID]:
+    def file(self, path: str, **tags: str | None) -> tuple[uuid.UUID, uuid.UUID]:
         with self.factory.begin() as session:
             record = File(
                 library_id=self.library_id,

@@ -36,6 +36,7 @@ __all__ = [
     "Suggestion",
     "Unit",
     "UnitResult",
+    "copy_sets",
     "evaluate_unit",
     "evidence_fingerprint",
 ]
@@ -135,13 +136,16 @@ class Unit:
 
 @dataclass(frozen=True, slots=True)
 class Rules:
-    """The three rule sets that govern a proposal, with their version ids."""
+    """The rule sets that govern a proposal, with their version ids."""
 
     library_id: UUID
     policy_ids: tuple[UUID, ...]
     eligibility: Mapping[str, Any]
     ranking: Mapping[str, Any]
     metadata: Mapping[str, Any]
+    #: Set while credits are tidied. Kept out of ``policy_ids``, which every other
+    #: proposal is tied to (ADR-0075).
+    credit_policy_id: UUID | None = None
 
 
 @dataclass(slots=True)
@@ -1022,6 +1026,18 @@ def _from_answers(
         actions += proposals
         result.held += [(code, f"file:{file_id}") for code in held]
     return actions
+
+
+def copy_sets(unit: Unit) -> list[list[UUID]]:
+    """The files of each set of identical copies; a confirmed pair is not one.
+
+    A file that has changed since it was compared may no longer be identical.
+    """
+    return [
+        [m.candidate.file_id for m in group.members if m.is_up_to_date]
+        for group in _settlement_sets(unit)
+        if group.pair_class is None
+    ]
 
 
 def evaluate_unit(unit: Unit, rules: Rules) -> UnitResult:

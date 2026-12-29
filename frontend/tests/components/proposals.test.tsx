@@ -287,3 +287,27 @@ describe('a simulation that failed', () => {
     expect(await screen.findByRole('button', { name: 'Review Music/a1.flac' })).toBeTruthy();
   });
 });
+
+it.each([
+  ['an accepted match', { recording_id: 'm1', url: 'https://musicbrainz.org/recording/m1' }, 1],
+  ['no match', undefined, 0],
+])('warns that rejecting a tidied credit turns down a spelling, with %s', async (_, match, shown) => {
+  routes({
+    [`${API}/actions/a1`]: () =>
+      json(detail({
+        facet: 'credit', evidence_class: 'credit_format', confidence: 'rule_accepted',
+        evidence: { match },
+        changes: [
+          { field: 'artist', before: 'A feat. B', after: 'A' },
+          { field: 'title', before: 'T', after: 'T (feat. B)' },
+        ],
+      })),
+  });
+  renderWithProviders(<ProposalsPage />);
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Review Music/a1.flac' }));
+  const drawer = within(await screen.findByRole('dialog'));
+
+  expect(await drawer.findByText(/Evidence: Tidied credit/)).toBeTruthy();
+  expect(drawer.queryAllByText(/Rejecting it turns that down too/)).toHaveLength(shown);
+});

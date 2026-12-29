@@ -1,7 +1,7 @@
 """Appending and loading rule-set versions.
 
-The migration task writes here, and the API appends the owner's naming template
-(ADR-0049). The worker cannot write.
+The migration task writes here, and the API appends what the owner saves: the naming
+template and the credit format (ADR-0049, ADR-0075). The worker cannot write.
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ class PolicyError(RuntimeError):
 
 
 class TemplateChangedError(RuntimeError):
-    """The saved template is not the version the owner was editing."""
+    """The saved template or other rule set is not the version the owner was editing."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,20 +91,23 @@ def append_policy_version(
 
 
 def save_template(
-    session: Session, library_id: UUID, rules: dict[str, Any], expected_version: int
+    session: Session,
+    library_id: UUID,
+    rules: dict[str, Any],
+    expected_version: int,
+    *,
+    kind: PolicyKind = PolicyKind.PATH_NAMING,
 ) -> Policy:
-    """Append the owner's naming template. No proposal is produced under it.
+    """Append a version the owner saved: the naming template, or with ``kind`` another.
 
     Raises:
         TemplateChangedError: Another version has been saved since ``expected_version``.
     """
-    current = current_policies(session, library_id).get(PolicyKind.PATH_NAMING)
+    current = current_policies(session, library_id).get(kind)
     if current is None or current.version != expected_version:
         raise TemplateChangedError
     try:
-        return append_policy_version(
-            session, library_id, PolicyKind.PATH_NAMING, rules, source="owner"
-        )
+        return append_policy_version(session, library_id, kind, rules, source="owner")
     except IntegrityError as exc:
         # The unique version: someone else appended between the read and the insert.
         raise TemplateChangedError from exc

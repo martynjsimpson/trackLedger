@@ -11,10 +11,12 @@ import { FileControls } from '../components/FileControls';
 import { LookupDialog } from '../components/LookupDialog';
 import { MetadataTrackDrawer } from '../components/MetadataTrackDrawer';
 import { MetricCard } from '../components/MetricCard';
+import { Problems } from '../components/Problems';
 import {
   asPlayable, reasonWords, recordingName, STATE_LABEL, useMetadataSummary,
 } from '../components/metadataText';
 import { filename } from '../playback/describe';
+import type { CatalogueTarget } from './CataloguePage';
 
 /** What MusicBrainz said about the tracks, and the owner's answers. Nothing here changes a file. */
 
@@ -23,13 +25,14 @@ const STATES = Object.keys(STATE_LABEL) as MetadataState[];
 export function MetadataPage({
   initialFile = null,
   onOpenProposals,
+  onOpenCatalogue,
 }: {
   initialFile?: string | null;
   onOpenProposals?: (proposalId?: string) => void;
+  onOpenCatalogue?: (target: CatalogueTarget) => void;
 }) {
   const client = useQueryClient();
   const summary = useMetadataSummary();
-  const [state, setState] = useState<MetadataState>('not_looked_up');
   const [open, setOpen] = useState<string | null>(initialFile);
   const enable = useMutation({
     mutationFn: ({ key, enabled }: { key: string; enabled: boolean }) =>
@@ -48,6 +51,8 @@ export function MetadataPage({
       void client.invalidateQueries({ queryKey: ['metadata-file'] });
       void client.invalidateQueries({ queryKey: ['album-summary'] });
       void client.invalidateQueries({ queryKey: ['albums'] });
+      void client.invalidateQueries({ queryKey: ['metadata-problems'] });
+      void client.invalidateQueries({ queryKey: ['metadata-problem-summary'] });
     }
     seen.current = changed;
   }, [changed, client]);
@@ -97,42 +102,14 @@ export function MetadataPage({
 
       {data?.lookup && <Running lookup={data.lookup} />}
 
-      {data && (enabled || hasResults) && (
-        <>
-          <Alert color="blue">
-            Your answers become proposals at the next simulation. Nothing here changes a file.
-          </Alert>
-          <Tabs defaultValue="tracks" keepMounted={false}>
-            <Tabs.List mb="md">
-              <Tabs.Tab value="tracks">Tracks</Tabs.Tab>
-              <Tabs.Tab value="albums">Albums</Tabs.Tab>
-            </Tabs.List>
-            <Tabs.Panel value="tracks">
-              <Stack gap="md">
-                <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="md">
-                  {STATES.map((key) => (
-                    <MetricCard
-                      key={key}
-                      metric={{
-                        key,
-                        label: STATE_LABEL[key],
-                        state: 'ok',
-                        count: data.counts[key],
-                        detail: null,
-                        filter: key,
-                      }}
-                      onOpen={() => setState(key)}
-                    />
-                  ))}
-                </SimpleGrid>
-                <Tracks key={state} state={state} summary={data} onOpen={setOpen} />
-              </Stack>
-            </Tabs.Panel>
-            <Tabs.Panel value="albums">
-              <Albums summary={data} onOpen={setOpen} onOpenProposals={onOpenProposals} />
-            </Tabs.Panel>
-          </Tabs>
-        </>
+      {data && (
+        <Sections
+          summary={data}
+          looked={enabled || hasResults}
+          onOpen={setOpen}
+          onOpenProposals={onOpenProposals}
+          onOpenCatalogue={onOpenCatalogue}
+        />
       )}
 
       {enabled && (
@@ -151,6 +128,75 @@ export function MetadataPage({
         onOpenProposals={onOpenProposals}
       />
     </Stack>
+  );
+}
+
+function Sections({
+  summary,
+  looked,
+  onOpen,
+  onOpenProposals,
+  onOpenCatalogue,
+}: {
+  summary: MetadataSummary;
+  /** There are lookups to show, or one can be started. */
+  looked: boolean;
+  onOpen: (fileId: string) => void;
+  onOpenProposals?: (proposalId?: string) => void;
+  onOpenCatalogue?: (target: CatalogueTarget) => void;
+}) {
+  // Until a tab is picked, turning the provider on brings the tracks forward.
+  const [picked, setPicked] = useState<string | null>(null);
+  const [state, setState] = useState<MetadataState>('not_looked_up');
+
+  return (
+    <>
+      <Alert color="blue">
+        Your answers become proposals at the next simulation. Nothing here changes a file.
+      </Alert>
+      <Tabs
+        value={picked ?? (looked ? 'tracks' : 'problems')}
+        onChange={setPicked}
+        keepMounted={false}
+      >
+        <Tabs.List mb="md">
+          {looked && <Tabs.Tab value="tracks">Tracks</Tabs.Tab>}
+          {looked && <Tabs.Tab value="albums">Albums</Tabs.Tab>}
+          <Tabs.Tab value="problems">Problems</Tabs.Tab>
+        </Tabs.List>
+        <Tabs.Panel value="tracks">
+          <Stack gap="md">
+            <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="md">
+              {STATES.map((key) => (
+                <MetricCard
+                  key={key}
+                  metric={{
+                    key,
+                    label: STATE_LABEL[key],
+                    state: 'ok',
+                    count: summary.counts[key],
+                    detail: null,
+                    filter: key,
+                  }}
+                  onOpen={() => setState(key)}
+                />
+              ))}
+            </SimpleGrid>
+            <Tracks key={state} state={state} summary={summary} onOpen={onOpen} />
+          </Stack>
+        </Tabs.Panel>
+        <Tabs.Panel value="albums">
+          <Albums summary={summary} onOpen={onOpen} onOpenProposals={onOpenProposals} />
+        </Tabs.Panel>
+        <Tabs.Panel value="problems">
+          <Problems
+            onOpen={onOpen}
+            onOpenProposals={onOpenProposals && (() => onOpenProposals())}
+            onOpenCatalogue={onOpenCatalogue}
+          />
+        </Tabs.Panel>
+      </Tabs>
+    </>
   );
 }
 

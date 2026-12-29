@@ -90,6 +90,8 @@ EXPECTED_TABLES = {
     "metadata_accept_preview",
     "metadata_accept_preview_item",
     "metadata_album",
+    # release 0.5.3 — what a simulation found wrong with the tags
+    "metadata_problem",
 }
 
 

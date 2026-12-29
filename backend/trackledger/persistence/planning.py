@@ -16,6 +16,7 @@ from sqlalchemy import (
     BigInteger,
     CheckConstraint,
     ForeignKey,
+    Identity,
     Index,
     Integer,
     SmallInteger,
@@ -43,6 +44,7 @@ __all__ = [
     "DecisionSource",
     "DecisionVerb",
     "EvidenceClass",
+    "MetadataProblem",
     "PathPreview",
     "PathPreviewClash",
     "PathPreviewItem",
@@ -58,12 +60,13 @@ __all__ = [
 
 
 class PolicyKind(StrEnum):
-    """The four kinds of rule set (PLAN-02)."""
+    """The kinds of rule set (PLAN-02)."""
 
     DUPLICATE_ELIGIBILITY = "duplicate_eligibility"
     KEEPER_RANKING = "keeper_ranking"
     METADATA_PREFERENCE = "metadata_preference"
     PATH_NAMING = "path_naming"
+    CREDIT_FORMAT = "credit_format"
 
 
 class PathStatus(StrEnum):
@@ -117,6 +120,8 @@ class EvidenceClass(StrEnum):
     #: From the owner's answers about one file, not from copies (ADR-0060).
     METADATA_MATCH = "metadata_match"
     OWNER_TYPED = "owner_typed"
+    #: Tags rewritten into one form by a rule (ADR-0074).
+    CREDIT_FORMAT = "credit_format"
 
 
 class Verdict(StrEnum):
@@ -549,3 +554,43 @@ class PathPreviewClash(Base):
     place: Mapped[str] = mapped_column(String(4096), nullable=False)
     member_count: Mapped[int] = mapped_column(Integer, nullable=False)
     members: Mapped[list[Any]] = mapped_column(JsonDict, nullable=False)
+
+
+class MetadataProblem(Base):
+    """One thing wrong with one value, as a simulation found it (ADR-0070)."""
+
+    __tablename__ = "metadata_problem"
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('conflicting', 'credit', 'malformed', 'placeholder', 'spelled')",
+            name="kind_is_known",
+        ),
+        Index("ix_metadata_problem_library_id", "library_id", "run_id", "kind", "file_id"),
+        Index("ix_metadata_problem_run_id", "run_id"),
+        Index("ix_metadata_problem_file_id", "file_id"),
+        Index("ix_metadata_problem_revision_id", "revision_id"),
+        Index("ix_metadata_problem_action_id", "action_id"),
+        Index("ix_metadata_problem_other_file_id", "other_file_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    library_id: Mapped[UUID] = mapped_column(
+        ForeignKey("library.id", ondelete="CASCADE"), nullable=False
+    )
+    run_id: Mapped[UUID] = mapped_column(
+        ForeignKey("simulation_run.id", ondelete="CASCADE"), nullable=False
+    )
+    file_id: Mapped[UUID] = mapped_column(ForeignKey("file.id", ondelete="CASCADE"), nullable=False)
+    revision_id: Mapped[UUID] = mapped_column(
+        ForeignKey("file_revision.id", ondelete="CASCADE"), nullable=False
+    )
+    #: Set when the value is one a proposal would write.
+    action_id: Mapped[UUID | None] = mapped_column(ForeignKey("action.id", ondelete="CASCADE"))
+    field: Mapped[str] = mapped_column(String(32), nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    reason: Mapped[str] = mapped_column(String(32), nullable=False)
+    value: Mapped[str | None] = mapped_column(Text)
+    other: Mapped[str | None] = mapped_column(Text)
+    other_file_id: Mapped[UUID | None] = mapped_column(ForeignKey("file.id", ondelete="SET NULL"))
+    #: How many tracks have the other spelling.
+    other_tracks: Mapped[int | None] = mapped_column(Integer)

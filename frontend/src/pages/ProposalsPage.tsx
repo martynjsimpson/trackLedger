@@ -101,11 +101,13 @@ function startingFilters(initial: WorkspaceTarget['filters']): Filters {
 }
 
 const FACETS = [
-  'state', 'release', 'artwork', 'artist', 'title', 'genre', 'bpm', 'musical_key', 'comment',
+  'state', 'release', 'artwork', 'credit', 'artist', 'title', 'genre', 'bpm', 'musical_key', 'comment',
 ];
 
-const facetLabel = (value: string) =>
-  value === 'state' ? 'Whether a copy stays' : fieldLabel(value);
+const facetLabel = (value: string) => {
+  if (value === 'state') return 'Whether a copy stays';
+  return value === 'credit' ? EVIDENCE_LABEL.credit_format : fieldLabel(value);
+};
 
 const CONFLICT_WORDS: Record<string, string> = {
   competing_values: 'would set the same thing on a file differently',

@@ -43,6 +43,7 @@ from trackledger.persistence.planning import (
     PathPreviewClash,
     PathPreviewItem,
     Policy,
+    PolicyKind,
 )
 from trackledger.planning import previews
 from trackledger.planning.policies import TemplateChangedError, save_template
@@ -132,7 +133,7 @@ class TestTemplate:
         assert {e["status"] for e in good["examples"]} == {"moves", "no_title"}
         assert (bad["valid"], bad["examples"], bad["problems"][0]["position"]) == (False, [], 0)
         assert [p["code"] for p in misshapen["problems"]] == ["invalid_value"]
-        assert count(catalogue, Policy) == 4
+        assert count(catalogue, Policy) == len(PolicyKind)
 
     @pytest.mark.parametrize(
         ("method", "url"), [("put", "/naming/template"), ("post", "/naming/previews")]
@@ -149,7 +150,7 @@ class TestTemplate:
 
         assert (refused.status_code, refused.json()["code"]) == (422, "invalid_template")
         assert [p["code"] for p in refused.json()["problems"]] == ["reserved_place"]
-        assert (count(catalogue, Policy), count(catalogue, PathPreview)) == (4, 0)
+        assert (count(catalogue, Policy), count(catalogue, PathPreview)) == (len(PolicyKind), 0)
 
     def test_saving_over_a_version_you_did_not_see_is_refused(self, client: TestClient) -> None:
         first = save(client, custom("", "{title}"), 1)

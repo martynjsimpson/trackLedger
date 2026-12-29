@@ -55,9 +55,10 @@ function Body({ kind, search, onClose }: { kind: Kind; search: string; onClose: 
     mutationFn: ({ id, count }: { id: string; count: number }) => api.confirmAccept(id, count),
     onSettled: () =>
       Promise.all(
-        ['metadata-summary', 'metadata-files', 'metadata-file', 'album-summary', 'albums'].map(
-          (key) => client.invalidateQueries({ queryKey: [key] }),
-        ),
+        [
+          'metadata-summary', 'metadata-files', 'metadata-file', 'album-summary', 'albums',
+          'metadata-problems', 'metadata-problem-summary',
+        ].map((key) => client.invalidateQueries({ queryKey: [key] })),
       ),
   });
   const toggle = (field: MatchField, on: boolean) => {

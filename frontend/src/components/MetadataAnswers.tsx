@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Alert, Anchor, Button, Card, Group, Radio, Stack, Text, TextInput, Title,
 } from '@mantine/core';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   api, type MatchField, type MetadataAnswer, type MetadataCandidate, type MetadataDetail,
   type TagField,
@@ -46,7 +46,7 @@ export function useAnswering(data: MetadataDetail): Answering {
       Promise.all(
         [
           'metadata-file', 'metadata-files', 'metadata-summary', 'album-summary', 'albums',
-          'file-projection',
+          'file-projection', 'metadata-problems', 'metadata-problem-summary',
         ].map((key) => client.invalidateQueries({ queryKey: [key] })),
       ),
   });
@@ -191,6 +191,7 @@ export function AcceptForm({
   onCancel: () => void;
 }) {
   const [picked, setPicked] = useState<Partial<Record<MatchField, Choice>>>({});
+  const credits = useQuery({ queryKey: ['credit-format'], queryFn: api.creditFormat }).data;
 
   const rows = (['artist', 'title'] as const).map((field) => {
     const present = data.current[field];
@@ -251,10 +252,8 @@ export function AcceptForm({
       {Object.keys(fields).length === 0 && (
         <Text size="sm">This records the match and proposes no change.</Text>
       )}
-      {(candidate.artist_credit?.length ?? 0) > 1 && (
-        <Text size="sm">
-          Guests are kept in the artist for now. A later release will let you choose where they go.
-        </Text>
+      {(candidate.artist_credit?.length ?? 0) > 1 && credits?.mode === 'feat_in_title' && (
+        <Text size="sm">Guests are moved to the title when you simulate.</Text>
       )}
       {answering.error && <Alert color="red">{answering.error.message}</Alert>}
       <Group gap="xs">

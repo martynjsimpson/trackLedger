@@ -8,6 +8,7 @@ import {
 } from '../api';
 import { filename, formatClock } from '../playback/describe';
 import { AlbumSection } from './AlbumSection';
+import { ProblemText } from './ProblemText';
 import { FileControls } from './FileControls';
 import {
   AcceptForm, type Answering, useAnswering, YourAnswer, YourValues,
@@ -75,6 +76,16 @@ function Track({
         <b>{STATE_LABEL[data.state]}</b>
         {reason && `: ${reason}`}
       </Text>
+      {data.problems.length > 0 && (
+        <Card withBorder radius="md" padding="sm" role="group" aria-label="Problems">
+          <Stack gap="xs">
+            <Title order={5}>Problems</Title>
+            {data.problems.map((problem) => (
+              <ProblemText key={`${problem.field}-${problem.kind}`} problem={problem} />
+            ))}
+          </Stack>
+        </Card>
+      )}
       <YourAnswer
         data={data}
         answering={answering}

@@ -55,6 +55,7 @@ const detail: MetadataDetail = {
   },
   asked: { artist: 'New Artist', title: 'Song', duration_seconds: 200 },
   album: null,
+  problems: [],
   candidates: [
     {
       recording_id: 'm1', title: 'Song', version: 'live', artist: 'New Artist', length_ms: 207000,
@@ -314,4 +315,28 @@ it('accepts in bulk exactly the number the latest preview gave', async () => {
   expect(net.sent('POST', '/metadata/accept-previews/p2/confirm')[0]?.body).toBe(
     '{"expected_count":7}',
   );
+});
+
+it.each([
+  ['feat_in_title', 1],
+  ['keep', 0],
+])('says guests will be moved only while tidying is on: %s', async (mode, shown) => {
+  const duet: MetadataDetail = {
+    ...detail,
+    candidates: detail.candidates.map((candidate) => ({
+      ...candidate,
+      artist_credit: [{ name: 'New Artist', joinphrase: ' feat. ' }, { name: 'B', joinphrase: '' }],
+    })),
+  };
+  const net = mount(<MetadataPage initialFile="f1" />, summary(true, { ambiguous: 1 }), {
+    [`${API}/metadata/files/f1`]: () => json(duet),
+    [`${API}/metadata/credit-format`]: () => json({ mode, version: 1, approvals_resting: 0 }),
+  });
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Accept' }));
+  await waitFor(() => expect(net.requests.some((r) => r.url.endsWith('/credit-format'))).toBe(true));
+
+  await waitFor(() =>
+    expect(screen.queryAllByText('Guests are moved to the title when you simulate.'))
+      .toHaveLength(shown));
 });

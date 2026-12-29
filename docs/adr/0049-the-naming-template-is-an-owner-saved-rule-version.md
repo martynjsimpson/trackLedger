@@ -1,6 +1,6 @@
 # 0049. The naming template is a rule-set version the owner saves, and saving it changes no approval
 
-**Status:** Accepted
+**Status:** Accepted — extended by [0075](0075-the-credit-convention-is-its-own-rule-set-on-by-default.md)
 **Date:** 2026-12-27
 **Deviates from specification:** No — extends [0030](0030-rule-sets-are-append-only-versions.md)
 
