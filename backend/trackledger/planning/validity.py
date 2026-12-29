@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Final
 from sqlalchemy import Integer, String, Uuid, and_, case, cast, func, or_, select, true, union_all
 from sqlalchemy.orm import aliased
 
+from trackledger.enrichment.effective import effective_answers
 from trackledger.persistence.analysis import (
     DuplicateGroup,
     DuplicateGroupMember,
@@ -25,7 +26,7 @@ from trackledger.persistence.analysis import (
     ReviewDecision,
 )
 from trackledger.persistence.catalogue import File, FileRevision, FileState
-from trackledger.persistence.enrichment import MetadataDecision
+from trackledger.persistence.enrichment import MetadataDecision, MetadataRuleAnswer
 from trackledger.persistence.planning import (
     Action,
     ActionPolicy,
@@ -117,10 +118,65 @@ def _answer_changes(library_id: UUID) -> Any:
     set it would hold up removals that have nothing to do with tags (ADR-0060).
     """
     stamp = func.greatest(MetadataDecision.decided_at, MetadataDecision.revoked_at)
+    ruled = MetadataRuleAnswer
+    every = union_all(
+        select(MetadataDecision.file_id, stamp.label("changed_at")).where(
+            MetadataDecision.library_id == library_id, PROPOSES
+        ),
+        select(ruled.file_id, ruled.created_at).where(
+            ruled.library_id == library_id, func.jsonb_array_length(ruled.fields) > 0
+        ),
+    ).subquery()
     return (
-        select(MetadataDecision.file_id, func.max(stamp).label("changed_at"))
-        .where(MetadataDecision.library_id == library_id, PROPOSES)
-        .group_by(MetadataDecision.file_id)
+        select(every.c.file_id, func.max(every.c.changed_at).label("changed_at"))
+        .group_by(every.c.file_id)
+        .cte()
+    )
+
+
+def _unaccepted(library_id: UUID, scope: list[Any]) -> Any:
+    """Proposals resting on a match or release that is no longer the file's (ADR-0080)."""
+    match_of, release_of = Action.evidence["match"], Action.evidence["match"]["release"]
+    named = (
+        select(
+            Action.id.label("action_id"),
+            Action.target_file_id.label("file_id"),
+            Action.target_revision_id.label("revision_id"),
+            match_of["recording_id"].astext.label("recording_id"),
+            release_of["release_id"].astext.label("release_id"),
+        )
+        .where(
+            *scope, Action.status == ActionStatus.PROPOSED.value, Action.evidence.has_key("match")
+        )
+        .cte()
+        .prefix_with("MATERIALIZED")
+    )
+    answers = select(effective_answers(library_id)).cte().prefix_with("MATERIALIZED")
+    match, album = answers.alias(), answers.alias()
+
+    def about(source: Any, kind: str) -> Any:
+        return and_(
+            source.c.file_id == named.c.file_id,
+            source.c.revision_id == named.c.revision_id,
+            source.c.kind == kind,
+        )
+
+    return (
+        select(named.c.action_id)
+        .outerjoin(match, about(match, "match"))
+        .outerjoin(album, about(album, "album"))
+        .where(
+            or_(
+                cast(match.c.recording_id, String).is_distinct_from(named.c.recording_id),
+                and_(
+                    named.c.release_id.is_not(None),
+                    or_(
+                        cast(album.c.release_id, String).is_distinct_from(named.c.release_id),
+                        album.c.recording_id.is_distinct_from(match.c.recording_id),
+                    ),
+                ),
+            )
+        )
         .cte()
     )
 
@@ -291,7 +347,16 @@ def _renamed_since(library_id: UUID, scope: list[Any]) -> Any:
             > SimulationRun.started_at
         )
     )
-    changed = union_all(mapped, rematched).subquery()
+    ruled = (
+        select(named.c.action_id)
+        .join(SimulationRun, SimulationRun.id == named.c.run_id)
+        .join(
+            MetadataRuleAnswer,
+            and_(MetadataRuleAnswer.file_id == named.c.file_id, MetadataRuleAnswer.kind == "match"),
+        )
+        .where(MetadataRuleAnswer.created_at > SimulationRun.started_at)
+    )
+    changed = union_all(mapped, rematched, ruled).subquery()
     return select(changed.c.action_id).distinct().cte()
 
 
@@ -366,6 +431,7 @@ def validity(library_id: UUID, action_ids: Any | None = None) -> Subquery:
     copies = _copies(library_id, scope, changes)
     answers = _answer_changes(library_id)
     renamed = _renamed_since(library_id, scope)
+    unaccepted = _unaccepted(library_id, scope)
 
     code = case(
         (Action.status != ActionStatus.PROPOSED.value, Blocked.NO_LONGER_CURRENT.value),
@@ -397,6 +463,7 @@ def validity(library_id: UUID, action_ids: Any | None = None) -> Subquery:
                 copies.c.decided,
                 answers.c.changed_at > SimulationRun.started_at,
                 renamed.c.action_id.is_not(None),
+                unaccepted.c.action_id.is_not(None),
             ),
             Blocked.DECISION_CHANGED.value,
         ),
@@ -412,6 +479,7 @@ def validity(library_id: UUID, action_ids: Any | None = None) -> Subquery:
         .outerjoin(moved_source, moved_source.c.action_id == Action.id)
         .outerjoin(old_rules, old_rules.c.action_id == Action.id)
         .outerjoin(renamed, renamed.c.action_id == Action.id)
+        .outerjoin(unaccepted, unaccepted.c.action_id == Action.id)
         .outerjoin(target_change, target_change.c.file_id == Action.target_file_id)
         .outerjoin(counterpart_change, counterpart_change.c.file_id == Action.counterpart_file_id)
         .outerjoin(

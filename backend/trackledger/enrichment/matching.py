@@ -28,6 +28,7 @@ __all__ = [
     "FileFacts",
     "candidate_version",
     "compare",
+    "compared",
     "credit",
     "judge",
     "split_title",
@@ -227,6 +228,19 @@ def _candidate_words(recording: Recording) -> frozenset[str]:
 def credit(artist_credit: Sequence[dict[str, Any]]) -> str:
     """The artists as the recording credits them."""
     return "".join(part["name"] + part["joinphrase"] for part in artist_credit)
+
+
+def compared(present: str | None, offered: str) -> str:
+    """``blank``, ``same``, ``spelling`` or ``different``."""
+    value = (present or "").strip()
+    if not value:
+        return "blank"
+    if value == offered:
+        return "same"
+    form = normalise_for_matching(value)
+    # A name that is all punctuation has no form to compare.
+    same = form == normalise_for_matching(offered) and letter_marks(value) == letter_marks(offered)
+    return "spelling" if form and same else "different"
 
 
 def candidate_version(recording: Recording) -> str | None:

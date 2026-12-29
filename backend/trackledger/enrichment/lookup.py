@@ -1,7 +1,8 @@
 """One lookup run: resumable, a file at a time (``metadata_lookup_item``).
 
-A run asks one of two questions: which recording a file is, or which release its
-accepted recording's album comes from.
+A run asks which recording a file is, or which release its accepted recording's
+album comes from. Any run answers the owner's searches by hand first, and a
+``manual`` run does only that.
 """
 
 from __future__ import annotations
@@ -12,10 +13,11 @@ from typing import TYPE_CHECKING, Any, Final
 from sqlalchemy import delete, func, select
 
 from trackledger.analysis.review import lock_review
-from trackledger.enrichment import albums, matching, question, results
+from trackledger.enrichment import albums, manual, matching, question, results, rules
+from trackledger.enrichment.effective import effective_answers
 from trackledger.jobs.handlers import JobAborted, JobFailed
 from trackledger.persistence.catalogue import File, FileRevision, FileTags
-from trackledger.persistence.enrichment import MetadataDecision, MetadataLookupItem
+from trackledger.persistence.enrichment import MetadataLookupItem
 from trackledger.planning import projection
 from trackledger.planning.conflicts import favour_hash_joins, is_one_of
 from trackledger.planning.rules import RELEASE_FIELDS
@@ -82,7 +84,9 @@ class _Run:
         outcomes: tuple[str, ...],
         should_stop: Callable[[], bool],
         checkpoint: Callable[..., None],
+        between: Callable[[], None],
     ) -> None:
+        self._between = between
         self.files = files
         self.remaining = remaining
         self.found = dict.fromkeys((*outcomes, "failed"), 0)
@@ -98,6 +102,7 @@ class _Run:
     def before_a_file(self) -> None:
         if self._should_stop():
             raise JobAborted("stopped between files")
+        self._between()
 
     def refuse(self, file_id: UUID) -> None:
         self.refused.append(file_id)
@@ -128,12 +133,12 @@ def run_lookup(
     files: int,
     should_stop: Callable[[], bool],
     checkpoint: Callable[..., None],
-    album: bool = False,
+    question: str = "recording",
     states: Sequence[str] | None = None,
 ) -> dict[str, int]:
     """Look up every file still queued for ``run_id`` and count what was found.
 
-    An ``album`` run takes a file only while its album is in one of ``states``;
+    ``question`` is ``recording``, ``album`` or ``manual``. An ``album`` run takes a file only while its album is in one of ``states``;
     None means the owner named it.
 
     Raises:
@@ -150,40 +155,71 @@ def run_lookup(
         busy=lambda waiting: checkpoint(stage=_BUSY_STAGE if waiting else _STAGE),
     )
     mine = (MetadataLookupItem.library_id == library_id, MetadataLookupItem.run_id == run_id)
-    with factory.begin() as session:
-        # A job left by a dead worker can come back after a newer lookup began.
-        if results.replaced(session, library_id, job_id):
-            raise JobFailed(results.REPLACED, retryable=False)
-        session.execute(
-            delete(MetadataLookupItem).where(
-                MetadataLookupItem.library_id == library_id, MetadataLookupItem.run_id != run_id
+    remaining = 0
+    if question != "manual":
+        with factory.begin() as session:
+            # A job left by a dead worker can come back after a newer lookup began.
+            if results.replaced(session, library_id, job_id):
+                raise JobFailed(results.REPLACED, retryable=False)
+            session.execute(
+                delete(MetadataLookupItem).where(
+                    MetadataLookupItem.library_id == library_id,
+                    MetadataLookupItem.run_id != run_id,
+                )
             )
-        )
-        remaining = session.scalar(select(func.count()).where(*mine)) or 0
+            remaining = session.scalar(select(func.count()).where(*mine)) or 0
+            rules.apply_rules(session, library_id)
 
-    outcomes = ("clear", "review", "unresolved") if album else ("matched", "ambiguous", "unmatched")
-    run = _Run(files, remaining, outcomes, should_stop, checkpoint)
+    outcomes = (
+        ("clear", "review", "unresolved")
+        if question == "album"
+        else ("matched", "ambiguous", "unmatched")
+    )
+    run = _Run(
+        files,
+        remaining,
+        outcomes,
+        should_stop,
+        checkpoint,
+        lambda: manual.answer_waiting(factory, gate, library_id),
+    )
+
+    def stopped(reason: str) -> str:
+        """End the searches by hand, and say what the lookup has left."""
+        manual.stop_waiting(factory, library_id, reason)
+        return "Try the search again." if question == "manual" else _waiting(factory, mine)
+
     try:
-        if album:
+        manual.answer_waiting(factory, gate, library_id)
+        if question == "album":
             _ask_albums(factory, gate, run, library_id, run_id, states)
-        else:
+        elif question == "recording":
             _ask_recordings(factory, gate, run, provider.key, library_id, run_id)
+        if question != "manual":
+            with factory.begin() as session:
+                rules.apply_rules(session, library_id)
+        manual.close_run(factory, gate, library_id, job_id)
         return run.found
     except Stopped as exc:
+        stopped("stopped")
         raise JobAborted("stopped while waiting to ask") from exc
+    except JobAborted:
+        stopped("stopped")
+        raise
     except ProviderUnavailable as exc:
-        what = "was too busy" if isinstance(exc, ProviderBusy) else "could not be reached"
-        raise JobFailed(
-            f"{provider.name} {what}. {_waiting(factory, mine)} Retry carries on from there.",
-            retryable=True,
-        ) from exc
+        busy = isinstance(exc, ProviderBusy)
+        what = "was too busy" if busy else "could not be reached"
+        left = stopped("provider_busy" if busy else "unreachable")
+        again = "" if question == "manual" else " Retry carries on from there."
+        raise JobFailed(f"{provider.name} {what}. {left}{again}", retryable=True) from exc
     except ProviderDisabled as exc:
         raise JobFailed(
-            f"{provider.name} was turned off. {_waiting(factory, mine)}", retryable=False
+            f"{provider.name} was turned off. {stopped('provider_off')}", retryable=False
         ) from exc
     except ProviderRefused as exc:
         raise JobFailed(
-            f"{provider.name} refused the requests. {_waiting(factory, mine)}", retryable=False
+            f"{provider.name} refused the requests. {stopped('provider_refused')}",
+            retryable=False,
         ) from exc
 
 
@@ -330,21 +366,16 @@ def _read_albums(
     if states is not None:
         wanted = wanted.where(source.c.state.in_(states))
     eligible = list(session.scalars(wanted))
-    decision = MetadataDecision
+    decision = effective_answers(library_id)
     rows = session.execute(
         select(
             File.id,
             File.current_revision_id,
-            decision.recording_id,
-            decision.snapshot,
+            decision.c.recording_id,
+            decision.c.snapshot,
             *(getattr(FileTags, name) for name in RELEASE_FIELDS),
         )
-        .join(
-            decision,
-            (decision.file_id == File.id)
-            & (decision.kind == "match")
-            & decision.revoked_at.is_(None),
-        )
+        .join(decision, (decision.c.file_id == File.id) & (decision.c.kind == "match"))
         .outerjoin(FileTags, FileTags.revision_id == File.current_revision_id)
         .where(is_one_of(File.id, eligible))
         .order_by(File.id)
@@ -369,7 +400,7 @@ def held_releases(snapshot: Mapping[str, Any]) -> tuple[list[dict[str, Any]] | N
     releases = snapshot["releases"]
     if any("artist_ids" not in release for release in releases):
         return None, False
-    searched = snapshot["source"] == "search"
+    searched = snapshot["source"] == "search" or snapshot.get("found_by") == "words"
     limit = results.SEARCH_LIMIT if searched else results.LOOKUP_LIMIT
     return releases, len(releases) < limit
 

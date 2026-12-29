@@ -74,8 +74,21 @@ function mount(ui: ReactElement, state: MetadataSummary, routes: Record<string, 
   const net = mockFetch(
     appRoutes({
       [`${API}/metadata/summary`]: () => json(state),
-      [`${API}/metadata/files`]: () =>
-        json({ total: 1, page: 1, page_size: 50, pages: 1, files: [listed] }),
+      [`${API}/metadata/review/summary`]: () =>
+        json({
+          behind: false,
+          counts: {
+            strong: state.counts.matched, check_artist: 0, ambiguous: state.counts.ambiguous,
+            unmatched: 0, needs_another_look: 0, changes_to_approve: 0, settled: 0, none_right: 0,
+            not_looked_up: state.counts.not_looked_up,
+          },
+        }),
+      [`${API}/metadata/review/files`]: () =>
+        json({
+          total: 1, page: 1, page_size: 50, pages: 1, acceptable: state.counts.matched ? 1 : 0,
+          files: [{ ...listed, group: 'ambiguous', strength: null, accepted_by: null }],
+        }),
+      [`${API}/metadata/rules`]: () => json({ rules: [], revoked: [] }),
       [`${API}/metadata/files/f1`]: () => json(detail),
       [`${API}/metadata/lookups/preview`]: () =>
         json({ files: 7, skipped: 2, questions: 110, seconds: 121 }),
@@ -112,10 +125,10 @@ it('opens the list behind each count and says answers change no file', async () 
   expect(await screen.findByText(/Nothing here changes a file/)).toBeTruthy();
 
   // Only a count above nothing can be opened, so there is one such card.
-  fireEvent.click(screen.getByText(/View these files/));
+  fireEvent.click(await screen.findByText(/View these files/));
 
   expect(await screen.findByRole('heading', { name: 'Ambiguous' })).toBeTruthy();
-  await waitFor(() => expect(net.requests.some((r) => r.url.includes('state=ambiguous'))).toBe(true));
+  await waitFor(() => expect(net.requests.some((r) => r.url.includes('group=ambiguous'))).toBe(true));
   expect(await screen.findByText('More than one recording fits equally well')).toBeTruthy();
 });
 
@@ -296,7 +309,8 @@ it('accepts in bulk exactly the number the latest preview gave', async () => {
     [`${API}/metadata/accept-previews`]: () => {
       made += 1;
       return json({
-        id: `p${made}`, matched: 9, eligible: made === 1 ? 8 : 7,
+        id: `p${made}`, matched: 9, eligible: made === 1 ? 8 : 7, left_out: 0,
+        rule_suggestion: null,
         respelled: { artist: 3, title: 0 }, exceptions: [], expires_at: '2030-01-01T00:00:00Z',
       }, 201);
     },
@@ -304,7 +318,7 @@ it('accepts in bulk exactly the number the latest preview gave', async () => {
     [`${API}/metadata/accept-previews/p2/confirm`]: () =>
       json({ applied: 6, skipped: 1, skips: [], confirmed_at: '2026-12-28T00:00:00Z' }),
   });
-  fireEvent.click(await screen.findByRole('button', { name: /^Matched/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /^Strong matches/ }));
   fireEvent.click(await screen.findByRole('button', { name: /^Accept this/ }));
   const dialog = await screen.findByRole('dialog');
   expect(await within(dialog).findByRole('button', { name: 'Accept 8 matches' })).toBeTruthy();

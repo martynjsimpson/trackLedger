@@ -1,11 +1,15 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
-  Alert, Button, Checkbox, Group, Loader, Modal, Pagination, Stack, Table, Text,
+  Alert, Box, Button, Checkbox, Group, Loader, Modal, Pagination, Stack, Table, Text,
 } from '@mantine/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, wasRefused, type MatchField, type ReleaseField } from '../api';
+import {
+  api, wasRefused, type AcceptPreview, type MatchField, type ReleaseField, type ReviewFilter,
+} from '../api';
 import { Counts } from './BulkDecisionModal';
+import { REVIEW_KEYS, STRENGTH_LABEL } from './metadataText';
 import { fieldLabel } from './proposalText';
+import { RuleForm } from './RuleForm';
 
 type Kind = 'match' | 'album';
 
@@ -17,32 +21,62 @@ const counted = (kind: Kind, n: number) => {
 /** Accepting many at once: the exact count first, respelling only when ticked. */
 export function AcceptDialog({
   kind = 'match',
-  search,
+  filter,
   onClose,
 }: {
   kind?: Kind;
-  /** The list's search; null while closed. */
-  search: string | null;
+  /** The list's filters; null while closed. */
+  filter: ReviewFilter | null;
   onClose: () => void;
 }) {
+  const [ruling, setRuling] = useState(false);
+  const close = () => {
+    setRuling(false);
+    onClose();
+  };
+  const title = kind === 'album' ? 'Accept albums' : 'Accept matches';
   return (
-    <Modal
-      opened={search !== null}
-      onClose={onClose}
-      title={kind === 'album' ? 'Accept albums' : 'Accept matches'}
-      size="lg"
-    >
-      {search !== null && <Body kind={kind} search={search} onClose={onClose} />}
+    <Modal opened={filter !== null} onClose={close} title={ruling ? 'New rule' : title} size="lg">
+      {filter !== null && (
+        <Body
+          kind={kind}
+          filter={filter}
+          ruling={ruling}
+          onRule={() => setRuling(true)}
+          onClose={close}
+        />
+      )}
     </Modal>
   );
 }
 
-function Body({ kind, search, onClose }: { kind: Kind; search: string; onClose: () => void }) {
+function Body({
+  kind,
+  filter,
+  ruling,
+  onRule,
+  onClose,
+}: {
+  kind: Kind;
+  filter: ReviewFilter;
+  /** The accepting is done and a rule is being written from it. */
+  ruling: boolean;
+  onRule: () => void;
+  onClose: () => void;
+}) {
   const client = useQueryClient();
   const [respell, setRespell] = useState<MatchField[]>([]);
+  // Kept across previews, so a new one does not bring back a track that was left out.
+  const omitted = useRef(new Set<string>());
+  const previewKey = ['metadata-accept-preview', kind, filter, respell];
   const preview = useQuery({
-    queryKey: ['metadata-accept-preview', kind, search, respell],
-    queryFn: () => api.previewAccept(search, respell, kind),
+    queryKey: previewKey,
+    queryFn: async () => {
+      const made = await api.previewAccept(filter, respell, kind);
+      if (omitted.current.size === 0) return made;
+      const counts = await api.leaveOut(made.id, [...omitted.current], true);
+      return { ...made, eligible: counts.eligible, left_out: counts.left_out };
+    },
     placeholderData: (previous) => previous,
     // A stored preview is what Accept will do, so it is never silently remade.
     gcTime: 0,
@@ -53,13 +87,30 @@ function Body({ kind, search, onClose }: { kind: Kind; search: string; onClose: 
   const data = preview.data;
   const confirm = useMutation({
     mutationFn: ({ id, count }: { id: string; count: number }) => api.confirmAccept(id, count),
+    // Refused means the counts moved: fetch them again, with the same choices.
+    onError: (error) => {
+      if (wasRefused(error)) void preview.refetch();
+    },
     onSettled: () =>
       Promise.all(
         [
-          'metadata-summary', 'metadata-files', 'metadata-file', 'album-summary', 'albums',
-          'metadata-problems', 'metadata-problem-summary',
+          'metadata-summary', 'metadata-file', 'album-summary', 'albums', 'metadata-problems',
+          'metadata-problem-summary', ...REVIEW_KEYS,
         ].map((key) => client.invalidateQueries({ queryKey: [key] })),
       ),
+  });
+  const leave = useMutation({
+    mutationFn: ({ id, fileId, out }: { id: string; fileId: string; out: boolean }) =>
+      api.leaveOut(id, [fileId], out),
+    onSuccess: ({ eligible, left_out }, { id, fileId, out }) => {
+      if (out) omitted.current.add(fileId);
+      else omitted.current.delete(fileId);
+      client.setQueryData<AcceptPreview>(previewKey, (now) => now && { ...now, eligible, left_out });
+      return client.invalidateQueries({ queryKey: ['metadata-accept-items', id] });
+    },
+    onError: (error) => {
+      if (wasRefused(error)) void preview.refetch();
+    },
   });
   const toggle = (field: MatchField, on: boolean) => {
     confirm.reset();
@@ -68,16 +119,26 @@ function Body({ kind, search, onClose }: { kind: Kind; search: string; onClose: 
   const result = confirm.data;
   const refused = wasRefused(confirm.error);
 
+  if (ruling && data?.rule_suggestion) {
+    return <RuleForm initial={{ ...data.rule_suggestion, name: '' }} onClose={onClose} />;
+  }
+
   if (result) {
     return (
       <Stack gap="md">
         <Alert color={result.skipped ? 'yellow' : 'teal'} title="Done">
           <Text size="sm">
             Accepted {counted(kind, result.applied)}. Skipped {result.skipped.toLocaleString()}.
+            {!!result.left_out && ` Left out ${result.left_out.toLocaleString()}.`}
           </Text>
           <Counts rows={result.skips} />
         </Alert>
         <Group justify="flex-end">
+          {data?.rule_suggestion && (
+            <Button variant="light" onClick={onRule}>
+              Do the same for tracks found later
+            </Button>
+          )}
           <Button onClick={onClose}>Close</Button>
         </Group>
       </Stack>
@@ -108,28 +169,32 @@ function Body({ kind, search, onClose }: { kind: Kind; search: string; onClose: 
       {data && !preview.isPlaceholderData && (
         <>
           <Text fw={600}>{counted(kind, data.eligible)} will be accepted</Text>
+          {data.left_out > 0 && (
+            <Text size="sm">{data.left_out.toLocaleString()} left out by you.</Text>
+          )}
           {data.exceptions.length > 0 && (
             <Alert color="yellow" title="Left as they are">
               <Counts rows={data.exceptions} />
             </Alert>
           )}
-          {data.eligible > 0 && <Sample key={data.id} kind={kind} previewId={data.id} />}
+          {(data.eligible > 0 || data.left_out > 0) && (
+            <Sample
+              key={data.id}
+              kind={kind}
+              previewId={data.id}
+              busy={leave.isPending || confirm.isPending}
+              onLeaveOut={(fileId, out) => {
+                confirm.reset();
+                leave.mutate({ id: data.id, fileId, out });
+              }}
+            />
+          )}
+          {leave.error && <Alert color="red">{leave.error.message}</Alert>}
         </>
       )}
       {confirm.error && refused && (
         <Alert color="red" title="Nothing was changed">
-          <Stack gap="xs" align="flex-start">
-            <Text size="sm">{confirm.error.message}</Text>
-            <Button
-              size="compact-sm"
-              onClick={() => {
-                confirm.reset();
-                void preview.refetch();
-              }}
-            >
-              Make a new preview
-            </Button>
-          </Stack>
+          {confirm.error.message} Check the numbers and accept again.
         </Alert>
       )}
       {confirm.error && !refused && (
@@ -138,6 +203,9 @@ function Body({ kind, search, onClose }: { kind: Kind; search: string; onClose: 
           No answer arrived. Press Accept again to see the result. {confirm.error.message}
         </Alert>
       )}
+      <Text size="xs" c="dimmed">
+        Ambiguous tracks are never included. Nothing here changes a file.
+      </Text>
       <Group justify="flex-end">
         <Button variant="default" onClick={onClose}>
           Cancel
@@ -145,7 +213,7 @@ function Body({ kind, search, onClose }: { kind: Kind; search: string; onClose: 
         {data && (
           <Button
             loading={confirm.isPending}
-            disabled={preview.isFetching || data.eligible === 0 || refused}
+            disabled={preview.isFetching || leave.isPending || data.eligible === 0}
             onClick={() => confirm.mutate({ id: data.id, count: data.eligible })}
           >
             Accept {counted(kind, data.eligible)}
@@ -158,7 +226,11 @@ function Body({ kind, search, onClose }: { kind: Kind; search: string; onClose: 
 
 const RELEASE_FIELDS: ReleaseField[] = ['album_artist', 'year', 'track_number', 'disc_number'];
 
-async function sampleRows(kind: Kind, previewId: string, page: number) {
+const changed = (before: string | null, after: string | null) =>
+  after !== null && after !== before;
+
+/** A match preview shows a mixed sample first; an album preview only its list. */
+async function sampleRows(kind: Kind, previewId: string, all: boolean, page: number) {
   if (kind === 'album') {
     const found = await api.albumPreviewItems(previewId, page);
     return {
@@ -166,6 +238,7 @@ async function sampleRows(kind: Kind, previewId: string, page: number) {
       rows: found.items.map((row) => ({
         id: row.file_id,
         path: row.relative_path,
+        leftOut: false,
         changes: (
           <>
             <Change field="Album" before={row.album} after={row.release.title} />
@@ -185,32 +258,80 @@ async function sampleRows(kind: Kind, previewId: string, page: number) {
       })),
     };
   }
-  const found = await api.acceptPreviewItems(previewId, page);
+  const found = all
+    ? await api.acceptPreviewItems(previewId, page)
+    : await api.acceptPreviewSample(previewId, page);
   return {
     pages: found.pages,
     rows: found.items.map((row) => ({
       id: row.file_id,
       path: row.relative_path,
+      leftOut: row.left_out,
       changes: (
         <>
           <Change field="Artist" before={row.artist} after={row.new_artist} />
           <Change field="Title" before={row.title} after={row.new_title} />
+          <Text size="xs" c="dimmed">
+            {STRENGTH_LABEL[row.strength]}
+            {!changed(row.artist, row.new_artist) &&
+              !changed(row.title, row.new_title) &&
+              '. Nothing changes.'}
+          </Text>
         </>
       ),
     })),
   };
 }
 
-function Sample({ kind, previewId }: { kind: Kind; previewId: string }) {
+function Sample({
+  kind,
+  previewId,
+  busy,
+  onLeaveOut,
+}: {
+  kind: Kind;
+  previewId: string;
+  busy: boolean;
+  onLeaveOut: (fileId: string, out: boolean) => void;
+}) {
+  const [all, setAll] = useState(false);
   const [page, setPage] = useState(1);
   const { data, error } = useQuery({
-    queryKey: ['metadata-accept-items', previewId, page],
-    queryFn: () => sampleRows(kind, previewId, page),
+    queryKey: ['metadata-accept-items', previewId, all, page],
+    queryFn: () => sampleRows(kind, previewId, all, page),
+    placeholderData: (previous) => previous,
   });
   if (error) return <Alert color="red">{error.message}</Alert>;
   if (!data) return <Loader size="sm" />;
+  const sample = kind === 'match' && !all;
   return (
     <Stack gap="xs">
+      {kind === 'match' && (
+        <Group justify="space-between" gap="xs">
+          <Text size="sm">{all ? 'All of them' : 'A sample to check'}</Text>
+          <Group gap="xs">
+            {sample && data.pages > 1 && (
+              <Button
+                size="compact-xs"
+                variant="light"
+                onClick={() => setPage((page % data.pages) + 1)}
+              >
+                Show others
+              </Button>
+            )}
+            <Button
+              size="compact-xs"
+              variant="subtle"
+              onClick={() => {
+                setAll(!all);
+                setPage(1);
+              }}
+            >
+              {all ? 'Show a sample' : 'Show all'}
+            </Button>
+          </Group>
+        </Group>
+      )}
       <Table.ScrollContainer minWidth={260} mah={320}>
         <Table fz="xs" withTableBorder>
           <Table.Tbody>
@@ -220,14 +341,24 @@ function Sample({ kind, previewId }: { kind: Kind; previewId: string }) {
                   <Text size="xs" c="dimmed">
                     {row.path}
                   </Text>
-                  {row.changes}
+                  <Box opacity={row.leftOut ? 0.5 : 1}>{row.changes}</Box>
+                  {kind === 'match' && (
+                    <Button
+                      size="compact-xs"
+                      variant="default"
+                      disabled={busy}
+                      onClick={() => onLeaveOut(row.id, !row.leftOut)}
+                    >
+                      {row.leftOut ? 'Put back' : 'Leave out'}
+                    </Button>
+                  )}
                 </Table.Td>
               </Table.Tr>
             ))}
           </Table.Tbody>
         </Table>
       </Table.ScrollContainer>
-      {data.pages > 1 && (
+      {!sample && data.pages > 1 && (
         <Pagination
           size="sm"
           total={data.pages}
@@ -252,7 +383,7 @@ function Change({
   return (
     <Text size="xs">
       {field}: {before ?? <i>empty</i>}
-      {after !== null && after !== before && (
+      {changed(before, after) && (
         <>
           {' '}
           → <b>{after}</b>

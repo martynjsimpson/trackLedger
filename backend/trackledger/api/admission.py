@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, or_, select
@@ -33,7 +33,7 @@ _OPERATION_OF: dict[str, str] = {
 }
 
 
-def pending_job(session: Session, library_id: UUID, kind: str) -> Job | None:
+def pending_job(session: Session, library_id: UUID, kind: str, *conditions: Any) -> Job | None:
     """The job of ``kind`` that is queued or running with a worker still alive."""
     # A queued job holds no reservation yet. An expired lease does not count:
     # its worker is gone, and maintenance will release the job.
@@ -44,6 +44,7 @@ def pending_job(session: Session, library_id: UUID, kind: str) -> Job | None:
             Job.payload["library_id"].as_string() == str(library_id),
             Job.state.not_in([state.value for state in JobState.terminal()]),
             or_(Job.lease_expires_at.is_(None), Job.lease_expires_at >= func.now()),
+            *conditions,
         )
         .limit(1)
     )

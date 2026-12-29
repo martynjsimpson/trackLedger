@@ -7,7 +7,7 @@ import {
   api, type MatchField, type MetadataAnswer, type MetadataCandidate, type MetadataDetail,
   type TagField,
 } from '../api';
-import { CHANGED_SINCE_ANSWER, recordingName } from './metadataText';
+import { CHANGED_SINCE_ANSWER, recordingName, REVIEW_KEYS } from './metadataText';
 import { fieldLabel } from './proposalText';
 
 /** The owner's answers about one track: giving them, seeing them and taking them back. */
@@ -46,7 +46,7 @@ export function useAnswering(data: MetadataDetail): Answering {
       Promise.all(
         [
           'metadata-file', 'metadata-files', 'metadata-summary', 'album-summary', 'albums',
-          'file-projection', 'metadata-problems', 'metadata-problem-summary',
+          'file-projection', 'metadata-problems', 'metadata-problem-summary', ...REVIEW_KEYS,
         ].map((key) => client.invalidateQueries({ queryKey: [key] })),
       ),
   });
@@ -72,8 +72,12 @@ export function YourAnswer({
   onOpenProposals?: () => void;
 }) {
   const { match, fields } = data.answers;
-  const answered =
-    match !== null || data.answers.rejected.length > 0 || Object.keys(fields).length > 0;
+  const byRule = match !== null && match.id === null;
+  const mine =
+    (match !== null && !byRule) ||
+    data.answers.rejected.length > 0 ||
+    Object.keys(fields).length > 0;
+  const answered = mine || byRule;
   // A rejected recording that a newer lookup did not return has no card to undo it from.
   const gone = data.answers.rejected.filter(
     (row) => !data.candidates.some((c) => c.recording_id === row.recording_id),
@@ -93,8 +97,26 @@ export function YourAnswer({
       {answered && (
         <Card ref={card} withBorder radius="md" padding="sm" role="status">
           <Stack gap="xs" align="flex-start">
-            <Title order={5}>Your answer</Title>
-            {match && (
+            <Title order={5}>{mine ? 'Your answer' : 'Match'}</Title>
+            {match && match.id === null && (
+              <>
+                <Text size="sm">
+                  Accepted by {match.rule ? `your rule ${match.rule.name}` : 'a rule of yours'}.
+                </Text>
+                <Text size="sm">
+                  {recordingName({
+                    artist: match.artist ?? '',
+                    title: match.title ?? '',
+                    version: null,
+                  })}
+                </Text>
+                <Text size="xs" c="dimmed">
+                  To stop it for this track, choose &ldquo;Not this one&rdquo; or &ldquo;None of
+                  these&rdquo;. Undoing that lets the rule apply again.
+                </Text>
+              </>
+            )}
+            {match && match.id !== null && (
               <>
                 <Text size="sm">
                   {match.recording_id === null
@@ -123,7 +145,7 @@ export function YourAnswer({
                     <Button
                       size="xs"
                       disabled={answering.busy}
-                      onClick={() => answering.stillRight(match.id)}
+                      onClick={() => match.id && answering.stillRight(match.id)}
                     >
                       Still right
                     </Button>
@@ -132,7 +154,7 @@ export function YourAnswer({
                     size="xs"
                     variant="default"
                     disabled={answering.busy}
-                    onClick={() => answering.undo(match.id)}
+                    onClick={() => match.id && answering.undo(match.id)}
                   >
                     Undo
                   </Button>
@@ -167,9 +189,11 @@ export function YourAnswer({
                 Simulate to turn this into proposals
               </Anchor>
             )}
-            <Text size="xs" c="dimmed">
-              Undo: {UNDO_NOTE}
-            </Text>
+            {mine && (
+              <Text size="xs" c="dimmed">
+                Undo: {UNDO_NOTE}
+              </Text>
+            )}
           </Stack>
         </Card>
       )}

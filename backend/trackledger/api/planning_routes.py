@@ -17,6 +17,7 @@ from sqlalchemy.orm import aliased
 from trackledger.api.admission import refuse_if_busy
 from trackledger.api.deps import OwnerDep, SessionDep
 from trackledger.api.job_table import shown_error
+from trackledger.enrichment.effective import effective_answers
 from trackledger.jobs import queue
 from trackledger.logging import get_logger
 from trackledger.persistence.analysis import (
@@ -25,8 +26,8 @@ from trackledger.persistence.analysis import (
     PairDecision,
     ReviewDecision,
 )
-from trackledger.persistence.catalogue import File, FileState, ScanRun
-from trackledger.persistence.enrichment import MetadataDecision
+from trackledger.persistence.catalogue import File, FileState, FileTags, ScanRun
+from trackledger.persistence.enrichment import MetadataDecision, MetadataRule
 from trackledger.persistence.library import resolve_library
 from trackledger.persistence.models import Job, JobKind, JobState
 from trackledger.persistence.planning import (
@@ -45,7 +46,7 @@ from trackledger.persistence.planning import (
     SimulationStatus,
     Verdict,
 )
-from trackledger.planning import projection
+from trackledger.planning import portable, projection
 from trackledger.planning.conflicts import (
     CONFLICT_MEANING,
     ConflictKind,
@@ -133,6 +134,8 @@ HELD_MEANING: dict[str, str] = {
     "field_locked": "Something could change this, but you locked the field.",
     "credit_waits_for_copy": ("The credit is not tidied while a copy offers an artist or title."),
     "credit_typed_value_kept": "Tidying the credit would change a value you typed.",
+    "does_not_fit_format": "The file's format cannot hold a proposed value.",
+    "kept_by_rule": "A rule of yours keeps the value already in the file.",
     "credit_approved_change_kept": ("Tidying the credit would replace a change you have approved."),
     "typed_value_disagrees": ("You chose a release and typed a value that does not agree with it."),
     "match_on_copy_to_remove": (
@@ -354,6 +357,72 @@ def _active_decisions(
     }
 
 
+def _by_rule(
+    session: Session, library_id: uuid.UUID, actions: Sequence[Action]
+) -> dict[uuid.UUID, dict[str, Any]]:
+    """The rule that accepts what each proposal rests on, where the owner has not.
+
+    Looked up as shown: a proposal outlives the answer passing from rule to owner.
+    """
+    matched = [a for a in actions if "match" in a.evidence]
+    if not matched:
+        return {}
+    answered = effective_answers(library_id).c
+    rows = session.execute(
+        select(
+            answered.file_id,
+            answered.kind,
+            answered.recording_id,
+            MetadataRule.rule_key,
+            MetadataRule.name,
+        )
+        .join(MetadataRule, MetadataRule.id == answered.rule_id)
+        .where(answered.file_id.in_([a.target_file_id for a in matched]))
+    )
+    rules = {(row.file_id, row.kind): row for row in rows}
+    found = {}
+    for action in matched:
+        match = action.evidence["match"]
+        kind = "album" if "release" in match else "match"
+        rule = rules.get((action.target_file_id, kind))
+        if rule is not None and str(rule.recording_id) == match["recording_id"]:
+            what = "release" if kind == "album" else "match"
+            found[action.id] = {
+                "rule_key": str(rule.rule_key),
+                "name": rule.name,
+                "reason": {
+                    "code": "accepted_by_rule",
+                    "message": f"Your rule {rule.name} accepts this {what}.",
+                },
+            }
+    return found
+
+
+def _written_as(
+    session: Session, actions: Sequence[Action], files: dict[uuid.UUID, File]
+) -> dict[uuid.UUID, dict[str, str | None]]:
+    """The tag each field of a tag proposal would be written as (ADR-0084)."""
+    tagged = [a for a in actions if a.type == ActionType.SET_TAG_FIELDS.value]
+    versions: dict[uuid.UUID, list[str]] = dict(
+        session.execute(
+            select(FileTags.revision_id, FileTags.tag_versions).where(
+                FileTags.revision_id.in_([a.target_revision_id for a in tagged])
+            )
+        ).all()
+    )
+    return {
+        a.id: {
+            c["field"]: portable.tag_for(
+                files[a.target_file_id].relative_path,
+                c["field"],
+                versions.get(a.target_revision_id, ()),
+            )
+            for c in a.changes
+        }
+        for a in tagged
+    }
+
+
 def _rows(
     session: Session, library_id: uuid.UUID, actions: Sequence[Action]
 ) -> list[dict[str, Any]]:
@@ -415,6 +484,8 @@ def _rows(
     files = _file_refs(
         session, {f for a in actions for f in (a.target_file_id, a.counterpart_file_id)}
     )
+    by_rule = _by_rule(session, library_id, actions)
+    written = _written_as(session, actions, files)
     checked = validity(library_id, ids)
     blocked: dict[uuid.UUID, str | None] = dict(
         session.execute(select(checked.c.action_id, checked.c.code)).all()
@@ -474,7 +545,11 @@ def _rows(
             "basis": a.basis,
             "evidence_class": a.evidence_class,
             "changes": a.changes,
-            "reasons": a.reasons,
+            "reasons": a.reasons + ([by_rule[a.id]["reason"]] if a.id in by_rule else []),
+            "written_as": written.get(a.id, {}),
+            "rule": None
+            if a.id not in by_rule
+            else {name: by_rule[a.id][name] for name in ("rule_key", "name")},
             "target": ref(a.target_file_id, a.target_revision_id),
             "counterpart": ref(a.counterpart_file_id, a.counterpart_revision_id),
             "policies": policies.get(a.id, []),
@@ -757,6 +832,14 @@ def inputs_changed(session: Session, library_id: uuid.UUID, run: SimulationRun) 
             ArtistMapping.library_id == library_id,
             or_(ArtistMapping.decided_at > since, ArtistMapping.revoked_at > since),
         )
+        or any_row(
+            MetadataRule.library_id == library_id,
+            or_(
+                MetadataRule.decided_at > since,
+                MetadataRule.revoked_at > since,
+                MetadataRule.last_changed_at > since,
+            ),
+        )
     ):
         changed.append("decisions")
     if run.evaluator_version != EVALUATOR_VERSION:
@@ -1037,7 +1120,7 @@ def get_action(action_id: uuid.UUID, session: SessionDep, _owner: OwnerDep) -> d
     return {
         **row,
         "parameters": action.parameters,
-        "evidence": action.evidence,
+        "evidence": action.evidence | ({} if row["rule"] is None else {"rule": row["rule"]}),
         "predecessors": predecessors,
         "successors": successors,
         "conflicts": _conflicts(session, library.id, action.id),

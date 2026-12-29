@@ -19,6 +19,7 @@ from sqlalchemy import (
     case,
     cast,
     delete,
+    exists,
     false,
     func,
     insert,
@@ -26,18 +27,21 @@ from sqlalchemy import (
     or_,
     select,
     true,
+    update,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, JSONPATH, aggregate_order_by
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import aliased
 
+from trackledger.catalogue.text import clean
 from trackledger.enrichment.albums import (
     ALBUM_RULES_VERSION,
     PLACEHOLDERS,
     TRIMMED,
     VARIOUS_ARTISTS,
 )
-from trackledger.enrichment.matching import RULES_VERSION, candidate_version
+from trackledger.enrichment.effective import effective_answers, strength_of
+from trackledger.enrichment.matching import RULES_VERSION, candidate_version, compared, credit
 from trackledger.persistence.catalogue import File, FileKind, FileState, FileTags
 from trackledger.persistence.enrichment import (
     MetadataAlbum,
@@ -45,6 +49,8 @@ from trackledger.persistence.enrichment import (
     MetadataDecision,
     MetadataLookupItem,
     MetadataResult,
+    MetadataRule,
+    MetadataRuleAnswer,
 )
 from trackledger.persistence.models import Job, JobKind
 from trackledger.persistence.planning import (
@@ -69,14 +75,17 @@ if TYPE_CHECKING:
 __all__ = [
     "REPLACED",
     "AlbumState",
+    "Group",
     "State",
     "album_counts",
     "album_states",
     "approvals",
     "counts",
     "drop_item",
+    "holding",
     "needs_request",
     "replaced",
+    "review",
     "save",
     "save_album",
     "states",
@@ -123,6 +132,8 @@ def replaced(session: Session, library_id: UUID, job_id: UUID) -> bool:
                 Job.kind == JobKind.METADATA_LOOKUP.value,
                 Job.payload["library_id"].as_string() == str(library_id),
                 Job.payload["run_id"].as_string() != job.payload["run_id"],
+                # A search by hand queues nothing that a lookup would have to retry.
+                Job.payload["question"].as_string().is_distinct_from("manual"),
                 Job.created_at > _run_started(job.payload["run_id"]),
             )
             .limit(1)
@@ -186,7 +197,7 @@ def _answers(library_id: UUID) -> CTE:
     ``stale`` marks one given for another revision; ``matched`` an answer about
     the match, and ``accepted`` one that names a recording.
     """
-    decision = MetadataDecision
+    decision = effective_answers(library_id).c
     match = decision.kind == "match"
     return (
         select(
@@ -201,11 +212,7 @@ def _answers(library_id: UUID) -> CTE:
             func.bool_or(and_(match, decision.recording_id.is_not(None))).label("accepted"),
         )
         .join(File, File.id == decision.file_id)
-        .where(
-            decision.library_id == library_id,
-            decision.revoked_at.is_(None),
-            decision.kind.in_(("match", "field")),
-        )
+        .where(decision.kind.in_(("match", "field")))
         .group_by(decision.file_id)
         .cte("answers")
         .prefix_with("MATERIALIZED")
@@ -279,6 +286,62 @@ def _rejudged(library_id: UUID) -> CTE:
     )
 
 
+def _out_of_date(approved: CTE) -> Any:
+    """Whether a stored result no longer describes what would be asked (ADR-0058)."""
+    result = MetadataResult
+    return or_(
+        result.revision_id.is_distinct_from(File.current_revision_id),
+        result.rules_version != RULES_VERSION,
+        result.observed_artist.is_distinct_from(FileTags.artist),
+        result.observed_title.is_distinct_from(FileTags.title),
+        result.approval_ids.is_distinct_from(func.coalesce(approved.c.ids, _no_ids())),
+    )
+
+
+def holding(library_id: UUID) -> CTE:
+    """``(file_id, recording_id, current)`` for stored results with one match.
+
+    The match is the one that holds up after the owner's rejections, for the file's
+    present revision. ``current`` marks a result that is not out of date and whose
+    file can still be looked up. Answers are not consulted.
+    """
+    approved = approvals(library_id)
+    rejudged = _rejudged(library_id)
+    result, candidate, decision = MetadataResult, MetadataCandidate, MetadataDecision
+    rejected = exists().where(
+        decision.file_id == candidate.file_id,
+        decision.kind == "reject",
+        decision.recording_id == candidate.recording_id,
+        decision.revoked_at.is_(None),
+    )
+    current = and_(
+        ~_out_of_date(approved),
+        File.state == FileState.PRESENT.value,
+        File.kind == FileKind.AUDIO_SUPPORTED.value,
+        approved.c.removed.is_not(True),
+    )
+    return (
+        select(
+            File.id.label("file_id"),
+            candidate.recording_id,
+            func.coalesce(current, false()).label("current"),
+        )
+        .join(result, result.file_id == File.id)
+        .join(candidate, and_(candidate.file_id == File.id, candidate.verdict == "holds_up"))
+        .outerjoin(FileTags, FileTags.revision_id == File.current_revision_id)
+        .outerjoin(approved, approved.c.file_id == File.id)
+        .outerjoin(rejudged, rejudged.c.file_id == File.id)
+        .where(
+            File.library_id == library_id,
+            result.revision_id == File.current_revision_id,
+            func.coalesce(rejudged.c.status, result.status) == "matched",
+            ~rejected,
+        )
+        .cte("holding")
+        .prefix_with("MATERIALIZED")
+    )
+
+
 def states(library_id: UUID, *, file_id: UUID | None = None) -> CTE:
     """``(file_id, state, reason)`` for every track a lookup can be run on.
 
@@ -288,13 +351,7 @@ def states(library_id: UUID, *, file_id: UUID | None = None) -> CTE:
     answers = _answers(library_id)
     rejudged = _rejudged(library_id)
     result = MetadataResult
-    out_of_date = or_(
-        result.revision_id.is_distinct_from(File.current_revision_id),
-        result.rules_version != RULES_VERSION,
-        result.observed_artist.is_distinct_from(FileTags.artist),
-        result.observed_title.is_distinct_from(FileTags.title),
-        result.approval_ids.is_distinct_from(func.coalesce(approved.c.ids, _no_ids())),
-    )
+    out_of_date = _out_of_date(approved)
     statement = (
         select(
             File.id.label("file_id"),
@@ -324,6 +381,114 @@ def states(library_id: UUID, *, file_id: UUID | None = None) -> CTE:
     else:
         statement = statement.where(File.id == file_id)
     return statement.cte("lookup_state")
+
+
+class Group(StrEnum):
+    """Where a track is in review: the first that applies."""
+
+    NEEDS_ANOTHER_LOOK = "needs_another_look"
+    CHANGES_TO_APPROVE = "changes_to_approve"
+    SETTLED = "settled"
+    NONE_RIGHT = "none_right"
+    STRONG = "strong"
+    CHECK_ARTIST = "check_artist"
+    AMBIGUOUS = "ambiguous"
+    UNMATCHED = "unmatched"
+    NOT_LOOKED_UP = "not_looked_up"
+
+
+def review(library_id: UUID) -> CTE:
+    """One row for each track of :func:`states`, with what review filters on.
+
+    ``recording_id``, ``source``, ``strength`` and the comparisons are of the
+    accepted match, or of the one match a lookup found.
+    """
+    state = states(library_id)
+    answered = effective_answers(library_id)
+    candidate, of_recording = MetadataCandidate, aliased(MetadataCandidate)
+    decision = MetadataDecision
+    held = (
+        select(candidate.file_id, candidate.recording_id, candidate.source, candidate.comparison)
+        .join(state, state.c.file_id == candidate.file_id)
+        .where(
+            state.c.state == State.MATCHED.value,
+            candidate.verdict == "holds_up",
+            ~exists().where(
+                decision.file_id == candidate.file_id,
+                decision.kind == "reject",
+                decision.recording_id == candidate.recording_id,
+                decision.revoked_at.is_(None),
+            ),
+        )
+        .cte("held")
+        .prefix_with("MATERIALIZED")
+    )
+    undecided = (
+        select(Action.target_file_id.label("file_id"))
+        .outerjoin(
+            ActionDecision,
+            and_(ActionDecision.action_id == Action.id, ActionDecision.revoked_at.is_(None)),
+        )
+        .where(
+            Action.library_id == library_id,
+            Action.status == ActionStatus.PROPOSED.value,
+            Action.type == ActionType.SET_TAG_FIELDS.value,
+            ActionDecision.id.is_(None),
+        )
+        .distinct()
+        .cte("undecided")
+        .prefix_with("MATERIALIZED")
+    )
+    is_accepted = state.c.state == State.ACCEPTED.value
+    source = func.coalesce(answered.c.snapshot["source"].astext, held.c.source)
+    artist = func.coalesce(
+        answered.c.snapshot["comparison"]["artist"].astext, held.c.comparison["artist"].astext
+    )
+    strength = strength_of(source, artist)
+    recording = func.coalesce(answered.c.recording_id, held.c.recording_id)
+    matched = state.c.state == State.MATCHED.value
+    group = case(
+        (state.c.state == State.NEEDS_ANOTHER_LOOK.value, Group.NEEDS_ANOTHER_LOOK.value),
+        (and_(is_accepted, undecided.c.file_id.is_not(None)), Group.CHANGES_TO_APPROVE.value),
+        (is_accepted, Group.SETTLED.value),
+        (state.c.state == State.NONE_RIGHT.value, Group.NONE_RIGHT.value),
+        (and_(matched, strength == "partly"), Group.CHECK_ARTIST.value),
+        (matched, Group.STRONG.value),
+        (state.c.state == State.AMBIGUOUS.value, Group.AMBIGUOUS.value),
+        (state.c.state == State.UNMATCHED.value, Group.UNMATCHED.value),
+        else_=Group.NOT_LOOKED_UP.value,
+    )
+    return (
+        select(
+            state.c.file_id,
+            state.c.state,
+            state.c.reason,
+            group.label("group"),
+            strength.label("strength"),
+            source.label("source"),
+            recording.label("recording_id"),
+            of_recording.compared["artist"].astext.label("compared_artist"),
+            of_recording.compared["title"].astext.label("compared_title"),
+            answered.c.rule_id,
+        )
+        .outerjoin(
+            answered,
+            and_(
+                answered.c.file_id == state.c.file_id,
+                answered.c.kind == "match",
+                answered.c.recording_id.is_not(None),
+                is_accepted,
+            ),
+        )
+        .outerjoin(held, held.c.file_id == state.c.file_id)
+        .outerjoin(
+            of_recording,
+            and_(of_recording.file_id == state.c.file_id, of_recording.recording_id == recording),
+        )
+        .outerjoin(undecided, undecided.c.file_id == state.c.file_id)
+        .cte("review")
+        .prefix_with("MATERIALIZED")
+    )
 
 
 def counts(session: Session, library_id: UUID) -> dict[str, int]:
@@ -365,6 +530,25 @@ def save(
         .on_conflict_do_update(index_elements=["file_id"], set_=values)
     )
     session.execute(delete(MetadataCandidate).where(MetadataCandidate.file_id == file_id))
+    observed = {name: facts.get(f"observed_{name}") for name in ("artist", "title")}
+
+    def against(candidate: Candidate) -> dict[str, str]:
+        offered = {
+            "artist": credit(candidate.recording.artist_credit),
+            "title": candidate.recording.title,
+        }
+        return {name: compared(observed[name], clean(offered[name]) or "") for name in observed}
+
+    held = [c.recording.recording_id for c, _at in candidates if c.verdict == "holds_up"]
+    # A rule accepts only the one match, so its answer goes as soon as that is not it.
+    _drop_rule_answer(
+        session,
+        file_id,
+        "match",
+        MetadataRuleAnswer.recording_id != held[0]
+        if status == "matched" and len(held) == 1
+        else true(),
+    )
     if candidates:
         session.execute(
             insert(MetadataCandidate),
@@ -383,12 +567,28 @@ def save(
                     "source": candidate.source,
                     "comparison": candidate.comparison,
                     "verdict": candidate.verdict,
+                    "compared": against(candidate) if candidate.verdict == "holds_up" else None,
                     "fetched_at": fetched_at,
                 }
                 for position, (candidate, fetched_at) in enumerate(candidates)
             ],
         )
     drop_item(session, run_id, file_id)
+
+
+def _drop_rule_answer(session: Session, file_id: UUID, kind: str, condition: Any) -> None:
+    answer = MetadataRuleAnswer
+    gone = session.scalar(
+        delete(answer)
+        .where(answer.file_id == file_id, answer.kind == kind, condition)
+        .returning(answer.rule_id)
+    )
+    if gone is not None:
+        session.execute(
+            update(MetadataRule)
+            .where(MetadataRule.id == gone)
+            .values(last_changed_at=func.clock_timestamp())
+        )
 
 
 def drop_item(session: Session, run_id: UUID, *file_ids: UUID) -> None:
@@ -413,10 +613,9 @@ def album_states(library_id: UUID, *, file_ids: list[UUID] | None = None) -> CTE
 
     ``current`` marks a stored suggestion that still describes the file.
     """
-    decision = MetadataDecision
-    match = aliased(decision)
-    answer = aliased(decision)
-    typed = aliased(decision)
+    match = effective_answers(library_id)
+    answer = effective_answers(library_id)
+    typed = aliased(MetadataDecision)
     removal = Action.type == ActionType.QUARANTINE_FILE.value
     proposals = (
         select(
@@ -452,7 +651,7 @@ def album_states(library_id: UUID, *, file_ids: list[UUID] | None = None) -> CTE
     observed = func.jsonb_build_array(*(getattr(FileTags, name) for name in RELEASE_FIELDS))
     current = and_(
         stored.file_id.is_not(None),
-        stored.recording_id == match.recording_id,
+        stored.recording_id == match.c.recording_id,
         stored.revision_id == File.current_revision_id,
         stored.rules_version == ALBUM_RULES_VERSION,
         stored.observed == observed,
@@ -465,16 +664,16 @@ def album_states(library_id: UUID, *, file_ids: list[UUID] | None = None) -> CTE
             case(
                 (
                     and_(
-                        answer.id.is_not(None),
+                        answer.c.file_id.is_not(None),
                         or_(
-                            answer.revision_id != File.current_revision_id,
-                            answer.recording_id != match.recording_id,
+                            answer.c.revision_id != File.current_revision_id,
+                            answer.c.recording_id != match.c.recording_id,
                         ),
                     ),
                     AlbumState.NEEDS_ANOTHER_LOOK.value,
                 ),
-                (answer.release_id.is_not(None), AlbumState.CHOSEN.value),
-                (answer.id.is_not(None), AlbumState.LEFT_BLANK.value),
+                (answer.c.release_id.is_not(None), AlbumState.CHOSEN.value),
+                (answer.c.file_id.is_not(None), AlbumState.LEFT_BLANK.value),
                 (
                     and_(
                         or_(_names_album(FileTags.album), _names_album(typed.value)),
@@ -489,22 +688,18 @@ def album_states(library_id: UUID, *, file_ids: list[UUID] | None = None) -> CTE
             ).label("state"),
             stored.reason.label("reason"),
             func.coalesce(current, false()).label("current"),
-            match.recording_id.label("recording_id"),
+            match.c.recording_id.label("recording_id"),
         )
         .join(
             match,
             and_(
-                match.file_id == File.id,
-                match.kind == "match",
-                match.revoked_at.is_(None),
-                match.recording_id.is_not(None),
-                match.revision_id == File.current_revision_id,
+                match.c.file_id == File.id,
+                match.c.kind == "match",
+                match.c.recording_id.is_not(None),
+                match.c.revision_id == File.current_revision_id,
             ),
         )
-        .outerjoin(
-            answer,
-            and_(answer.file_id == File.id, answer.kind == "album", answer.revoked_at.is_(None)),
-        )
+        .outerjoin(answer, and_(answer.c.file_id == File.id, answer.c.kind == "album"))
         .outerjoin(
             typed,
             and_(
@@ -546,7 +741,11 @@ def needs_request(snapshot: Any) -> Any:
     """
     releases = snapshot["releases"]
     count = func.jsonb_array_length(releases)
-    limit = case((snapshot["source"].astext == "search", SEARCH_LIMIT), else_=LOOKUP_LIMIT)
+    by_words = or_(
+        snapshot["source"].astext == "search",
+        func.coalesce(snapshot["found_by"].astext, "") == "words",
+    )
+    limit = case((by_words, SEARCH_LIMIT), else_=LOOKUP_LIMIT)
     artists = func.jsonb_build_object(
         "by",
         func.jsonb_path_query_array(
@@ -592,6 +791,18 @@ def save_album(
 ) -> None:
     """Replace a file's album suggestion and take it off the run's queue."""
     values = {**values, "rules_version": ALBUM_RULES_VERSION, "judged_at": func.now()}
+    release = values["release"]
+    _drop_rule_answer(
+        session,
+        file_id,
+        "album",
+        or_(
+            MetadataRuleAnswer.recording_id != values["recording_id"],
+            MetadataRuleAnswer.release_id != release["id"],
+        )
+        if values["status"] == "clear"
+        else true(),
+    )
     session.execute(
         pg_insert(MetadataAlbum)
         .values(file_id=file_id, **values)

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -20,7 +20,9 @@ from sqlalchemy.orm import aliased
 from trackledger.analysis import reservations
 from trackledger.analysis.keeper import KeeperCandidate
 from trackledger.analysis.review import lock_review, pair_group_key
+from trackledger.enrichment.effective import effective_answers
 from trackledger.enrichment.matching import credit
+from trackledger.enrichment.rules import Rule, active_rules, apply_rules, kept_fields
 from trackledger.logging import get_logger
 from trackledger.persistence.analysis import (
     DuplicateGroup,
@@ -217,6 +219,7 @@ def _members(session: Session, revision_ids: list[UUID]) -> dict[UUID, evaluate.
                 FileRevision.sample_rate_hz,
                 FileRevision.channels,
                 FileRevision.duration_seconds,
+                FileTags.tag_versions,
                 *(getattr(FileTags, name) for name in _TAGS),
             )
             .join(File, File.id == FileRevision.file_id)
@@ -251,6 +254,7 @@ def _members(session: Session, revision_ids: list[UUID]) -> dict[UUID, evaluate.
                 kind=found.kind,
                 current_revision_id=found.current_revision_id,
                 artwork=images,
+                versions=tuple(found.tag_versions or ()),
             )
     return members
 
@@ -399,18 +403,18 @@ def _answered(library_id: UUID, *columns: Any) -> Select[*tuple[Any, ...]]:
 
 
 def load_answers(session: Session, library_id: UUID, file_ids: list[UUID]) -> dict[UUID, Answers]:
-    """What counts now of the owner's answers about ``file_ids``.
+    """What counts now of the answers about ``file_ids``, and what keep rules keep.
 
     A lock always does; a match or a typed value only while the file is at the
     revision it was given for (ADR-0059).
     """
-    decision = MetadataDecision
+    source = effective_answers(library_id)
+    decision = source.c
     current = decision.revision_id == File.current_revision_id
     found: dict[UUID, list[Any]] = {}
     for chunk in _chunks(file_ids, 10_000):
         for row in session.execute(
-            _answered(
-                library_id,
+            select(
                 decision.file_id,
                 decision.kind,
                 decision.subject,
@@ -423,10 +427,15 @@ def load_answers(session: Session, library_id: UUID, file_ids: list[UUID]) -> di
                 decision.snapshot,
                 File.current_revision_id,
                 File.relative_path,
+                FileTags.tag_versions,
                 *(getattr(FileTags, name) for name in _TAGS),
             )
+            .select_from(source)
+            .join(File, File.id == decision.file_id)
             .outerjoin(FileTags, FileTags.revision_id == File.current_revision_id)
             .where(
+                File.state == FileState.PRESENT.value,
+                File.kind == FileKind.AUDIO_SUPPORTED.value,
                 decision.file_id.in_(chunk),
                 or_(
                     decision.locked,
@@ -462,6 +471,7 @@ def load_answers(session: Session, library_id: UUID, file_ids: list[UUID]) -> di
             ),
             None,
         )
+        recording_id = None if match is None else match.recording_id
         answers[file_id] = Answers(
             file_id=file_id,
             revision_id=first.current_revision_id,
@@ -470,9 +480,38 @@ def load_answers(session: Session, library_id: UUID, file_ids: list[UUID]) -> di
             typed={row.subject: row.value for row in rows if row.value is not None},
             locked=frozenset(row.subject for row in rows if row.locked),
             match=match,
-            release=next((_chosen_release(row) for row in rows if row.kind == "album"), None),
+            release=next(
+                (
+                    _chosen_release(row)
+                    for row in rows
+                    # An album counts with the match it was chosen for.
+                    if row.kind == "album" and str(row.recording_id) == recording_id
+                ),
+                None,
+            ),
+            versions=tuple(first.tag_versions or ()),
         )
+    keeping = _keep_rules(session, library_id)
+    if keeping:
+        unanswered = [file_id for file_id in file_ids if file_id not in answers]
+        answers |= _present_tracks(session, library_id, unanswered)
+        for file_id, track in list(answers.items()):
+            kept = {
+                name
+                for name in kept_fields(keeping, track.relative_path)
+                if (track.tags.get(name) or "").strip()
+            }
+            if kept:
+                answers[file_id] = replace(
+                    track, locked=track.locked | kept, kept=frozenset(kept - track.locked)
+                )
+            elif file_id in unanswered:
+                del answers[file_id]
     return answers
+
+
+def _keep_rules(session: Session, library_id: UUID) -> list[Rule]:
+    return [r for r in active_rules(session, library_id) if r.spec.kind == "keep_value"]
 
 
 def _chosen_release(row: Any) -> Release:
@@ -511,7 +550,15 @@ def _present_files(session: Session, library_id: UUID) -> list[UUID]:
 def _load_tracks(
     session: Session, library_id: UUID, file_ids: list[UUID], answers: dict[UUID, Answers]
 ) -> dict[UUID, Answers]:
-    """Each present file's current tags, with the owner's answers about it."""
+    """Each present file's current tags, with what counts about it."""
+    tracks = _present_tracks(session, library_id, file_ids)
+    return {file_id: answers.get(file_id, track) for file_id, track in tracks.items()}
+
+
+def _present_tracks(
+    session: Session, library_id: UUID, file_ids: list[UUID]
+) -> dict[UUID, Answers]:
+    """Each present file's current tags, with no answer."""
     tracks = {}
     for chunk in _chunks(file_ids, 10_000):
         for row in session.execute(
@@ -519,6 +566,7 @@ def _load_tracks(
                 File.id,
                 File.current_revision_id,
                 File.relative_path,
+                FileTags.tag_versions,
                 *(getattr(FileTags, name) for name in _TAGS),
             )
             .outerjoin(FileTags, FileTags.revision_id == File.current_revision_id)
@@ -530,7 +578,7 @@ def _load_tracks(
                 File.current_revision_id.is_not(None),
             )
         ):
-            tracks[row.id] = answers.get(row.id) or Answers(
+            tracks[row.id] = Answers(
                 file_id=row.id,
                 revision_id=row.current_revision_id,
                 relative_path=row.relative_path,
@@ -538,6 +586,7 @@ def _load_tracks(
                 typed={},
                 locked=frozenset(),
                 match=None,
+                versions=tuple(row.tag_versions or ()),
             )
     return tracks
 
@@ -983,6 +1032,9 @@ def run_simulation(
     run_id: UUID | None = None
     reason = "failed"
     try:
+        # Before the run starts: what it reads is older than it.
+        with factory.begin() as session:
+            apply_rules(session, library_id)
         with factory.begin() as session:
             run_id, rules = _start(session, library_id, job_id)
         with factory() as session:

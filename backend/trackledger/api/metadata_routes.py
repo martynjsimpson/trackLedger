@@ -1,5 +1,5 @@
-"""Metadata provider consent, lookups, what they found, albums, the owner's answers,
-tag problems and the credit format.
+"""Metadata provider consent, lookups, what they found, review, albums, the owner's
+answers and rules, searches by hand, tag problems and the credit format.
 
 Counts, lists and the detail all read one definition of a file's state. Only
 choosing what to look up reads the approved catalogue, which takes seconds.
@@ -13,9 +13,10 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import and_, any_, func, insert, literal, or_, select, true
+from sqlalchemy import String, and_, any_, cast, func, insert, literal, or_, select, true
 from sqlalchemy.dialects.postgresql import distinct_on
 
+from trackledger.analysis.review import lock_review
 from trackledger.api.admission import pending_job
 from trackledger.api.catalogue_routes import (
     SelectionRequest,
@@ -25,9 +26,10 @@ from trackledger.api.catalogue_routes import (
 )
 from trackledger.api.deps import OwnerDep, SessionDep
 from trackledger.api.planning_routes import current_library, inputs_changed
-from trackledger.enrichment import albums, answers, question, results
-from trackledger.enrichment.matching import credit
-from trackledger.enrichment.results import AlbumState, State
+from trackledger.enrichment import albums, answers, manual, question, results, rules
+from trackledger.enrichment.effective import effective_answers
+from trackledger.enrichment.matching import compared, credit
+from trackledger.enrichment.results import AlbumState, Group, State
 from trackledger.jobs import queue
 from trackledger.logging import get_logger
 from trackledger.media.resolution import playable
@@ -39,11 +41,13 @@ from trackledger.persistence.enrichment import (
     MetadataCandidate,
     MetadataDecision,
     MetadataLookupItem,
+    MetadataManualSearch,
     MetadataResult,
+    MetadataRule,
     ProviderConsent,
 )
 from trackledger.persistence.library import resolve_library
-from trackledger.persistence.models import JobKind
+from trackledger.persistence.models import Job, JobKind
 from trackledger.persistence.planning import (
     Action,
     ActionDecision,
@@ -85,6 +89,8 @@ metadata_router = APIRouter(tags=["metadata"])
 _PROVIDER = MusicBrainz.key
 _MAX_PAGE_SIZE = 200
 _LOOKUP_ATTEMPTS = 5
+#: How many tracks a preview shows to check at a time.
+_SAMPLE = 24
 #: The album states a run can be asked to take.
 _ASKABLE = (AlbumState.TO_FIND, AlbumState.OUT_OF_DATE, AlbumState.UNRESOLVED)
 _JUDGED = (AlbumState.CLEAR, AlbumState.REVIEW, AlbumState.UNRESOLVED)
@@ -196,10 +202,87 @@ class StillRightRequest(_Answer):
     pass
 
 
-class AcceptPreviewRequest(_Body):
-    kind: Literal["match", "album"] = "match"
+_Strength = Literal["named", "agrees", "partly"]
+_Source = Literal["recording_id", "isrc", "search", "manual"]
+_Compared = Literal["blank", "same", "spelling", "different"]
+_Respelled = Literal["artist", "title"]
+_Problem = Literal["placeholder", "malformed", "conflicting", "spelled", "credit", "missing"]
+
+
+class _Filters(_Body):
+    """What review and bulk acceptance can narrow by, all combinable."""
+
+    group: Group | None = None
+    strength: _Strength | None = None
+    source: _Source | None = None
+    field: _Respelled | None = None
+    compared: _Compared | None = None
+    problem: _Problem | None = None
+    folder: Annotated[str | None, Field(max_length=4096)] = None
+    recording_id: uuid.UUID | None = None
+    #: ``owner``, or a rule's key.
+    accepted_by: Literal["owner"] | uuid.UUID | None = None
     search: Annotated[str | None, Field(max_length=256)] = None
-    respell: list[Literal["artist", "title"]] = []
+
+    @model_validator(mode="after")
+    def _paired(self) -> _Filters:
+        if (self.field is None) != (self.compared is None):
+            raise ValueError("Give a field and how it compares together.")
+        return self
+
+
+class ReviewQuery(_Filters):
+    page: Annotated[int, Field(ge=1)] = 1
+    page_size: Annotated[int, Field(ge=1, le=_MAX_PAGE_SIZE)] = 50
+
+
+class AcceptPreviewRequest(_Filters):
+    kind: Literal["match", "album"] = "match"
+    respell: list[_Respelled] = []
+
+    @model_validator(mode="after")
+    def _filters_of_the_kind(self) -> AcceptPreviewRequest:
+        matches_only = self.model_fields_set - {"kind", "respell", "search", "accepted_by"}
+        if self.kind == "album" and any(getattr(self, name) is not None for name in matches_only):
+            raise ValueError("Albums can only be narrowed by search and who accepted.")
+        return self
+
+
+class LeaveOutRequest(_Body):
+    file_ids: Annotated[list[uuid.UUID], Field(max_length=1000)]
+    left_out: bool
+
+
+class _RuleBody(_Body):
+    kind: Literal["accept_match", "accept_album", "keep_value"]
+    folder: Annotated[str | None, Field(max_length=4096)] = None
+    settings: dict[str, Any] = {}
+
+
+class RulePreviewRequest(_RuleBody):
+    rule_key: uuid.UUID | None = None
+
+
+class RuleRequest(_RuleBody):
+    name: Annotated[str, Field(max_length=80)]
+    digest: str | None = None
+
+
+class RevokeRequest(_Body):
+    digest: str
+
+
+class SearchRequest(_Body):
+    artist: Annotated[str | None, Field(max_length=256)] = None
+    title: Annotated[str | None, Field(max_length=256)] = None
+    recording: Annotated[str | None, Field(max_length=2048)] = None
+
+    @model_validator(mode="after")
+    def _one_way(self) -> SearchRequest:
+        words = self.artist is not None or self.title is not None
+        if words == (self.recording is not None):
+            raise ValueError("Give an artist and a title, or a recording.")
+        return self
 
 
 class AcceptConfirmRequest(_Body):
@@ -225,16 +308,30 @@ def lookup_refusal(session: Session, library_id: uuid.UUID) -> tuple[str, str] |
     Takes a lock that lasts until the caller's transaction ends, so enqueue and
     commit in that same transaction.
     """
-    session.execute(
-        select(
-            func.pg_advisory_xact_lock(func.hashtextextended(f"metadata-lookup:{library_id}", 0))
-        )
-    )
-    if pending_job(session, library_id, JobKind.METADATA_LOOKUP.value) is not None:
+    manual.admission_lock(session, library_id)
+    if _lookup_job(session, library_id) is not None:
         return "lookup_running", "A lookup is already running."
     if not is_enabled(session, _PROVIDER):
         return "provider_off", "MusicBrainz is turned off."
     return None
+
+
+def _lookup_job(session: Session, library_id: uuid.UUID) -> Job | None:
+    """The lookup now queued or running; a search by hand is not one."""
+    question_asked = Job.payload["question"].as_string()
+    return pending_job(
+        session,
+        library_id,
+        JobKind.METADATA_LOOKUP.value,
+        question_asked.is_distinct_from("manual"),
+    )
+
+
+def _answering(session: Session, library_id: uuid.UUID) -> bool:
+    """Whether a job now queued or running will take a search by hand."""
+    closed = Job.payload["closed"].as_string()
+    kind = JobKind.METADATA_LOOKUP.value
+    return pending_job(session, library_id, kind, closed.is_(None)) is not None
 
 
 def _provider(session: Session) -> dict[str, Any]:
@@ -249,7 +346,7 @@ def _provider(session: Session) -> dict[str, Any]:
 
 def _running(session: Session, library_id: uuid.UUID) -> dict[str, Any] | None:
     """The lookup now queued or running, if any."""
-    job = pending_job(session, library_id, JobKind.METADATA_LOOKUP.value)
+    job = _lookup_job(session, library_id)
     if job is None:
         return None
     return {
@@ -352,19 +449,17 @@ def _chosen_albums(session: Session, library: Library, body: LookupRequest) -> t
     return chosen, 0 if ids is None else len(ids) - len(eligible)
 
 
-def _album_preview(session: Session, chosen: Any, skipped: int) -> dict[str, Any]:
+def _album_preview(
+    session: Session, library_id: uuid.UUID, chosen: Any, skipped: int
+) -> dict[str, Any]:
     """Tracks whose held releases settle the album need no request."""
-    decision = MetadataDecision
+    decision = effective_answers(library_id)
     judged = (
-        select(decision.recording_id, results.needs_request(decision.snapshot).label("needs"))
+        select(decision.c.recording_id, results.needs_request(decision.c.snapshot).label("needs"))
         .select_from(chosen)
         .join(
             decision,
-            and_(
-                decision.file_id == chosen.c.file_id,
-                decision.kind == "match",
-                decision.revoked_at.is_(None),
-            ),
+            and_(decision.c.file_id == chosen.c.file_id, decision.c.kind == "match"),
         )
         .cte("judged")
         # Judged once a row, not once for each count.
@@ -392,7 +487,7 @@ def preview_lookup(body: LookupRequest, session: SessionDep, _owner: OwnerDep) -
     library = current_library(session)
     chosen, skipped = _chosen(session, library, body)
     if body.question == "album":
-        return _album_preview(session, chosen, skipped)
+        return _album_preview(session, library.id, chosen, skipped)
     rows = session.execute(
         select(chosen.c.artist, chosen.c.title, FileRevision.duration_seconds).outerjoin(
             FileRevision, FileRevision.id == chosen.c.revision_id
@@ -458,7 +553,9 @@ def start_lookup(
     return {"job_id": job_id, "state": "queued", "files": files}
 
 
-def _shown(session: Session, ids: list[uuid.UUID]) -> dict[uuid.UUID, dict[str, Any]]:
+def _shown(
+    session: Session, library_id: uuid.UUID, ids: list[uuid.UUID]
+) -> dict[uuid.UUID, dict[str, Any]]:
     """What a list shows beside each file: the accepted recording, else the best offered."""
     decision, candidate = MetadataDecision, MetadataCandidate
     offered = session.execute(
@@ -485,12 +582,12 @@ def _shown(session: Session, ids: list[uuid.UUID]) -> dict[uuid.UUID, dict[str, 
         }
         for row in offered
     }
+    accepted = effective_answers(library_id).c
     for file_id, snapshot in session.execute(
-        select(decision.file_id, decision.snapshot).where(
-            decision.file_id.in_(ids),
-            decision.kind == "match",
-            decision.recording_id.is_not(None),
-            decision.revoked_at.is_(None),
+        select(accepted.file_id, accepted.snapshot).where(
+            accepted.file_id.in_(ids),
+            accepted.kind == "match",
+            accepted.recording_id.is_not(None),
         )
     ):
         found[file_id] = {
@@ -520,7 +617,7 @@ def _file_rows(
             .where(File.id.in_(ids))
         )
     }
-    best = _shown(session, ids)
+    best = _shown(session, library.id, ids)
     rows = []
     for file_id in ids:
         file, revision, tags, result = found[file_id]
@@ -637,22 +734,241 @@ def list_files(
     }
 
 
+def _rule_ids(rule_key: uuid.UUID) -> Any:
+    """Every version of a rule."""
+    return select(MetadataRule.id).where(MetadataRule.rule_key == rule_key)
+
+
+def _problem_tracks(session: Session, library_id: uuid.UUID, kind: str) -> Any:
+    """The ids of tracks the last simulation found a problem of ``kind`` with."""
+    if kind == "missing":
+        blank = (
+            func.coalesce(func.btrim(value), "") == ""
+            for value in (FileTags.artist, FileTags.title)
+        )
+        return (
+            select(File.id)
+            .outerjoin(FileTags, FileTags.revision_id == File.current_revision_id)
+            .where(File.library_id == library_id, or_(*blank))
+        )
+    run = _last_run(session, library_id)
+    run_id = None if run is None else run.id
+    return _found(library_id, run_id, MetadataProblem.file_id).where(
+        MetadataProblem.kind == kind, MetadataProblem.action_id.is_(None)
+    )
+
+
+def _reviewed(session: Session, library_id: uuid.UUID, source: Any, filters: _Filters) -> Any:
+    """The ids of the tracks in ``source``, a :func:`results.review`, that pass."""
+    query = (
+        select(File.id)
+        .join(source, source.c.file_id == File.id)
+        .where(rules.covered((filters.folder or "").strip("/") or None))
+    )
+    for column, value in (
+        (source.c["group"], filters.group),
+        (source.c.strength, filters.strength),
+        (source.c.source, filters.source),
+        (source.c.recording_id, filters.recording_id),
+    ):
+        if value is not None:
+            query = query.where(column == value)
+    if filters.field is not None:
+        query = query.where(source.c[f"compared_{filters.field}"] == filters.compared)
+    if filters.problem is not None:
+        query = query.where(File.id.in_(_problem_tracks(session, library_id, filters.problem)))
+    if filters.accepted_by == "owner":
+        query = query.where(source.c.state == State.ACCEPTED.value, source.c.rule_id.is_(None))
+    elif filters.accepted_by is not None:
+        query = query.where(source.c.rule_id.in_(_rule_ids(filters.accepted_by)))
+    terms = _terms(filters.search)
+    return _searched(query, terms) if terms else query
+
+
+def _acceptable(source: Any, filters: _Filters) -> Any:
+    """Which of them bulk acceptance takes: never an ambiguous one (ADR-0081)."""
+    if isinstance(filters.accepted_by, uuid.UUID):
+        return source.c.state.in_((State.MATCHED.value, State.ACCEPTED.value))
+    return source.c.state == State.MATCHED.value
+
+
+@metadata_router.get("/metadata/review/summary")
+def review_summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
+    library = resolve_library(session)
+    counted = {group.value: 0 for group in Group}
+    lookup, behind = None, True
+    if library is not None:
+        run = _last_run(session, library.id)
+        behind = run is None or bool(inputs_changed(session, library.id, run))
+        favour_hash_joins(session)
+        source = results.review(library.id)
+        counted |= dict(
+            session.execute(
+                select(source.c["group"], func.count()).group_by(source.c["group"])
+            ).all()
+        )
+        lookup = _running(session, library.id)
+    return {
+        "provider": _provider(session),
+        "lookup": lookup,
+        "counts": counted,
+        "behind": behind,
+    }
+
+
+@metadata_router.get("/metadata/review/files")
+def review_files(
+    session: SessionDep, _owner: OwnerDep, query: Annotated[ReviewQuery, Query()]
+) -> dict[str, Any]:
+    library = resolve_library(session)
+    page, size = query.page, query.page_size
+    total, acceptable, files = 0, 0, []
+    if library is not None:
+        favour_hash_joins(session)
+        source = results.review(library.id)
+        # One statement: working out every track's group costs most of the time.
+        passing = (
+            _reviewed(session, library.id, source, query)
+            .add_columns(
+                File.relative_path,
+                source.c["group"],
+                source.c.strength,
+                source.c.state,
+                source.c.reason,
+                source.c.rule_id,
+                _acceptable(source, query).label("acceptable"),
+            )
+            .cte("passing")
+            .prefix_with("MATERIALIZED")
+        )
+        totals = select(
+            func.count().label("total"),
+            func.count().filter(passing.c.acceptable).label("accepted"),
+        ).cte("totals")
+        shown = (
+            select(passing)
+            .order_by(passing.c.relative_path, passing.c.id)
+            .offset((page - 1) * size)
+            .limit(size)
+            .subquery()
+        )
+        rows = session.execute(
+            select(totals, shown)
+            .outerjoin(shown, true())
+            .order_by(shown.c.relative_path, shown.c.id)
+        ).all()
+        total, acceptable = rows[0].total, rows[0].accepted
+        found = {row.id: row for row in rows if row.id is not None}
+        ids = list(found)
+        names = {
+            rule_id: {"kind": "rule", "rule_key": str(key), "name": name}
+            for rule_id, key, name in session.execute(
+                select(MetadataRule.id, MetadataRule.rule_key, MetadataRule.name).where(
+                    MetadataRule.library_id == library.id
+                )
+            )
+        }
+        favour_hash_joins(session, on=False)
+        files = _file_rows(
+            session,
+            library,
+            ids,
+            {file_id: (found[file_id].state, found[file_id].reason) for file_id in ids},
+        )
+        for file_id, row in zip(ids, files, strict=True):
+            of = found[file_id]
+            by = None
+            if of.state == State.ACCEPTED.value:
+                by = {"kind": "owner"} if of.rule_id is None else names[of.rule_id]
+            row |= {"group": of.group, "strength": of.strength, "accepted_by": by}
+    return {
+        "total": total,
+        "page": page,
+        "page_size": size,
+        "pages": (total + size - 1) // size,
+        "acceptable": acceptable,
+        "files": files,
+    }
+
+
+@metadata_router.get("/metadata/review/recordings")
+def review_recordings(
+    session: SessionDep,
+    _owner: OwnerDep,
+    search: Annotated[str | None, Query(max_length=256)] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=_MAX_PAGE_SIZE)] = 50,
+) -> dict[str, Any]:
+    """Recordings matched to two or more tracks, the most first."""
+    library = resolve_library(session)
+    terms = _terms(search)
+    total, listed = 0, []
+    if library is not None:
+        favour_hash_joins(session)
+        source = results.review(library.id)
+        query = select(source.c.recording_id, source.c.file_id).where(
+            source.c.recording_id.is_not(None),
+            source.c.state.in_((State.MATCHED.value, State.ACCEPTED.value)),
+        )
+        if terms:
+            query = _searched(query.join(File, File.id == source.c.file_id), terms)
+        members = query.subquery()
+        grouped = (
+            select(
+                members.c.recording_id,
+                func.count().label("tracks"),
+                func.array_agg(members.c.file_id)[1].label("file_id"),
+            )
+            .group_by(members.c.recording_id)
+            .having(func.count() > 1)
+        )
+        # Counted with the page, so the groups are worked out once.
+        rows = session.execute(
+            grouped.add_columns(func.count().over().label("total"))
+            .order_by(func.count().desc(), members.c.recording_id)
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        ).all()
+        if rows:
+            total = rows[0].total
+        elif page > 1:
+            total = session.scalar(select(func.count()).select_from(grouped.subquery())) or 0
+        favour_hash_joins(session, on=False)
+        shown = _shown(session, library.id, [row.file_id for row in rows])
+        listed = [
+            {
+                "recording_id": str(row.recording_id),
+                "url": recording_url(row.recording_id),
+                "tracks": row.tracks,
+            }
+            | shown.get(row.file_id, {"title": None, "artist": None, "version": None})
+            for row in rows
+        ]
+    return {
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "pages": (total + page_size - 1) // page_size,
+        "recordings": listed,
+    }
+
+
 def _release(release: dict[str, Any], present: dict[str, str | None]) -> dict[str, Any]:
     """A release as it is shown, with each value it would give beside the file's."""
 
     def offer(name: str, value: str | None) -> dict[str, str | None]:
         there = (present.get(name) or "").strip()
         if value is None:
-            compared = None
+            how = None
         elif not there:
-            compared = "blank"
+            how = "blank"
         elif albums.unchanged(name, there, value):
-            compared = "same"
+            how = "same"
         elif name in ("album", "album_artist"):
-            compared = answers.compared(there, value)
+            how = compared(there, value)
         else:
-            compared = "different"
-        return {"value": value, "compared": compared}
+            how = "different"
+        return {"value": value, "compared": how}
 
     return {
         "release_id": release["id"],
@@ -806,13 +1122,10 @@ def _album(
     if found is None:
         return None
     stored = session.get(MetadataAlbum, file_id) if found.current else None
-    answer = session.scalar(
-        select(MetadataDecision).where(
-            MetadataDecision.file_id == file_id,
-            MetadataDecision.kind == "album",
-            MetadataDecision.revoked_at.is_(None),
-        )
-    )
+    answered = effective_answers(library_id)
+    answer = session.execute(
+        select(answered).where(answered.c.file_id == file_id, answered.c.kind == "album")
+    ).first()
     chosen = None
     if answer is not None:
         release = None
@@ -820,11 +1133,12 @@ def _album(
             assert answer.snapshot is not None  # noqa: S101
             release = _release(answer.snapshot, present)
         chosen = {
-            "id": str(answer.id),
+            "id": None if answer.id is None else str(answer.id),
             "answer": "no_album" if answer.release_id is None else "album",
             "release": release,
             "decided_at": answer.decided_at,
             "needs_look": answer.revision_id != revision_id,
+            "rule": _rule(session, answer.rule_id),
         }
     proposal_id = None
     if found.state == AlbumState.COPY_OFFERS.value:
@@ -844,8 +1158,18 @@ def _album(
     }
 
 
+def _rule(session: Session, rule_id: uuid.UUID | None) -> dict[str, str] | None:
+    if rule_id is None:
+        return None
+    rule = session.get_one(MetadataRule, rule_id)
+    return {"rule_key": str(rule.rule_key), "name": rule.name}
+
+
 def _answers(
-    session: Session, file_id: uuid.UUID, revision_id: uuid.UUID | None
+    session: Session,
+    library_id: uuid.UUID,
+    file_id: uuid.UUID,
+    revision_id: uuid.UUID | None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """``(the answers in force, the last 20 answers given)``."""
 
@@ -887,6 +1211,7 @@ def _answers(
                 "fields": row.fields,
                 "source": row.source,
                 "needs_look": stale,
+                "rule": None,
             }
         elif row.kind == "reject":
             active["rejected"].append(described(row) | {"url": url(row)})
@@ -898,6 +1223,29 @@ def _answers(
                 "needs_look": stale and row.value is not None,
                 "decided_at": row.decided_at,
             }
+    answered = effective_answers(library_id)
+    ruled = session.execute(
+        select(answered).where(
+            answered.c.file_id == file_id,
+            answered.c.kind == "match",
+            answered.c.rule_id.is_not(None),
+        )
+    ).first()
+    if ruled is not None:
+        snapshot = ruled.snapshot
+        active["match"] = {
+            "id": None,
+            "recording_id": str(ruled.recording_id),
+            "title": snapshot["title"],
+            "artist": credit(snapshot["artist_credit"]),
+            "decided_at": ruled.decided_at,
+            "provider": ruled.provider,
+            "url": snapshot["url"],
+            "fields": ruled.fields,
+            "source": "rule",
+            "needs_look": False,
+            "rule": _rule(session, ruled.rule_id),
+        }
     history = [
         described(row)
         | {
@@ -933,18 +1281,21 @@ def _file_detail(session: Session, library: Library, file_id: uuid.UUID) -> dict
     problems = _file_problems(session, library.id, file_id)
     tags = projection.projected_tags(session, library.id, file_id, projection.View.OBSERVED)
     revision_id = None if file["revision_id"] is None else uuid.UUID(file["revision_id"])
-    active, history = _answers(session, file_id, revision_id)
+    active, history = _answers(session, library.id, file_id, revision_id)
     rejected = {row["recording_id"] for row in active["rejected"]}
+    search = _search(session, library.id, file_id)
     approved: dict[str, str | None] = {}
-    if candidates and any(not (tags[name] or "").strip() for name in ("artist", "title")):
+    if (candidates or search) and any(
+        not (tags[name] or "").strip() for name in ("artist", "title")
+    ):
         approved = projection.projected_tags(session, library.id, file_id, projection.View.APPROVED)
 
     def offer(name: str, value: str) -> dict[str, Any]:
-        compared = answers.compared(tags[name], value)
+        how = compared(tags[name], value)
         return {
             "value": value,
-            "compared": compared,
-            "approved": approved.get(name) if compared == "blank" else None,
+            "compared": how,
+            "approved": approved.get(name) if how == "blank" else None,
         }
 
     return {
@@ -966,6 +1317,24 @@ def _file_detail(session: Session, library: Library, file_id: uuid.UUID) -> dict
         "history": history,
         "album": _album(session, library.id, file_id, revision_id, tags),
         "problems": problems,
+        "search": None
+        if search is None
+        else search
+        | {
+            "candidates": [
+                found
+                | {
+                    "artist": credit(found["artist_credit"]),
+                    "url": recording_url(found["recording_id"]),
+                    "rejected": found["recording_id"] in rejected,
+                    "offer": {
+                        "artist": offer("artist", credit(found["artist_credit"])),
+                        "title": offer("title", found["title"]),
+                    },
+                }
+                for found in search["candidates"]
+            ]
+        },
         "candidates": [
             {
                 column.key: getattr(candidate, column.key)
@@ -984,6 +1353,89 @@ def _file_detail(session: Session, library: Library, file_id: uuid.UUID) -> dict
             for candidate in candidates
         ],
     }
+
+
+def _search(session: Session, library_id: uuid.UUID, file_id: uuid.UUID) -> dict[str, Any] | None:
+    """The newest search by hand for a file."""
+    search = session.scalar(
+        select(MetadataManualSearch)
+        .where(MetadataManualSearch.file_id == file_id)
+        .order_by(MetadataManualSearch.requested_at.desc())
+        .limit(1)
+    )
+    if search is None:
+        return None
+    status_shown, reason = search.status, search.reason
+    # Its job was cancelled before it ran, or died.
+    if status_shown == "waiting" and not _answering(session, library_id):
+        status_shown, reason = "stopped", "stopped"
+    asked = None if search.recording_id is None else str(search.recording_id)
+    return {
+        "id": str(search.id),
+        "kind": search.kind,
+        "artist": search.artist,
+        "title": search.title,
+        "recording_id": asked,
+        "status": status_shown,
+        "reason": reason,
+        "reason_text": None if reason is None else manual.REASON_WORDS[reason],
+        "joined": bool(
+            asked and search.candidates and search.candidates[0]["recording_id"] != asked
+        ),
+        "requested_at": search.requested_at,
+        "answered_at": search.answered_at,
+        "candidates": search.candidates,
+    }
+
+
+@metadata_router.post(
+    "/metadata/files/{file_id}/searches",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=None,
+)
+def search_by_hand(
+    file_id: uuid.UUID,
+    body: SearchRequest,
+    request: Request,
+    session: SessionDep,
+    _owner: OwnerDep,
+) -> dict[str, Any] | JSONResponse:
+    """Queue a search; the lookup job asks it under the same limit and switch."""
+    library = current_library(session)
+    manual.admission_lock(session, library.id)
+    if not is_enabled(session, _PROVIDER):
+        return _refused(request, "provider_off", "MusicBrainz is turned off.")
+    answering = _answering(session, library.id)
+    try:
+        manual.request(
+            session,
+            library.id,
+            file_id,
+            artist=body.artist,
+            title=body.title,
+            recording=body.recording,
+            answering=answering,
+        )
+    except LookupError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    except answers.AnswerRefusedError as exc:
+        session.rollback()
+        return _refusal(request, exc)
+    if not answering:
+        queue.enqueue(
+            session,
+            kind=JobKind.METADATA_LOOKUP.value,
+            pool="metadata",
+            payload={
+                "library_id": str(library.id),
+                "run_id": str(uuid.uuid4()),
+                "files": 0,
+                "question": "manual",
+            },
+            max_attempts=1,
+        )
+    session.commit()
+    return _file_detail(session, library, file_id)
 
 
 @metadata_router.get("/metadata/files/{file_id}")
@@ -1098,21 +1550,34 @@ def create_accept_preview(
     body: AcceptPreviewRequest, session: SessionDep, _owner: OwnerDep
 ) -> dict[str, Any]:
     library = current_library(session)
-    terms = _terms(body.search)
-    filters = {"search": body.search}
+    filters = body.model_dump(mode="json", exclude={"kind", "respell"}, exclude_unset=True)
+    lock_review(session, library.id)
+    favour_hash_joins(session)
     if body.kind == "album":
+        if isinstance(body.accepted_by, uuid.UUID):
+            answered = effective_answers(library.id)
+            files = (
+                select(File.id)
+                .join(answered, answered.c.file_id == File.id)
+                .where(
+                    answered.c.kind == "album",
+                    answered.c.rule_id.in_(_rule_ids(body.accepted_by)),
+                )
+            )
+            if terms := _terms(body.search):
+                files = _searched(files, terms)
+        else:
+            files = _in_state(library.id, AlbumState.CLEAR, _terms(body.search))
         preview, left_out = answers.create_album_preview(
-            session,
-            library.id,
-            files=_in_state(library.id, AlbumState.CLEAR, terms),
-            filters=filters,
+            session, library.id, files=files, filters=filters
         )
         respelled = {"artist": 0, "title": 0}
     else:
+        source = results.review(library.id)
         preview, respelled = answers.create_preview(
             session,
             library.id,
-            files=_in_state(library.id, State.MATCHED, terms),
+            files=_reviewed(session, library.id, source, body).where(_acceptable(source, body)),
             filters=filters,
             respell=body.respell,
         )
@@ -1122,15 +1587,43 @@ def create_accept_preview(
         "id": str(preview.id),
         "matched": preview.matched,
         "eligible": preview.eligible,
+        "left_out": 0,
         "respelled": respelled,
         "exceptions": [
             {"code": code, "message": answers.SKIP_MEANING[code], "count": count}
             for code, count in left_out.items()
         ],
         "expires_at": preview.expires_at.isoformat(),
+        "rule_suggestion": _rule_suggestion(session, preview, body),
     }
     session.commit()
     return content
+
+
+def _rule_suggestion(
+    session: Session, preview: MetadataAcceptPreview, body: AcceptPreviewRequest
+) -> dict[str, Any] | None:
+    """A rule that would do the same for tracks found later. Saved only if asked."""
+    item = MetadataAcceptPreviewItem
+    found = set(
+        session.scalars(select(item.strength).where(item.preview_id == preview.id).distinct())
+    )
+    strengths = [name for name in ("named", "agrees") if name in found]
+    if not strengths:
+        return None
+    return {
+        "kind": "accept_match",
+        "folder": (body.folder or "").strip("/") or None,
+        "settings": {"strengths": strengths, "respell": sorted(body.respell)},
+    }
+
+
+def _preview_counts(session: Session, preview: MetadataAcceptPreview) -> int:
+    """How many the owner left out."""
+    item = MetadataAcceptPreviewItem
+    return session.execute(
+        select(func.count()).where(item.preview_id == preview.id, item.left_out)
+    ).scalar_one()
 
 
 def _paged(items: list[Any], total: int, page: int, page_size: int) -> dict[str, Any]:
@@ -1208,11 +1701,25 @@ def accept_preview_items(
         return _paged(
             _album_items(session, preview, page, page_size), preview.eligible, page, page_size
         )
+    item = MetadataAcceptPreviewItem
+    ids = select(item.file_id).where(item.preview_id == preview.id).order_by(item.position)
+    listed = _match_items(session, preview, ids.offset((page - 1) * page_size).limit(page_size))
+    total = preview.eligible + _preview_counts(session, preview)
+    return _paged(listed, total, page, page_size)
+
+
+def _match_items(
+    session: Session, preview: MetadataAcceptPreview, wanted: Any
+) -> list[dict[str, Any]]:
+    """The items of the files ``wanted`` selects, in its order."""
     item, candidate = MetadataAcceptPreviewItem, MetadataCandidate
-    rows = session.execute(
+    ids = list(session.scalars(wanted))
+    found = session.execute(
         select(
             item.file_id,
             item.fields,
+            item.strength,
+            item.left_out,
             File.relative_path,
             FileTags.artist,
             FileTags.title,
@@ -1227,13 +1734,11 @@ def accept_preview_items(
             candidate,
             and_(candidate.file_id == item.file_id, candidate.recording_id == item.recording_id),
         )
-        .where(item.preview_id == preview.id)
-        .order_by(item.position)
-        .offset((page - 1) * page_size)
-        .limit(page_size)
+        .where(item.preview_id == preview.id, is_one_of(item.file_id, ids))
     ).all()
+    rows = {row.file_id: row for row in found}
     listed = []
-    for row in rows:
+    for row in (rows[file_id] for file_id in ids):
         new = {chosen["field"]: chosen["value"] for chosen in row.fields}
         listed.append(
             {
@@ -1243,6 +1748,9 @@ def accept_preview_items(
                 "title": row.title,
                 "new_artist": new.get("artist"),
                 "new_title": new.get("title"),
+                "strength": row.strength,
+                "changes": "both" if len(new) > 1 else next(iter(new), "nothing"),
+                "left_out": row.left_out,
                 "recording": {
                     "recording_id": str(row.recording_id),
                     "title": row.recording_title,
@@ -1251,7 +1759,75 @@ def accept_preview_items(
                 },
             }
         )
-    return _paged(listed, preview.eligible, page, page_size)
+    return listed
+
+
+@metadata_router.get("/metadata/accept-previews/{preview_id}/sample", response_model=None)
+def accept_preview_sample(
+    preview_id: uuid.UUID,
+    request: Request,
+    session: SessionDep,
+    _owner: OwnerDep,
+    page: Annotated[int, Query(ge=1)] = 1,
+) -> dict[str, Any] | JSONResponse:
+    """A few of each kind to check, always the same ones for one preview."""
+    preview = _accept_preview(session, preview_id)
+    if preview.kind == "album":
+        return _refused(request, "no_sample", "An album preview has no sample.")
+    item = MetadataAcceptPreviewItem
+
+    def respells(name: str) -> Any:
+        return item.fields.contains([{"field": name}])
+
+    bucket = (item.strength, respells("artist"), respells("title"))
+    shuffled = func.md5(func.concat(cast(item.preview_id, String), cast(item.file_id, String)))
+    ranked = (
+        select(
+            item.file_id,
+            shuffled.label("shuffled"),
+            func.row_number().over(partition_by=bucket, order_by=shuffled).label("rank"),
+        )
+        .where(item.preview_id == preview.id)
+        .subquery()
+    )
+    favour_hash_joins(session)
+    total = preview.eligible + _preview_counts(session, preview)
+    # Each kind in turn, so that they share the sample as evenly as there are of them.
+    wanted = (
+        select(ranked.c.file_id)
+        .order_by(ranked.c.rank, ranked.c.shuffled)
+        .offset((page - 1) * _SAMPLE)
+        .limit(_SAMPLE)
+    )
+    listed = _match_items(session, preview, wanted)
+    return _paged(listed, total, page, _SAMPLE)
+
+
+@metadata_router.post("/metadata/accept-previews/{preview_id}/leave-out", response_model=None)
+def leave_out_of_preview(
+    preview_id: uuid.UUID,
+    body: LeaveOutRequest,
+    request: Request,
+    session: SessionDep,
+    _owner: OwnerDep,
+) -> dict[str, Any] | JSONResponse:
+    library = current_library(session)
+    try:
+        preview = answers.leave_out(session, library.id, preview_id, body.file_ids, body.left_out)
+    except LookupError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    except answers.AnswerRefusedError as exc:
+        session.rollback()
+        return _refusal(request, exc)
+    content = {
+        "id": str(preview.id),
+        "matched": preview.matched,
+        "eligible": preview.eligible,
+        "left_out": _preview_counts(session, preview),
+        "expires_at": preview.expires_at.isoformat(),
+    }
+    session.commit()
+    return content
 
 
 @metadata_router.post("/metadata/accept-previews/{preview_id}/confirm", response_model=None)
@@ -1281,6 +1857,7 @@ def confirm_accept_preview(
     content = {
         "applied": preview.applied,
         "skipped": preview.skipped,
+        "left_out": _preview_counts(session, preview),
         "skips": [
             {"code": code, "message": message, "count": skips[code]}
             for code, message in answers.SKIP_MEANING.items()
@@ -1290,6 +1867,127 @@ def confirm_accept_preview(
     }
     session.commit()
     return content
+
+
+# ---------------------------------------------------------------------------
+# Rules (ADR-0081)
+# ---------------------------------------------------------------------------
+
+
+def _ruled(
+    request: Request, session: Session, work: Callable[[], dict[str, Any]]
+) -> dict[str, Any] | JSONResponse:
+    """Do one thing with the rules and commit it, or say why not."""
+    try:
+        content = work()
+    except LookupError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    except rules.RuleRefusedError as exc:
+        session.rollback()
+        code = status.HTTP_422_UNPROCESSABLE_CONTENT if exc.invalid else status.HTTP_409_CONFLICT
+        return _refused(request, exc.code, exc.message, code)
+    session.commit()
+    return content
+
+
+def _one_rule(session: Session, library_id: uuid.UUID, rule_key: uuid.UUID) -> dict[str, Any]:
+    found = rules.listed(session, library_id)["rules"]
+    return next(rule for rule in found if rule["rule_key"] == str(rule_key))
+
+
+@metadata_router.get("/metadata/rules")
+def list_rules(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
+    library = resolve_library(session)
+    if library is None:
+        return {"rules": [], "revoked": []}
+    return rules.listed(session, library.id)
+
+
+@metadata_router.post("/metadata/rules/preview", response_model=None)
+def preview_rule(
+    body: RulePreviewRequest, request: Request, session: SessionDep, _owner: OwnerDep
+) -> dict[str, Any] | JSONResponse:
+    """What saving would do now. Saves nothing."""
+    library = current_library(session)
+
+    def work() -> dict[str, Any]:
+        spec = rules.checked_spec(body.kind, body.folder, body.settings)
+        found = rules.preview(session, library.id, spec, body.rule_key)
+        return {
+            "digest": found.digest,
+            "sentence": found.sentence,
+            "covers": found.covers,
+            "approvals_ending": found.approvals_ending,
+        }
+
+    return _ruled(request, session, work)
+
+
+def _save_rule(
+    session: Session,
+    request: Request,
+    library_id: uuid.UUID,
+    body: RuleRequest,
+    rule_key: uuid.UUID | None,
+) -> dict[str, Any] | JSONResponse:
+    def work() -> dict[str, Any]:
+        spec = rules.checked_spec(body.kind, body.folder, body.settings)
+        key = rules.save(session, library_id, body.name, spec, body.digest, rule_key)
+        return _one_rule(session, library_id, key)
+
+    return _ruled(request, session, work)
+
+
+@metadata_router.post("/metadata/rules", status_code=status.HTTP_201_CREATED, response_model=None)
+def create_rule(
+    body: RuleRequest, request: Request, session: SessionDep, _owner: OwnerDep
+) -> dict[str, Any] | JSONResponse:
+    return _save_rule(session, request, current_library(session).id, body, None)
+
+
+@metadata_router.put("/metadata/rules/{rule_key}", response_model=None)
+def edit_rule(
+    rule_key: uuid.UUID,
+    body: RuleRequest,
+    request: Request,
+    session: SessionDep,
+    _owner: OwnerDep,
+) -> dict[str, Any] | JSONResponse:
+    return _save_rule(session, request, current_library(session).id, body, rule_key)
+
+
+@metadata_router.get("/metadata/rules/{rule_key}/revoke-preview", response_model=None)
+def preview_revoke_rule(
+    rule_key: uuid.UUID, request: Request, session: SessionDep, _owner: OwnerDep
+) -> dict[str, Any] | JSONResponse:
+    library = current_library(session)
+
+    def work() -> dict[str, Any]:
+        found = rules.preview_revoke(session, library.id, rule_key)
+        return {
+            "digest": found.digest,
+            "tracks": found.tracks,
+            "approvals_ending": found.approvals_ending,
+        }
+
+    return _ruled(request, session, work)
+
+
+@metadata_router.post("/metadata/rules/{rule_key}/revoke", response_model=None)
+def revoke_rule(
+    rule_key: uuid.UUID,
+    body: RevokeRequest,
+    request: Request,
+    session: SessionDep,
+    _owner: OwnerDep,
+) -> dict[str, Any] | JSONResponse:
+    library = current_library(session)
+
+    def work() -> dict[str, Any]:
+        rules.revoke(session, library.id, rule_key, body.digest)
+        return rules.listed(session, library.id)
+
+    return _ruled(request, session, work)
 
 
 # ---------------------------------------------------------------------------
@@ -1309,7 +2007,7 @@ def _last_run(session: Session, library_id: uuid.UUID) -> SimulationRun | None:
     )
 
 
-def _found(library_id: uuid.UUID, run_id: uuid.UUID, *columns: Any) -> Any:
+def _found(library_id: uuid.UUID, run_id: uuid.UUID | None, *columns: Any) -> Any:
     """What a run found about files that are still as it saw them."""
     problem = MetadataProblem
     return (

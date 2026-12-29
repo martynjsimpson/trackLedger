@@ -213,7 +213,7 @@ function AlbumTracks({
       <LookupDialog request={lookup} onClose={() => setLookup(null)} />
       <AcceptDialog
         kind="album"
-        search={accepting ? search : null}
+        filter={accepting ? { search } : null}
         onClose={() => setAccepting(false)}
       />
     </Stack>

@@ -13,10 +13,10 @@ from sqlalchemy import func, select
 
 from trackledger.api.deps import OwnerDep, SessionDep
 from trackledger.api.planning_routes import current_library, inputs_changed
+from trackledger.enrichment.effective import effective_answers
 from trackledger.enrichment.matching import credit
 from trackledger.logging import get_logger
 from trackledger.persistence.catalogue import File, FileTags
-from trackledger.persistence.enrichment import MetadataDecision
 from trackledger.persistence.library import resolve_library
 from trackledger.persistence.planning import ArtistMapping, SimulationRun, SimulationStatus
 from trackledger.planning import artist_list
@@ -275,21 +275,17 @@ def list_artist_tracks(
         select(source.c.file_id, source.c.written).where(is_one_of(source.c.file_id, ids))
     ):
         spellings[file_id].add(written)
+    answered = effective_answers(library.id).c
     matches = {
         file_id: (recording_id, snapshot)
         for file_id, recording_id, snapshot in session.execute(
-            select(
-                MetadataDecision.file_id,
-                MetadataDecision.recording_id,
-                MetadataDecision.snapshot,
-            )
-            .join(File, File.current_revision_id == MetadataDecision.revision_id)
+            select(answered.file_id, answered.recording_id, answered.snapshot)
+            .join(File, File.current_revision_id == answered.revision_id)
             .where(
-                File.id == MetadataDecision.file_id,
-                is_one_of(MetadataDecision.file_id, ids),
-                MetadataDecision.kind == "match",
-                MetadataDecision.recording_id.is_not(None),
-                MetadataDecision.revoked_at.is_(None),
+                File.id == answered.file_id,
+                is_one_of(answered.file_id, ids),
+                answered.kind == "match",
+                answered.recording_id.is_not(None),
             )
         )
     }

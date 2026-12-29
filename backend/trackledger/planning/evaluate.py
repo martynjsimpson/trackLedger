@@ -19,6 +19,7 @@ from trackledger.catalogue.text import column_limit
 from trackledger.persistence.analysis import KeeperOutcome, ReviewDisposition
 from trackledger.persistence.catalogue import FileKind, FileState, FileTags
 from trackledger.persistence.planning import ActionBasis, ActionType, EvidenceClass
+from trackledger.planning import portable
 from trackledger.planning.answers import Answers, answer_proposals
 from trackledger.planning.canonical import canonical_json, digest
 from trackledger.planning.proposal import ACTION_NAMESPACE, EVALUATOR_VERSION, ProposedAction
@@ -68,6 +69,8 @@ class Member:
     kind: str
     current_revision_id: UUID | None
     artwork: tuple[Artwork, ...] = ()
+    #: The ID3 versions of its tags, for what they can hold.
+    versions: tuple[str, ...] = ()
 
     @property
     def is_up_to_date(self) -> bool:
@@ -573,6 +576,7 @@ class _Metadata:
     ) -> None:
         self.typed: Mapping[str, str] = {} if answers is None else answers.typed
         self.locked: frozenset[str] = frozenset() if answers is None else answers.locked
+        self.kept: frozenset[str] = frozenset() if answers is None else answers.kept
         self.group = group
         self.keeper = keeper
         self.why = why
@@ -605,7 +609,18 @@ class _Metadata:
         self.accepted = [
             (s, donor) for s, donor in self.accepted if (s.field, s.proposed) not in overruled
         ]
-        hold += ["accepted_suggestion_overruled"] * len(overruled)
+        hold += [
+            "kept_by_rule" if name in self.kept else "accepted_suggestion_overruled"
+            for name, _value in overruled
+        ]
+
+    def _fits(self, name: str, value: str) -> bool:
+        """Whether the kept copy's format can hold the value (ADR-0084)."""
+        keeper = self.keeper
+        return portable.fits(keeper.candidate.relative_path, name, value, keeper.versions)
+
+    def _held(self, name: str) -> str:
+        return "kept_by_rule" if name in self.kept else "field_locked"
 
     def _usable(self, donor: Member, name: str, value: str) -> bool:
         if (name, value) in self.declined:
@@ -692,8 +707,11 @@ class _Metadata:
                 wanted = self.typed[name]
                 values = {wanted: values[wanted]} if wanted in values else {}
             elif name in self.locked and values:
-                self.hold.append("field_locked")
+                self.hold.append(self._held(name))
                 continue
+            if not all(self._fits(name, value) for value in values):
+                self.hold.append("does_not_fit_format")
+                values = {v: sources for v, sources in values.items() if self._fits(name, v)}
             drafts += [
                 self._draft(
                     ActionType.SET_TAG_FIELDS,
@@ -709,8 +727,11 @@ class _Metadata:
     def release(self) -> list[_Draft]:
         drafts = []
         for draft in self._release():
-            if any(change["field"] in self.locked for change in draft.changes):
-                self.hold.append("field_locked")
+            locked = [c["field"] for c in draft.changes if c["field"] in self.locked]
+            if locked:
+                self.hold.append(self._held(locked[0]))
+            elif not all(self._fits(c["field"], c["after"]) for c in draft.changes):
+                self.hold.append("does_not_fit_format")
             else:
                 drafts.append(draft)
         return drafts

@@ -95,8 +95,12 @@ _API_WRITE_GRANTS: dict[str, str] = {
     "metadata_lookup_item": "INSERT",
     # Answers about matches are the owner's decisions (ADR-0059).
     "metadata_decision": "INSERT, UPDATE (revoked_at, revoke_reason)",
-    "metadata_accept_preview": "INSERT, UPDATE (applied, skipped, confirmed_at)",
-    "metadata_accept_preview_item": "INSERT, UPDATE (skip_reason)",
+    "metadata_accept_preview": "INSERT, UPDATE (eligible, applied, skipped, confirmed_at)",
+    "metadata_accept_preview_item": "INSERT, UPDATE (skip_reason, left_out)",
+    # Rules and searches by hand are the owner's requests; the worker writes what
+    # they find (ADR-0080, ADR-0083).
+    "metadata_rule": "INSERT, UPDATE (name, revoked_at, revoke_reason)",
+    "metadata_manual_search": "INSERT, UPDATE (status, reason, answered_at)",
     # The names the owner chose for artists (ADR-0077).
     "artist_mapping": "INSERT, UPDATE (revoked_at, revoke_reason)",
 }
@@ -238,6 +242,16 @@ def ensure_roles(engine: Engine, settings: Settings) -> dict[str, str]:
                     f"metadata_accept_preview_item FROM {worker_ident}"
                 )
             )
+
+        # Only the owner makes a rule or asks for a search by hand.
+        if _table_exists(connection, "metadata_rule"):
+            connection.execute(
+                text(f"REVOKE INSERT, UPDATE, DELETE ON metadata_rule FROM {worker_ident}")
+            )
+            connection.execute(
+                text(f"GRANT UPDATE (last_changed_at) ON metadata_rule TO {worker_ident}")
+            )
+            connection.execute(text(f"REVOKE INSERT ON metadata_manual_search FROM {worker_ident}"))
 
         if _table_exists(connection, "artist_mapping"):
             connection.execute(

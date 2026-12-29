@@ -83,6 +83,21 @@ def accepted(
 
 
 def chosen_album(catalogue: Catalogue, file: tuple[uuid.UUID, uuid.UUID], album: str) -> None:
+    """A release chosen, with the accepted match an album is always chosen for."""
+    with catalogue.factory() as session:
+        recording = session.scalar(
+            select(MetadataDecision.recording_id).where(
+                MetadataDecision.file_id == file[0], MetadataDecision.kind == "match"
+            )
+        )
+    if recording is None:
+        accepted(catalogue, file, [])
+        with catalogue.factory() as session:
+            recording = session.scalar(
+                select(MetadataDecision.recording_id).where(
+                    MetadataDecision.file_id == file[0], MetadataDecision.kind == "match"
+                )
+            )
     with catalogue.factory.begin() as session:
         session.add(
             MetadataDecision(
@@ -91,7 +106,7 @@ def chosen_album(catalogue: Catalogue, file: tuple[uuid.UUID, uuid.UUID], album:
                 revision_id=file[1],
                 kind="album",
                 provider="musicbrainz",
-                recording_id=uuid.uuid4(),
+                recording_id=recording,
                 release_id=uuid.uuid4(),
                 fields=[{"field": "album", "value": album, "replace": True}],
                 snapshot={

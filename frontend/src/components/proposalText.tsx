@@ -55,10 +55,12 @@ export function ChangeSummary({
   type,
   changes,
   keptPath,
+  writtenAs,
 }: {
   type: ActionType;
   changes: ProposalChange[];
   keptPath?: string;
+  writtenAs?: Record<string, string>;
 }) {
   if (type === 'quarantine_file') {
     return (
@@ -92,6 +94,11 @@ export function ChangeSummary({
           <Text key={change.field} size="xs" style={{ overflowWrap: 'anywhere' }}>
             {fieldLabel(change.field)}: {change.before ?? <i>empty</i>} →{' '}
             <b>{change.after ?? 'empty'}</b>
+            {writtenAs?.[change.field] && (
+              <Text span size="xs" c="dimmed">
+                . Will be written as {writtenAs[change.field]}
+              </Text>
+            )}
           </Text>
         ),
       )}

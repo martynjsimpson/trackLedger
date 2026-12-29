@@ -14,6 +14,7 @@ import {
   AcceptForm, type Answering, useAnswering, YourAnswer, YourValues,
 } from './MetadataAnswers';
 import { LookupDialog } from './LookupDialog';
+import { ManualSearch } from './ManualSearch';
 import { AgreementBadge, asPlayable, reasonWords, STATE_LABEL, useMetadataSummary } from './metadataText';
 
 /** One track's current values beside what MusicBrainz offered for it. */
@@ -32,6 +33,7 @@ export function MetadataTrackDrawer({
     queryKey: ['metadata-file', fileId],
     queryFn: () => api.metadataFile(fileId as string),
     enabled: fileId !== null,
+    refetchInterval: (query) => (query.state.data?.search?.status === 'waiting' ? 3000 : false),
   });
 
   return (
@@ -178,6 +180,18 @@ function Track({
           </Stack>
         )}
       </SimpleGrid>
+      <ManualSearch
+        data={data}
+        offered={summary?.provider.enabled ?? false}
+        result={(candidate) => (
+          <Candidate
+            key={candidate.recording_id}
+            candidate={candidate}
+            data={data}
+            answering={answering}
+          />
+        )}
+      />
       <YourValues data={data} answering={answering} />
       <LookupDialog request={lookup} onClose={() => setLookup(null)} />
     </Stack>
@@ -201,6 +215,7 @@ const SOURCE: Record<MetadataCandidate['source'], string> = {
   recording_id: 'MusicBrainz ID',
   isrc: 'ISRC',
   search: 'search',
+  manual: 'your search',
 };
 
 const RELEASES_SHOWN = 5;
@@ -217,6 +232,13 @@ function Candidate({
   const [choosing, setChoosing] = useState(false);
   const { comparison, rejected } = candidate;
   const accepted = data.answers.match?.recording_id === candidate.recording_id;
+  // A rule's acceptance is stopped on one track by answering it, so the buttons stay.
+  const open = !rejected && (!accepted || data.answers.match?.id === null);
+  // A search result is only accepted or left; it is not one of the track's own matches.
+  const manual = candidate.source === 'manual';
+  const differs = Object.values(candidate.comparison).some(
+    (value) => value === 'differs' || value === 'partly',
+  );
   const rejection = data.answers.rejected.find(
     (row) => row.recording_id === candidate.recording_id,
   );
@@ -302,24 +324,29 @@ function Candidate({
           View on MusicBrainz
         </Anchor>
         </Stack>
-        {!rejected && !accepted && !choosing && (
+        {manual && differs && open && (
+          <Text size="sm">Some details differ from your file. Check before you accept.</Text>
+        )}
+        {open && !choosing && (
           <Group gap="xs">
             <Button size="xs" disabled={answering.busy} onClick={() => setChoosing(true)}>
               Accept
             </Button>
-            <Button
-              size="xs"
-              variant="default"
-              disabled={answering.busy}
-              onClick={() =>
-                answering.answer({ answer: 'reject', recording_id: candidate.recording_id })
-              }
-            >
-              Not this one
-            </Button>
+            {!manual && (
+              <Button
+                size="xs"
+                variant="default"
+                disabled={answering.busy}
+                onClick={() =>
+                  answering.answer({ answer: 'reject', recording_id: candidate.recording_id })
+                }
+              >
+                Not this one
+              </Button>
+            )}
           </Group>
         )}
-        {!rejected && !accepted && choosing && (
+        {open && choosing && (
           <AcceptForm
             candidate={candidate}
             data={data}

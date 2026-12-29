@@ -258,12 +258,72 @@ export interface MetadataFile {
   best: { title: string; artist: string; version: string | null } | null;
 }
 
-export interface MetadataFilePage {
+export type ReviewGroup =
+  | 'strong'
+  | 'check_artist'
+  | 'ambiguous'
+  | 'unmatched'
+  | 'needs_another_look'
+  | 'changes_to_approve'
+  | 'settled'
+  | 'none_right'
+  | 'not_looked_up';
+
+export type Strength = 'named' | 'agrees' | 'partly';
+
+export interface RuleRef {
+  rule_key: string;
+  name: string;
+}
+
+export interface ReviewSummary {
+  counts: Record<ReviewGroup, number>;
+  /** The settled and to-approve counts wait for a simulation. */
+  behind: boolean;
+}
+
+export interface ReviewFilter {
+  group?: ReviewGroup;
+  strength?: Strength;
+  source?: MetadataCandidate['source'];
+  field?: MatchField;
+  compared?: MatchOffer['compared'];
+  problem?: ProblemKind | 'missing';
+  folder?: string;
+  recording_id?: string;
+  /** "owner", or a rule's key. */
+  accepted_by?: string;
+  search?: string;
+}
+
+export interface ReviewFile extends MetadataFile {
+  group: ReviewGroup;
+  strength: Strength | null;
+  accepted_by: { kind: 'owner' } | ({ kind: 'rule' } & RuleRef) | null;
+}
+
+export interface ReviewRecordingPage {
+  total: number;
+  page: number;
+  pages: number;
+  recordings: {
+    recording_id: string;
+    title: string;
+    artist: string;
+    version: string | null;
+    url: string;
+    tracks: number;
+  }[];
+}
+
+export interface ReviewFilePage {
   total: number;
   page: number;
   page_size: number;
   pages: number;
-  files: MetadataFile[];
+  /** How many of these a bulk acceptance would take. */
+  acceptable: number;
+  files: ReviewFile[];
 }
 
 export type Agreement = 'agrees' | 'partly' | 'differs' | 'unknown';
@@ -283,7 +343,7 @@ export interface MetadataCandidate {
     primary_type?: string | null;
     secondary_types?: string[] | null;
   }[];
-  source: 'recording_id' | 'isrc' | 'search';
+  source: 'recording_id' | 'isrc' | 'search' | 'manual';
   comparison: Record<'artist' | 'title' | 'version' | 'duration', Agreement>;
   fetched_at: string;
   url: string;
@@ -316,7 +376,9 @@ export type TagField =
 
 export interface MetadataAnswers {
   match: {
-    id: string;
+    /** Null: a rule accepted it, and there is nothing of the owner's to undo. */
+    id: string | null;
+    rule?: RuleRef | null;
     /** Null: none of the candidates is right. */
     recording_id: string | null;
     title: string | null;
@@ -352,6 +414,8 @@ export interface AcceptPreview {
   id: string;
   matched: number;
   eligible: number;
+  left_out: number;
+  rule_suggestion: (RuleDraft & { kind: RuleKind }) | null;
   respelled: Record<MatchField, number>;
   exceptions: CodeCount[];
   expires_at: string;
@@ -368,8 +432,71 @@ export interface AcceptPreviewPage {
     new_artist: string | null;
     title: string | null;
     new_title: string | null;
+    strength: Strength;
+    left_out: boolean;
   }[];
 }
+
+export type LeftOut = Pick<AcceptPreview, 'id' | 'matched' | 'eligible' | 'left_out'>;
+
+// -- saved rules and searches by hand (0.5.5) --------------------------------
+
+export type RuleKind = 'accept_match' | 'accept_album' | 'keep_value';
+
+export interface RuleDraft {
+  kind: RuleKind;
+  /** Null: the whole library. */
+  folder: string | null;
+  settings: { strengths?: Strength[]; respell?: MatchField[]; field?: TagField };
+}
+
+export interface Rule extends RuleDraft, RuleRef {
+  sentence: string;
+  decided_at: string;
+  covers: number;
+  history: RuleVersion[];
+}
+
+export interface RuleVersion extends RuleDraft {
+  name: string;
+  sentence: string;
+  decided_at: string;
+  revoked_at: string | null;
+  revoke_reason: 'replaced' | 'owner_revoked' | null;
+}
+
+export interface Rules {
+  rules: Rule[];
+  revoked: (RuleVersion & { rule_key: string })[];
+}
+
+export interface RulePreview {
+  digest: string;
+  sentence: string;
+  covers: number;
+  approvals_ending: number;
+}
+
+export interface RevokePreview {
+  digest: string;
+  tracks: number;
+  approvals_ending: number;
+}
+
+export interface ManualSearch {
+  id: string;
+  kind: 'words' | 'recording';
+  artist: string | null;
+  title: string | null;
+  recording_id: string | null;
+  status: 'waiting' | 'done' | 'failed' | 'stopped';
+  reason_text: string | null;
+  /** MusicBrainz answered with another ID than the one asked for. */
+  joined: boolean;
+  candidates: MetadataCandidate[];
+}
+
+export type SearchByHand = { artist: string; title: string } | { recording: string };
 
 // -- albums (0.5.2) ----------------------------------------------------------
 
@@ -436,7 +563,8 @@ export interface AlbumDetail {
   release_count: number;
   proposal_id: string | null;
   answer: {
-    id: string;
+    id: string | null;
+    rule?: RuleRef | null;
     answer: 'album' | 'no_album';
     release: Release | null;
     decided_at: string;
@@ -471,6 +599,7 @@ export interface MetadataDetail {
   candidates: MetadataCandidate[];
   album: AlbumDetail | null;
   problems: MetadataProblem[];
+  search?: ManualSearch | null;
 }
 
 export type ProblemKind = 'placeholder' | 'malformed' | 'conflicting' | 'spelled' | 'credit';
@@ -1259,6 +1388,8 @@ export interface Proposal {
   decision: ProposalDecision | null;
   blocked: string | null;
   blocked_message: string | null;
+  /** The tag each new value goes into. */
+  written_as?: Record<string, string>;
   contested: boolean;
   /** Approved, but something it rests on has changed. */
   needs_revalidation: boolean;
@@ -1400,6 +1531,8 @@ export interface BulkResult {
   skipped: number;
   skips: CodeCount[];
   confirmed_at: string;
+  /** Members the owner left out of a metadata preview. */
+  left_out?: number;
   /** Null when the result is re-read rather than returned by the confirm. */
   dependents_flagged?: number | null;
 }
@@ -1607,8 +1740,37 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(lookup),
     }),
-  metadataFiles: (filter: { state: MetadataState; search: string; page: number; page_size: number }) =>
-    request<MetadataFilePage>(`/metadata/files${query(filter)}`),
+  reviewSummary: () => request<ReviewSummary>('/metadata/review/summary'),
+  reviewFiles: (filter: ReviewFilter & { page: number; page_size: number }) =>
+    request<ReviewFilePage>(`/metadata/review/files${query({ ...filter })}`),
+  reviewRecordings: (filter: { search: string; page: number }) =>
+    request<ReviewRecordingPage>(`/metadata/review/recordings${query(filter)}`),
+  searchByHand: (fileId: string, search: SearchByHand) =>
+    request<MetadataDetail>(`/metadata/files/${fileId}/searches`, {
+      method: 'POST',
+      body: JSON.stringify(search),
+    }),
+  rules: () => request<Rules>('/metadata/rules'),
+  previewRule: (draft: RuleDraft & { rule_key?: string }) =>
+    request<RulePreview>('/metadata/rules/preview', {
+      method: 'POST',
+      body: JSON.stringify(draft),
+    }),
+  saveRule: (
+    ruleKey: string | undefined,
+    rule: RuleDraft & { name: string; digest: string },
+  ) =>
+    request<Rule>(ruleKey ? `/metadata/rules/${ruleKey}` : '/metadata/rules', {
+      method: ruleKey ? 'PUT' : 'POST',
+      body: JSON.stringify(rule),
+    }),
+  previewRevoke: (ruleKey: string) =>
+    request<RevokePreview>(`/metadata/rules/${ruleKey}/revoke-preview`),
+  revokeRule: (ruleKey: string, digest: string) =>
+    request<Rules>(`/metadata/rules/${ruleKey}/revoke`, {
+      method: 'POST',
+      body: JSON.stringify({ digest }),
+    }),
   metadataFile: (id: string) => request<MetadataDetail>(`/metadata/files/${id}`),
   answerMetadata: (fileId: string, revisionId: string | null, answer: MetadataAnswer) =>
     request<MetadataDetail>(`/metadata/files/${fileId}/answers`, {
@@ -1652,14 +1814,21 @@ export const api = {
   albumSummary: () => request<AlbumSummary>('/metadata/albums/summary'),
   albums: (filter: { state: AlbumState; search: string; page: number; page_size: number }) =>
     request<AlbumPage>(`/metadata/albums${query(filter)}`),
-  previewAccept: (search: string, respell: MatchField[], kind: 'match' | 'album' = 'match') =>
+  previewAccept: (filter: ReviewFilter, respell: MatchField[], kind: 'match' | 'album' = 'match') =>
     request<AcceptPreview>('/metadata/accept-previews', {
       method: 'POST',
       body: JSON.stringify(
         kind === 'album'
-          ? { kind, search: search || undefined }
-          : { search: search || undefined, respell },
+          ? { kind, search: filter.search || undefined }
+          : { ...filter, search: filter.search || undefined, respell },
       ),
+    }),
+  acceptPreviewSample: (id: string, page: number) =>
+    request<AcceptPreviewPage>(`/metadata/accept-previews/${id}/sample${query({ page })}`),
+  leaveOut: (id: string, fileIds: string[], leftOut: boolean) =>
+    request<LeftOut>(`/metadata/accept-previews/${id}/leave-out`, {
+      method: 'POST',
+      body: JSON.stringify({ file_ids: fileIds, left_out: leftOut }),
     }),
   acceptPreviewItems: (id: string, page: number) =>
     request<AcceptPreviewPage>(`/metadata/accept-previews/${id}/items${query({ page })}`),

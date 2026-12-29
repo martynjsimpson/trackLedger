@@ -18,6 +18,7 @@ from trackledger.catalogue.text import column_limit
 from trackledger.enrichment.albums import REASON_WORDS, agrees, unchanged
 from trackledger.persistence.catalogue import FileTags
 from trackledger.persistence.planning import ActionBasis, ActionType, EvidenceClass
+from trackledger.planning import portable
 from trackledger.planning.artists import EMPTY, Book, Credited, Named, NameUse, apply_names
 from trackledger.planning.canonical import digest
 from trackledger.planning.credits import (
@@ -102,6 +103,10 @@ class Answers:
     locked: frozenset[str]
     match: Match | None
     release: Release | None = None
+    #: The fields of ``locked`` that are so because a rule keeps them.
+    kept: frozenset[str] = frozenset()
+    #: The ID3 versions of its tags, for what they can hold.
+    versions: tuple[str, ...] = ()
 
 
 def answer_proposals(
@@ -130,7 +135,11 @@ def answer_proposals(
     if match is not None:
         for chosen in match.fields:
             name, present = chosen.field, _present(answers, chosen.field)
-            if name in answers.typed or name in answers.locked or present == chosen.value:
+            if name in answers.typed or present == chosen.value:
+                continue
+            if name in answers.locked:
+                if name in answers.kept and chosen.replace and "kept_by_rule" not in held:
+                    held.append("kept_by_rule")
                 continue
             if (present is None or chosen.replace) and (name, chosen.value) not in already:
                 matched.append(
@@ -147,7 +156,18 @@ def answer_proposals(
             proposal, codes = None, ["match_on_copy_to_remove"]
         matched += [] if proposal is None else [proposal]
         held += [code for code in codes if code not in held]
-    return proposals + matched, held
+    every = proposals + matched
+    fitting = [
+        p
+        for p in every
+        if all(
+            portable.fits(answers.relative_path, c["field"], c["after"], answers.versions)
+            for c in p.changes
+        )
+    ]
+    if len(fitting) < len(every):
+        held.append("does_not_fit_format")
+    return fitting, held
 
 
 def _release_proposal(
@@ -170,7 +190,7 @@ def _release_proposal(
         if unchanged(name, present, chosen.value) or not (present is None or chosen.replace):
             continue
         if name in answers.locked:
-            codes.append("field_locked")
+            codes.append("kept_by_rule" if name in answers.kept else "field_locked")
         changes.append({"field": name, "before": _before(answers, name), "after": chosen.value})
     if codes:
         return None, sorted(set(codes))
@@ -189,7 +209,7 @@ def _release_proposal(
     reasons = [
         {
             "code": "chosen_release",
-            "message": f"You chose this release: {release.title} by {release.credit}.",
+            "message": f"Chosen release: {release.title} by {release.credit}.",
         }
     ]
     if release.reason is not None:
@@ -199,7 +219,7 @@ def _release_proposal(
         if all(value is None for value in before.values())
         else {
             "code": "replaces_by_choice",
-            "message": "You chose to replace values in the file.",
+            "message": "Replaces values in the file.",
         }
     )
     evidence = {
@@ -280,15 +300,13 @@ def _proposal(
         reasons = [
             {
                 "code": "accepted_match",
-                "message": (
-                    f"You accepted this MusicBrainz recording: {match.title} by {match.credit}."
-                ),
+                "message": f"Accepted MusicBrainz recording: {match.title} by {match.credit}.",
             },
             {"code": "fills_blank", "message": "The file has no value here."}
             if before is None
             else {
                 "code": "replaces_by_choice",
-                "message": "You chose to replace the value in the file.",
+                "message": "Replaces the value in the file.",
             },
         ]
     fingerprint = digest(
@@ -537,7 +555,7 @@ def tidy(
     if after.keys() & typed.keys():
         return left(safe, held="credit_typed_value_kept")
     if after.keys() & answers.locked:
-        return left(safe, held="field_locked")
+        return left(safe, held="kept_by_rule" if after.keys() & answers.kept else "field_locked")
     # A match proposal that says otherwise than the result would undo it.
     dropped = [
         p
@@ -720,7 +738,7 @@ def _credit_proposal(
         reasons.append(
             {
                 "code": "match_spelling",
-                "message": "This also uses the MusicBrainz spelling you accepted.",
+                "message": "This also uses the accepted MusicBrainz spelling.",
             }
         )
     return _action(
