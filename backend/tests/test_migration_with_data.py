@@ -44,7 +44,14 @@ from trackledger.persistence.analysis import (
 from trackledger.persistence.catalogue import File, FileRevision, Library, ScanMode
 from trackledger.persistence.enrichment import MetadataDecision
 from trackledger.persistence.library import ensure_library
-from trackledger.persistence.planning import Action, ActionDecision, Batch, DecisionVerb, Verdict
+from trackledger.persistence.planning import (
+    Action,
+    ActionDecision,
+    ArtistMapping,
+    Batch,
+    DecisionVerb,
+    Verdict,
+)
 from trackledger.persistence.schema import alembic_config, current_revision, expected_head
 from trackledger.planning.batches import assemble
 from trackledger.planning.decisions import confirm_preview, create_preview, decide
@@ -420,3 +427,76 @@ class TestUpgradeFrom052:
         assert counted(catalogue) == approved
         # Tidying did run: the album change does not touch the credit beside it.
         assert album[0] in {a.target_file_id for a in current(catalogue) if a.facet == "credit"}
+
+
+class TestUpgradeFrom053:
+    def test_approvals_stand_and_a_downgrade_takes_only_the_chosen_names(
+        self, catalogue: Catalogue, test_database_url: str
+    ) -> None:
+        keeper = catalogue.file("a/keeper.mp3", artist="A feat. B", title="T", genre="Dub")
+        catalogue.group(keeper, catalogue.file("a/copy.mp3", artist="A feat. B", title="T"))
+        typed_track = catalogue.file("typed.mp3", artist="E", title="V")
+        typed(catalogue, typed_track, "artist", "E feat. G")
+        matched = catalogue.file("matched.mp3", artist="H ft I", title="Old")
+        accepted(catalogue, matched, [("H", " feat. "), ("I", "")], title="New")
+        album = catalogue.file("album.mp3", artist="J feat. K", title="W")
+        chosen_album(catalogue, album, "Chosen")
+        catalogue.run()
+        approve_everything(catalogue)
+        approved = counted(catalogue)
+        config = alembic_config(test_database_url)
+
+        alembic_command.downgrade(config, "0016")
+        alembic_command.upgrade(config, "head")
+        catalogue.run()
+
+        assert counted(catalogue) == approved
+        with catalogue.factory() as session:
+            classes = set(
+                session.scalars(select(Action.evidence_class).where(Action.id.in_(approved)))
+            )
+        assert {"owner_typed", "metadata_match", "credit_format"} <= classes
+
+        named = catalogue.file("named.mp3", artist="NAMED", title="T")
+        artist_id = str(uuid.uuid4())
+        credited = [{"name": "Named", "joinphrase": "", "artist_id": artist_id}]
+        with catalogue.factory.begin() as session:
+            session.add(
+                MetadataDecision(
+                    library_id=catalogue.library_id,
+                    file_id=named[0],
+                    revision_id=named[1],
+                    kind="match",
+                    provider="musicbrainz",
+                    recording_id=uuid.uuid4(),
+                    fields=[],
+                    snapshot={"title": "T", "url": "u", "artist_credit": credited},
+                    source="owner",
+                )
+            )
+            session.add(
+                ArtistMapping(
+                    library_id=catalogue.library_id,
+                    provider="musicbrainz",
+                    artist_id=uuid.UUID(artist_id),
+                    name="Named",
+                    change=[],
+                    keep=[],
+                    unmatched=[],
+                    snapshot={"provider_name": "Named", "disambiguation": None},
+                )
+            )
+        catalogue.run()
+        with catalogue.factory.begin() as session:
+            chosen = session.scalars(
+                select(Action).where(Action.evidence_class == "artist_mapping")
+            ).one()
+            decide(session, catalogue.library_id, chosen.id, Verdict.APPROVED)
+            assemble(session, catalogue.library_id)
+
+        alembic_command.downgrade(config, "0016")
+        alembic_command.upgrade(config, "head")
+
+        with catalogue.factory() as session:
+            assert session.scalars(select(Batch)).all() == []
+        assert counted(catalogue) == approved
