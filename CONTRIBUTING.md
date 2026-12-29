@@ -158,8 +158,8 @@ has a database named `trackledger_test` is at risk from a direct `pytest` run. T
 non-standard — 55432 rather than PostgreSQL's 5432 — precisely so it cannot collide with a PostgreSQL you
 already run, and `make dev-db` publishes it on `127.0.0.1` only. The development stack in `compose.dev.yaml`
 publishes its database on **55433** by default, so the fallback does not reach it. To move that port, set
-`DEV_DB_PORT` in `.env`, and never to 55432. Do not export it in the shell: `make` reads the same variable
-for the test database, so an export moves both. If you do keep your own database on 55432 under those
+`DEV_DB_PORT` in `.env`, and never to 55432. The test database's port has its own variable, `TEST_DB_PORT`, and
+`make` refuses to run if the two are the same. If you do keep your own database on 55432 under those
 credentials, set `TRACKLEDGER_TEST_DATABASE_URL` to the database you want used before running pytest.
 
 ## What earns a test

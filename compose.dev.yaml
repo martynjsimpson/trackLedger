@@ -131,7 +131,7 @@ services:
       - ./.scratch/postgres:/var/lib/postgresql/data
     ports:
       # Development only. The production stack never publishes this port.
-      # Must differ from DEV_DB_PORT in the Makefile, the disposable test database
+      # Must differ from TEST_DB_PORT in the Makefile, the disposable test database
       # that pytest resets; backend/tests/test_compose_safety.py asserts it.
       - "127.0.0.1:${DEV_DB_PORT:-55433}:5432"
     healthcheck:

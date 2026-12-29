@@ -13,13 +13,20 @@ SHELL := /bin/bash
 # Disposable PostgreSQL for integration tests. A non-standard host port, so it
 # cannot collide with a PostgreSQL the developer already runs. It must also differ
 # from the port compose.dev.yaml publishes, so a test run cannot reach the
-# development database; backend/tests/test_compose_safety.py asserts it.
+# development database; backend/tests/test_compose_safety.py asserts the defaults.
 DEV_DB_CONTAINER := trackledger-dev-db
-DEV_DB_PORT      ?= 55432
+TEST_DB_PORT     ?= 55432
 DEV_DB_USER      := trackledger
 DEV_DB_NAME      := trackledger_test
 DEV_DB_PASSWORD  := devpass
 DEV_DB_IMAGE     := postgres:16
+
+# DEV_DB_PORT belongs to compose.dev.yaml. It is read here only to refuse an
+# override of either variable that would put both databases on one port. The
+# fallback is that file's default. make does not read .env.
+ifeq ($(TEST_DB_PORT),$(or $(DEV_DB_PORT),55433))
+$(error TEST_DB_PORT and DEV_DB_PORT are both $(TEST_DB_PORT). The test database is reset by tests, so give them different ports)
+endif
 
 # Credentials here are for a throwaway local container that holds no real data
 # and publishes only to localhost. Never reuse them anywhere else.
@@ -28,12 +35,12 @@ DEV_DB_IMAGE     := postgres:16
 # URL composed below. It is what pytest probes when TRACKLEDGER_TEST_DATABASE_URL
 # is unset, which is how a bare `pytest` and `make` agree on whether a database
 # exists. Neither side can be computed from the other, so changing DEV_DB_USER,
-# DEV_DB_PASSWORD, DEV_DB_PORT or DEV_DB_NAME means changing that constant too.
+# DEV_DB_PASSWORD, TEST_DB_PORT or DEV_DB_NAME means changing that constant too.
 # If they drift, the symptom is integration tests skipping rather than erroring.
 # The consequence for a developer running pytest directly, which falls back to
 # that URL and resets whatever database is listening there, is written up in
 # CONTRIBUTING.md, "The test database".
-export TRACKLEDGER_TEST_DATABASE_URL := postgresql+psycopg://$(DEV_DB_USER):$(DEV_DB_PASSWORD)@127.0.0.1:$(DEV_DB_PORT)/$(DEV_DB_NAME)
+export TRACKLEDGER_TEST_DATABASE_URL := postgresql+psycopg://$(DEV_DB_USER):$(DEV_DB_PASSWORD)@127.0.0.1:$(TEST_DB_PORT)/$(DEV_DB_NAME)
 
 .PHONY: help
 help: ## Show available targets
@@ -43,7 +50,7 @@ help: ## Show available targets
 		| sort \
 		| awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-22s\033[0m %s\n", $$1, $$2}'
 	@echo
-	@echo "Integration tests need the development database:  make dev-db"
+	@echo "Integration tests need the disposable test database:  make dev-db"
 
 # ---------------------------------------------------------------------------
 # Verification
@@ -139,7 +146,7 @@ typecheck: ## Type-check the backend
 	cd backend && uv run mypy
 
 # ---------------------------------------------------------------------------
-# Development database
+# Test database
 # ---------------------------------------------------------------------------
 #
 # A throwaway container, not the production stack. The production stack is
@@ -149,15 +156,15 @@ typecheck: ## Type-check the backend
 .PHONY: dev-db
 dev-db: ## Start a disposable PostgreSQL for integration tests
 	@if [ -n "$$(docker ps -q -f name=^$(DEV_DB_CONTAINER)$$)" ]; then \
-		echo "$(DEV_DB_CONTAINER) is already running on port $(DEV_DB_PORT)."; \
+		echo "$(DEV_DB_CONTAINER) is already running on port $(TEST_DB_PORT)."; \
 	else \
 		docker rm -f $(DEV_DB_CONTAINER) >/dev/null 2>&1 || true; \
-		echo "Starting $(DEV_DB_CONTAINER) ($(DEV_DB_IMAGE)) on port $(DEV_DB_PORT)..."; \
+		echo "Starting $(DEV_DB_CONTAINER) ($(DEV_DB_IMAGE)) on port $(TEST_DB_PORT)..."; \
 		docker run -d --name $(DEV_DB_CONTAINER) \
 			-e POSTGRES_USER=$(DEV_DB_USER) \
 			-e POSTGRES_PASSWORD=$(DEV_DB_PASSWORD) \
 			-e POSTGRES_DB=$(DEV_DB_NAME) \
-			-p 127.0.0.1:$(DEV_DB_PORT):5432 \
+			-p 127.0.0.1:$(TEST_DB_PORT):5432 \
 			$(DEV_DB_IMAGE) >/dev/null; \
 		printf "Waiting for readiness"; \
 		for i in $$(seq 1 60); do \
@@ -170,16 +177,16 @@ dev-db: ## Start a disposable PostgreSQL for integration tests
 	@echo "TRACKLEDGER_TEST_DATABASE_URL=$(TRACKLEDGER_TEST_DATABASE_URL)"
 
 .PHONY: dev-db-stop
-dev-db-stop: ## Stop and remove the development database, discarding its data
+dev-db-stop: ## Stop and remove the test database, discarding its data
 	docker rm -f $(DEV_DB_CONTAINER) >/dev/null 2>&1 || true
 	@echo "$(DEV_DB_CONTAINER) removed."
 
 .PHONY: dev-db-shell
-dev-db-shell: ## Open psql against the development database
+dev-db-shell: ## Open psql against the test database
 	docker exec -it $(DEV_DB_CONTAINER) psql -U $(DEV_DB_USER) -d $(DEV_DB_NAME)
 
 .PHONY: dev-db-reset
-dev-db-reset: ## Drop and recreate the development database schema
+dev-db-reset: ## Drop and recreate the test database schema
 	docker exec $(DEV_DB_CONTAINER) psql -U $(DEV_DB_USER) -d $(DEV_DB_NAME) \
 		-c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public;'
 	@echo "Schema reset."
@@ -189,11 +196,11 @@ dev-db-reset: ## Drop and recreate the development database schema
 # ---------------------------------------------------------------------------
 
 .PHONY: migrate
-migrate: ## Apply migrations to the development database
+migrate: ## Apply migrations to the test database
 	cd backend && DATABASE_URL='$(TRACKLEDGER_TEST_DATABASE_URL)' uv run trackledger migrate
 
 .PHONY: migrate-status
-migrate-status: ## Report migration state of the development database
+migrate-status: ## Report migration state of the test database
 	cd backend && DATABASE_URL='$(TRACKLEDGER_TEST_DATABASE_URL)' uv run trackledger migrate --status
 
 .PHONY: migration
