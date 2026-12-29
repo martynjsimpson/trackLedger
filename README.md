@@ -476,6 +476,16 @@ The **Albums** tab finds the album for accepted tracks that have none: the earli
 artist, or the earliest single or EP. Unclear cases wait for you to choose. Album, album artist, year, track and
 disc number are taken from one release and proposed together. An album already in the file is left alone.
 
+### Problems in the tags you have
+
+A simulation also checks your tags, without asking anyone. The **Problems** tab on **Metadata** lists stand-in
+values such as "Track 01", damaged text, impossible numbers, values that disagree with the file name or a copy,
+and names spelled several ways. An unusual value alone is not a problem.
+
+It proposes featured artists as `(feat. Name)` in the title, then the version in parentheses. Anything unclear is
+listed instead. You can turn this off on the same tab. These proposals count towards
+`TRACKLEDGER_SIMULATION_MAX_PROPOSALS`.
+
 ## Local development
 
 ### Prerequisites
