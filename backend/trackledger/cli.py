@@ -46,7 +46,7 @@ EXIT_SCHEMA_NOT_CURRENT = 6
 _DESCRIPTION = """\
 TrackLedger backend.
 
-Release 0.1 is a deployment proof: it performs no music processing of any kind.
+Catalogues a music library and proposes changes to it. No music file is changed.
 """
 
 
@@ -117,8 +117,7 @@ def build_parser() -> argparse.ArgumentParser:
             "schema to reach the revision this build expects before claiming "
             "work, so container start order does not matter. Shuts down "
             "co-operatively on SIGTERM: it finishes the item it is on, then "
-            "exits. Release 0.1 implements one job kind, a synthetic no-op that "
-            "touches no files."
+            "exits. No job changes a music file."
         ),
     )
     worker.add_argument(
@@ -135,9 +134,9 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Run the FastAPI application with uvicorn. The production stack "
             "publishes no API port: the web container proxies /api over the "
-            "private Compose network. Release 0.1 has no authentication, so "
-            "deploy it on a trusted private network or behind an "
-            "authenticating reverse proxy."
+            "private Compose network. Sign-in does not encrypt the traffic, so "
+            "deploy it on a trusted private network or behind a reverse proxy "
+            "that provides HTTPS."
         ),
     )
     api.add_argument("--host", default=None, help="Bind address (default: TRACKLEDGER_API_HOST)")

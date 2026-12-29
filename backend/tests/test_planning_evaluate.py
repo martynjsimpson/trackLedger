@@ -410,11 +410,53 @@ class TestMetadata:
 
     def test_a_declined_value_is_not_proposed_again(self, rules: Rules) -> None:
         keeper, donor = best(), member("b.mp3", genre="House")
-        declined = answered(keeper, donor, "genre", "House", "declined")
+        declined = {donor.candidate.revision_id: frozenset({("genre", "House")})}
 
-        result = evaluate_unit(unit(keeper, donor, suggestions=(declined,)), rules)
+        result = evaluate_unit(unit(keeper, donor, declined=declined), rules)
 
         assert changes(result, "genre") == []
+
+    def test_a_declined_year_leaves_the_other_release_fields_proposed(self, rules: Rules) -> None:
+        keeper = member("a.mp3", artist="A", title="T", comment="c", bpm="1", genre="g")
+        donor = member("b.mp3", album="L", year="1999")
+        declined = {keeper.candidate.revision_id: frozenset({("year", "1999")})}
+
+        result = evaluate_unit(unit(keeper, donor, declined=declined), rules)
+
+        assert [c["field"] for c in changes(result, "release")] == ["album"]
+
+    @pytest.mark.parametrize("source", ["typed", "match"])
+    def test_a_decline_does_not_limit_a_typed_or_matched_value(
+        self, rules: Rules, source: str
+    ) -> None:
+        keeper, donor = best(), member("b.mp3", genre="House")
+        chosen = Answers(
+            file_id=fid(keeper),
+            revision_id=keeper.candidate.revision_id,
+            relative_path="a.mp3",
+            tags=dict(keeper.candidate.tags),
+            typed={"genre": "House"} if source == "typed" else {},
+            locked=frozenset(),
+            match=(
+                Match(
+                    provider="musicbrainz",
+                    recording_id=str(uuid.UUID(int=9)),
+                    title="T",
+                    credit="A",
+                    url="u",
+                    fields=(MatchField(field="genre", value="House", replace=True),),
+                )
+                if source == "match"
+                else None
+            ),
+        )
+        declined = {donor.candidate.revision_id: frozenset({("genre", "House")})}
+
+        result = evaluate_unit(
+            unit(keeper, donor, declined=declined, answers={fid(keeper): chosen}), rules
+        )
+
+        assert [c["after"] for c in changes(result, "genre")] == ["House"]
 
     def test_an_accepted_value_replaces_an_existing_one_on_the_owners_authority(
         self, rules: Rules

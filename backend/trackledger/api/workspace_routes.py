@@ -77,8 +77,8 @@ _NOT_ANALYSED: Final = {
 }
 
 _NOT_AVAILABLE: Final = (
-    "This release does not look up missing tags, find artwork, measure tempo or key, "
-    "rename or move files, or carry out changes."
+    "This release does not find artwork, measure tempo or key, rename or move files, "
+    "or carry out changes."
 )
 
 _VERIFIED: Final[dict[str, Any]] = {

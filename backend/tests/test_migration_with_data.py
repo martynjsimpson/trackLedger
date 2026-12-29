@@ -11,6 +11,7 @@ from __future__ import annotations
 import shutil
 import time
 import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -36,9 +37,11 @@ from trackledger.config import load_settings
 from trackledger.enrichment.answers import lock, type_value
 from trackledger.enrichment.results import album_counts
 from trackledger.persistence.analysis import (
+    DeclinedValue,
     EvidenceMechanism,
     EvidenceStatus,
     FileEvidence,
+    InheritanceSuggestion,
     OperationKind,
 )
 from trackledger.persistence.catalogue import File, FileRevision, Library, ScanMode
@@ -499,4 +502,67 @@ class TestUpgradeFrom053:
 
         with catalogue.factory() as session:
             assert session.scalars(select(Batch)).all() == []
+        assert counted(catalogue) == approved
+
+
+class TestUpgradeFrom056:
+    def test_old_declines_are_carried_over_and_end_no_approval(
+        self, catalogue: Catalogue, test_database_url: str
+    ) -> None:
+        kept = catalogue.file("a/keeper.mp3", artist="A", title="T", album="L", comment="c")
+        donor = catalogue.file("a/copy.mp3", artist="A", title="T", genre="House", bpm="1")
+        key = catalogue.group(kept, donor)
+        declined_at = datetime(2026, 1, 2, tzinfo=UTC)
+        with catalogue.factory.begin() as session:
+            for field, value, intent, at in (
+                ("genre", " House ", "declined", declined_at),
+                # Accepted again later, so not copied.
+                ("bpm", "1", "declined", declined_at),
+                ("bpm", "1", "accepted", declined_at + timedelta(days=1)),
+            ):
+                source = donor if intent == "declined" else kept
+                target = kept if intent == "declined" else donor
+                session.add(
+                    InheritanceSuggestion(
+                        library_id=catalogue.library_id,
+                        group_key=key,
+                        target_file_id=target[0],
+                        target_revision_id=target[1],
+                        source_file_id=source[0],
+                        source_revision_id=source[1],
+                        field=field,
+                        proposed_value=value,
+                        intent=intent,
+                        decided_at=at,
+                    )
+                )
+            # 0.5.6 did not propose what had been declined.
+            session.add(
+                DeclinedValue(
+                    library_id=catalogue.library_id,
+                    field="genre",
+                    value="House",
+                    audio=[
+                        f"bytes:sha256:{session.get_one(FileRevision, donor[1]).sha256}",
+                    ],
+                )
+            )
+        catalogue.run()
+        approve_everything(catalogue)
+        approved = counted(catalogue)
+        config = alembic_config(test_database_url)
+
+        alembic_command.downgrade(config, "0019")
+        alembic_command.upgrade(config, "head")
+
+        with catalogue.factory() as session:
+            (row,) = session.scalars(select(DeclinedValue)).all()
+            assert (row.field, row.value, row.decided_at) == ("genre", "House", declined_at)
+            assert (row.target_file_id, row.source_file_id) == (kept[0], donor[0])
+            digests = set(
+                session.scalars(select(FileRevision.sha256).where(FileRevision.file_id == donor[0]))
+            )
+        assert {f"bytes:sha256:{digest}" for digest in digests} <= set(row.audio)
+        assert counted(catalogue) == approved
+        catalogue.run()
         assert counted(catalogue) == approved

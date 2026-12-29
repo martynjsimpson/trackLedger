@@ -18,6 +18,7 @@ from sqlalchemy.orm import aliased
 
 from trackledger.enrichment.effective import effective_answers
 from trackledger.persistence.analysis import (
+    DeclinedValue,
     DuplicateGroup,
     DuplicateGroupMember,
     InheritanceIntent,
@@ -96,6 +97,8 @@ def _decision_changes(library_id: UUID) -> Any:
         latest(PairDecision, PairDecision.file_b_id),
         latest(InheritanceSuggestion, InheritanceSuggestion.target_file_id, answered),
         latest(InheritanceSuggestion, InheritanceSuggestion.source_file_id, answered),
+        latest(DeclinedValue, DeclinedValue.target_file_id),
+        latest(DeclinedValue, DeclinedValue.source_file_id),
     ).subquery()
     return (
         select(every.c.file_id, func.max(every.c.changed_at).label("changed_at"))

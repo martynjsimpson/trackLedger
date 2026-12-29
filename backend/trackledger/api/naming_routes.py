@@ -20,6 +20,7 @@ from trackledger.api.planning_routes import current_library, scan_changes
 from trackledger.logging import get_logger
 from trackledger.persistence.analysis import (
     AnalysisRun,
+    DeclinedValue,
     InheritanceSuggestion,
     PairDecision,
     ReviewDecision,
@@ -205,6 +206,10 @@ def _changed_since(
         or any_row(
             InheritanceSuggestion.library_id == library_id,
             InheritanceSuggestion.decided_at > since,
+        )
+        or any_row(
+            DeclinedValue.library_id == library_id,
+            or_(DeclinedValue.decided_at > since, DeclinedValue.revoked_at > since),
         ),
         "approvals": any_row(
             ActionDecision.library_id == library_id,

@@ -691,7 +691,7 @@ class TestInheritance:
         assert response.status_code == 200
         body = response.json()
         assert body["intent"] == "accepted"
-        assert "no write path at all" in body["note"]
+        assert "Nothing has been written" in body["note"]
 
     def test_declining_is_recorded_too(self, client: TestClient, seeded: dict[str, Any]) -> None:
         detail = client.get("/api/v1/duplicates/group", params={"key": seeded["group_key"]}).json()
@@ -708,7 +708,7 @@ class TestInheritance:
 
         params = {"key": seeded["group_key"]}
         before = client.get("/api/v1/duplicates/group", params=params).json()["inheritance"][0]
-        client.post(f"/api/v1/duplicates/inheritance/{before['id']}", json={"intent": "declined"})
+        client.post(f"/api/v1/duplicates/inheritance/{before['id']}", json={"intent": "accepted"})
 
         with Session(migrated_engine) as session, session.begin():
             record = session.get(File, seeded["files"]["copy"][0])
