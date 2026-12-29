@@ -18,8 +18,8 @@ from sqlalchemy import and_, func, or_, select
 from trackledger.analysis.review import lock_review
 from trackledger.analysis.text import normalise_for_matching
 from trackledger.catalogue.text import clean, column_limit
+from trackledger.enrichment.effective import effective_answers
 from trackledger.persistence.catalogue import File, FileState, FileTags
-from trackledger.persistence.enrichment import MetadataDecision
 from trackledger.persistence.planning import (
     Action,
     ActionDecision,
@@ -103,7 +103,8 @@ def chosen_by(mapping: ArtistMapping) -> Chosen:
 
 
 def _true_rows(library_id: UUID, run_id: UUID | None, *columns: Any) -> Any:
-    row, decision = TrackArtist, MetadataDecision
+    row, answered = TrackArtist, effective_answers(library_id)
+    decision = answered.c
     return (
         select(*columns)
         .select_from(row)
@@ -116,13 +117,12 @@ def _true_rows(library_id: UUID, run_id: UUID | None, *columns: Any) -> Any:
             ),
         )
         .outerjoin(
-            decision,
+            answered,
             and_(
                 decision.file_id == row.file_id,
                 decision.revision_id == row.revision_id,
                 decision.kind == "match",
                 decision.recording_id.is_not(None),
-                decision.revoked_at.is_(None),
             ),
         )
         .where(

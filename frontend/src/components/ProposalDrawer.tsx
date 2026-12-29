@@ -119,7 +119,12 @@ function Body({
         <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
           {data.target.path}
         </Text>
-        <ChangeSummary type={data.type} changes={data.changes} keptPath={data.counterpart.path} />
+        <ChangeSummary
+          type={data.type}
+          changes={data.changes}
+          keptPath={data.counterpart.path}
+          writtenAs={data.written_as}
+        />
       </Stack>
 
       {data.status === 'stale' && (

@@ -82,6 +82,12 @@ MUTATING_ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/metadata/files/{file_id}/answers/{answer_id}/still-right"): "repeats an answer",
     ("POST", "/metadata/accept-previews"): "stores a preview; database only",
     ("POST", "/metadata/accept-previews/{preview_id}/confirm"): "records answers; database only",
+    ("POST", "/metadata/accept-previews/{preview_id}/leave-out"): "marks a preview; database only",
+    ("POST", "/metadata/files/{file_id}/searches"): "queues a search; database only",
+    ("POST", "/metadata/rules/preview"): "counts what a rule would do; writes nothing",
+    ("POST", "/metadata/rules"): "stores a rule; database only",
+    ("PUT", "/metadata/rules/{rule_key}"): "stores a rule's new version; database only",
+    ("POST", "/metadata/rules/{rule_key}/revoke"): "ends a rule; database only",
     ("POST", "/metadata/artists/{provider}/{artist_id}/preview"): (
         "counts what a chosen name would cover; writes nothing"
     ),

@@ -12,20 +12,7 @@ Status here tracks the ask, not delivery — detailed progress lives in `backlog
 | `needs-refinement` | Needs clarification, scoping, or splitting before work items exist. |
 | `refined` | Work items exist; none are yet selected for delivery. |
 | `in-active-release` | A derived work item is selected in `active-release.md`. |
-| `partially-done` | Some outcome shipped; meaningful scope remains. Reviewed every planning session — file under `### REQ-048
-Request ID: REQ-048
-Title: Identifying songs by sound needs an AcoustID key that only you can get
-Type: chore
-Status: needs-refinement
-Priority: medium
-Summary: AcoustID can name a track from its sound, which helps most where tags are blank. It needs two free keys: one for the application, registered once, and one for your own account. AcoustID's documentation says lookups without a user key are refused from 1 January 2027. An agent cannot register either. Should TrackLedger ship one application key for everybody, or should each person who installs it register their own?
-Notes: docs/spikes/WORK-018.md R3 and R4. The recommendation is to read both keys from environment settings first, and to ship a default application key later if you approve. WORK-073 builds on the settings, so it does not wait for this; without keys the feature stays switched off. Register at https://acoustid.org/new-application, and find the user key at https://acoustid.org/api-key.
-Work items: none yet
-Source: docs/spikes/WORK-018.md R3
-Parked since: 0.4.5
-Reviewed: 0
-
-## Refined requests`, and record what's left in `Notes:`. |
+| `partially-done` | Some outcome shipped; meaningful scope remains. Reviewed every planning session — file under `## Refined requests`, and record what's left in `Notes:`. |
 | `done` | The ask is satisfied. |
 | `blocked` | Needs a `Blocked on:` field naming the dependency. Reviewed every planning session. |
 | `deferred` | Parked, no specific dependency. Reviewed only via `/work-review-deferred`. |
@@ -64,19 +51,6 @@ a decision — do it, reject it, or park it against a named trigger.
 ---
 
 ## Inbox / needs refinement
-
-### REQ-046
-Request ID: REQ-046
-Title: Should saying no to a tag value apply to every copy that offers it?
-Type: improvement
-Status: needs-refinement
-Priority: medium
-Summary: When you decline a suggested value, such as the genre "House" from one copy, TrackLedger remembers it for that copy only. If a different copy offers "House" for the same file, or the first copy changes, you are asked again and a simulation may propose it again. Remembering the value would mean fewer repeat questions, but would also hide it if a better source later suggested the same thing. Should a decline apply to the value wherever it comes from, or only to the copy it came from?
-Notes: Found while fixing WORK-052 in 0.4.1. The decline is matched on target and source revision in backend/trackledger/analysis/inheritance.py and planning/evaluate.py. A rejected proposal behaves differently: it stays rejected only while its evidence is unchanged (ADR-0033).
-Work items: none yet
-Source: 0.4.1 release finding
-Parked since: 0.4.1
-Reviewed: 1 - last 0.4.5, still waiting on the question in the Summary. Choosing metadata values in 0.5.1 raises the same question, so an answer would help both.
 
 ### REQ-047
 Request ID: REQ-047
@@ -223,6 +197,28 @@ Reviewed: 2 - last 0.4.5, unchanged; waiting on the question in the Summary.
 
 ## Refined requests
 
+### REQ-046
+Request ID: REQ-046
+Title: Saying no to a tag value should apply to every copy that offers it
+Type: improvement
+Status: refined
+Priority: medium
+Summary: When you decline a suggested value, such as the genre "House" from one copy, TrackLedger remembers it for that copy only. If a different copy offers "House" for the same file, or the first copy changes, you are asked again and a simulation may propose it again. Declining a value should cover that value for that track, whichever copy offers it. A different value may still be suggested.
+Notes: Found while fixing WORK-052 in 0.4.1. The decline is matched on target and source revision in backend/trackledger/analysis/inheritance.py and planning/evaluate.py. A rejected proposal behaves differently: it stays rejected only while its evidence is unchanged (ADR-0033). Decided by the owner on 2026-12-29: the decline covers the value from any copy, accepting that a better copy offering the same value later stays hidden.
+Work items: WORK-076
+Source: 0.4.1 release finding
+
+### REQ-048
+Request ID: REQ-048
+Title: Identifying songs by sound needs an AcoustID key that only you can get
+Type: chore
+Status: refined
+Priority: medium
+Summary: AcoustID can name a track from its sound, which helps most where tags are blank. It needs two free keys: one for the application, registered once, and one for your own account. AcoustID's documentation says lookups without a user key are refused from 1 January 2027. An agent cannot register either. Each person who installs TrackLedger registers their own keys; none is shipped.
+Notes: docs/spikes/WORK-018.md R3 and R4. Decided by the owner on 2026-12-29: option B in R3, no shared application key. Both keys come from environment settings, and without them the feature stays switched off. Register at https://acoustid.org/new-application, and find the user key at https://acoustid.org/api-key.
+Work items: WORK-073
+Source: docs/spikes/WORK-018.md R3
+
 ### REQ-040
 Request ID: REQ-040
 Title: Waveform generation sometimes fails, and nobody knows why
@@ -304,8 +300,8 @@ Summary: There is no provider integration of any kind today — no HTTP client e
 Notes: PRD priorities are P0 for META-01..04 and META-07..12, P1 for META-05 and META-06. Unblocked by WORK-018, which found that MusicBrainz and AcoustID both permit cached results with an expiry. Refined into eleven items, each citing its PRD requirement: lookups (064-066), deciding (067-068), local problems and credits (069-070), artists (071), albums (072), AcoustID (073), bulk review and rules (074). Discogs (META-05) is left out: its API terms appear to require data no older than six hours, which could not be confirmed because the page refuses automated reading.
 Work items: WORK-064, WORK-065, WORK-066, WORK-067, WORK-068, WORK-069, WORK-070, WORK-071, WORK-072, WORK-073, WORK-074
 Source: docs/PRD.md §5.3 META-01..META-12
-Remaining: Artists (WORK-071), bulk review and rules (WORK-074), AcoustID (WORK-073).
-Done in: v0.5.0 (looking tracks up), v0.5.1 (choosing matches and proposing changes), v0.5.2 (albums), v0.5.3 (tag problems and tidy credits)
+Remaining: Bulk review and rules (WORK-074), AcoustID (WORK-073).
+Done in: v0.5.0 (looking tracks up), v0.5.1 (choosing matches and proposing changes), v0.5.2 (albums), v0.5.3 (tag problems and tidy credits), v0.5.4 (artist names)
 
 ### REQ-010
 

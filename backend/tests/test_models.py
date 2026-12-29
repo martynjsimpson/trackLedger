@@ -92,6 +92,10 @@ EXPECTED_TABLES = {
     "metadata_album",
     # release 0.5.3 — what a simulation found wrong with the tags
     "metadata_problem",
+    # release 0.5.5 - rules and searching by hand
+    "metadata_rule",
+    "metadata_rule_answer",
+    "metadata_manual_search",
     # 0.5.4: one name for each artist (ADR-0076, ADR-0077).
     "track_artist",
     "artist_mapping",

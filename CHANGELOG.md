@@ -15,6 +15,37 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+## 0.5.5 — Settle metadata in bulk
+
+Accept many matches at once, make a rule for tracks you add later, and search MusicBrainz yourself. Nothing here
+changes a file.
+
+### Check before upgrading
+
+- **Back up the database first.** 0.5.4 will not start on it afterwards. Your answers, approvals, proposals and
+  batch are kept.
+- **A few approvals may end at the next simulation**, where the kept file's format has no place for a value. An M4A
+  file cannot hold track "05", "A1" or a tempo of 127.98. "05" is proposed again as "5" for you to approve.
+- **Redeploy the whole stack**, not only the image: the database container now gets more shared memory.
+
+### Added
+
+- **Review on the Metadata page.** Tracks are grouped by what they need from you, and can be filtered by strength,
+  source, problem, folder and recording.
+- **Accept many matches at once.** You see the exact number and a sample first, and can leave tracks out. Unclear
+  matches are never included.
+- **Rules, if you ask for one.** A named rule accepts certain matches or clear albums, or keeps a field as it is,
+  for the library or one folder. It also covers tracks added later. You can edit or stop it at any time.
+- **Search MusicBrainz yourself** for a track, by artist and title or by a recording's link or ID.
+- **"Will be written as"** on a proposal shows the tag each value will use.
+
+### Good to know
+
+- A rule never approves anything. The changes that follow still wait for your approval.
+- Your own answer always wins over a rule.
+- TrackLedger no longer proposes a value that the file's format has no standard place for. It says so instead.
+- A copy is no longer set aside when it alone holds a value that the kept file cannot take.
+
 ## 0.5.4 — One name for each artist
 
 Choose how an artist's name is written, once, and TrackLedger proposes it for every track. Artists are told apart

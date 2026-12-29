@@ -1,7 +1,7 @@
 # Active Release
 
-Version: 0.5.4
-Branch: release/trackledger-0.5.4
+Version: 0.5.5
+Branch: release/trackledger-0.5.5
 Status: ready-for-release
 
 <!--
@@ -60,47 +60,43 @@ Section skeleton for a proposed release:
 
 ## Release goal
 
-Let the owner settle how each artist is written, once, for every track. Artists are told apart by their MusicBrainz identity, so two people who share a name stay apart. WORK-071 is the release. WORK-056 comes along because the new page would otherwise make every page slower to load.
+Make a large library practical to finish. Review matches in groups, accept a whole group after checking a sample, and save a decision as a rule for tracks added later. Also search MusicBrainz by hand, and refuse any value a file's format cannot hold. This completes 0.5 apart from identification by sound.
 
 ## Selected work items
 
-### WORK-071 — One spelling for each artist, without merging different people
+### WORK-074 — Settle metadata in bulk, and turn a decision into a rule
 Source: REQ-009
 Type: feature | Priority: high | Status: done
-Show each artist's spellings and tracks, and apply the chosen name as proposals. Full criteria in backlog.yml.
-
-### WORK-056 — Load each page's code when it is opened, to bring the bundle under its limit
-Source: v0.4.1 finding
-Type: maintenance | Priority: low | Status: done
-Each page is fetched when first opened, and a page that cannot load offers a reload. Full criteria in backlog.yml.
+Grouped review, sampled bulk acceptance, named rules and search by hand. Full criteria in backlog.yml.
 
 ## Decisions
 
-- An artist is the identity on an accepted match, never a name.
-- A chosen name is a standing rule for that identity. It proposes, and never changes a file.
-- A track without an accepted match joins an artist only when the owner says so.
+- Rules exist only when asked for by name, and never accept an ambiguous match.
+- The owner's own answer always beats a rule.
+- A value is proposed only if the file's own format can hold it. This closes the last 0.5 release gate.
 
 ## Decisions needed
 
-None.
+None. REQ-048 is answered, so WORK-073 (identifying tracks by sound) can be built next.
 
 ## Out of scope
 
-- Merging two MusicBrainz artists.
-- Folder names by artist, which the naming preview already takes from the approved tags.
+- A second metadata provider.
+- Rules that take artist and title from file names.
 
 ## Required agents
 
-- principal-architect - ADR-0076 to 0079 and the data model
-- backend-developer - WORK-071
-- frontend-developer - the Artists tab, and WORK-056
+- principal-architect - ADR-0080 to 0084 and the data model
+- backend-developer - rules, bulk review, search by hand and portability
+- frontend-developer - the Matches and Rules tabs and the search in the track drawer
 - test-engineer - tests, and an audit against the criteria
 
 ## Verification bar
 
-- WORK-071: mapping one artist leaves another with the same name untouched; every approval made on 0.5.3 survives.
-- WORK-056: the build no longer warns about bundle size, and every page still opens.
-- All: used in a browser on the container stack; make verify passes and source files are unchanged.
+- No rule or bulk action accepts an ambiguous match under any filter.
+- Every approval made on 0.5.4 survives, apart from values the format cannot hold.
+- Tags of every proposed kind, written to temporary copies, read back the same with an independent tool.
+- Used in a browser on the container stack; make verify passes and source files are unchanged.
 
 ## Blockers
 

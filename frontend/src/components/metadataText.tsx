@@ -2,7 +2,7 @@ import { Badge, type MantineColor } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 import {
   api, type Agreement, type AlbumState, type MetadataFile, type MetadataState, type PairSide,
-  type Release,
+  type Release, type ReviewGroup, type Strength,
 } from '../api';
 
 /** Words and formatting shared by everything that shows a lookup result. */
@@ -17,6 +17,31 @@ export const STATE_LABEL: Record<MetadataState, string> = {
   out_of_date: 'Out of date',
   not_looked_up: 'Not looked up',
 };
+
+/** In the order the Matches tab shows them. */
+export const GROUP_LABEL: Record<ReviewGroup, string> = {
+  strong: 'Strong matches',
+  check_artist: 'Check the artist',
+  ambiguous: 'Ambiguous',
+  unmatched: 'Unmatched',
+  needs_another_look: 'Needs another look',
+  changes_to_approve: 'Changes to approve',
+  settled: 'Settled',
+  none_right: 'None right',
+  not_looked_up: 'Not looked up yet',
+};
+
+export const STRENGTH_LABEL: Record<Strength, string> = {
+  named: 'Found by a code in the file',
+  agrees: 'Artist, title, version and length all agree',
+  partly: 'The artist agrees only in part',
+};
+
+/** Queries that move whenever an answer, a lookup or a rule does. */
+export const REVIEW_KEYS = [
+  'metadata-review-summary', 'metadata-review-files', 'metadata-review-recordings',
+  'metadata-rules',
+];
 
 /** In the order the Albums tab shows them. */
 export const ALBUM_STATE_LABEL: Record<AlbumState, string> = {

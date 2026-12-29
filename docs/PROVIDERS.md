@@ -15,7 +15,8 @@ off again there; the next request is not made. What was already found is kept.
 
 ### What is sent
 
-Only `musicbrainz.org` is contacted, over HTTPS, and only while a lookup you started is running.
+Only `musicbrainz.org` is contacted, over HTTPS, and only while a lookup you started is running or a
+search by hand is waiting.
 
 | Sent | When |
 |---|---|
@@ -23,9 +24,11 @@ Only `musicbrainz.org` is contacted, over HTTPS, and only while a lookup you sta
 | A MusicBrainz release ID | A track number is needed from that release, and no answer already held gives it |
 | An ISRC (a recording's industry code) | The file already contains one |
 | Artist, title and approximate duration | There is no usable ID or code, or it did not settle the match |
+| An artist and title you typed, with the track's approximate duration, or a recording ID you pasted | You search by hand for one track |
 | TrackLedger's name, version and project address | Every request; MusicBrainz requires it |
 
-The artist and title are the ones you have approved, where you have approved a change.
+The artist and title are the ones you have approved, where you have approved a change. In a
+search by hand they are the words you typed. From a pasted link only the recording ID is used; the link is not opened.
 
 Finding an album can make two more kinds of request: the list of releases a recording is on, asked for by its
 recording ID and read in pages of up to 100, and one release with its track list, asked for by its release ID.

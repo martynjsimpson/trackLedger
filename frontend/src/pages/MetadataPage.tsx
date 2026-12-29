@@ -1,24 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
+import { Alert, Button, Card, Group, Loader, Progress, Stack, Text, Tabs, Title } from '@mantine/core';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  Alert, Button, Card, Group, Loader, Pagination, Progress, SimpleGrid, Stack, Table, Text,
-  Tabs, TextInput, Title, UnstyledButton,
-} from '@mantine/core';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  api, type ArtistRef, type LookupRequest, type MetadataState, type MetadataSummary,
+  api, type ArtistRef, type MetadataState, type MetadataSummary, type RuleRef,
 } from '../api';
-import { AcceptDialog } from '../components/AcceptDialog';
 import { Albums } from '../components/Albums';
 import { Artists } from '../components/Artists';
-import { FileControls } from '../components/FileControls';
-import { LookupDialog } from '../components/LookupDialog';
+import { type MatchFilters, Matches, STARTING_FILTERS } from '../components/Matches';
 import { MetadataTrackDrawer } from '../components/MetadataTrackDrawer';
-import { MetricCard } from '../components/MetricCard';
 import { Problems } from '../components/Problems';
-import {
-  asPlayable, reasonWords, recordingName, STATE_LABEL, useMetadataSummary,
-} from '../components/metadataText';
-import { filename } from '../playback/describe';
+import { REVIEW_KEYS, STATE_LABEL, useMetadataSummary } from '../components/metadataText';
+import { Rules } from '../components/Rules';
 import type { CatalogueTarget } from './CataloguePage';
 
 /** What MusicBrainz said about the tracks, and the owner's answers. Nothing here changes a file. */
@@ -29,10 +21,12 @@ export function MetadataPage({
   initialFile = null,
   onOpenProposals,
   onOpenCatalogue,
+  onOpenNaming,
 }: {
   initialFile?: string | null;
   onOpenProposals?: (proposalId?: string) => void;
   onOpenCatalogue?: (target: CatalogueTarget) => void;
+  onOpenNaming?: () => void;
 }) {
   const client = useQueryClient();
   const summary = useMetadataSummary();
@@ -58,7 +52,7 @@ export function MetadataPage({
   useEffect(() => {
     // Not on the first answer: the lists are only then being asked for.
     if (seen.current !== undefined && seen.current !== changed) {
-      void client.invalidateQueries({ queryKey: ['metadata-files'] });
+      for (const key of REVIEW_KEYS) void client.invalidateQueries({ queryKey: [key] });
       void client.invalidateQueries({ queryKey: ['metadata-file'] });
       void client.invalidateQueries({ queryKey: ['album-summary'] });
       void client.invalidateQueries({ queryKey: ['albums'] });
@@ -129,6 +123,7 @@ export function MetadataPage({
           onOpen={setOpen}
           onOpenProposals={onOpenProposals}
           onOpenCatalogue={onOpenCatalogue}
+          onOpenNaming={onOpenNaming}
         />
       )}
 
@@ -163,6 +158,7 @@ function Sections({
   onOpen,
   onOpenProposals,
   onOpenCatalogue,
+  onOpenNaming,
 }: {
   summary: MetadataSummary;
   /** There are lookups to show, or one can be started. */
@@ -176,8 +172,11 @@ function Sections({
   onOpen: (fileId: string) => void;
   onOpenProposals?: (proposalId?: string) => void;
   onOpenCatalogue?: (target: CatalogueTarget) => void;
+  onOpenNaming?: () => void;
 }) {
-  const [state, setState] = useState<MetadataState>('not_looked_up');
+  // Held here because the rules link to the tracks one of them accepted.
+  const [filters, setFilters] = useState<MatchFilters>(STARTING_FILTERS);
+  const [albumRule, setAlbumRule] = useState<RuleRef | null>(null);
 
   return (
     <>
@@ -185,39 +184,34 @@ function Sections({
         Your answers become proposals at the next simulation. Nothing here changes a file.
       </Alert>
       <Tabs
-        value={picked ?? (looked ? 'tracks' : 'problems')}
+        value={picked ?? (looked ? 'matches' : 'problems')}
         onChange={onPick}
         keepMounted={false}
       >
         <Tabs.List mb="md">
-          {looked && <Tabs.Tab value="tracks">Tracks</Tabs.Tab>}
+          {looked && <Tabs.Tab value="matches">Matches</Tabs.Tab>}
           {looked && <Tabs.Tab value="albums">Albums</Tabs.Tab>}
           {looked && <Tabs.Tab value="artists">Artists</Tabs.Tab>}
           <Tabs.Tab value="problems">Problems</Tabs.Tab>
+          {looked && <Tabs.Tab value="rules">Rules</Tabs.Tab>}
         </Tabs.List>
-        <Tabs.Panel value="tracks">
-          <Stack gap="md">
-            <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="md">
-              {STATES.map((key) => (
-                <MetricCard
-                  key={key}
-                  metric={{
-                    key,
-                    label: STATE_LABEL[key],
-                    state: 'ok',
-                    count: summary.counts[key],
-                    detail: null,
-                    filter: key,
-                  }}
-                  onOpen={() => setState(key)}
-                />
-              ))}
-            </SimpleGrid>
-            <Tracks key={state} state={state} summary={summary} onOpen={onOpen} />
-          </Stack>
+        <Tabs.Panel value="matches">
+          <Matches
+            summary={summary}
+            filters={filters}
+            onFilters={setFilters}
+            onOpen={onOpen}
+            onOpenProposals={onOpenProposals && (() => onOpenProposals())}
+          />
         </Tabs.Panel>
         <Tabs.Panel value="albums">
-          <Albums summary={summary} onOpen={onOpen} onOpenProposals={onOpenProposals} />
+          <Albums
+            summary={summary}
+            rule={albumRule}
+            onClearRule={() => setAlbumRule(null)}
+            onOpen={onOpen}
+            onOpenProposals={onOpenProposals}
+          />
         </Tabs.Panel>
         <Tabs.Panel value="artists">
           <Artists
@@ -234,6 +228,22 @@ function Sections({
             onOpenArtist={onOpenArtist}
             onOpenProposals={onOpenProposals && (() => onOpenProposals())}
             onOpenCatalogue={onOpenCatalogue}
+          />
+        </Tabs.Panel>
+        <Tabs.Panel value="rules">
+          <Rules
+            onShowTracks={(rule) => {
+              if (rule.kind === 'accept_album') {
+                setAlbumRule(rule);
+                onPick('albums');
+              } else {
+                setFilters({ accepted_by: rule.rule_key });
+                onPick('matches');
+              }
+            }}
+            onOpenArtists={() => onPick('artists')}
+            onOpenTidying={() => onPick('problems')}
+            onOpenNaming={onOpenNaming}
           />
         </Tabs.Panel>
       </Tabs>
@@ -276,138 +286,5 @@ function Running({ lookup }: { lookup: NonNullable<MetadataSummary['lookup']> })
         {stop.error && <Alert color="red">{stop.error.message}</Alert>}
       </Stack>
     </Card>
-  );
-}
-
-function Tracks({
-  state,
-  summary,
-  onOpen,
-}: {
-  state: MetadataState;
-  summary: MetadataSummary;
-  onOpen: (fileId: string) => void;
-}) {
-  const [search, setSearch] = useState('');
-  const [page, setPage] = useState(1);
-  const [lookup, setLookup] = useState<LookupRequest | null>(null);
-  const [accepting, setAccepting] = useState(false);
-  const filter = { state, search, page, page_size: 50 };
-  const { data, error, isPending } = useQuery({
-    queryKey: ['metadata-files', filter],
-    queryFn: () => api.metadataFiles(filter),
-    placeholderData: (previous) => previous,
-  });
-  if (data && page > Math.max(1, data.pages)) setPage(Math.max(1, data.pages));
-  const count = summary.counts[state];
-  const offered =
-    summary.provider.enabled && (state === 'not_looked_up' || state === 'out_of_date') && count > 0;
-
-  return (
-    <Stack gap="sm">
-      <Title order={3}>{STATE_LABEL[state]}</Title>
-      {offered && (
-        <Group gap="xs">
-          <Button
-            disabled={summary.lookup !== null}
-            onClick={() => setLookup({ scope: 'state', state })}
-          >
-            Look up {count.toLocaleString()} {count === 1 ? 'track' : 'tracks'}
-          </Button>
-          {summary.lookup && (
-            <Text size="sm" c="dimmed">
-              A lookup is already running
-            </Text>
-          )}
-        </Group>
-      )}
-      <TextInput
-        label="Search"
-        placeholder="artist, title, album or path"
-        value={search}
-        onChange={(event) => {
-          setSearch(event.currentTarget.value);
-          setPage(1);
-        }}
-        maw={320}
-      />
-      {state === 'matched' && data && data.total > 0 && (
-        <Group>
-          <Button onClick={() => setAccepting(true)}>
-            {data.total === 1
-              ? 'Accept this match'
-              : `Accept these ${data.total.toLocaleString()} matches`}
-          </Button>
-        </Group>
-      )}
-      {error && (
-        <Alert color="red" title="Could not load the tracks">
-          {error.message}
-        </Alert>
-      )}
-      {isPending && <Loader />}
-      {data && (
-        <>
-          <Text size="sm" c="dimmed">
-            {data.total.toLocaleString()} {data.total === 1 ? 'track' : 'tracks'}
-          </Text>
-          <Card withBorder radius="md" padding={0}>
-            <Table.ScrollContainer minWidth={720}>
-              <Table highlightOnHover stickyHeader style={{ overflowWrap: 'anywhere' }}>
-                <Table.Thead>
-                  <Table.Tr>
-                    <Table.Th w={90}>Play</Table.Th>
-                    <Table.Th>Artist</Table.Th>
-                    <Table.Th>Title</Table.Th>
-                    <Table.Th>Reason</Table.Th>
-                    <Table.Th>Best candidate</Table.Th>
-                  </Table.Tr>
-                </Table.Thead>
-                <Table.Tbody>
-                  {data.files.map((file) => (
-                    <Table.Tr
-                      key={file.file_id}
-                      style={{ cursor: 'pointer' }}
-                      onClick={() => onOpen(file.file_id)}
-                    >
-                      <Table.Td>
-                        <FileControls file={asPlayable(file)} />
-                      </Table.Td>
-                      <Table.Td>{file.artist ?? '—'}</Table.Td>
-                      <Table.Td>
-                        {/* A button so the track can be opened from the keyboard. */}
-                        <UnstyledButton fz="sm">
-                          {file.title ?? filename(file.relative_path)}
-                        </UnstyledButton>
-                      </Table.Td>
-                      <Table.Td>{reasonWords(file.state, file.reason) || '—'}</Table.Td>
-                      <Table.Td>{file.best ? recordingName(file.best) : '—'}</Table.Td>
-                    </Table.Tr>
-                  ))}
-                </Table.Tbody>
-              </Table>
-            </Table.ScrollContainer>
-            {data.files.length === 0 && (
-              <Text p="lg" c="dimmed" ta="center" size="sm">
-                No tracks here.
-              </Text>
-            )}
-          </Card>
-          {data.pages > 1 && (
-            <Group justify="center">
-              <Pagination
-                value={page}
-                onChange={setPage}
-                total={data.pages}
-                siblings={1}
-                getControlProps={(control) => ({ 'aria-label': control })}
-              />
-            </Group>
-          )}
-        </>
-      )}
-      <LookupDialog request={lookup} onClose={() => setLookup(null)} />
-      <AcceptDialog search={accepting ? search : null} onClose={() => setAccepting(false)} />
-    </Stack>
   );
 }

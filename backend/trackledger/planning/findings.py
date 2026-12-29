@@ -10,8 +10,8 @@ from uuid import UUID
 
 from sqlalchemy import and_, func, select
 
+from trackledger.enrichment.effective import effective_answers
 from trackledger.persistence.catalogue import File, FileKind, FileState, FileTags
-from trackledger.persistence.enrichment import MetadataDecision
 from trackledger.persistence.planning import ActionType, ArtistMapping
 from trackledger.planning.artists import (
     Book,
@@ -149,7 +149,7 @@ def credited(artist_credit: Iterable[Mapping[str, Any]]) -> tuple[Credited, ...]
     )
 
 
-def read_artists(session: Session, library_id: UUID, run_id: UUID) -> Artists:
+def read_artists(session: Session, library_id: UUID, run_id: UUID | None) -> Artists:
     """Find every track's artists, store them for this run and return what tidying needs."""
     mappings = {
         (row.provider, str(row.artist_id)): Chosen(
@@ -162,7 +162,8 @@ def read_artists(session: Session, library_id: UUID, run_id: UUID) -> Artists:
         )
     }
     looking = Book.of(mappings)
-    decision = MetadataDecision
+    answered = effective_answers(library_id)
+    decision = answered.c
     rows: list[tuple[Any, ...]] = []
     known: dict[str, set[Identity]] = {}
     owners: dict[str, set[Identity]] = {}
@@ -180,13 +181,12 @@ def read_artists(session: Session, library_id: UUID, run_id: UUID) -> Artists:
         .join(FileTags, FileTags.revision_id == File.current_revision_id)
         # The accepted match that counts, as a simulation loads it.
         .outerjoin(
-            decision,
+            answered,
             and_(
                 decision.file_id == File.id,
                 decision.revision_id == File.current_revision_id,
                 decision.kind == "match",
                 decision.recording_id.is_not(None),
-                decision.revoked_at.is_(None),
             ),
         )
         .where(
@@ -241,7 +241,8 @@ def read_artists(session: Session, library_id: UUID, run_id: UUID) -> Artists:
                         track.recording_id,
                     )
                 )
-    _copy(session, "track_artist", _ARTIST_COLUMNS, rows)
+    if run_id is not None:
+        _copy(session, "track_artist", _ARTIST_COLUMNS, rows)
     return Artists(
         book=Book.of(mappings, known),
         kept=frozenset(spelling for chosen in mappings.values() for spelling in chosen.keep),

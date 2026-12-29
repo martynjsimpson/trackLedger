@@ -722,29 +722,6 @@ items:
   # Found by 0.4.1
   # -------------------------------------------------------------------------
 
-  - id: WORK-056
-    source_request: null
-    source_release: v0.4.1
-    title: Load each page's code when it is opened, to bring the bundle under its limit
-    type: maintenance
-    capability: UI foundations
-    status: ready
-    priority: low
-    confidence: medium
-    summary: >-
-      The interface ships as one 705 kB script, over the 700 kB warning limit in
-      frontend/vite.config.ts, and every further screen adds to it. Loading pages on demand is the
-      likely answer and is a new cross-cutting pattern, so principal-architect agrees it first.
-    acceptance:
-      - The build gives no chunk-size warning, without raising the limit.
-      - A page that fails to load, for example after a deployment replaces its file, says so and offers a reload rather than going blank.
-      - make verify passes.
-    remaining: Whole item; nothing built.
-    dependencies: []
-    suggested_agents: [principal-architect, frontend-developer, test-engineer]
-    evidence: 0.4.1 release finding; frontend/vite.config.ts
-    done_in: []
-
   # -------------------------------------------------------------------------
   # Found by 0.4.2
   # -------------------------------------------------------------------------
@@ -818,29 +795,6 @@ items:
   # 064-066, 067-068, 069-070, 071, 072, 073, 074.
   # -------------------------------------------------------------------------
 
-  - id: WORK-071
-    source_request: REQ-009
-    source_release: null
-    title: One spelling for each artist, without merging different people
-    type: feature
-    capability: Metadata
-    status: ready
-    priority: high
-    confidence: medium
-    summary: >-
-      Resolves artist names to provider identities, proposes a canonical spelling and remembers
-      approved mappings.
-    acceptance:
-      - Names are grouped by provider identity evidence from accepted matches, never by similar spelling alone. Two artists sharing a name stay apart.
-      - The owner sees each spelling, the evidence, and every affected track, and approves a mapping for that artist in one action.
-      - A mapping is scoped to its identity, can be edited or revoked, and applies to tracks added later as a proposal, never as a silent change.
-      - A credited alias can be kept as it is. It works on a read-only mount and changes no music file. make verify passes, and no automated test contacts a live provider.
-    remaining: Whole item; nothing built.
-    dependencies: [WORK-068]
-    suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
-    evidence: docs/PRD.md §5.3 META-08, META-12
-    done_in: []
-
   - id: WORK-073
     source_request: REQ-009
     source_release: null
@@ -855,6 +809,7 @@ items:
       the owner and stays off without them.
     acceptance:
       - Both keys come from deployment settings, are treated as secrets and are sent as headers. Without them the page says identification by sound is not set up and everything else works.
+      - TrackLedger ships no key. The setup guide says how each person registers their own application key and finds their user key.
       - It is used only after identifiers and text have failed or conflicted, or on request for a track. It has its own switch and says that lookups are tied to the account of the user.
       - Only a compressed fingerprint and the whole duration are sent. Audio never leaves and submit is never called. Requests stay under three a second.
       - A refused key is an authentication failure and is never "no match". Tests cover AcoustID errors 14 and 21.
@@ -889,3 +844,28 @@ items:
     evidence: docs/PRD.md §5.3 META-05, META-11, META-12
     done_in: []
 
+  - id: WORK-076
+    source_request: REQ-046
+    source_release: null
+    title: Saying no to a tag value covers every copy that offers it
+    type: feature
+    capability: Duplicate review
+    status: ready
+    priority: medium
+    confidence: medium
+    summary: >-
+      Declining a value for a track is remembered for the value, not for the copy it came from, so
+      the same question is not asked again.
+    acceptance:
+      - After a decline, the same value is not suggested or proposed for that track from any other copy, or after the copy it came from changes. This includes artwork.
+      - A different value for the same field is still suggested.
+      - The answer also holds when the kept file's own revision changes, and when another copy becomes the keeper.
+      - The Duplicates page shows what was declined, and the owner can take it back.
+      - Declines made before the upgrade are kept and gain the same reach.
+      - Choosing a MusicBrainz match or typing the value by hand still works; a decline limits only what copies offer.
+      - make verify passes and no music file changes.
+    remaining: Whole item. Within one simulation a declined value is already refused from any copy, while both files are unchanged.
+    dependencies: []
+    suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
+    evidence: backend/trackledger/analysis/inheritance.py, backend/trackledger/planning/evaluate.py; docs/PRD.md DUP-08; ADR-0033
+    done_in: []

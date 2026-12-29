@@ -34,7 +34,7 @@ def make_lookup_handler(
                 files=int(str(payload["files"])),
                 should_stop=context.should_stop,
                 checkpoint=context.checkpoint,
-                album=payload.get("question") == "album",
+                question=str(payload.get("question", "recording")),
                 states=None
                 if states is None
                 else [str(state) for state in cast("list[object]", states)],

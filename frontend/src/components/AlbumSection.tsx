@@ -57,42 +57,54 @@ export function AlbumSection({
         {answering.error && <Alert color="red">{answering.error.message}</Alert>}
         {answer && (
           <Stack gap="xs" align="flex-start" role="status">
+            {answer.id === null ? (
+              <Text size="sm">
+                Chosen by {answer.rule ? `your rule ${answer.rule.name}` : 'a rule of yours'}
+                {answer.release && `: ${releaseName(answer.release)}`}. To stop it for this track,
+                choose another release or leave the album blank.
+              </Text>
+            ) : (
             <Text size="sm">
               {answer.answer === 'no_album'
                 ? 'You left the album blank.'
                 : `You chose ${answer.release ? releaseName(answer.release) : 'a release'}.`}
             </Text>
+            )}
             <Text size="xs" c="dimmed">
               {new Date(answer.decided_at).toLocaleString()}
             </Text>
             {answer.needs_look && <Text size="sm">{CHANGED_SINCE_ANSWER}</Text>}
-            <Group gap="xs">
-              {answer.needs_look && answer.answer === 'album' && (
+            {answer.id !== null && (
+              <Group gap="xs">
+                {answer.needs_look && answer.answer === 'album' && (
+                  <Button
+                    size="xs"
+                    disabled={answering.busy}
+                    onClick={() => answer.id && answering.stillRight(answer.id)}
+                  >
+                    Still right
+                  </Button>
+                )}
                 <Button
                   size="xs"
+                  variant="default"
                   disabled={answering.busy}
-                  onClick={() => answering.stillRight(answer.id)}
+                  onClick={() => answer.id && answering.undo(answer.id)}
                 >
-                  Still right
+                  Undo
                 </Button>
-              )}
-              <Button
-                size="xs"
-                variant="default"
-                disabled={answering.busy}
-                onClick={() => answering.undo(answer.id)}
-              >
-                Undo
-              </Button>
-            </Group>
+              </Group>
+            )}
             {onOpenProposals && (
               <Anchor component="button" type="button" size="sm" onClick={() => onOpenProposals()}>
                 Simulate to turn this into proposals
               </Anchor>
             )}
-            <Text size="xs" c="dimmed">
-              Undo: {UNDO_NOTE}
-            </Text>
+            {answer.id !== null && (
+              <Text size="xs" c="dimmed">
+                Undo: {UNDO_NOTE}
+              </Text>
+            )}
           </Stack>
         )}
         {proposal && onOpenProposals && (

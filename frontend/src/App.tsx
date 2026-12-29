@@ -233,6 +233,7 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
                 initialFile={typeof filters.file === 'string' ? filters.file : null}
                 onOpenProposals={(proposal) => open('proposals', proposal ? { proposal } : {})}
                 onOpenCatalogue={openCatalogue}
+                onOpenNaming={() => open('naming')}
               />
             )}
             {page === 'jobs' && <JobsPage />}

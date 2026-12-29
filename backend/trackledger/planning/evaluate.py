@@ -16,9 +16,11 @@ from uuid import UUID, uuid5
 
 from trackledger.analysis.keeper import KeeperCandidate, recommend_keeper
 from trackledger.catalogue.text import column_limit
+from trackledger.enrichment.albums import unchanged
 from trackledger.persistence.analysis import KeeperOutcome, ReviewDisposition
 from trackledger.persistence.catalogue import FileKind, FileState, FileTags
 from trackledger.persistence.planning import ActionBasis, ActionType, EvidenceClass
+from trackledger.planning import portable
 from trackledger.planning.answers import Answers, answer_proposals
 from trackledger.planning.canonical import canonical_json, digest
 from trackledger.planning.proposal import ACTION_NAMESPACE, EVALUATOR_VERSION, ProposedAction
@@ -43,7 +45,13 @@ __all__ = [
 
 ARTWORK = "artwork"
 _SKIPS_A_VALUE: Final = frozenset(
-    {"value_may_be_truncated", "field_locked", "accepted_suggestion_overruled"}
+    {
+        "value_may_be_truncated",
+        "field_locked",
+        "kept_by_rule",
+        "accepted_suggestion_overruled",
+        "does_not_fit_format",
+    }
 )
 _FRONT_COVER = 3
 _STRENGTH: Final = tuple(EvidenceClass)
@@ -68,6 +76,8 @@ class Member:
     kind: str
     current_revision_id: UUID | None
     artwork: tuple[Artwork, ...] = ()
+    #: The ID3 versions of its tags, for what they can hold.
+    versions: tuple[str, ...] = ()
 
     @property
     def is_up_to_date(self) -> bool:
@@ -155,6 +165,8 @@ class UnitResult:
     sets_held: int = 0
     #: ``(reason_code, group_key)``, one per thing held or skipped.
     held: list[tuple[str, str]] = field(default_factory=list)
+    #: ``(file_id, value)`` for each value that keeps a copy from being removed.
+    unremoved: list[tuple[UUID, str]] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -191,6 +203,8 @@ class _Draft:
     keys: set[str]
     reasons: dict[tuple[str, str], None]
     member_count: int
+    #: Copies not named as evidence whose removal waits for this all the same.
+    waited_for_by: set[UUID] = field(default_factory=set)
 
     def merge_key(self) -> tuple[str, str, str, str, str]:
         counterpart = (
@@ -206,6 +220,7 @@ class _Draft:
 
     def merge(self, other: _Draft) -> None:
         self.sources.update(other.sources)
+        self.waited_for_by |= other.waited_for_by
         self.keys |= other.keys
         self.reasons.update(other.reasons)
         self.member_count = max(self.member_count, other.member_count)
@@ -573,6 +588,8 @@ class _Metadata:
     ) -> None:
         self.typed: Mapping[str, str] = {} if answers is None else answers.typed
         self.locked: frozenset[str] = frozenset() if answers is None else answers.locked
+        self.kept: frozenset[str] = frozenset() if answers is None else answers.kept
+        self.answers = answers
         self.group = group
         self.keeper = keeper
         self.why = why
@@ -605,7 +622,81 @@ class _Metadata:
         self.accepted = [
             (s, donor) for s, donor in self.accepted if (s.field, s.proposed) not in overruled
         ]
-        hold += ["accepted_suggestion_overruled"] * len(overruled)
+        hold += [
+            "kept_by_rule" if name in self.kept else "accepted_suggestion_overruled"
+            for name, _value in overruled
+        ]
+
+    def _fits(self, name: str, value: str) -> bool:
+        """Whether the kept copy's format can hold the value (ADR-0084)."""
+        keeper = self.keeper
+        return portable.fits(keeper.candidate.relative_path, name, value, keeper.versions)
+
+    def _written(self, name: str, value: str) -> str | None:
+        keeper = self.keeper
+        return portable.plain(keeper.candidate.relative_path, name, value, keeper.versions)
+
+    def _writable(self, drafts: list[_Draft]) -> list[_Draft]:
+        """The drafts the kept copy's format can hold, numbers in the form it writes them."""
+        found = [d for d in drafts if all(self._fits(c["field"], c["after"]) for c in d.changes)]
+        same = {(d.facet, canonical_json(d.changes)): d for d in found}
+        for draft in drafts:
+            if draft in found:
+                continue
+            changes = []
+            for change in draft.changes:
+                name, after = change["field"], change["after"]
+                # What the owner typed is written as typed or not at all.
+                written = None if name in self.typed else self._written(name, after)
+                if written is None:
+                    self.hold.append("does_not_fit_format")
+                    break
+                if written != _value(self.keeper, name):
+                    changes.append({**change, "after": written})
+            else:
+                if not changes:
+                    continue
+                key = (draft.facet, canonical_json(changes))
+                if key in same:
+                    # Left as it is, so that it keeps its id and its approval.
+                    same[key].waited_for_by.update(draft.sources)
+                else:
+                    draft.changes = changes
+                    same[key] = draft
+                    found.append(draft)
+        return found
+
+    def would_lose(self, target: Member, remaining: list[Member]) -> list[str]:
+        """Values only ``target`` holds that the kept copy's format cannot take (ADR-0084)."""
+        answers = self.answers
+        supplied = [(s.field, s.proposed) for s, _donor in self.accepted]
+        if answers is not None:
+            for source in (answers.match, answers.release):
+                supplied += [] if source is None else [(f.field, f.value) for f in source.fields]
+        lost = []
+        for name in (*self.recording_fields, *self.release_fields):
+            value = _value(target, name)
+            if (
+                value is None
+                or _value(self.keeper, name) is not None
+                or self._written(name, value) is not None
+                # Never copied, whatever the format.
+                or _may_be_truncated(name, value)
+                or name in self.typed
+                or name in self.locked
+                or (name, value) in self.declined
+                or any(unchanged(name, _value(m, name), value) for m in remaining)
+                or any(
+                    field_ == name and new is not None and self._written(name, new) is not None
+                    for field_, new in supplied
+                )
+            ):
+                continue
+            lost.append(f"{name.replace('_', ' ')} {value}")
+        return lost
+
+    def _held(self, name: str) -> str:
+        return "kept_by_rule" if name in self.kept else "field_locked"
 
     def _usable(self, donor: Member, name: str, value: str) -> bool:
         if (name, value) in self.declined:
@@ -692,7 +783,7 @@ class _Metadata:
                 wanted = self.typed[name]
                 values = {wanted: values[wanted]} if wanted in values else {}
             elif name in self.locked and values:
-                self.hold.append("field_locked")
+                self.hold.append(self._held(name))
                 continue
             drafts += [
                 self._draft(
@@ -709,8 +800,9 @@ class _Metadata:
     def release(self) -> list[_Draft]:
         drafts = []
         for draft in self._release():
-            if any(change["field"] in self.locked for change in draft.changes):
-                self.hold.append("field_locked")
+            locked = [c["field"] for c in draft.changes if c["field"] in self.locked]
+            if locked:
+                self.hold.append(self._held(locked[0]))
             else:
                 drafts.append(draft)
         return drafts
@@ -985,14 +1077,16 @@ def _finalise(draft: _Draft, rules: Rules, fingerprint: str) -> ProposedAction:
     )
 
 
-def _with_dependencies(actions: list[ProposedAction]) -> list[ProposedAction]:
+def _with_dependencies(
+    actions: list[ProposedAction], waits: Mapping[str, list[UUID]]
+) -> list[ProposedAction]:
     """A copy is only removed after everything taken from it has been decided."""
-    takes_from: dict[str, list[UUID]] = {}
+    takes_from = {source: list(ids) for source, ids in waits.items()}
     for action in actions:
         for source in action.evidence.get("sources", []):
             takes_from.setdefault(source, []).append(action.id)
     return [
-        replace(a, depends_on=tuple(sorted(takes_from.get(str(a.target_file_id), []))))
+        replace(a, depends_on=tuple(sorted(set(takes_from.get(str(a.target_file_id), [])))))
         if a.type == ActionType.QUARANTINE_FILE.value
         else a
         for a in actions
@@ -1045,6 +1139,7 @@ def evaluate_unit(unit: Unit, rules: Rules) -> UnitResult:
     result = UnitResult()
     intent = _intent(unit)
     drafts: list[_Draft] = []
+    unremoved: set[UUID] = set()
     sets = _settlement_sets(unit)
     keepers: list[Member | None] = []
 
@@ -1052,6 +1147,7 @@ def evaluate_unit(unit: Unit, rules: Rules) -> UnitResult:
         result.sets_considered += 1
         hold: list[str] = []
         keeper: Member | None = None
+        stays = False
         reason = _hold_whole_set(unit, group)
         if reason is not None:
             hold.append(reason)
@@ -1059,7 +1155,7 @@ def evaluate_unit(unit: Unit, rules: Rules) -> UnitResult:
             keeper, why, reason = _choose_keeper(unit, group, intent, rules)
             if reason is not None:
                 hold.append(reason)
-            drafts += _quarantines(
+            removals = _quarantines(
                 group,
                 intent,
                 keeper,
@@ -1069,6 +1165,7 @@ def evaluate_unit(unit: Unit, rules: Rules) -> UnitResult:
                 reason,
                 _owner_keepers(unit, group),
             )
+            drafts += removals
             if keeper is not None and why is not None:
                 metadata = _Metadata(
                     group,
@@ -1079,10 +1176,21 @@ def evaluate_unit(unit: Unit, rules: Rules) -> UnitResult:
                     hold,
                     unit.answers.get(keeper.candidate.file_id),
                 )
-                drafts += metadata.recording() + metadata.release() + metadata.artwork()
+                drafts += metadata._writable(metadata.recording() + metadata.release())
+                drafts += metadata.artwork()
+                going = {d.target.candidate.file_id for d in removals}
+                remaining = [m for m in group.members if m.candidate.file_id not in going]
+                for removal in removals:
+                    lost = metadata.would_lose(removal.target, remaining)
+                    if lost:
+                        stays = True
+                        hold.append("does_not_fit_format")
+                        file_id = removal.target.candidate.file_id
+                        unremoved.add(file_id)
+                        result.unremoved += [(file_id, value) for value in lost]
         keepers.append(keeper)
         # These skip a value and do not hold the set.
-        if any(code not in _SKIPS_A_VALUE for code in hold):
+        if stays or any(code not in _SKIPS_A_VALUE for code in hold):
             result.sets_held += 1
         # Counted one each; every other reason once per set.
         each = ("value_may_be_truncated", "accepted_suggestion_overruled")
@@ -1091,6 +1199,12 @@ def evaluate_unit(unit: Unit, rules: Rules) -> UnitResult:
         result.held += [(code, group.keys[0]) for code in reasons]
 
     _count_unused_acceptances(unit, sets, keepers, result)
+    # Another set of the same copies does not remove it either.
+    drafts = [
+        d
+        for d in drafts
+        if d.type is not ActionType.QUARANTINE_FILE or d.target.candidate.file_id not in unremoved
+    ]
 
     merged: dict[tuple[str, str, str, str, str], _Draft] = {}
     for draft in drafts:
@@ -1101,10 +1215,13 @@ def evaluate_unit(unit: Unit, rules: Rules) -> UnitResult:
             merged[key] = draft
     fingerprint = evidence_fingerprint(unit) if merged else ""
     actions: dict[UUID, ProposedAction] = {}
+    waits: dict[str, list[UUID]] = {}
     for draft in merged.values():
         action = _finalise(draft, rules, fingerprint)
         actions.setdefault(action.id, action)
+        for file_id in draft.waited_for_by:
+            waits.setdefault(str(file_id), []).append(action.id)
     for action in _from_answers(unit, rules, list(merged.values()), result):
         actions.setdefault(action.id, action)
-    result.actions = _with_dependencies(sorted(actions.values(), key=lambda a: str(a.id)))
+    result.actions = _with_dependencies(sorted(actions.values(), key=lambda a: str(a.id)), waits)
     return result
