@@ -1,8 +1,7 @@
 # Active Release
 
-Version: 0.5.6
-Branch: release/trackledger-0.5.6
-Status: ready-for-release
+Version: TBD
+Status: approved
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -60,25 +59,35 @@ Section skeleton for a proposed release:
 
 ## Release goal
 
-Identify a track from its sound when its tags are too poor to search with, using AcoustID. This is the last part of 0.5. The feature stays off until the owner supplies both keys.
+Make a "no" last. Once the owner declines a value for a track, no copy may offer that same value again, whatever changes around it. Also correct text that no longer matches the product.
 
 ## Selected work items
 
-### WORK-073 — Identify tracks by how they sound
-Source: REQ-009
-Type: feature | Priority: medium | Status: done
-A second provider beside MusicBrainz, used only after identifiers and text have failed or conflicted, or when asked for one track. Full criteria in backlog.yml.
+### WORK-076 — Saying no to a tag value covers every copy that offers it
+Source: REQ-046
+Type: feature | Priority: medium | Status: ready
+Full criteria in backlog.yml.
 
-### WORK-038 — Bring the two bare job-handle storage keys into the namespaced store
-Source: v0.3.10
-Type: refactor | Priority: low | Status: done
-Upkeep in the same interface. Full criteria in backlog.yml.
+### WORK-080 — Correct statements that no longer match the product
+Source: v0.5.6
+Type: docs | Priority: medium | Status: ready
+Overview, API notes and README. Full criteria in backlog.yml.
+
+### WORK-043 — Correct ADR-0028's false claim that the catalogue table already scrolls horizontally
+Source: v0.3.11
+Type: docs | Priority: medium | Status: ready
+Full criteria in backlog.yml.
+
+### WORK-059 — Correct three small untruths in the development tooling
+Source: v0.4.3
+Type: maintenance | Priority: low | Status: ready
+Full criteria in backlog.yml.
 
 ## Decisions
 
-- No key is shipped. Each person registers their own.
-- AcoustID supplies recording IDs only. MusicBrainz supplies everything shown, and the existing matching rules judge it.
-- Version 0.5.6: a feature inside the 0.5 milestone takes the next patch number, as 0.5.1 to 0.5.5 did.
+- A decline covers the value from any copy, accepting that a better copy offering the same value later stays hidden. Decided by the owner on 2026-12-29.
+- A decline limits only what copies offer. MusicBrainz matches and typed values are unaffected.
+- Version 0.5.7: the work belongs to the 0.5 milestone.
 
 ## Decisions needed
 
@@ -86,24 +95,23 @@ None.
 
 ## Out of scope
 
-- Linking an AcoustID account from inside the app. The key is a deployment setting.
-- Sending fingerprints to AcoustID for others to use.
+- Declining a value for every track at once.
 
 ## Required agents
 
-- principal-architect - ADRs, provider design and data model
-- backend-developer - the adapter, limits, job stages and settings
-- frontend-developer - the switch, disclosure and lookup by sound; the storage keys
-- devops-engineer - Compose and .env.example
-- test-engineer - stub provider, tests and an audit against the criteria
+- principal-architect - how a decline is identified and kept; ADR-0028
+- backend-developer - declines, simulation and the API
+- frontend-developer - showing and taking back declines; Overview text
+- devops-engineer - WORK-059
+- product-manager - README
+- test-engineer - tests, and an audit against the criteria
 
 ## Verification bar
 
-- WORK-073: every criterion holds against a stand-in provider, including errors 14 and 21. Neither key appears in logs, errors, the API or the page.
-- WORK-073: an upgrade from 0.5.5 keeps every answer and approval. Used in a browser on the container stack.
-- WORK-038: a job running before the upgrade is still tracked afterwards.
-- make verify passes and source files are unchanged.
+- WORK-076: every criterion holds, including after the copy, the kept file or the keeper changes. Declines and approvals made on 0.5.6 survive the upgrade.
+- WORK-080, WORK-043, WORK-059: the text matches the code.
+- Used in a browser on the container stack; make verify passes and source files are unchanged.
 
 ## Blockers
 
-None. A live lookup needs the owner's keys and is not checked here.
+None.

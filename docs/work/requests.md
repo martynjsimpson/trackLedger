@@ -201,23 +201,12 @@ Reviewed: 3 - last 0.5.5, unchanged; waiting on the question in the Summary.
 Request ID: REQ-046
 Title: Saying no to a tag value should apply to every copy that offers it
 Type: improvement
-Status: refined
+Status: in-active-release
 Priority: medium
 Summary: When you decline a suggested value, such as the genre "House" from one copy, TrackLedger remembers it for that copy only. If a different copy offers "House" for the same file, or the first copy changes, you are asked again and a simulation may propose it again. Declining a value should cover that value for that track, whichever copy offers it. A different value may still be suggested.
 Notes: Found while fixing WORK-052 in 0.4.1. The decline is matched on target and source revision in backend/trackledger/analysis/inheritance.py and planning/evaluate.py. A rejected proposal behaves differently: it stays rejected only while its evidence is unchanged (ADR-0033). Decided by the owner on 2026-12-29: the decline covers the value from any copy, accepting that a better copy offering the same value later stays hidden.
 Work items: WORK-076
 Source: 0.4.1 release finding
-
-### REQ-048
-Request ID: REQ-048
-Title: Identifying songs by sound needs an AcoustID key that only you can get
-Type: chore
-Status: in-active-release
-Priority: medium
-Summary: AcoustID can name a track from its sound, which helps most where tags are blank. It needs two free keys: one for the application, registered once, and one for your own account. AcoustID's documentation says lookups without a user key are refused from 1 January 2027. An agent cannot register either. Each person who installs TrackLedger registers their own keys; none is shipped.
-Notes: docs/spikes/WORK-018.md R3 and R4. Decided by the owner on 2026-12-29: option B in R3, no shared application key. Both keys come from environment settings, and without them the feature stays switched off. Register at https://acoustid.org/new-application, and find the user key at https://acoustid.org/api-key.
-Work items: WORK-073
-Source: docs/spikes/WORK-018.md R3
 
 ### REQ-040
 Request ID: REQ-040
@@ -287,19 +276,6 @@ Notes: PRD priority P0; target release 0.4 per PRD §8, which lists "organisatio
 Work items: WORK-013, WORK-014, WORK-060
 Source: docs/PRD.md §5.6 EXEC-01
 Done in: v0.4.5
-
-### REQ-009
-
-Request ID: REQ-009
-Title: Fill in missing and wrong metadata from authoritative sources
-Type: feature
-Status: in-active-release
-Priority: high
-Summary: There is no provider integration of any kind today — no HTTP client exists anywhere in the backend, and the AcoustID reference in the fingerprinting code is only Chromaprint's algorithm selector, not a lookup. The product needs a provider adapter interface, with MusicBrainz and AcoustID/Chromaprint as first integrations and optional further providers behind explicit terms and credentials, using existing identifiers before textual or fingerprint lookup and caching positive and negative results with expiry and provider provenance. Model artist credits, title, version or remix, recording identity, release identity, release track and disc number, release date, genre and identifiers independently, keeping recording and release matches separate; the single-track workflow is first-class and album matching is never forced. Retain ranked candidates, source IDs, evidence, match reasons, competing candidates and uncertainty, leaving a missing or ambiguous release unresolved, and support manual correction, rejection, field locks and per-field approval. Propose changes at field level against old values, preserving untouched frames and respecting policies such as fill-blanks-only, normalise-case or prefer-confirmed-sources, and never replacing a useful tag with an empty value by default. Identify missing, placeholder, malformed, conflicting, inconsistent and potentially incorrect metadata rather than merely empty fields, escalating through tags, filename and path hints, external textual search and acoustic identification only as needed.
-Notes: PRD priorities are P0 for META-01..04 and META-07..12, P1 for META-05 and META-06. Unblocked by WORK-018, which found that MusicBrainz and AcoustID both permit cached results with an expiry. Refined into eleven items, each citing its PRD requirement: lookups (064-066), deciding (067-068), local problems and credits (069-070), artists (071), albums (072), AcoustID (073), bulk review and rules (074). Discogs (META-05) is left out: its API terms appear to require data no older than six hours, which could not be confirmed because the page refuses automated reading. Delivered so far: looking tracks up (v0.5.0), choosing matches and proposing changes (v0.5.1), albums (v0.5.2), tag problems and tidy credits (v0.5.3), artist names (v0.5.4), bulk review, rules and search by hand (v0.5.5). Remaining: AcoustID (WORK-073).
-Work items: WORK-064, WORK-065, WORK-066, WORK-067, WORK-068, WORK-069, WORK-070, WORK-071, WORK-072, WORK-073, WORK-074
-Source: docs/PRD.md §5.3 META-01..META-12
-Done in: v0.5.0, v0.5.1, v0.5.2, v0.5.3, v0.5.4, v0.5.5
 
 ### REQ-010
 
