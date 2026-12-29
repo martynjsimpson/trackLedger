@@ -64,7 +64,7 @@ Work items: none yet
 Source: 0.4.0 pull request, CI
 Parked since: 0.4.1
 Blocked on: Pillow publishing a fixed version. The owner accepted this one advisory by name on 2026-12-28; once a fix ships, upgrade and remove the exception from ci.yml.
-Reviewed: 1 - last 0.4.5, Pillow 13.0.0 is still the newest release.
+Reviewed: 2 - last 0.5.5, Pillow 13.0.0 is still the newest release.
 
 ### REQ-038
 Request ID: REQ-038
@@ -77,7 +77,7 @@ Notes: Raised by product-manager during the 0.3.10 planning session, from eviden
 Work items: none yet
 Source: product-manager, during the 0.3.10 planning session, from docs/TECHNICAL_ARCHITECTURE.md §11 and the 0.3.10 release verification record
 Parked since: 0.3.10
-Reviewed: 3 - last 0.4.5, unchanged; waiting on the question in the Summary.
+Reviewed: 4 - last 0.5.5, unchanged; waiting on the question in the Summary.
 
 ---
 
@@ -92,7 +92,7 @@ Notes: Mechanism, for whoever picks it up. backend/tests resets the public schem
 Work items: none yet
 Source: docs/work/active-release.md 0.3.5 deferred item "Integration tests share one development database and cannot be run concurrently"
 Parked since: 0.3.9
-Reviewed: 4 - last 0.4.5, unchanged; waiting on the question in the Summary.
+Reviewed: 5 - last 0.5.5, five or more reviews with no answer. Do it, reject it, or name what would bring it back.
 
 ### REQ-035
 Request ID: REQ-035
@@ -105,7 +105,7 @@ Notes: Established by reading the roster in docs/work/project.yml rather than in
 Work items: none yet
 Source: product-manager, during the 0.3.9 planning session
 Parked since: 0.3.9
-Reviewed: 4 - last 0.4.5, unchanged; waiting on the question in the Summary.
+Reviewed: 5 - last 0.5.5, five or more reviews with no answer. Do it, reject it, or name what would bring it back.
 
 ### REQ-036
 Request ID: REQ-036
@@ -118,7 +118,7 @@ Notes: Raised by the 0.3.5 release coordinator while reconciling the work files,
 Work items: none yet
 Source: docs/work/active-release.md, release coordinator's reconciliation note of 5 December 2026
 Parked since: 0.3.9
-Reviewed: 4 - last 0.4.5, unchanged; waiting on the question in the Summary.
+Reviewed: 5 - last 0.5.5, five or more reviews with no answer. Do it, reject it, or name what would bring it back.
 
 ### REQ-041
 Request ID: REQ-041
@@ -131,7 +131,7 @@ Notes: Raised by the 0.3.11 release coordinator at closeout, having found it whi
 Work items: none yet
 Source: docs/work/active-release.md 0.3.11 deferred item on the `(Released)` marker
 Parked since: 0.3.11
-Reviewed: 2 - last 0.4.5, unchanged; waiting on the question in the Summary.
+Reviewed: 3 - last 0.5.5, unchanged; waiting on the question in the Summary.
 
 ---
 
@@ -146,7 +146,7 @@ Notes: Found by the 0.3.11 release coordinator while writing the version bump, a
 Work items: none yet
 Source: docs/work/active-release.md 0.3.11 deferred item on frontend/package-lock.json
 Parked since: 0.3.11
-Reviewed: 2 - last 0.4.5, unchanged; waiting on the question in the Summary.
+Reviewed: 3 - last 0.5.5, unchanged; waiting on the question in the Summary.
 
 ---
 
@@ -161,7 +161,7 @@ Notes: Verified rather than reported — the 0.3.11 release coordinator confirme
 Work items: none yet
 Source: docs/work/active-release.md 0.3.11 deferred item on CheckState.DEGRADED
 Parked since: 0.3.11
-Reviewed: 2 - last 0.4.5, unchanged; waiting on the question in the Summary.
+Reviewed: 3 - last 0.5.5, unchanged; waiting on the question in the Summary.
 
 ---
 
@@ -176,7 +176,7 @@ Notes: `TRACKLEDGER_ANALYSIS_CONCURRENCY` exists in backend/trackledger/config.p
 Work items: none yet
 Source: docs/work/active-release.md 0.3.11 deferred item on TRACKLEDGER_ANALYSIS_CONCURRENCY
 Parked since: 0.3.11
-Reviewed: 2 - last 0.4.5, unchanged; waiting on the question in the Summary.
+Reviewed: 3 - last 0.5.5, unchanged; waiting on the question in the Summary.
 
 ---
 
@@ -191,7 +191,7 @@ Notes: Raised by product-manager at 0.3.11 closeout, grouping three entries from
 Work items: none yet
 Source: docs/work/active-release.md 0.3.11 deferred items on the badge measurement, the vacuous route-guard test, the macOS-only test, and the release coordinator's closing note
 Parked since: 0.3.11
-Reviewed: 2 - last 0.4.5, unchanged; waiting on the question in the Summary.
+Reviewed: 3 - last 0.5.5, unchanged; waiting on the question in the Summary.
 
 ---
 
@@ -212,7 +212,7 @@ Source: 0.4.1 release finding
 Request ID: REQ-048
 Title: Identifying songs by sound needs an AcoustID key that only you can get
 Type: chore
-Status: refined
+Status: in-active-release
 Priority: medium
 Summary: AcoustID can name a track from its sound, which helps most where tags are blank. It needs two free keys: one for the application, registered once, and one for your own account. AcoustID's documentation says lookups without a user key are refused from 1 January 2027. An agent cannot register either. Each person who installs TrackLedger registers their own keys; none is shipped.
 Notes: docs/spikes/WORK-018.md R3 and R4. Decided by the owner on 2026-12-29: option B in R3, no shared application key. Both keys come from environment settings, and without them the feature stays switched off. Register at https://acoustid.org/new-application, and find the user key at https://acoustid.org/api-key.
@@ -231,7 +231,7 @@ Work items: none yet
 Source: human request (direct)
 Blocked on: the owner supplying the text of a failed waveform job. WORK-050 shipped in 0.4.4, so Jobs now offers that text to copy.
 Parked since: 0.3.11
-Reviewed: 1 - last 0.4.5, still waiting for the text of a failed waveform job, which Jobs has offered to copy since 0.4.4.
+Reviewed: 2 - last 0.5.5, still waiting for the text of a failed waveform job, which Jobs has offered to copy since 0.4.4.
 Notes (refinement, 0.3.11 closeout): Classified bug / medium as captured and moved from inbox to blocked rather than refined, because the blocker is real and named: nothing can be specified about an intermittent failure whose cause is unrecorded. WORK-050 is the dependency and is `ready`, so this unblocks itself as soon as that ships and the owner pastes one failed job's details. Deliberately not refined into a speculative work item - the request says so in terms, and guessing at an intermittent failure is how the wrong thing gets fixed. Being `blocked` rather than `deferred` is the correct distinction here and means this is re-checked every planning session, which is what should happen: the moment WORK-050 ships, this becomes actionable.
 
 ---
@@ -249,7 +249,7 @@ Work items: WORK-023
 Source: docs/PRD.md §5.1 CAT-09
 Done in: v0.3.10
 Parked since: 0.3.1
-Reviewed: 4 - last 0.4.5, still waiting on what a catalogue selection should do that it cannot do today. WORK-037 covers the other half. One check from the point where the choice is do it, reject it or name a trigger; rejecting looks right.
+Reviewed: 5 - last 0.5.5, five or more reviews with no answer. Do it, reject it, or name what would bring it back.
 
 ### REQ-026
 
@@ -294,29 +294,26 @@ Remaining: WORK-060 - turning a preview into moves that can be approved. Best af
 Request ID: REQ-009
 Title: Fill in missing and wrong metadata from authoritative sources
 Type: feature
-Status: partially-done
+Status: in-active-release
 Priority: high
 Summary: There is no provider integration of any kind today — no HTTP client exists anywhere in the backend, and the AcoustID reference in the fingerprinting code is only Chromaprint's algorithm selector, not a lookup. The product needs a provider adapter interface, with MusicBrainz and AcoustID/Chromaprint as first integrations and optional further providers behind explicit terms and credentials, using existing identifiers before textual or fingerprint lookup and caching positive and negative results with expiry and provider provenance. Model artist credits, title, version or remix, recording identity, release identity, release track and disc number, release date, genre and identifiers independently, keeping recording and release matches separate; the single-track workflow is first-class and album matching is never forced. Retain ranked candidates, source IDs, evidence, match reasons, competing candidates and uncertainty, leaving a missing or ambiguous release unresolved, and support manual correction, rejection, field locks and per-field approval. Propose changes at field level against old values, preserving untouched frames and respecting policies such as fill-blanks-only, normalise-case or prefer-confirmed-sources, and never replacing a useful tag with an empty value by default. Identify missing, placeholder, malformed, conflicting, inconsistent and potentially incorrect metadata rather than merely empty fields, escalating through tags, filename and path hints, external textual search and acoustic identification only as needed.
 Notes: PRD priorities are P0 for META-01..04 and META-07..12, P1 for META-05 and META-06. Unblocked by WORK-018, which found that MusicBrainz and AcoustID both permit cached results with an expiry. Refined into eleven items, each citing its PRD requirement: lookups (064-066), deciding (067-068), local problems and credits (069-070), artists (071), albums (072), AcoustID (073), bulk review and rules (074). Discogs (META-05) is left out: its API terms appear to require data no older than six hours, which could not be confirmed because the page refuses automated reading.
 Work items: WORK-064, WORK-065, WORK-066, WORK-067, WORK-068, WORK-069, WORK-070, WORK-071, WORK-072, WORK-073, WORK-074
 Source: docs/PRD.md §5.3 META-01..META-12
-Remaining: Bulk review and rules (WORK-074), AcoustID (WORK-073).
-Done in: v0.5.0 (looking tracks up), v0.5.1 (choosing matches and proposing changes), v0.5.2 (albums), v0.5.3 (tag problems and tidy credits), v0.5.4 (artist names)
+Remaining: AcoustID (WORK-073).
+Done in: v0.5.0 (looking tracks up), v0.5.1 (choosing matches and proposing changes), v0.5.2 (albums), v0.5.3 (tag problems and tidy credits), v0.5.4 (artist names), v0.5.5 (bulk review, rules and search by hand)
 
 ### REQ-010
 
 Request ID: REQ-010
 Title: Fetch missing cover art, and measure BPM and key locally
 Type: feature
-Status: blocked
+Status: refined
 Priority: medium
 Summary: Partially built. The artwork inventory half shipped in 0.2 and works: embedded artwork is read across ID3 `APIC` frames, FLAC `PICTURE` blocks and MP4 `covr` atoms, with hashes, MIME type, dimensions and size, retaining native picture type, description and order where the format provides them and recording absence rather than asserting a front cover where it does not, stored content-addressed and deduplicated with bounded thumbnails. What remains is everything that reaches outside the file or analyses the audio. Retrieve release-linked cover candidates, initially from the Cover Art Archive, showing thumbnails, source, dimensions and release confidence, never labelling unrelated artwork as a confirmed cover; prefer embedded front art for portable files and allow keep, replace and remove decisions, with bounded image size and safe decoding. Analyse BPM and musical key locally, recording algorithm and version and uncertainty, showing standard key notation and optionally Camelot, preserving existing DJ values until approved, and making tempo half and double ambiguities visible rather than silently picking one. Optionally derive spectral bandwidth, clipping and suspected-transcode indicators, treated as heuristics and never as authoritative quality scores, and never altering the audio stream to improve quality.
-Notes: PRD priority P0 for ART-01, which is built; the remaining ART-02, AUD-01 and AUD-02 are all P1, hence medium. Target release 0.6 Enrichment per PRD §8, gated on "local analysis and candidate workflows verified". Evidence for the built half: `FileDetail.artwork` in `frontend/src/api.ts` carries sha256, mime_type, width, height, size_bytes, picture_type, source as id3-apic / flac-picture / mp4-covr, and has_thumbnail, with an `artworkUrl` endpoint. Note a trap for refinement: `bpm` and `musical_key` columns already exist in the catalogue (`backend/trackledger/catalogue/scanner.py:581`) but are read from tags, not calculated — so the fields being populated is not evidence that AUD-01 is done. Depends on the key and BPM library licensing spike; the PRD records that Essentia remains unassessed. Not refined into work items this session for the same reason as REQ-009: AUD-01 has no chosen library, so its acceptance criteria cannot name one, and ART-02's permitted caching and attribution are a Cover Art Archive terms question. AUD-02 (spectral, clipping and suspected-transcode heuristics) is the one part that depends on neither spike and could be refined separately if the owner wants it brought forward — FFmpeg is already available as a separate process under ADR-0016.
-Work items: none yet
+Notes: PRD priority P0 for ART-01, which is built; the remaining ART-02, AUD-01 and AUD-02 are all P1, hence medium. Target release 0.6 Enrichment per PRD §8, gated on "local analysis and candidate workflows verified". Evidence for the built half: `FileDetail.artwork` in `frontend/src/api.ts` carries sha256, mime_type, width, height, size_bytes, picture_type, source as id3-apic / flac-picture / mp4-covr, and has_thumbnail, with an `artworkUrl` endpoint. Note a trap for refinement: `bpm` and `musical_key` columns already exist in the catalogue (`backend/trackledger/catalogue/scanner.py:581`) but are read from tags, not calculated — so the fields being populated is not evidence that AUD-01 is done. Depends on the key and BPM library licensing spike; the PRD records that Essentia remains unassessed. Not refined into work items this session for the same reason as REQ-009: AUD-01 has no chosen library, so its acceptance criteria cannot name one, and ART-02's permitted caching and attribution are a Cover Art Archive terms question. AUD-02 (spectral, clipping and suspected-transcode heuristics) is the one part that depends on neither spike and could be refined separately if the owner wants it brought forward — FFmpeg is already available as a separate process under ADR-0016. Split at 0.5.5 closeout: cover art (WORK-077) and quality hints (WORK-078) wait on nothing; BPM and key (WORK-079) waits on the WORK-017 spike.
+Work items: WORK-017, WORK-077, WORK-078, WORK-079
 Source: docs/PRD.md §5.4 ART-01, ART-02, AUD-01, AUD-02
-Blocked on: WORK-017 — the BPM and key library licensing spike, which must name a library before AUD-01 can be specified.
-Parked since: 0.3.1
-Reviewed: 4 - last 0.4.5, half unblocked. WORK-018 found the Cover Art Archive usable, so ART-02 can be specified for 0.6 following docs/spikes/WORK-018.md R9. BPM and key still wait on WORK-017. AUD-02 waits on neither.
 
 ### REQ-011
 
@@ -331,7 +328,7 @@ Work items: none yet
 Source: docs/PRD.md §5.6 EXEC-02..EXEC-13
 Blocked on: WORK-019 — the NAS write, rename and capacity spike. Its findings determine whether the filesystem guarantees EXEC-02 through EXEC-13 assume actually hold on the target hardware, and which requirements change if they do not.
 Parked since: 0.3.1
-Reviewed: 4 - last 0.4.5, still blocked on WORK-019. This is the 0.7 milestone, so the spike is only due before that starts.
+Reviewed: 5 - last 0.5.5, five or more reviews with no answer. Do it, reject it, or name what would bring it back.
 
 ### REQ-012
 

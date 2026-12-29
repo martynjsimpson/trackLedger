@@ -1,8 +1,7 @@
 # Active Release
 
-Version: 0.5.5
-Branch: release/trackledger-0.5.5
-Status: ready-for-release
+Version: TBD
+Status: approved
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -60,44 +59,50 @@ Section skeleton for a proposed release:
 
 ## Release goal
 
-Make a large library practical to finish. Review matches in groups, accept a whole group after checking a sample, and save a decision as a rule for tracks added later. Also search MusicBrainz by hand, and refuse any value a file's format cannot hold. This completes 0.5 apart from identification by sound.
+Identify a track from its sound when its tags are too poor to search with, using AcoustID. This is the last part of 0.5. The feature stays off until the owner supplies both keys.
 
 ## Selected work items
 
-### WORK-074 — Settle metadata in bulk, and turn a decision into a rule
+### WORK-073 — Identify tracks by how they sound
 Source: REQ-009
-Type: feature | Priority: high | Status: done
-Grouped review, sampled bulk acceptance, named rules and search by hand. Full criteria in backlog.yml.
+Type: feature | Priority: medium | Status: ready
+A second provider beside MusicBrainz, used only after identifiers and text have failed or conflicted, or when asked for one track. Full criteria in backlog.yml.
+
+### WORK-038 — Bring the two bare job-handle storage keys into the namespaced store
+Source: v0.3.10
+Type: refactor | Priority: low | Status: ready
+Upkeep in the same interface. Full criteria in backlog.yml.
 
 ## Decisions
 
-- Rules exist only when asked for by name, and never accept an ambiguous match.
-- The owner's own answer always beats a rule.
-- A value is proposed only if the file's own format can hold it. This closes the last 0.5 release gate.
+- No key is shipped. Each person registers their own.
+- AcoustID supplies recording IDs only. MusicBrainz supplies everything shown, and the existing matching rules judge it.
+- Version 0.5.6: a feature inside the 0.5 milestone takes the next patch number, as 0.5.1 to 0.5.5 did.
 
 ## Decisions needed
 
-None. REQ-048 is answered, so WORK-073 (identifying tracks by sound) can be built next.
+None.
 
 ## Out of scope
 
-- A second metadata provider.
-- Rules that take artist and title from file names.
+- Linking an AcoustID account from inside the app. The key is a deployment setting.
+- Sending fingerprints to AcoustID for others to use.
 
 ## Required agents
 
-- principal-architect - ADR-0080 to 0084 and the data model
-- backend-developer - rules, bulk review, search by hand and portability
-- frontend-developer - the Matches and Rules tabs and the search in the track drawer
-- test-engineer - tests, and an audit against the criteria
+- principal-architect - ADRs, provider design and data model
+- backend-developer - the adapter, limits, job stages and settings
+- frontend-developer - the switch, disclosure and lookup by sound; the storage keys
+- devops-engineer - Compose and .env.example
+- test-engineer - stub provider, tests and an audit against the criteria
 
 ## Verification bar
 
-- No rule or bulk action accepts an ambiguous match under any filter.
-- Every approval made on 0.5.4 survives, apart from values the format cannot hold.
-- Tags of every proposed kind, written to temporary copies, read back the same with an independent tool.
-- Used in a browser on the container stack; make verify passes and source files are unchanged.
+- WORK-073: every criterion holds against a stand-in provider, including errors 14 and 21. Neither key appears in logs, errors, the API or the page.
+- WORK-073: an upgrade from 0.5.5 keeps every answer and approval. Used in a browser on the container stack.
+- WORK-038: a job running before the upgrade is still tracked afterwards.
+- make verify passes and source files are unchanged.
 
 ## Blockers
 
-None.
+None. A live lookup needs the owner's keys and is not checked here.

@@ -762,7 +762,7 @@ items:
 
   - id: WORK-060
     source_request: REQ-008
-    source_release: v0.4.4
+    source_release: null
     title: Plan and approve moves from a path preview
     type: feature
     capability: Organisation
@@ -820,30 +820,6 @@ items:
     evidence: docs/PRD.md §5.3 META-01, META-07; docs/spikes/WORK-018.md R2, R4, R12, R13, R14
     done_in: []
 
-  - id: WORK-074
-    source_request: REQ-009
-    source_release: null
-    title: Settle metadata in bulk, and turn a decision into a rule
-    type: feature
-    capability: Metadata
-    status: ready
-    priority: high
-    confidence: medium
-    summary: >-
-      Completes the reconciliation workspace so routine matches are settled together and only the
-      exceptions need individual attention.
-    acceptance:
-      - Tracks can be reviewed by recording, field, source, problem and strength of evidence.
-      - The owner accepts many matches at once for chosen fields, from an exact stored preview with a sample to check. Ambiguous matches are never included.
-      - A decision can apply to this track, a previewed matching set, or a named rule for later tracks. Rules are listed, scoped, editable and revocable, and none is created without being asked for.
-      - The owner can search MusicBrainz by hand and look up a recording by its ID or link.
-      - It works on a read-only mount and changes no music file. make verify passes, and no automated test contacts a live provider.
-    remaining: Whole item; nothing built.
-    dependencies: [WORK-068]
-    suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
-    evidence: docs/PRD.md §5.3 META-05, META-11, META-12
-    done_in: []
-
   - id: WORK-076
     source_request: REQ-046
     source_release: null
@@ -869,3 +845,83 @@ items:
     suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
     evidence: backend/trackledger/analysis/inheritance.py, backend/trackledger/planning/evaluate.py; docs/PRD.md DUP-08; ADR-0033
     done_in: []
+
+  # -------------------------------------------------------------------------
+  # 0.6 Enrichment (REQ-010), refined at 0.5.5 closeout.
+  # -------------------------------------------------------------------------
+
+  - id: WORK-077
+    source_request: REQ-010
+    source_release: null
+    title: Find cover art for a chosen release, and decide what to keep
+    type: feature
+    capability: Artwork
+    status: ready
+    priority: high
+    confidence: medium
+    summary: >-
+      Offers covers from the Cover Art Archive for tracks whose release the owner has chosen, and
+      lets the owner keep, replace or remove a file's embedded front cover as an ordinary proposal.
+    acceptance:
+      - A cover is looked for only by the ID of a release the owner or a rule has settled for that track. It has its own switch, off until turned on, which says what is sent and that images remain copyrighted.
+      - Each candidate shows its thumbnail, source, dimensions, release and how sure the release is. A cover for a different edition, or one not marked as front, is never called the confirmed cover.
+      - Only coverartarchive.org, archive.org and subdomains of archive.org are contacted, over HTTPS, with every redirect checked again. A redirect elsewhere is refused.
+      - Download size, pixel count and time are bounded. A corrupt, oversized or non-image response is a recorded failure and never stops the job.
+      - The owner can keep, replace or remove a file's front cover, one track at a time, and add a missing cover to many tracks from an exact preview. Each becomes a proposal that waits for approval. An existing embedded cover is never proposed for replacement by itself.
+      - Images are stored once by content. Not found is remembered with an expiry; an outage, a refusal or a timeout is never remembered as not found.
+      - No retrieved image is in the repository or the images. Tests use generated pictures and contact no live provider.
+      - Changing or withdrawing the chosen release ends the cover proposals that rested on it. It works on a read-only mount and changes no music file. make verify passes.
+    remaining: Whole item; nothing built.
+    dependencies: [WORK-072]
+    suggested_agents: [principal-architect, backend-developer, frontend-developer, devops-engineer, test-engineer]
+    evidence: docs/PRD.md §5.4 ART-02; docs/spikes/WORK-018.md R5, R6, R9, R11, R12
+    done_in: []
+
+  - id: WORK-078
+    source_request: REQ-010
+    source_release: null
+    title: Point out signs of poor audio, without scoring it
+    type: feature
+    capability: Audio analysis
+    status: ready
+    priority: medium
+    confidence: medium
+    summary: >-
+      Measures how much of the frequency range a file really uses, whether it clips, and whether a
+      lossless file looks as if it was made from a lossy one. Hints for a person, never a verdict.
+    acceptance:
+      - Each analysed file can show its bandwidth, its clipping, and a suspected-transcode hint for lossless files, each with the measurement behind it, the method and its version.
+      - Every hint is worded as a sign to check, not a fact. There is no combined score and no comparison of bitrate between codecs.
+      - Quiet, short, mono, old or naturally dull recordings are not called suspect on bandwidth alone. When the evidence does not settle it, the answer is unknown.
+      - Not analysed, unavailable, failed and nothing found are shown as four different things, with coverage, on the Overview and in the catalogue filter.
+      - The hints do not change which copy is recommended as the keeper. They are shown beside the copies in duplicate review.
+      - It runs as a cancellable, resumable job with bounded time, memory and concurrency, and measures again only when the audio or the method changes.
+      - Generated samples prove each hint appears when it should and stays away when it should not. It works on a read-only mount and changes no music file. make verify passes.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.4 AUD-02, §5.1 CAT-08; docs/adr/0015, 0016
+    done_in: []
+
+  - id: WORK-079
+    source_request: REQ-010
+    source_release: null
+    title: Work out BPM and key from the audio
+    type: feature
+    capability: Audio analysis
+    status: blocked
+    priority: medium
+    confidence: low
+    summary: >-
+      Measures tempo and musical key locally, for tracks that have no value, and shows how sure the
+      result is.
+    acceptance:
+      - To be completed from the recommendations of docs/spikes/WORK-017.md.
+    remaining: Whole item; nothing built.
+    dependencies: [WORK-017]
+    suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.4 AUD-01
+    done_in: []
+    blocked_on: WORK-017, which must name the library or method.
+    parked_since: v0.5.5
+    reviewed: 0
