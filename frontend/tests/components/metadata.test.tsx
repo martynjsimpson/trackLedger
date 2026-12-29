@@ -466,6 +466,26 @@ it.each([
   expect(within(candidate).queryAllByText('Its sound matches too')).toHaveLength(also);
 });
 
+it.each([
+  ['sound', true, /Found by how it sounds, on \d/, 0],
+  ['words', true, /Found by your search on \d/, 1],
+  ['words', false, /Found by your search on \d/, 0],
+] as const)('says how a %s search found its result, heard: %s', async (kind, heard, found, also) => {
+  openTrack({
+    ...detail,
+    candidates: [],
+    search: {
+      id: 's1', kind, artist: 'New Artist', title: 'Song', recording_id: null, status: 'done',
+      reason_text: null, joined: false,
+      candidates: detail.candidates.map((candidate) => ({ ...candidate, source: 'manual', heard })),
+    },
+  });
+
+  const candidate = await screen.findByRole('group', { name: 'Song' });
+  expect(candidate.textContent).toMatch(found);
+  expect(within(candidate).queryAllByText('Its sound matches too')).toHaveLength(also);
+});
+
 it('identifies one track by sound when asked', async () => {
   const net = openTrack(detail);
 
