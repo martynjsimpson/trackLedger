@@ -1,6 +1,6 @@
 # 0059. The owner's metadata answers are a log about the file, and an accepted match keeps its own copy of the values
 
-**Status:** Accepted
+**Status:** Accepted — extended by [0080](0080-a-rules-answers-are-kept-apart-and-give-way-to-the-owners.md)
 **Date:** 2026-12-28
 **Deviates from specification:** Yes — replaces §4's per-field decision table with one log of answers
 
