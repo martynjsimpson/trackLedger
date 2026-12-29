@@ -196,7 +196,8 @@ def test_a_killed_scan_marks_nothing_missing_and_leaves_the_simulation_behind(
         pass
 
     def die(progress: ScanProgress) -> None:
-        if progress.files_added == 3:
+        # At the first commit that adds a file: which one depends on the folder's order.
+        if progress.files_added:
             raise Killed
 
     with pytest.raises(Killed):
