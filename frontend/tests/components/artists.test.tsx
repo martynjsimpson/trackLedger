@@ -43,6 +43,10 @@ function mount(routes: Record<string, RouteHandler>) {
       [`${API}/metadata/summary`]: () =>
         json({
           provider: { key: 'musicbrainz', name: 'MusicBrainz', enabled: true, changed_at: null },
+          sound: {
+            key: 'acoustid', name: 'AcoustID', enabled: false, changed_at: null, configured: false,
+            missing: [], refused: null,
+          },
           counts: {
             matched: 0, ambiguous: 0, unmatched: 0, accepted: 3, none_right: 0,
             needs_another_look: 0, out_of_date: 0, not_looked_up: 0,

@@ -24,6 +24,10 @@ function summary(
 ): MetadataSummary {
   return {
     provider: { key: 'musicbrainz', name: 'MusicBrainz', enabled, changed_at: null },
+    sound: {
+      key: 'acoustid', name: 'AcoustID', enabled: false, changed_at: null, configured: false,
+      missing: [], refused: null,
+    },
     counts: {
       matched: 0, ambiguous: 0, unmatched: 0, accepted: 0, none_right: 0, needs_another_look: 0,
       out_of_date: 0, not_looked_up: 0, ...counts,
@@ -56,6 +60,7 @@ const detail: MetadataDetail = {
   asked: { artist: 'New Artist', title: 'Song', duration_seconds: 200 },
   album: null,
   problems: [],
+  sound: null,
   candidates: [
     {
       recording_id: 'm1', title: 'Song', version: 'live', artist: 'New Artist', length_ms: 207000,
@@ -353,4 +358,150 @@ it.each([
   await waitFor(() =>
     expect(screen.queryAllByText('Guests are moved to the title when you simulate.'))
       .toHaveLength(shown));
+});
+
+const SOUND_ON = { configured: true, enabled: true };
+
+function withSound(enabled: boolean, sound: Partial<MetadataSummary['sound']>) {
+  const state = summary(enabled, { not_looked_up: 9 });
+  Object.assign(state.sound, sound);
+  return state;
+}
+
+const soundCard = () => screen.findByRole('group', { name: 'Identify tracks by how they sound' });
+
+it.each([
+  [
+    'not set up', true,
+    { missing: ['TRACKLEDGER_ACOUSTID_APP_KEY', 'TRACKLEDGER_ACOUSTID_USER_KEY'] },
+    [/not set up.*TRACKLEDGER_ACOUSTID_APP_KEY and TRACKLEDGER_ACOUSTID_USER_KEY\./], null,
+  ],
+  [
+    'off', true, { configured: true },
+    [/Sent to acoustid\.org/, /Never sent/, 'Lookups are tied to your AcoustID account.'],
+    'Turn on AcoustID',
+  ],
+  [
+    'on while MusicBrainz is off', false, SOUND_ON,
+    ['Used only while MusicBrainz is on.'], 'Turn off AcoustID',
+  ],
+  [
+    'refused', true,
+    { ...SOUND_ON, refused: { at: '2026-12-28T09:00:00Z', because: 'user_key' as const } },
+    [/AcoustID refused the user key on .*MusicBrainz lookups still work\./], 'Turn off AcoustID',
+  ],
+])('shows the sound card when %s', async (_, musicBrainz, sound, texts, button) => {
+  mount(<MetadataPage />, withSound(musicBrainz, sound));
+
+  const card = await soundCard();
+  for (const text of texts) expect(card.textContent).toMatch(text);
+  expect(within(card).queryAllByRole('button').map((b) => b.textContent))
+    .toEqual(button ? [button] : []);
+});
+
+it('turns identifying by sound on with its own switch', async () => {
+  const state = withSound(true, { configured: true });
+  const net = mount(<MetadataPage />, state, {
+    [`${API}/metadata/providers/acoustid`]: () => {
+      state.sound.enabled = true;
+      return json(state.sound);
+    },
+  });
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Turn on AcoustID' }));
+
+  expect(await screen.findByRole('button', { name: 'Turn off AcoustID' })).toBeTruthy();
+  expect(net.sent('PUT', '/metadata/providers/acoustid')[0]?.body).toBe('{"enabled":true}');
+  expect(net.sent('PUT', '/metadata/providers/musicbrainz')).toHaveLength(0);
+});
+
+it.each([
+  [null, null],
+  [{ unanalysed: 0 }, null],
+  [{ unanalysed: 1 }, '1 track has not been analysed, so it cannot'],
+  [{ unanalysed: 3 }, '3 tracks have not been analysed, so they cannot'],
+])('says before a lookup what sound will add: %j', async (sound, unanalysed) => {
+  mount(<MetadataPage />, withSound(true, SOUND_ON), {
+    [`${API}/metadata/lookups/preview`]: () =>
+      json({ files: 7, skipped: 0, questions: 14, seconds: 20, sound }),
+  });
+  fireEvent.click(await screen.findByRole('button', { name: 'Look up 9 tracks' }));
+
+  const dialog = await screen.findByRole('dialog');
+  await within(dialog).findByText(/7 tracks, about/);
+  expect(dialog.textContent?.includes('identified by sound, which takes longer')).toBe(!!sound);
+  if (unanalysed) expect(dialog.textContent).toContain(unanalysed);
+  else expect(dialog.textContent).not.toContain('analysed');
+});
+
+function openTrack(shown: MetadataDetail, sound: Partial<MetadataSummary['sound']> = SOUND_ON) {
+  return mount(<MetadataPage initialFile="f1" />, withSound(true, sound), {
+    [`${API}/metadata/files/f1`]: () => json(shown),
+    [`${API}/metadata/files/f1/searches`]: () => json(shown, 202),
+  });
+}
+
+it.each([
+  ['nothing', 'AcoustID does not know this recording.'],
+  ['refused', 'Not identified by sound: AcoustID refused the key.'],
+] as const)('says how identifying by sound went: %s', async (sound, words) => {
+  openTrack({ ...detail, sound });
+
+  expect(await screen.findByText(words)).toBeTruthy();
+  expect(screen.queryAllByText(/AcoustID does not know/)).toHaveLength(sound === 'nothing' ? 1 : 0);
+});
+
+it.each([
+  ['search', 'Found by search on', 1],
+  ['sound', 'Found by how it sounds on', 0],
+] as const)('says when sound agrees with a %s candidate', async (source, found, also) => {
+  openTrack({
+    ...detail,
+    sound: 'heard',
+    candidates: detail.candidates.map((candidate) => ({ ...candidate, source, heard: true })),
+  });
+
+  const candidate = await screen.findByRole('group', { name: 'Song' });
+  expect(candidate.textContent).toContain(found);
+  expect(within(candidate).queryAllByText('Its sound matches too')).toHaveLength(also);
+});
+
+it('identifies one track by sound when asked', async () => {
+  const net = openTrack(detail);
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Identify by sound' }));
+
+  await waitFor(() =>
+    expect(net.sent('POST', '/metadata/files/f1/searches').map((r) => r.body))
+      .toEqual(['{"sound":true}']));
+});
+
+const failedSoundSearch: MetadataDetail = {
+  ...detail,
+  search: {
+    id: 's1', kind: 'sound', artist: null, title: null, recording_id: null, status: 'failed',
+    reason_text: 'AcoustID could not be reached or was too busy.',
+    joined: false,
+    candidates: [],
+  },
+};
+
+it('tries a search by sound that did not finish again by sound', async () => {
+  const net = openTrack(failedSoundSearch);
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+
+  await waitFor(() =>
+    expect(net.sent('POST', '/metadata/files/f1/searches').map((r) => r.body))
+      .toEqual(['{"sound":true}']));
+});
+
+it.each([
+  ['off', { configured: true, enabled: false }],
+  ['not set up', { configured: false, enabled: true }],
+])('offers nothing by sound while it is %s', async (_, sound) => {
+  openTrack(failedSoundSearch, sound);
+
+  await screen.findByRole('button', { name: 'Search MusicBrainz' });
+  expect(screen.queryByRole('button', { name: /^(Identify by sound|Try again)$/ })).toBeNull();
 });

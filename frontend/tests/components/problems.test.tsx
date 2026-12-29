@@ -29,6 +29,10 @@ function problems(overrides: Partial<ProblemSummary> = {}): ProblemSummary {
 
 const provider = {
   provider: { key: 'musicbrainz', name: 'MusicBrainz', enabled: false, changed_at: null },
+  sound: {
+    key: 'acoustid', name: 'AcoustID', enabled: false, changed_at: null, configured: false,
+    missing: [], refused: null,
+  },
   counts: {
     matched: 0, ambiguous: 0, unmatched: 0, accepted: 0, none_right: 0, needs_another_look: 0,
     out_of_date: 0, not_looked_up: 0,

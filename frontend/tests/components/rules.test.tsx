@@ -121,7 +121,7 @@ it('tries a search that did not finish again with the same words', async () => {
       reason: 'provider_busy', reason_text: 'MusicBrainz was too busy.', candidates: [],
     },
   } as unknown as MetadataDetail;
-  const net = mount(<ManualSearch data={data} offered result={() => null} />, {
+  const net = mount(<ManualSearch data={data} offered bySound={false} result={() => null} />, {
     [`${API}/metadata/files/f1/searches`]: () => json(data, 202),
   });
 
