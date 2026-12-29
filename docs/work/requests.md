@@ -52,19 +52,6 @@ a decision — do it, reject it, or park it against a named trigger.
 
 ## Inbox / needs refinement
 
-### REQ-046
-Request ID: REQ-046
-Title: Should saying no to a tag value apply to every copy that offers it?
-Type: improvement
-Status: needs-refinement
-Priority: medium
-Summary: When you decline a suggested value, such as the genre "House" from one copy, TrackLedger remembers it for that copy only. If a different copy offers "House" for the same file, or the first copy changes, you are asked again and a simulation may propose it again. Remembering the value would mean fewer repeat questions, but would also hide it if a better source later suggested the same thing. Should a decline apply to the value wherever it comes from, or only to the copy it came from?
-Notes: Found while fixing WORK-052 in 0.4.1. The decline is matched on target and source revision in backend/trackledger/analysis/inheritance.py and planning/evaluate.py. A rejected proposal behaves differently: it stays rejected only while its evidence is unchanged (ADR-0033).
-Work items: none yet
-Source: 0.4.1 release finding
-Parked since: 0.4.1
-Reviewed: 1 - last 0.4.5, still waiting on the question in the Summary. Choosing metadata values in 0.5.1 raises the same question, so an answer would help both.
-
 ### REQ-047
 Request ID: REQ-047
 Title: The security check blocks publishing over a flaw that has no fix yet
@@ -209,6 +196,17 @@ Reviewed: 2 - last 0.4.5, unchanged; waiting on the question in the Summary.
 ---
 
 ## Refined requests
+
+### REQ-046
+Request ID: REQ-046
+Title: Saying no to a tag value should apply to every copy that offers it
+Type: improvement
+Status: refined
+Priority: medium
+Summary: When you decline a suggested value, such as the genre "House" from one copy, TrackLedger remembers it for that copy only. If a different copy offers "House" for the same file, or the first copy changes, you are asked again and a simulation may propose it again. Declining a value should cover that value for that track, whichever copy offers it. A different value may still be suggested.
+Notes: Found while fixing WORK-052 in 0.4.1. The decline is matched on target and source revision in backend/trackledger/analysis/inheritance.py and planning/evaluate.py. A rejected proposal behaves differently: it stays rejected only while its evidence is unchanged (ADR-0033). Decided by the owner on 2026-12-29: the decline covers the value from any copy, accepting that a better copy offering the same value later stays hidden.
+Work items: WORK-076
+Source: 0.4.1 release finding
 
 ### REQ-048
 Request ID: REQ-048

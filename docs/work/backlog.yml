@@ -844,3 +844,28 @@ items:
     evidence: docs/PRD.md §5.3 META-05, META-11, META-12
     done_in: []
 
+  - id: WORK-076
+    source_request: REQ-046
+    source_release: null
+    title: Saying no to a tag value covers every copy that offers it
+    type: feature
+    capability: Duplicate review
+    status: ready
+    priority: medium
+    confidence: medium
+    summary: >-
+      Declining a value for a track is remembered for the value, not for the copy it came from, so
+      the same question is not asked again.
+    acceptance:
+      - After a decline, the same value is not suggested or proposed for that track from any other copy, or after the copy it came from changes. This includes artwork.
+      - A different value for the same field is still suggested.
+      - The answer also holds when the kept file's own revision changes, and when another copy becomes the keeper.
+      - The Duplicates page shows what was declined, and the owner can take it back.
+      - Declines made before the upgrade are kept and gain the same reach.
+      - Choosing a MusicBrainz match or typing the value by hand still works; a decline limits only what copies offer.
+      - make verify passes and no music file changes.
+    remaining: Whole item. Within one simulation a declined value is already refused from any copy, while both files are unchanged.
+    dependencies: []
+    suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
+    evidence: backend/trackledger/analysis/inheritance.py, backend/trackledger/planning/evaluate.py; docs/PRD.md DUP-08; ADR-0033
+    done_in: []
