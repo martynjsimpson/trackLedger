@@ -1,23 +1,29 @@
 import { QueueToggle } from './components/QueueToggle';
-import { useCallback, useEffect, useState } from 'react';
-import { AppShell, Burger, Group, NavLink, ScrollArea, Stack, Text, UnstyledButton } from '@mantine/core';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import {
+  AppShell, Burger, Group, Loader, NavLink, ScrollArea, Stack, Text, UnstyledButton,
+} from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api } from './api';
 import { LoginPage } from './pages/LoginPage';
 import type { WorkspaceTarget } from './api';
-import { OverviewPage } from './pages/OverviewPage';
-import { CataloguePage, type CatalogueTarget } from './pages/CataloguePage';
-import { DuplicatesPage } from './pages/DuplicatesPage';
-import { ProposalsPage } from './pages/ProposalsPage';
-import { BatchPage } from './pages/BatchPage';
-import { NamingPage } from './pages/NamingPage';
+import type { CatalogueTarget } from './pages/CataloguePage';
 import type { NamingDraft } from './components/namingText';
-import { MetadataPage } from './pages/MetadataPage';
-import { JobsPage } from './pages/JobsPage';
-import { SettingsPage } from './pages/SettingsPage';
+import { PageBoundary } from './components/PageBoundary';
 import { DockedPlayer, PLAYER_FOOTER_HEIGHT } from './components/DockedPlayer';
 import { PlaybackProvider, usePlayback } from './playback/PlaybackProvider';
+
+// Each page's code is fetched the first time it is opened.
+const OverviewPage = lazy(async () => ({ default: (await import('./pages/OverviewPage')).OverviewPage }));
+const CataloguePage = lazy(async () => ({ default: (await import('./pages/CataloguePage')).CataloguePage }));
+const DuplicatesPage = lazy(async () => ({ default: (await import('./pages/DuplicatesPage')).DuplicatesPage }));
+const ProposalsPage = lazy(async () => ({ default: (await import('./pages/ProposalsPage')).ProposalsPage }));
+const BatchPage = lazy(async () => ({ default: (await import('./pages/BatchPage')).BatchPage }));
+const NamingPage = lazy(async () => ({ default: (await import('./pages/NamingPage')).NamingPage }));
+const MetadataPage = lazy(async () => ({ default: (await import('./pages/MetadataPage')).MetadataPage }));
+const JobsPage = lazy(async () => ({ default: (await import('./pages/JobsPage')).JobsPage }));
+const SettingsPage = lazy(async () => ({ default: (await import('./pages/SettingsPage')).SettingsPage }));
 
 /**
  * Application shell.
@@ -179,56 +185,60 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
       </AppShell.Navbar>
 
       <AppShell.Main>
-        {page === 'overview' && (
-          <OverviewPage
-            onOpenFilter={openIssue}
-            onOpen={(chosen) => open(chosen.page, chosen.filters)}
-          />
-        )}
-        {page === 'catalogue' && (
-          <CataloguePage
-            key={JSON.stringify(filters)}
-            initialIssue={(filters as CatalogueTarget).issue}
-            initialView={(filters as CatalogueTarget).view}
-            initialState={(filters as CatalogueTarget).state}
-            onOpenMetadata={openMetadata}
-          />
-        )}
-        {page === 'duplicates' && <DuplicatesPage initial={filters} />}
-        {page === 'proposals' && (
-          <ProposalsPage
-            onOpenCatalogue={openCatalogue}
-            onOpenBatch={() => open('batch')}
-            onOpenNaming={() => open('naming')}
-            initialFilters={filters}
-          />
-        )}
-        {page === 'batch' && (
-          <BatchPage
-            onOpenProposals={(conflictsOnly) =>
-              open('proposals', conflictsOnly ? { decision: 'approved', has_conflict: 'true' } : {})
-            }
-          />
-        )}
-        {page === 'naming' && (
-          <NamingPage
-            draft={namingDraft}
-            onDraft={setNamingDraft}
-            onOpenProposals={() => open('proposals')}
-            onOpenDuplicates={() => open('duplicates')}
-            onOpenMetadata={openMetadata}
-          />
-        )}
-        {page === 'metadata' && (
-          <MetadataPage
-            key={JSON.stringify(filters)}
-            initialFile={typeof filters.file === 'string' ? filters.file : null}
-            onOpenProposals={(proposal) => open('proposals', proposal ? { proposal } : {})}
-            onOpenCatalogue={openCatalogue}
-          />
-        )}
-        {page === 'jobs' && <JobsPage />}
-        {page === 'settings' && <SettingsPage />}
+        <PageBoundary key={page}>
+          <Suspense fallback={<Loader aria-label="Loading page" />}>
+            {page === 'overview' && (
+              <OverviewPage
+                onOpenFilter={openIssue}
+                onOpen={(chosen) => open(chosen.page, chosen.filters)}
+              />
+            )}
+            {page === 'catalogue' && (
+              <CataloguePage
+                key={JSON.stringify(filters)}
+                initialIssue={(filters as CatalogueTarget).issue}
+                initialView={(filters as CatalogueTarget).view}
+                initialState={(filters as CatalogueTarget).state}
+                onOpenMetadata={openMetadata}
+              />
+            )}
+            {page === 'duplicates' && <DuplicatesPage initial={filters} />}
+            {page === 'proposals' && (
+              <ProposalsPage
+                onOpenCatalogue={openCatalogue}
+                onOpenBatch={() => open('batch')}
+                onOpenNaming={() => open('naming')}
+                initialFilters={filters}
+              />
+            )}
+            {page === 'batch' && (
+              <BatchPage
+                onOpenProposals={(conflictsOnly) =>
+                  open('proposals', conflictsOnly ? { decision: 'approved', has_conflict: 'true' } : {})
+                }
+              />
+            )}
+            {page === 'naming' && (
+              <NamingPage
+                draft={namingDraft}
+                onDraft={setNamingDraft}
+                onOpenProposals={() => open('proposals')}
+                onOpenDuplicates={() => open('duplicates')}
+                onOpenMetadata={openMetadata}
+              />
+            )}
+            {page === 'metadata' && (
+              <MetadataPage
+                key={JSON.stringify(filters)}
+                initialFile={typeof filters.file === 'string' ? filters.file : null}
+                onOpenProposals={(proposal) => open('proposals', proposal ? { proposal } : {})}
+                onOpenCatalogue={openCatalogue}
+              />
+            )}
+            {page === 'jobs' && <JobsPage />}
+            {page === 'settings' && <SettingsPage />}
+          </Suspense>
+        </PageBoundary>
       </AppShell.Main>
 
       <DockedPlayer />

@@ -76,6 +76,7 @@ from trackledger.persistence.planning import (
     ActionPolicy,
     ActionStatus,
     ActionType,
+    ArtistMapping,
     Batch,
     BatchAction,
     EvidenceClass,
@@ -85,6 +86,7 @@ from trackledger.persistence.planning import (
     SimulationRun,
     SimulationStatus,
     StaleReason,
+    TrackArtist,
 )
 
 __all__ = [
@@ -96,6 +98,7 @@ __all__ = [
     "ActionType",
     "AnalysisRun",
     "AnalysisStatus",
+    "ArtistMapping",
     "Asset",
     "Base",
     "Batch",
@@ -150,6 +153,7 @@ __all__ = [
     "SimulationRun",
     "SimulationStatus",
     "StaleReason",
+    "TrackArtist",
     "WorkerHeartbeat",
     "dispose_engine",
     "ensure_library",

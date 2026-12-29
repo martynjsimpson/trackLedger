@@ -4,7 +4,9 @@ import {
   UnstyledButton,
 } from '@mantine/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, type CreditFormat, type ProblemKind, type ProblemView } from '../api';
+import {
+  api, type ArtistRef, type CreditFormat, type ProblemKind, type ProblemView,
+} from '../api';
 import type { CatalogueTarget } from '../pages/CataloguePage';
 import { filename } from '../playback/describe';
 import { ProblemText } from './ProblemText';
@@ -29,10 +31,12 @@ const MISSING = [
 
 export function Problems({
   onOpen,
+  onOpenArtist,
   onOpenProposals,
   onOpenCatalogue,
 }: {
   onOpen: (fileId: string) => void;
+  onOpenArtist?: (artist: ArtistRef) => void;
   onOpenProposals?: () => void;
   onOpenCatalogue?: (target: CatalogueTarget) => void;
 }) {
@@ -107,6 +111,7 @@ export function Problems({
           kind={shown.kind}
           view={shown.view}
           onOpen={onOpen}
+          onOpenArtist={onOpenArtist}
         />
       )}
       <Tidying onOpenProposals={onOpenProposals} />
@@ -173,10 +178,12 @@ function Listed({
   kind,
   view,
   onOpen,
+  onOpenArtist,
 }: {
   kind: ProblemKind;
   view: ProblemView;
   onOpen: (fileId: string) => void;
+  onOpenArtist?: (artist: ArtistRef) => void;
 }) {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -238,7 +245,11 @@ function Listed({
                           {file.relative_path}
                         </Text>
                         {file.problems.map((problem) => (
-                          <ProblemText key={problem.field} problem={problem} />
+                          <ProblemText
+                            key={problem.field}
+                            problem={problem}
+                            onOpenArtist={onOpenArtist}
+                          />
                         ))}
                       </Stack>
                     </Table.Td>

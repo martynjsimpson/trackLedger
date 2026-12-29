@@ -106,7 +106,8 @@ const FACETS = [
 
 const facetLabel = (value: string) => {
   if (value === 'state') return 'Whether a copy stays';
-  return value === 'credit' ? EVIDENCE_LABEL.credit_format : fieldLabel(value);
+  // A chosen artist name can change a credit too, so it is not only tidying.
+  return fieldLabel(value);
 };
 
 const CONFLICT_WORDS: Record<string, string> = {

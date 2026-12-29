@@ -483,6 +483,8 @@ export interface MetadataProblem {
   value: string | null;
   other: string | null;
   other_file_id: string | null;
+  /** Filled for another spelling of an artist: none, when no accepted match settles it. */
+  artists: (ArtistRef & { name: string })[];
 }
 
 export interface ProblemSummary {
@@ -1057,13 +1059,128 @@ export interface GroupFilter {
   page_size?: number;
 }
 
+// -- artists (0.5.4) ---------------------------------------------------------
+
+export interface ArtistRef {
+  provider: string;
+  artist_id: string;
+}
+
+export type ArtistState = 'several_spellings' | 'new_spelling' | 'chosen' | 'all';
+
+export interface ArtistSummary {
+  counts: Record<ArtistState, number>;
+  /** Null until a simulation has listed the artists. */
+  simulated_at: string | null;
+  behind: boolean;
+}
+
+export interface ArtistRow extends ArtistRef {
+  /** The chosen name, else the provider's. */
+  name: string;
+  provider_name: string;
+  disambiguation: string | null;
+  url: string;
+  tracks: number;
+  spellings: number;
+  new_spellings: number;
+  shares_name: boolean;
+  mapping: { id: string; name: string; decided_at: string } | null;
+}
+
+export interface ArtistPage {
+  total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+  artists: ArtistRow[];
+}
+
+export interface ArtistChoice {
+  name: string;
+  change: string[];
+  keep: string[];
+  unmatched: string[];
+}
+
+export interface ArtistMapping extends ArtistChoice {
+  id: string;
+  decided_at: string;
+}
+
+export type SpellingChoice = 'change' | 'keep';
+
+export interface ArtistSpelling {
+  spelling: string;
+  tracks: number;
+  sources: ('file' | 'credit' | 'provider')[];
+  /** What the mapping does with it. Null when there is none. */
+  action: 'name' | SpellingChoice | 'new' | null;
+  default: SpellingChoice;
+}
+
+export interface ArtistDetail extends ArtistRef {
+  name: string;
+  provider_name: string;
+  disambiguation: string | null;
+  url: string;
+  tracks: number;
+  not_found: number;
+  shares_name: boolean;
+  spellings: ArtistSpelling[];
+  unmatched: { spelling: string; tracks: number; chosen: boolean; shared: boolean }[];
+  mapping: ArtistMapping | null;
+  history: (ArtistMapping & {
+    revoked_at: string | null;
+    revoke_reason: 'owner_revoked' | 'replaced' | null;
+  })[];
+  simulated_at: string | null;
+  behind: boolean;
+}
+
+export interface ArtistTrack {
+  file_id: string;
+  relative_path: string;
+  artist: string | null;
+  title: string | null;
+  album_artist: string | null;
+  /** Empty when the artist's name was not found in the tags. */
+  spellings: string[];
+  match: { recording_id: string; title: string; credit: string; url: string } | null;
+}
+
+export interface ArtistTrackPage {
+  total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+  tracks: ArtistTrack[];
+}
+
+export interface ArtistPreview {
+  name: string;
+  tracks: number;
+  spellings: { spelling: string; tracks: number; action: 'name' | SpellingChoice | 'new' }[];
+  to_change: number;
+  to_change_unmatched: number;
+  kept: number;
+  not_found: number;
+  unmatched: { spelling: string; tracks: number }[];
+  approvals_replaced: number;
+  /** Sent back on saving, which is refused if the tracks have changed. */
+  seen: string;
+}
+
+const artistPath = ({ provider, artist_id }: ArtistRef) =>
+  `/metadata/artists/${provider}/${artist_id}`;
+
 // ---------------------------------------------------------------------------
 // Simulation and proposal review (releases 0.4 and 0.4.1)
 // ---------------------------------------------------------------------------
 
 export type ActionType = 'quarantine_file' | 'set_tag_fields' | 'set_artwork';
 export type EvidenceClass = 'bytes' | 'payload' | 'decoded' | 'owner_confirmed' | 'rule_accepted'
-  | 'metadata_match' | 'owner_typed' | 'credit_format';
+  | 'metadata_match' | 'owner_typed' | 'credit_format' | 'artist_mapping';
 export type Confidence = 'proven' | 'confirmed' | 'rule_accepted';
 export type Verdict = 'approved' | 'rejected';
 export type BulkVerb = 'approve' | 'reject' | 'revoke';
@@ -1508,6 +1625,24 @@ export const api = {
   problemSummary: () => request<ProblemSummary>('/metadata/problems/summary'),
   problems: (filter: { kind: ProblemKind; view: ProblemView; search: string; page: number }) =>
     request<ProblemPage>(`/metadata/problems${query(filter)}`),
+  artistSummary: () => request<ArtistSummary>('/metadata/artists/summary'),
+  artists: (filter: { state: ArtistState; search: string; page: number }) =>
+    request<ArtistPage>(`/metadata/artists${query(filter)}`),
+  artist: (ref: ArtistRef) => request<ArtistDetail>(artistPath(ref)),
+  artistTracks: (ref: ArtistRef, filter: { spelling: string; unmatched: boolean; page: number }) =>
+    request<ArtistTrackPage>(`${artistPath(ref)}/tracks${query(filter)}`),
+  previewArtist: (ref: ArtistRef, choice: ArtistChoice) =>
+    request<ArtistPreview>(`${artistPath(ref)}/preview`, {
+      method: 'POST',
+      body: JSON.stringify(choice),
+    }),
+  saveArtist: (ref: ArtistRef, choice: ArtistChoice, seen: string) =>
+    request<ArtistDetail>(`${artistPath(ref)}/mapping`, {
+      method: 'POST',
+      body: JSON.stringify({ ...choice, seen }),
+    }),
+  undoArtist: (ref: ArtistRef, mappingId: string) =>
+    request<ArtistDetail>(`${artistPath(ref)}/mapping/${mappingId}/undo`, { method: 'POST' }),
   creditFormat: () => request<CreditFormat>('/metadata/credit-format'),
   saveCreditFormat: (mode: CreditFormat['mode'], expectedVersion: number) =>
     request<CreditFormat>('/metadata/credit-format', {

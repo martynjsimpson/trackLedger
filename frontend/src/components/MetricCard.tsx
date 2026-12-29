@@ -12,9 +12,12 @@ import type { Metric } from '../api';
 export function MetricCard({
   metric,
   onOpen,
+  opens = 'View these files',
 }: {
   metric: Metric;
   onOpen?: (filter: string) => void;
+  /** What opening it shows, for a count that is not of files. */
+  opens?: string;
 }) {
   const { filter } = metric;
   const open =
@@ -75,7 +78,7 @@ export function MetricCard({
           {body()}
           {open && (
             <Text size="xs" c="indigo">
-              View these files →
+              {opens} →
             </Text>
           )}
         </Stack>

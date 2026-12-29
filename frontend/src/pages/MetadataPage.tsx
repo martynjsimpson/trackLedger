@@ -4,9 +4,12 @@ import {
   Tabs, TextInput, Title, UnstyledButton,
 } from '@mantine/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, type LookupRequest, type MetadataState, type MetadataSummary } from '../api';
+import {
+  api, type ArtistRef, type LookupRequest, type MetadataState, type MetadataSummary,
+} from '../api';
 import { AcceptDialog } from '../components/AcceptDialog';
 import { Albums } from '../components/Albums';
+import { Artists } from '../components/Artists';
 import { FileControls } from '../components/FileControls';
 import { LookupDialog } from '../components/LookupDialog';
 import { MetadataTrackDrawer } from '../components/MetadataTrackDrawer';
@@ -34,6 +37,14 @@ export function MetadataPage({
   const client = useQueryClient();
   const summary = useMetadataSummary();
   const [open, setOpen] = useState<string | null>(initialFile);
+  // Held here because the track drawer and the problems both link to an artist.
+  const [picked, setPicked] = useState<string | null>(null);
+  const [artist, setArtist] = useState<ArtistRef | null>(null);
+  const openArtist = (chosen: ArtistRef) => {
+    setOpen(null);
+    setArtist(chosen);
+    setPicked('artists');
+  };
   const enable = useMutation({
     mutationFn: ({ key, enabled }: { key: string; enabled: boolean }) =>
       api.setMetadataProvider(key, enabled),
@@ -53,6 +64,10 @@ export function MetadataPage({
       void client.invalidateQueries({ queryKey: ['albums'] });
       void client.invalidateQueries({ queryKey: ['metadata-problems'] });
       void client.invalidateQueries({ queryKey: ['metadata-problem-summary'] });
+      void client.invalidateQueries({ queryKey: ['artist-summary'] });
+      void client.invalidateQueries({ queryKey: ['artists'] });
+      void client.invalidateQueries({ queryKey: ['artist'] });
+      void client.invalidateQueries({ queryKey: ['artist-tracks'] });
     }
     seen.current = changed;
   }, [changed, client]);
@@ -106,6 +121,11 @@ export function MetadataPage({
         <Sections
           summary={data}
           looked={enabled || hasResults}
+          picked={picked}
+          onPick={setPicked}
+          artist={artist}
+          onArtist={setArtist}
+          onOpenArtist={openArtist}
           onOpen={setOpen}
           onOpenProposals={onOpenProposals}
           onOpenCatalogue={onOpenCatalogue}
@@ -126,6 +146,7 @@ export function MetadataPage({
         fileId={open}
         onClose={() => setOpen(null)}
         onOpenProposals={onOpenProposals}
+        onOpenArtist={openArtist}
       />
     </Stack>
   );
@@ -134,6 +155,11 @@ export function MetadataPage({
 function Sections({
   summary,
   looked,
+  picked,
+  onPick,
+  artist,
+  onArtist,
+  onOpenArtist,
   onOpen,
   onOpenProposals,
   onOpenCatalogue,
@@ -141,12 +167,16 @@ function Sections({
   summary: MetadataSummary;
   /** There are lookups to show, or one can be started. */
   looked: boolean;
+  /** Null until a tab is picked, so that turning the provider on brings the tracks forward. */
+  picked: string | null;
+  onPick: (tab: string | null) => void;
+  artist: ArtistRef | null;
+  onArtist: (artist: ArtistRef | null) => void;
+  onOpenArtist: (artist: ArtistRef) => void;
   onOpen: (fileId: string) => void;
   onOpenProposals?: (proposalId?: string) => void;
   onOpenCatalogue?: (target: CatalogueTarget) => void;
 }) {
-  // Until a tab is picked, turning the provider on brings the tracks forward.
-  const [picked, setPicked] = useState<string | null>(null);
   const [state, setState] = useState<MetadataState>('not_looked_up');
 
   return (
@@ -156,12 +186,13 @@ function Sections({
       </Alert>
       <Tabs
         value={picked ?? (looked ? 'tracks' : 'problems')}
-        onChange={setPicked}
+        onChange={onPick}
         keepMounted={false}
       >
         <Tabs.List mb="md">
           {looked && <Tabs.Tab value="tracks">Tracks</Tabs.Tab>}
           {looked && <Tabs.Tab value="albums">Albums</Tabs.Tab>}
+          {looked && <Tabs.Tab value="artists">Artists</Tabs.Tab>}
           <Tabs.Tab value="problems">Problems</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="tracks">
@@ -188,9 +219,19 @@ function Sections({
         <Tabs.Panel value="albums">
           <Albums summary={summary} onOpen={onOpen} onOpenProposals={onOpenProposals} />
         </Tabs.Panel>
+        <Tabs.Panel value="artists">
+          <Artists
+            summary={summary}
+            artist={artist}
+            onArtist={onArtist}
+            onOpen={onOpen}
+            onOpenProposals={onOpenProposals && (() => onOpenProposals())}
+          />
+        </Tabs.Panel>
         <Tabs.Panel value="problems">
           <Problems
             onOpen={onOpen}
+            onOpenArtist={onOpenArtist}
             onOpenProposals={onOpenProposals && (() => onOpenProposals())}
             onOpenCatalogue={onOpenCatalogue}
           />

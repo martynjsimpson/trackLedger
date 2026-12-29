@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Final
 
 from rapidfuzz import fuzz
 
-from trackledger.analysis.text import normalise_for_matching
+from trackledger.planning.artists import Identity, spelling_form
 from trackledger.planning.credits import (
     BRACKET,
     core_title,
@@ -33,6 +34,7 @@ __all__ = [
     "filename_problem",
     "is_numbered_title",
     "reason_words",
+    "spelling_group",
     "spellings",
     "value_problem",
 ]
@@ -286,33 +288,41 @@ def copy_disagreement(field: str, mine: str | None, theirs: str | None) -> bool:
     return _agree(core_title(mine), core_title(theirs)) is False
 
 
-def _spelling_key(value: str) -> str:
-    value = unicodedata.normalize("NFC", value)
-    latin = all("LATIN" in unicodedata.name(c, "") for c in value if c.isalpha())
-    # An accent is spelling on a Latin letter and another letter elsewhere.
-    form = normalise_for_matching(value) if latin else re.sub(r"[\W_]+", " ", value).casefold()
-    joined = "".join(word for word in form.split() if word != "and")
-    return joined if len(joined) >= 3 else ""
+def spelling_group(value: str) -> str:
+    """What spellings of one name share; empty for a value too short to compare."""
+    form = spelling_form(value)
+    return form if len(form) >= 3 else ""
 
 
-def spellings(counts: Mapping[str, int]) -> dict[str, tuple[str, int]]:
+def spellings(
+    counts: Mapping[str, int],
+    kept: Collection[str] = (),
+    owners: Mapping[str, set[Identity]] = MappingProxyType({}),
+) -> dict[str, tuple[str, int]]:
     """``{spelling: (most common other spelling, its tracks)}`` for what to report.
 
     Every spelling of a name but the most common; all of them when two are equal.
+    Never one the owner ``kept``, nor two that ``owners`` gives different artists.
     """
     groups: dict[str, list[tuple[int, str]]] = {}
     for value, count in counts.items():
-        if found := _spelling_key(value):
+        if found := spelling_group(value):
             groups.setdefault(found, []).append((count, value))
     reported = {}
     for group in groups.values():
         if len(group) < 2:
             continue
         group.sort(key=lambda one: (-one[0], one[1]))
-        clear = group[0][0] > group[1][0]
-        for _count, value in group[1:] if clear else group:
-            count, other = group[0] if value != group[0][1] else group[1]
-            reported[value] = (other, count)
+        for count, value in group:
+            if value in kept:
+                continue
+            mine = owners.get(value)
+            for other_count, other in group:
+                theirs = owners.get(other)
+                if other != value and not (mine and theirs and mine.isdisjoint(theirs)):
+                    if count <= other_count:
+                        reported[value] = (other, other_count)
+                    break
     return reported
 
 
