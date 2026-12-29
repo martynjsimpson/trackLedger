@@ -202,6 +202,7 @@ const SOURCES = {
   recording_id: 'MusicBrainz ID',
   isrc: 'ISRC',
   search: 'Search',
+  sound: 'How it sounds',
   manual: 'Your search',
 };
 

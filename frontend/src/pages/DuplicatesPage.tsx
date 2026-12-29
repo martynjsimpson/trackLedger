@@ -12,6 +12,7 @@ import {
   api, isTerminal, type BulkPreview, type CandidatePair, type DuplicateGroupRow,
   type MechanismCoverage, type PairSide,
 } from '../api';
+import { readJobHandle, saveJobHandle } from '../jobHandles';
 import { GroupDetailDrawer } from '../components/GroupDetailDrawer';
 
 /**
@@ -212,7 +213,7 @@ export function DuplicatesPage({ initial = {} }: { initial?: DuplicatesTarget })
     onSettled: () => client.invalidateQueries({ queryKey: ['candidate-waveforms'] }),
   });
 
-  const [batchId, setBatchId] = useState(() => localStorage.getItem('keeperBatch'));
+  const [batchId, setBatchId] = useState(() => readJobHandle('keeper-batch'));
   const [skipPage, setSkipPage] = useState(1);
   const [showBatch, setShowBatch] = useState(false);
   const batchStatus = useQuery({
@@ -234,7 +235,7 @@ export function DuplicatesPage({ initial = {} }: { initial?: DuplicatesTarget })
   const apply = useMutation({
     mutationFn: api.confirmKeepers,
     onSuccess: (_job, id) => {
-      localStorage.setItem('keeperBatch', id);
+      saveJobHandle('keeper-batch', id);
       setBatchId(id);
       setSkipPage(1);
       setShowBatch(true);

@@ -56,6 +56,9 @@ function Body({ request, onClose }: { request: LookupRequest; onClose: () => voi
           the same question share one. Scans and analyses can run meanwhile.
         </Text>
       )}
+      {data && data.files > 0 && request.question !== 'album' && data.sound && (
+        <SoundNote unanalysed={data.sound.unanalysed} />
+      )}
       {data && data.files === 0 && <Text size="sm">There is nothing to look up.</Text>}
       {data && data.skipped > 0 && (
         <Text size="sm" c="dimmed">
@@ -77,6 +80,23 @@ function Body({ request, onClose }: { request: LookupRequest; onClose: () => voi
         </Button>
       </Group>
     </Stack>
+  );
+}
+
+function SoundNote({ unanalysed }: { unanalysed: number }) {
+  return (
+    <>
+      <Text size="sm">
+        Tracks MusicBrainz cannot settle are then identified by sound, which takes longer.
+      </Text>
+      {unanalysed > 0 && (
+        <Text size="sm">
+          {unanalysed === 1
+            ? '1 track has not been analysed, so it cannot be identified by sound.'
+            : `${unanalysed.toLocaleString()} tracks have not been analysed, so they cannot be identified by sound.`}
+        </Text>
+      )}
+    </>
   );
 }
 

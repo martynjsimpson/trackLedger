@@ -9,11 +9,14 @@ import {
 export function ManualSearch({
   data,
   offered,
+  bySound,
   result,
 }: {
   data: MetadataDetail;
   /** False while MusicBrainz is off: what was found stays on show. */
   offered: boolean;
+  /** AcoustID is set up and on. */
+  bySound: boolean;
   result: (candidate: MetadataCandidate, acceptable: boolean) => ReactNode;
 }) {
   const client = useQueryClient();
@@ -35,6 +38,7 @@ export function ManualSearch({
 
   const again = (): SearchByHand | null => {
     if (!search) return null;
+    if (search.kind === 'sound') return { sound: true };
     if (search.kind === 'recording') return { recording: search.recording_id ?? '' };
     return { artist: search.artist ?? '', title: search.title ?? '' };
   };
@@ -57,6 +61,19 @@ export function ManualSearch({
             <Button size="xs" variant="default" onClick={() => open('link')}>
               Use a link or ID
             </Button>
+            {bySound && (
+              <Button
+                size="xs"
+                variant="default"
+                loading={ask.isPending && 'sound' in ask.variables}
+                onClick={() => {
+                  setMode(null);
+                  ask.mutate({ sound: true });
+                }}
+              >
+                Identify by sound
+              </Button>
+            )}
           </Group>
         )}
         {mode && !waiting && (
@@ -110,22 +127,25 @@ export function ManualSearch({
           <Text size="sm">
             {search.kind === 'words'
               ? `You searched for ${search.artist ?? ''} - ${search.title ?? ''}.`
-              : 'You asked for a recording by its ID.'}
+              : search.kind === 'sound'
+                ? 'You asked to identify this track by its sound.'
+                : 'You asked for a recording by its ID.'}
           </Text>
         )}
         {waiting && (
           <Group gap="xs" wrap="nowrap" role="status">
             <Loader size="xs" />
             <Text size="sm">
-              Waiting for MusicBrainz. It is often busy; this can take some minutes. You can leave
-              this page.
+              Waiting for {search.kind === 'sound' ? 'AcoustID and MusicBrainz' : 'MusicBrainz'}.{' '}
+              {search.kind === 'sound' ? 'They are' : 'It is'} often busy; this can take some
+              minutes. You can leave this page.
             </Text>
           </Group>
         )}
         {search && (search.status === 'failed' || search.status === 'stopped') && (
           <>
             <Text size="sm">{search.reason_text ?? 'The search did not finish.'}</Text>
-            {offered && (
+            {offered && (bySound || search.kind !== 'sound') && (
               <Button
                 size="xs"
                 variant="light"

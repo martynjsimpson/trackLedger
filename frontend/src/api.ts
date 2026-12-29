@@ -204,8 +204,18 @@ export interface MetadataProvider {
   changed_at: string | null;
 }
 
+/** AcoustID, which identifies a track by how it sounds. */
+export interface SoundProvider extends MetadataProvider {
+  /** Both keys are in the deployment settings. */
+  configured: boolean;
+  /** The names of the settings still to be set. */
+  missing: string[];
+  refused: { at: string; because: 'application_key' | 'user_key' | 'access' } | null;
+}
+
 export interface MetadataSummary {
   provider: MetadataProvider;
+  sound: SoundProvider;
   counts: Record<MetadataState, number>;
   /** The pending lookup job, if there is one. */
   lookup: {
@@ -233,6 +243,8 @@ export interface LookupPreview {
   seconds: number;
   /** Album lookups only: tracks that need no request. */
   no_request: number;
+  /** Null when identifying by sound will not be used. */
+  sound: { unanalysed: number } | null;
 }
 
 export interface MetadataFile {
@@ -343,7 +355,9 @@ export interface MetadataCandidate {
     primary_type?: string | null;
     secondary_types?: string[] | null;
   }[];
-  source: 'recording_id' | 'isrc' | 'search' | 'manual';
+  source: 'recording_id' | 'isrc' | 'search' | 'sound' | 'manual';
+  /** AcoustID named this recording; absent from searches stored before 0.5.6. */
+  heard?: boolean;
   comparison: Record<'artist' | 'title' | 'version' | 'duration', Agreement>;
   fetched_at: string;
   url: string;
@@ -487,7 +501,7 @@ export interface RevokePreview {
 
 export interface ManualSearch {
   id: string;
-  kind: 'words' | 'recording';
+  kind: 'words' | 'recording' | 'sound';
   artist: string | null;
   title: string | null;
   recording_id: string | null;
@@ -498,7 +512,10 @@ export interface ManualSearch {
   candidates: MetadataCandidate[];
 }
 
-export type SearchByHand = { artist: string; title: string } | { recording: string };
+export type SearchByHand =
+  | { artist: string; title: string }
+  | { recording: string }
+  | { sound: true };
 
 // -- albums (0.5.2) ----------------------------------------------------------
 
@@ -602,6 +619,10 @@ export interface MetadataDetail {
   album: AlbumDetail | null;
   problems: MetadataProblem[];
   search?: ManualSearch | null;
+  /** How identifying by sound went in the lookup; null when it was not asked. */
+  sound:
+    | 'heard' | 'nothing' | 'no_fingerprint' | 'refused' | 'unavailable' | 'unusable'
+    | null;
 }
 
 export type ProblemKind = 'placeholder' | 'malformed' | 'conflicting' | 'spelled' | 'credit';
