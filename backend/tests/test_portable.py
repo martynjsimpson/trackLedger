@@ -173,7 +173,7 @@ def test_what_a_format_cannot_hold(
     assert not portable.fits(path, name, value, versions)
     assert portable.refusal(path, name, value).startswith(
         f"An M4A file cannot hold {name.replace('_', ' ')} {value}."
-        if path.endswith("m4a")
+        if path.lower().endswith("m4a")
         else "An MP3 file cannot hold "
     )
 
