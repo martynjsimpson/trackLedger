@@ -1,7 +1,8 @@
 # Active Release
 
 Version: 0.5.3
-Status: approved
+Branch: release/trackledger-0.5.3
+Status: in-progress
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
