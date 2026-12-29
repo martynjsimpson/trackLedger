@@ -167,6 +167,25 @@ class Gate:
                 )
             )
 
+    def held(self, request: str) -> Reply | None:
+        """The cached answer, if there is one. Sends nothing."""
+        return self._cached(request)
+
+    def clear_refusal(self) -> None:
+        """The provider has answered us, so a remembered refusal is out of date."""
+        with self._factory.begin() as session:
+            self._clear_refusal(session)
+
+    def _clear_refusal(self, session: Session) -> None:
+        session.execute(
+            update(ProviderThrottle)
+            .where(
+                ProviderThrottle.provider == self._provider.key,
+                ProviderThrottle.refused_at.is_not(None),
+            )
+            .values(refused_at=None, refused_for=None)
+        )
+
     def ask(self, request: str) -> Reply:
         """The cached answer, or a new one: found, no match or permanent.
 
@@ -343,14 +362,7 @@ class Gate:
                     index_elements=["provider", "request"], set_=values
                 ).returning(ProviderCache.fetched_at)
             ).scalar_one()
-            session.execute(
-                update(ProviderThrottle)
-                .where(
-                    ProviderThrottle.provider == self._provider.key,
-                    ProviderThrottle.refused_at.is_not(None),
-                )
-                .values(refused_at=None, refused_for=None)
-            )
+            self._clear_refusal(session)
         return replace(reply, fetched_at=fetched_at)
 
 

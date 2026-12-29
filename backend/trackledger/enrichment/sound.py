@@ -25,13 +25,16 @@ if TYPE_CHECKING:
     from sqlalchemy import Select
     from sqlalchemy.orm import Session, sessionmaker
 
-    from trackledger.providers.contract import SoundProvider
+    from trackledger.providers.contract import Reply, SoundProvider
     from trackledger.providers.gate import Gate
 
 __all__ = ["Listener", "stored_fingerprints"]
 
 #: Fingerprints refused in a row before the run stops asking.
 _MAX_UNUSABLE_IN_A_ROW: Final = 5
+#: AcoustID's codes for a request it read and could not use, which it only does
+#: once it has accepted the keys.
+_KEYS_ACCEPTED: Final = ("error 3", "error 8")
 
 
 def stored_fingerprints() -> Select[UUID, str | None]:
@@ -86,9 +89,10 @@ class Listener:
             values = _fingerprint(session, revision_id)
         if not values or not seconds:
             return "no_fingerprint", []
-        if paused is not None:
-            return paused, []
         request = self._provider.fingerprint_request(compress(values), seconds)
+        if paused is not None:
+            held = self._gate.held(request)
+            return (paused, []) if held is None else _named(held)
         try:
             reply = self._gate.ask(request)
         except ProviderRefused:
@@ -103,7 +107,13 @@ class Listener:
             self._unusable += 1
             if self._unusable >= _MAX_UNUSABLE_IN_A_ROW:
                 self._paused = "unavailable"
+            if reply.detail in _KEYS_ACCEPTED:
+                self._gate.clear_refusal()
             return "unusable", []
         self._unusable = 0
-        ids = [recording.recording_id for recording in reply.recordings]
-        return ("heard" if ids else "nothing"), ids
+        return _named(reply)
+
+
+def _named(reply: Reply) -> tuple[str, list[str]]:
+    ids = [recording.recording_id for recording in reply.recordings]
+    return ("heard" if ids else "nothing"), ids

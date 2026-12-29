@@ -17,7 +17,7 @@ from trackledger.enrichment import albums, manual, matching, question, results, 
 from trackledger.enrichment.effective import effective_answers
 from trackledger.jobs.handlers import JobAborted, JobFailed
 from trackledger.persistence.catalogue import File, FileRevision, FileTags
-from trackledger.persistence.enrichment import MetadataLookupItem
+from trackledger.persistence.enrichment import MetadataDecision, MetadataLookupItem
 from trackledger.planning import projection
 from trackledger.planning.conflicts import favour_hash_joins, is_one_of
 from trackledger.planning.rules import RELEASE_FIELDS
@@ -305,6 +305,7 @@ def _ask_recordings(
                 run.refuse(file_id)
                 continue
             facts.pop("frames")
+            facts.pop("rejected", None)
             with factory.begin() as session:
                 results.save(
                     session,
@@ -561,6 +562,15 @@ def _read(session: Session, library_id: UUID, ids: list[UUID]) -> list[dict[str,
     favour_hash_joins(session)
     approved = results.approvals(library_id, ids)
     approval_ids = dict(session.execute(select(approved.c.file_id, approved.c.ids)).all())
+    rejected: dict[UUID, set[str]] = {}
+    for file_id, rejected_id in session.execute(
+        select(MetadataDecision.file_id, MetadataDecision.recording_id).where(
+            MetadataDecision.file_id.in_(ids),
+            MetadataDecision.kind == "reject",
+            MetadataDecision.revoked_at.is_(None),
+        )
+    ):
+        rejected.setdefault(file_id, set()).add(str(rejected_id))
     selection = projection.enrichment_selection(session, library_id).where(File.id.in_(ids))
     rows = session.execute(selection.order_by(File.id)).all()
     revisions = [row.revision_id for row in rows]
@@ -590,6 +600,7 @@ def _read(session: Session, library_id: UUID, ids: list[UUID]) -> list[dict[str,
                     row.artist, row.title, read.duration_seconds, row.relative_path
                 ),
                 "frames": read.raw_frames or [],
+                "rejected": rejected.get(row.file_id, set()),
                 "revision_id": row.revision_id,
                 "observed_artist": read.artist,
                 "observed_title": read.title,
@@ -641,10 +652,17 @@ def _look_up(
     asked = recording_id is not None or isrc is not None or bool(queries)
     status, reason, kept = matching.status_of([c for c, _at in judged], asked=asked)
     facts["sound"] = None
-    if listener is not None and status != "matched":
+    rejected = facts.pop("rejected", set())
+
+    def left() -> list[matching.Candidate]:
+        return [c for c, _at in judged if c.recording.recording_id not in rejected]
+
+    # A match the owner rejected settles nothing; what is stored still counts it,
+    # and is judged again without it wherever it is read (``results._rejudged``).
+    if listener is not None and matching.status_of(left(), asked=asked)[0] != "matched":
         answer, named = listener.listen(facts["revision_id"], facts["asked_duration_seconds"])
         facts["sound"] = answer
-        _add_heard(provider, file, judged, named)
+        _add_heard(provider, file, judged, named, rejected)
         # AcoustID having answered is a question asked, even of a file with no tags.
         asked = asked or answer in ("heard", "nothing")
         status, reason, kept = matching.status_of([c for c, _at in judged], asked=asked)
@@ -657,6 +675,7 @@ def _add_heard(
     file: matching.FileFacts,
     judged: list[tuple[matching.Candidate, Any]],
     named: list[str],
+    rejected: set[str],
 ) -> None:
     """Mark what AcoustID also names, and fetch the rest only if nothing holds up."""
     heard = set(named)
@@ -670,7 +689,9 @@ def _add_heard(
         ]
 
     mark()
-    if any(candidate.verdict == "holds_up" for candidate, _at in judged):
+    if any(
+        c.verdict == "holds_up" and c.recording.recording_id not in rejected for c, _at in judged
+    ):
         return
     held = {candidate.recording.recording_id for candidate, _at in judged}
     for recording_id in named:

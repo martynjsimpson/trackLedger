@@ -203,7 +203,8 @@ def encode_fingerprint(values: tuple[int, ...] | list[int]) -> str:
 
 def compress(values: tuple[int, ...] | list[int]) -> str:
     """The form AcoustID takes, as ``fpcalc`` prints it without ``-raw`` (ADR-0086)."""
-    values = values[:_ACOUSTID_LENGTH]
+    # Unsigned, or the shift below never ends on a negative value.
+    values = [value & 0xFFFFFFFF for value in values[:_ACOUSTID_LENGTH]]
     normal: list[int] = []
     exceptional: list[int] = []
     previous = 0

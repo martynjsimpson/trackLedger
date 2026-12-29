@@ -442,6 +442,56 @@ def test_a_shutdown_during_the_sound_step_resumes_where_it_stopped(library: Libr
     assert len(library.ac.requests) == 3
 
 
+def test_a_paused_run_still_uses_answers_it_already_holds(library: Library) -> None:
+    songs = [recording(f"r{i}", "Solo") for i in range(3)]
+    ids = [library.add(None, None, names=(song,)) for song in songs]
+    library.look_up()
+    first = min(ids)  # asked first, so its answer is the one forgotten
+    named = (songs[ids.index(first)]["id"],)
+    sent = next(key for key, value in library.named.items() if value == named)
+    held = gating._key(adapter(library.ac).fingerprint_request(sent, 200))
+    with library.catalogue.factory.begin() as session:
+        session.execute(text("DELETE FROM provider_cache WHERE request = :r"), {"r": held})
+    library.ac.answer = lambda _request: error(21, 400)
+    library.ac.requests.clear()
+
+    library.look_up({"scope": "state", "state": "ambiguous"})
+
+    assert len(library.ac.requests) == 1
+    assert [library.detail(f)["sound"] for f in ids] == [
+        "refused" if f == first else "heard" for f in ids
+    ]
+    assert all(library.detail(f)["candidates"] for f in ids if f != first)
+
+
+def test_a_rejected_match_settles_nothing_so_the_track_is_asked_by_sound(
+    library: Library,
+) -> None:
+    wrong, right = recording("Song", "Solo"), recording("Other", "Solo")
+    library.searched = [wrong]
+    file_id = library.add(names=(wrong, right))
+    library.look_up()
+    assert not library.ac.requests
+    body = {
+        "answer": "reject",
+        "recording_id": wrong["id"],
+        "revision_id": str(library.revisions[0]),
+    }
+    ok(library.client.post(f"{API}/files/{file_id}/answers", json=body))
+
+    library.look_up({"scope": "state", "state": "unmatched"})
+
+    result = library.detail(file_id)
+    assert (result["state"], result["reason"], result["sound"]) == (
+        "ambiguous",
+        "not_certain",
+        "heard",
+    )
+    offered = {c["recording_id"] for c in result["candidates"] if not c["rejected"]}
+    assert offered == {right["id"]}
+    assert result["file"]["best"]["title"] == "Other"
+
+
 def test_a_search_by_sound_is_answered_during_a_lookup_and_judged_like_any_other(
     library: Library,
 ) -> None:
