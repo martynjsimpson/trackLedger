@@ -1,8 +1,7 @@
 # Active Release
 
-Version: 0.5.3
-Branch: release/trackledger-0.5.3
-Status: ready-for-release
+Version: 0.5.4
+Status: approved
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -60,25 +59,25 @@ Section skeleton for a proposed release:
 
 ## Release goal
 
-Improve the tags already in the library without asking anyone. Find values that are stand-ins, damaged, contradictory or spelled several ways, and propose one consistent form for featured artists and versions. WORK-069 and WORK-070 share the same reading of a track's tags, so they ship together.
+Let the owner settle how each artist is written, once, for every track. Artists are told apart by their MusicBrainz identity, so two people who share a name stay apart. WORK-071 is the release. WORK-056 comes along because the new page would otherwise make every page slower to load.
 
 ## Selected work items
 
-### WORK-069 — Find what is wrong with the tags you already have
+### WORK-071 — One spelling for each artist, without merging different people
 Source: REQ-009
-Type: feature | Priority: high | Status: done
-List each problem with its field, value and reason, now and once approved. Full criteria in backlog.yml.
+Type: feature | Priority: high | Status: ready
+Show each artist's spellings and tracks, and apply the chosen name as proposals. Full criteria in backlog.yml.
 
-### WORK-070 — Tidy featured artists and version labels into one consistent form
-Source: REQ-009
-Type: feature | Priority: high | Status: done
-Propose "Title (feat. Name) (Version)" with nobody lost, and hold back whatever is unclear. Full criteria in backlog.yml.
+### WORK-056 — Load each page's code when it is opened, to bring the bundle under its limit
+Source: v0.4.1 finding
+Type: maintenance | Priority: low | Status: ready
+Each page is fetched when first opened, and a page that cannot load offers a reload. Full criteria in backlog.yml.
 
 ## Decisions
 
-- Problems are found by the simulation. Spelling differences are reported, never merged.
-- Only a written marker, or an accepted match that says so, makes someone a guest.
-- Tidying is on by default and can be switched off. It only makes proposals.
+- An artist is the identity on an accepted match, never a name.
+- A chosen name is a standing rule for that identity. It proposes, and never changes a file.
+- A track without an accepted match joins an artist only when the owner says so.
 
 ## Decisions needed
 
@@ -86,20 +85,20 @@ None.
 
 ## Out of scope
 
-- Putting artist spellings right across the library, which is WORK-071.
-- Changing genres.
+- Merging two MusicBrainz artists.
+- Folder names by artist, which the naming preview already takes from the approved tags.
 
 ## Required agents
 
-- principal-architect - ADR-0070 to 0075 and the data model
-- backend-developer - both items
-- frontend-developer - the Problems tab and the tidying switch
+- principal-architect - ADR-0076 to 0079 and the data model
+- backend-developer - WORK-071
+- frontend-developer - the Artists tab, and WORK-056
 - test-engineer - tests, and an audit against the criteria
 
 ## Verification bar
 
-- WORK-069: unusual but real names are not reported; list totals equal the counts in both views.
-- WORK-070: no word is lost over generated credits, a second run changes nothing, and every approval made on 0.5.2 survives.
+- WORK-071: mapping one artist leaves another with the same name untouched; every approval made on 0.5.3 survives.
+- WORK-056: the build no longer warns about bundle size, and every page still opens.
 - All: used in a browser on the container stack; make verify passes and source files are unchanged.
 
 ## Blockers
