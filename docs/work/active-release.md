@@ -2,7 +2,7 @@
 
 Version: 0.5.2
 Branch: release/trackledger-0.5.2
-Status: in-progress
+Status: ready-for-release
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -66,17 +66,17 @@ Fill in missing albums. For a track whose recording the owner has accepted and w
 
 ### WORK-072 — Fill in missing albums from the earliest real release
 Source: REQ-009
-Type: feature | Priority: high | Status: ready
+Type: feature | Priority: high | Status: done
 Find, review and accept an album for each track that has none. Full criteria in backlog.yml.
 
 ### WORK-062 — Notice a swapped library mount when a batch is confirmed
 Source: REQ-007
-Type: bug | Priority: medium | Status: ready
+Type: bug | Priority: medium | Status: done
 Refuse a batch against a different music folder from the one scanned. Full criteria in backlog.yml.
 
 ### WORK-063 — Make exclusions and change notices match what is really on disk
 Source: v0.4.4 finding
-Type: bug | Priority: low | Status: ready
+Type: bug | Priority: low | Status: done
 Exclusions ignore capitals and accent form, and an interrupted scan counts as a change. Full criteria in backlog.yml.
 
 ## Decisions
