@@ -1,6 +1,6 @@
 # 0062. Accepting a match fills blanks, and replacing a value is chosen field by field when accepting
 
-**Status:** Accepted
+**Status:** Accepted — extended by [0074](0074-tidying-comes-last-and-proposes-artist-and-title-together.md)
 **Date:** 2026-12-28
 **Deviates from specification:** No
 

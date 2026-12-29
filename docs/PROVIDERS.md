@@ -27,6 +27,9 @@ Only `musicbrainz.org` is contacted, over HTTPS, and only while a lookup you sta
 
 The artist and title are the ones you have approved, where you have approved a change.
 
+Finding an album can make two more kinds of request: the list of releases a recording is on, asked for by its
+recording ID and read in pages of up to 100, and one release with its track list, asked for by its release ID.
+
 **Never sent:** audio, fingerprints, file names, folder names or paths, your name, your TrackLedger username or
 password, or anything about your NAS.
 
