@@ -2,7 +2,7 @@
 
 Version: 0.5.4
 Branch: release/trackledger-0.5.4
-Status: in-progress
+Status: ready-for-release
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -66,12 +66,12 @@ Let the owner settle how each artist is written, once, for every track. Artists 
 
 ### WORK-071 — One spelling for each artist, without merging different people
 Source: REQ-009
-Type: feature | Priority: high | Status: ready
+Type: feature | Priority: high | Status: done
 Show each artist's spellings and tracks, and apply the chosen name as proposals. Full criteria in backlog.yml.
 
 ### WORK-056 — Load each page's code when it is opened, to bring the bundle under its limit
 Source: v0.4.1 finding
-Type: maintenance | Priority: low | Status: ready
+Type: maintenance | Priority: low | Status: done
 Each page is fetched when first opened, and a page that cannot load offers a reload. Full criteria in backlog.yml.
 
 ## Decisions
