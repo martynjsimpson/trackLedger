@@ -4,20 +4,43 @@ Every count, list, total and the detail read :func:`states`, so a count is the
 total of its list (ADR-0046). The owner's answers come before what the last
 lookup says (ADR-0059). Nothing here reads the projected catalogue: that
 takes seconds.
+
+:func:`album_states` is the same single definition for albums (ADR-0064).
 """
 
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
-from sqlalchemy import Uuid, and_, case, delete, func, insert, literal, or_, select
-from sqlalchemy.dialects.postgresql import ARRAY, aggregate_order_by
+from sqlalchemy import (
+    Uuid,
+    and_,
+    case,
+    cast,
+    delete,
+    false,
+    func,
+    insert,
+    literal,
+    or_,
+    select,
+    true,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, JSONPATH, aggregate_order_by
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import aliased
 
+from trackledger.enrichment.albums import (
+    ALBUM_RULES_VERSION,
+    PLACEHOLDERS,
+    TRIMMED,
+    VARIOUS_ARTISTS,
+)
 from trackledger.enrichment.matching import RULES_VERSION, candidate_version
 from trackledger.persistence.catalogue import File, FileKind, FileState, FileTags
 from trackledger.persistence.enrichment import (
+    MetadataAlbum,
     MetadataCandidate,
     MetadataDecision,
     MetadataLookupItem,
@@ -29,9 +52,11 @@ from trackledger.persistence.planning import (
     ActionDecision,
     ActionStatus,
     ActionType,
+    EvidenceClass,
     Verdict,
 )
 from trackledger.planning.conflicts import is_one_of
+from trackledger.planning.rules import RELEASE_FIELDS
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -43,14 +68,23 @@ if TYPE_CHECKING:
 
 __all__ = [
     "REPLACED",
+    "AlbumState",
     "State",
+    "album_counts",
+    "album_states",
     "approvals",
     "counts",
     "drop_item",
+    "needs_request",
     "replaced",
     "save",
+    "save_album",
     "states",
 ]
+
+#: A release list at or over these is taken to be cut short (ADR-0065).
+SEARCH_LIMIT: Final = 100
+LOOKUP_LIMIT: Final = 25
 
 REPLACED = "A newer lookup replaced this one, so there is nothing left to retry."
 
@@ -64,6 +98,19 @@ class State(StrEnum):
     ACCEPTED = "accepted"
     NONE_RIGHT = "none_right"
     NEEDS_ANOTHER_LOOK = "needs_another_look"
+
+
+class AlbumState(StrEnum):
+    NEEDS_ANOTHER_LOOK = "needs_another_look"
+    CHOSEN = "chosen"
+    LEFT_BLANK = "left_blank"
+    HAS_ALBUM = "has_album"
+    COPY_OFFERS = "copy_offers"
+    TO_FIND = "to_find"
+    OUT_OF_DATE = "out_of_date"
+    CLEAR = "clear"
+    REVIEW = "review"
+    UNRESOLVED = "unresolved"
 
 
 def replaced(session: Session, library_id: UUID, job_id: UUID) -> bool:
@@ -351,3 +398,204 @@ def drop_item(session: Session, run_id: UUID, *file_ids: UUID) -> None:
             is_one_of(MetadataLookupItem.file_id, list(file_ids)),
         )
     )
+
+
+def _names_album(value: Any) -> Any:
+    """:func:`~trackledger.enrichment.albums.valid_album`, never null."""
+    return and_(
+        value.is_not(None),
+        value.op("!~")("^[[:punct:][:space:]]*$"),
+        func.lower(func.btrim(value, TRIMMED)).not_in(PLACEHOLDERS),
+    )
+
+
+def album_states(library_id: UUID, *, file_ids: list[UUID] | None = None) -> CTE:
+    """``(file_id, state, reason, current, recording_id)`` for tracks with an accepted match.
+
+    ``current`` marks a stored suggestion that still describes the file.
+    """
+    decision = MetadataDecision
+    match = aliased(decision)
+    answer = aliased(decision)
+    typed = aliased(decision)
+    removal = Action.type == ActionType.QUARANTINE_FILE.value
+    proposals = (
+        select(
+            Action.target_file_id.label("file_id"),
+            func.bool_or(removal).label("removed"),
+            func.bool_or(~removal).label("offered"),
+        )
+        .outerjoin(
+            ActionDecision,
+            and_(ActionDecision.action_id == Action.id, ActionDecision.revoked_at.is_(None)),
+        )
+        .where(
+            Action.library_id == library_id,
+            Action.status == ActionStatus.PROPOSED.value,
+            ActionDecision.verdict.is_distinct_from(Verdict.REJECTED.value),
+            # From a copy: an album the owner chose is an answer, not an offer.
+            or_(
+                removal,
+                and_(
+                    Action.facet == "release",
+                    Action.evidence_class != EvidenceClass.METADATA_MATCH.value,
+                    Action.changes.contains([{"field": "album"}]),
+                ),
+            ),
+        )
+        .group_by(Action.target_file_id)
+    )
+    if file_ids is not None:
+        proposals = proposals.where(is_one_of(Action.target_file_id, file_ids))
+    other = proposals.cte("album_proposals").prefix_with("MATERIALIZED")
+
+    stored = MetadataAlbum
+    observed = func.jsonb_build_array(*(getattr(FileTags, name) for name in RELEASE_FIELDS))
+    current = and_(
+        stored.file_id.is_not(None),
+        stored.recording_id == match.recording_id,
+        stored.revision_id == File.current_revision_id,
+        stored.rules_version == ALBUM_RULES_VERSION,
+        stored.observed == observed,
+    )
+    # A track that had an album when it was looked up was named by the owner.
+    named = and_(current, _names_album(stored.observed[0].astext))
+    statement = (
+        select(
+            File.id.label("file_id"),
+            case(
+                (
+                    and_(
+                        answer.id.is_not(None),
+                        or_(
+                            answer.revision_id != File.current_revision_id,
+                            answer.recording_id != match.recording_id,
+                        ),
+                    ),
+                    AlbumState.NEEDS_ANOTHER_LOOK.value,
+                ),
+                (answer.release_id.is_not(None), AlbumState.CHOSEN.value),
+                (answer.id.is_not(None), AlbumState.LEFT_BLANK.value),
+                (
+                    and_(
+                        or_(_names_album(FileTags.album), _names_album(typed.value)),
+                        ~func.coalesce(named, false()),
+                    ),
+                    AlbumState.HAS_ALBUM.value,
+                ),
+                (other.c.offered, AlbumState.COPY_OFFERS.value),
+                (stored.file_id.is_(None), AlbumState.TO_FIND.value),
+                (~current, AlbumState.OUT_OF_DATE.value),
+                else_=stored.status,
+            ).label("state"),
+            stored.reason.label("reason"),
+            func.coalesce(current, false()).label("current"),
+            match.recording_id.label("recording_id"),
+        )
+        .join(
+            match,
+            and_(
+                match.file_id == File.id,
+                match.kind == "match",
+                match.revoked_at.is_(None),
+                match.recording_id.is_not(None),
+                match.revision_id == File.current_revision_id,
+            ),
+        )
+        .outerjoin(
+            answer,
+            and_(answer.file_id == File.id, answer.kind == "album", answer.revoked_at.is_(None)),
+        )
+        .outerjoin(
+            typed,
+            and_(
+                typed.file_id == File.id,
+                typed.kind == "field",
+                typed.subject == "album",
+                typed.revoked_at.is_(None),
+                typed.revision_id == File.current_revision_id,
+            ),
+        )
+        .outerjoin(FileTags, FileTags.revision_id == File.current_revision_id)
+        .outerjoin(stored, stored.file_id == File.id)
+        .outerjoin(other, other.c.file_id == File.id)
+        .where(
+            File.library_id == library_id,
+            File.state == FileState.PRESENT.value,
+            File.kind == FileKind.AUDIO_SUPPORTED.value,
+            other.c.removed.is_not(True),
+        )
+    )
+    if file_ids is not None:
+        statement = statement.where(is_one_of(File.id, file_ids))
+    return statement.cte("album_state")
+
+
+def album_counts(session: Session, library_id: UUID) -> dict[str, int]:
+    """Tracks in each album state. Call ``favour_hash_joins`` first (ADR-0040)."""
+    source = album_states(library_id)
+    grouped = session.execute(select(source.c.state, func.count()).group_by(source.c.state))
+    found: dict[str, int] = dict(grouped.all())
+    return {state.value: found.get(state.value, 0) for state in AlbumState}
+
+
+def needs_request(snapshot: Any) -> Any:
+    """Whether an accepted match's releases do not settle its album, in SQL.
+
+    The same rule as ``lookup.held_releases`` and ``albums.settles``, so that a
+    preview does not read every release list into Python.
+    """
+    releases = snapshot["releases"]
+    count = func.jsonb_array_length(releases)
+    limit = case((snapshot["source"].astext == "search", SEARCH_LIMIT), else_=LOOKUP_LIMIT)
+    artists = func.jsonb_build_object(
+        "by",
+        func.jsonb_path_query_array(
+            snapshot, cast(literal("$.artist_credit[*].artist_id"), JSONPATH)
+        ),
+        "various",
+        VARIOUS_ARTISTS,
+    )
+    could_win = (
+        '@.status == "Official" && @.title != null && @.group_id != null'
+        " && @.artist_ids[*] == $by[*] && !(@.artist_ids[*] == $various)"
+    )
+    album = f'{could_win} && @.primary_type == "Album" && @.secondary_types.size() == 0'
+    single = (
+        f'{could_win} && (@.primary_type == "Single" || @.primary_type == "EP")'
+        ' && !exists(@.secondary_types[*] ? (@ != "Remix"))'
+    )
+    undated = '(@.date == null || @.date == "")'
+
+    def some(condition: str, given: Any = artists) -> Any:
+        path = cast(literal(f"$[*] ? ({condition})"), JSONPATH)
+        return func.jsonb_path_exists(releases, path, given)
+
+    unsettled = or_(
+        some(f"{album} && {undated}"),
+        and_(~some(album), some(f"{single} && {undated}")),
+    )
+    # Most lists have nothing missing, which one cheap look shows.
+    gaps = some(f"!exists(@.artist_ids) || {undated}", literal({}, JSONB))
+    return case(
+        (count >= limit, true()),
+        (~gaps, false()),
+        else_=or_(some("!exists(@.artist_ids)", literal({}, JSONB)), unsettled),
+    )
+
+
+def save_album(
+    session: Session,
+    *,
+    run_id: UUID,
+    file_id: UUID,
+    values: dict[str, Any],
+) -> None:
+    """Replace a file's album suggestion and take it off the run's queue."""
+    values = {**values, "rules_version": ALBUM_RULES_VERSION, "judged_at": func.now()}
+    session.execute(
+        pg_insert(MetadataAlbum)
+        .values(file_id=file_id, **values)
+        .on_conflict_do_update(index_elements=["file_id"], set_=values)
+    )
+    drop_item(session, run_id, file_id)

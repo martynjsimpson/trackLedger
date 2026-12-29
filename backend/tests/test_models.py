@@ -89,6 +89,7 @@ EXPECTED_TABLES = {
     "metadata_decision",
     "metadata_accept_preview",
     "metadata_accept_preview_item",
+    "metadata_album",
 }
 
 

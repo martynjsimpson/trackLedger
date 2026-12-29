@@ -1,6 +1,9 @@
 import { Badge, type MantineColor } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
-import { api, type Agreement, type MetadataFile, type MetadataState, type PairSide } from '../api';
+import {
+  api, type Agreement, type AlbumState, type MetadataFile, type MetadataState, type PairSide,
+  type Release,
+} from '../api';
 
 /** Words and formatting shared by everything that shows a lookup result. */
 
@@ -14,6 +17,25 @@ export const STATE_LABEL: Record<MetadataState, string> = {
   out_of_date: 'Out of date',
   not_looked_up: 'Not looked up',
 };
+
+/** In the order the Albums tab shows them. */
+export const ALBUM_STATE_LABEL: Record<AlbumState, string> = {
+  to_find: 'To find',
+  clear: 'Clear',
+  review: 'To review',
+  unresolved: 'Not found',
+  copy_offers: 'A copy offers one',
+  chosen: 'Chosen',
+  left_blank: 'Left blank',
+  has_album: 'Has an album',
+  needs_another_look: 'Needs another look',
+  out_of_date: 'Out of date',
+};
+
+export function releaseName(release: Release): string {
+  const year = release.offer.year.value;
+  return year ? `${release.title} (${year})` : release.title;
+}
 
 const REASONS: Record<string, string> = {
   one_match: 'One recording agrees on artist, title, version and duration',
@@ -70,13 +92,15 @@ export function AgreementBadge({ value }: { value: Agreement }) {
 }
 
 /** How long a lookup is expected to take, roughly. */
-export function aboutTime(seconds: number): string {
+export const aboutTime = (seconds: number) => `about ${duration(seconds)}`;
+
+export function duration(seconds: number): string {
   const said = (count: number, unit: string) => `${count} ${unit}${count === 1 ? '' : 's'}`;
-  if (seconds < 60) return `about ${said(Math.max(1, Math.ceil(seconds)), 'second')}`;
+  if (seconds < 60) return `${said(Math.max(1, Math.ceil(seconds)), 'second')}`;
   const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `about ${said(minutes, 'minute')}`;
+  if (minutes < 60) return `${said(minutes, 'minute')}`;
   const rest = minutes % 60;
-  return `about ${said(Math.floor(minutes / 60), 'hour')}${rest ? ` ${said(rest, 'minute')}` : ''}`;
+  return `${said(Math.floor(minutes / 60), 'hour')}${rest ? ` ${said(rest, 'minute')}` : ''}`;
 }
 
 export function useMetadataSummary() {

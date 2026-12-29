@@ -107,6 +107,7 @@ function Body({
   // A typed value or an accepted match comes from no other file.
   const oneFile = data.counterpart.file_id === data.target.file_id;
   const source = data.evidence?.match?.url;
+  const release = data.evidence?.match?.release;
 
   return (
     <Stack gap="lg">
@@ -326,6 +327,14 @@ function Body({
             Source:{' '}
             <Anchor inherit href={source} target="_blank" rel="noreferrer noopener">
               MusicBrainz
+            </Anchor>
+          </Text>
+        )}
+        {release && (
+          <Text size="sm">
+            Release:{' '}
+            <Anchor inherit href={release.url} target="_blank" rel="noreferrer noopener">
+              {release.title}
             </Anchor>
           </Text>
         )}

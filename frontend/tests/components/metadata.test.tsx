@@ -54,6 +54,7 @@ const detail: MetadataDetail = {
     comment: null, duration_seconds: 200,
   },
   asked: { artist: 'New Artist', title: 'Song', duration_seconds: 200 },
+  album: null,
   candidates: [
     {
       recording_id: 'm1', title: 'Song', version: 'live', artist: 'New Artist', length_ms: 207000,

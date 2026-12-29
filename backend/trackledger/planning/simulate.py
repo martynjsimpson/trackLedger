@@ -56,9 +56,10 @@ from trackledger.persistence.planning import (
     Verdict,
 )
 from trackledger.planning import evaluate
-from trackledger.planning.answers import Answers, Match, MatchField, answer_proposals
+from trackledger.planning.answers import Answers, Match, MatchField, Release, answer_proposals
 from trackledger.planning.conflicts import conflict_counts, favour_hash_joins, is_one_of
 from trackledger.planning.policies import load_current
+from trackledger.providers.musicbrainz import release_url
 
 if TYPE_CHECKING:
     from sqlalchemy import Select
@@ -403,6 +404,7 @@ def load_answers(session: Session, library_id: UUID, file_ids: list[UUID]) -> di
                 decision.subject,
                 decision.provider,
                 decision.recording_id,
+                decision.release_id,
                 decision.locked,
                 decision.value,
                 decision.fields,
@@ -449,8 +451,26 @@ def load_answers(session: Session, library_id: UUID, file_ids: list[UUID]) -> di
             typed={row.subject: row.value for row in rows if row.value is not None},
             locked=frozenset(row.subject for row in rows if row.locked),
             match=match,
+            release=next((_chosen_release(row) for row in rows if row.kind == "album"), None),
         )
     return answers
+
+
+def _chosen_release(row: Any) -> Release:
+    release, recording = row.snapshot, row.snapshot["recording"]
+    return Release(
+        provider=row.provider,
+        recording_id=str(row.recording_id),
+        release_id=str(row.release_id),
+        title=release["title"],
+        credit=release["credit"],
+        url=release_url(row.release_id),
+        recording_title=recording["title"],
+        recording_credit=credit(recording["artist_credit"]),
+        recording_url=recording["url"],
+        reason=release["reason"],
+        fields=tuple(MatchField(**chosen) for chosen in row.fields),
+    )
 
 
 def _files_with_answers(session: Session, library_id: UUID) -> list[UUID]:

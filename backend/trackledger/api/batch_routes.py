@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter
+from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Final
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
@@ -15,7 +16,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 
-from trackledger.api.deps import OwnerDep, SessionDep
+from trackledger.analysis.mount import identity_of
+from trackledger.api.deps import OwnerDep, SessionDep, SettingsDep
 from trackledger.api.planning_routes import competing_entries, current_library
 from trackledger.logging import get_logger
 from trackledger.persistence.catalogue import ScanRun, ScanStatus
@@ -347,8 +349,14 @@ def confirm_batch(
     request: Request,
     session: SessionDep,
     owner: OwnerDep,
+    settings: SettingsDep,
 ) -> dict[str, Any] | JSONResponse:
     library = current_library(session)
+    # An unknown identity passes, as it does for analysis.
+    observed = identity_of(Path(settings.music_dir))
+    if None not in (observed, library.mount_identity) and observed != library.mount_identity:
+        refusal = batches.BatchRefusedError("library_mount_changed")
+        return _refused(request, session, refusal, library.id)
     try:
         batch, made = batches.confirm(
             session, library.id, batch_id, body.manifest_hash, owner.username

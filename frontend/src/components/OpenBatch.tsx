@@ -100,12 +100,14 @@ export function OpenBatch({ batch }: { batch: Batch }) {
           </Stack>
         </Alert>
       )}
-      {changes?.still_matches && (
+      {changes && (
         <Text size="sm">
-          Everything here still holds, as of the last scan
-          {changes.last_scan_at && ` on ${new Date(changes.last_scan_at).toLocaleString()}`}.
+          Files are checked against the last scan
+          {changes.last_scan_at && `, on ${new Date(changes.last_scan_at).toLocaleString()}`}. A
+          change since then is not seen.
         </Text>
       )}
+      {changes?.still_matches && <Text size="sm">Everything here still holds.</Text>}
       {changes && !changes.still_matches && (
         <Alert color="yellow" title={`No longer holds: ${count(changes.total, 'change')}`}>
           <Stack gap="xs">

@@ -76,6 +76,9 @@ REASON_MEANING: Final[dict[str, str]] = {
 }
 
 REFUSAL_MEANING: Final[dict[str, str]] = {
+    "library_mount_changed": (
+        "The music folder is not the one that was scanned. Restore it, or run a full scan."
+    ),
     "batch_open": (
         "A batch is already open. Discard or withdraw it before putting together another."
     ),

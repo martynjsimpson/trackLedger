@@ -31,6 +31,9 @@ _ROWS = """
                 when j.kind='accept_keepers' then j.progress_stage
                 when j.kind='policy_simulation' and event.job_id is not null then format('%s proposals · %s conflicts',
                 event.detail->>'proposals_current',event.detail->>'conflicts')
+                when j.kind='metadata_lookup' and event.detail ? 'clear' then format('Clear %s, To review %s, Not found %s',
+                event.detail->>'clear',event.detail->>'review',event.detail->>'unresolved')
+                || case when event.detail->>'failed' <> '0' then format(', Failed %s',event.detail->>'failed') else '' end
                 when j.kind='metadata_lookup' and event.job_id is not null then format('Matched %s, Ambiguous %s, Unmatched %s',
                 event.detail->>'matched',event.detail->>'ambiguous',event.detail->>'unmatched')
                 || case when event.detail->>'failed' <> '0' then format(', Failed %s',event.detail->>'failed') else '' end

@@ -51,6 +51,7 @@ from trackledger.persistence.engine import (
     session_scope,
 )
 from trackledger.persistence.enrichment import (
+    MetadataAlbum,
     MetadataCandidate,
     MetadataLookupItem,
     MetadataResult,
@@ -126,6 +127,7 @@ __all__ = [
     "KeeperRecommendation",
     "Library",
     "LibraryOperation",
+    "MetadataAlbum",
     "MetadataCandidate",
     "MetadataLookupItem",
     "MetadataResult",

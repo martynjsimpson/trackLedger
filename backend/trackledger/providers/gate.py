@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import random
 import time
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import TYPE_CHECKING
 
 from sqlalchemy import delete, func, select, text
@@ -140,6 +140,23 @@ class Gate:
 
     def search(self, query: str) -> Reply:
         return self.ask(self._provider.search_request(query))
+
+    def releases(self, recording_id: str, offset: int) -> Reply:
+        return self.ask(self._provider.releases_request(recording_id, offset))
+
+    def release(self, release_id: str) -> Reply:
+        return self.ask(self._provider.release_request(release_id))
+
+    def forget_releases(self, recording_id: str, offsets: list[int]) -> None:
+        """Drop cached pages that did not add up, so that they are asked for again."""
+        requests = [_key(self._provider.releases_request(recording_id, o)) for o in offsets]
+        with self._factory.begin() as session:
+            session.execute(
+                delete(ProviderCache).where(
+                    ProviderCache.provider == self._provider.key,
+                    ProviderCache.request.in_(requests),
+                )
+            )
 
     def ask(self, request: str) -> Reply:
         """The cached answer, or a new one: found, no match or permanent.
@@ -283,12 +300,16 @@ class Gate:
                 Outcome(row.outcome),
                 [Recording(**item) for item in row.recordings],
                 fetched_at=row.fetched_at,
+                releases=row.releases or [],
+                release_count=row.release_count,
             )
 
     def _store(self, request: str, reply: Reply) -> Reply:
         values = {
             "outcome": reply.outcome.value,
             "recordings": [asdict(recording) for recording in reply.recordings],
+            "releases": reply.releases or None,
+            "release_count": reply.release_count,
             "fetched_at": func.now(),
             "expires_at": func.now() + func.make_interval(0, 0, 0, self._days[reply.outcome]),
         }
@@ -301,7 +322,7 @@ class Gate:
                     index_elements=["provider", "request"], set_=values
                 ).returning(ProviderCache.fetched_at)
             ).scalar_one()
-        return Reply(reply.outcome, reply.recordings, fetched_at=fetched_at)
+        return replace(reply, fetched_at=fetched_at)
 
 
 def _key(request: str) -> str:

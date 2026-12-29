@@ -221,7 +221,7 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
           <MetadataPage
             key={JSON.stringify(filters)}
             initialFile={typeof filters.file === 'string' ? filters.file : null}
-            onOpenProposals={() => open('proposals')}
+            onOpenProposals={(proposal) => open('proposals', proposal ? { proposal } : {})}
           />
         )}
         {page === 'jobs' && <JobsPage />}

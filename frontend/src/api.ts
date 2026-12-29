@@ -214,19 +214,25 @@ export interface MetadataSummary {
     done: number | null;
     total: number | null;
     stage: string | null;
+    question?: LookupQuestion;
   } | null;
 }
 
-export type LookupRequest =
+export type LookupQuestion = 'recording' | 'album';
+
+export type LookupRequest = { question?: LookupQuestion } & (
   | { scope: 'file'; file_id: string }
   | { scope: 'filter'; filter: CatalogueFilter }
-  | { scope: 'state'; state: MetadataState };
+  | { scope: 'state'; state: MetadataState | AlbumState }
+);
 
 export interface LookupPreview {
   files: number;
   skipped: number;
   questions: number;
   seconds: number;
+  /** Album lookups only: tracks that need no request. */
+  no_request: number;
 }
 
 export interface MetadataFile {
@@ -338,7 +344,9 @@ export type MetadataAnswer =
   | { answer: 'reject'; recording_id: string }
   | { answer: 'none' }
   | { answer: 'value'; field: TagField; value: string }
-  | { answer: 'lock'; field: TagField };
+  | { answer: 'lock'; field: TagField }
+  | { answer: 'album'; release_id: string }
+  | { answer: 'no_album' };
 
 export interface AcceptPreview {
   id: string;
@@ -363,6 +371,93 @@ export interface AcceptPreviewPage {
   }[];
 }
 
+// -- albums (0.5.2) ----------------------------------------------------------
+
+export type AlbumState =
+  | 'to_find'
+  | 'clear'
+  | 'review'
+  | 'unresolved'
+  | 'copy_offers'
+  | 'chosen'
+  | 'left_blank'
+  | 'has_album'
+  | 'needs_another_look'
+  | 'out_of_date';
+
+export type ReleaseField = 'album' | 'album_artist' | 'year' | 'track_number' | 'disc_number';
+
+export interface Release {
+  release_id: string;
+  title: string;
+  credit: string | null;
+  date: string | null;
+  country: string | null;
+  format: string | null;
+  status: string | null;
+  primary_type: string | null;
+  secondary_types: string[];
+  disc: number | null;
+  track: number | null;
+  url: string;
+  /** What choosing it would put in each field; null where that is not known. */
+  offer: Record<ReleaseField, { value: string | null; compared: MatchOffer['compared'] | null }>;
+}
+
+export interface AlbumSummary {
+  counts: Record<AlbumState, number>;
+}
+
+export interface AlbumRow {
+  file_id: string;
+  relative_path: string;
+  artist: string | null;
+  title: string | null;
+  album: string | null;
+  state: AlbumState;
+  reason_text: string | null;
+  suggestion: Release | null;
+  /** Set only when a copy offers the album. */
+  proposal_id: string | null;
+}
+
+export interface AlbumPage {
+  total: number;
+  page: number;
+  pages: number;
+  files: AlbumRow[];
+}
+
+export interface AlbumDetail {
+  state: AlbumState;
+  reason_text: string | null;
+  suggestion: Release | null;
+  alternatives: Release[];
+  release_count: number;
+  proposal_id: string | null;
+  answer: {
+    id: string;
+    answer: 'album' | 'no_album';
+    release: Release | null;
+    decided_at: string;
+    needs_look: boolean;
+  } | null;
+}
+
+export interface AlbumPreviewPage {
+  total: number;
+  page: number;
+  pages: number;
+  items: {
+    file_id: string;
+    relative_path: string;
+    artist: string | null;
+    title: string | null;
+    album: string | null;
+    release: Release;
+  }[];
+}
+
 export interface MetadataDetail {
   revision_id: string | null;
   answers: MetadataAnswers;
@@ -374,6 +469,7 @@ export interface MetadataDetail {
   current: Record<TagField, string | null> & { duration_seconds: number | null };
   asked: { artist: string | null; title: string | null; duration_seconds: number | null } | null;
   candidates: MetadataCandidate[];
+  album: AlbumDetail | null;
 }
 
 /** Which state of the catalogue is shown: what is on disk, or a projection. */
@@ -1042,7 +1138,7 @@ export interface PreviousDecision extends ProposalDecision {
 }
 
 export interface ProposalDetail extends Proposal {
-  evidence?: { match?: { url: string } };
+  evidence?: { match?: { url: string; release?: { title: string; url: string } } };
   predecessors: RelatedProposal[];
   successors: RelatedProposal[];
   conflicts: { kind: string; key: string; message: string; competing: CompetingProposal[] }[];
@@ -1367,13 +1463,22 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ revision_id: revisionId }),
     }),
-  previewAccept: (search: string, respell: MatchField[]) =>
+  albumSummary: () => request<AlbumSummary>('/metadata/albums/summary'),
+  albums: (filter: { state: AlbumState; search: string; page: number; page_size: number }) =>
+    request<AlbumPage>(`/metadata/albums${query(filter)}`),
+  previewAccept: (search: string, respell: MatchField[], kind: 'match' | 'album' = 'match') =>
     request<AcceptPreview>('/metadata/accept-previews', {
       method: 'POST',
-      body: JSON.stringify({ search: search || undefined, respell }),
+      body: JSON.stringify(
+        kind === 'album'
+          ? { kind, search: search || undefined }
+          : { search: search || undefined, respell },
+      ),
     }),
   acceptPreviewItems: (id: string, page: number) =>
     request<AcceptPreviewPage>(`/metadata/accept-previews/${id}/items${query({ page })}`),
+  albumPreviewItems: (id: string, page: number) =>
+    request<AlbumPreviewPage>(`/metadata/accept-previews/${id}/items${query({ page })}`),
   confirmAccept: (id: string, expectedCount: number) =>
     request<BulkResult>(`/metadata/accept-previews/${id}/confirm`, {
       method: 'POST',
