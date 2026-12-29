@@ -839,33 +839,6 @@ items:
     evidence: docs/PRD.md §5.6 EXEC-01; docs/adr/0052
     done_in: []
 
-  - id: WORK-061
-    source_request: null
-    source_release: v0.4.4
-    title: Make job and scan records say only what happened
-    type: bug
-    capability: Job operations
-    status: ready
-    priority: medium
-    confidence: high
-    summary: >-
-      Small untruths found in 0.4.4. Stopping a worker during a scan or analysis, as every upgrade does,
-      records the job as succeeded although it stopped early; a simulation stays running until its lease
-      expires. A failed or cancelled scan's counts include up to 49 files that were rolled back. A
-      completed scan that finds no files still reads "No scan has finished yet". Error text with an
-      unquoted path outside the library keeps the words after a space in its last part.
-    acceptance:
-      - A job stopped by a worker shutdown is never recorded as succeeded, and says it was interrupted. Shown by a real SIGTERM for a scan, an analysis and a simulation.
-      - A scan's counts match what was saved, whatever way it ended.
-      - An empty library that has been scanned says so on the Overview.
-      - No part of a path outside the library survives in shown error text.
-      - make verify passes.
-    remaining: Whole item; nothing built.
-    dependencies: []
-    suggested_agents: [backend-developer, test-engineer]
-    evidence: 0.4.4 release findings
-    done_in: []
-
   - id: WORK-062
     source_request: REQ-007
     source_release: v0.4.5
@@ -918,90 +891,6 @@ items:
   # 0.5 Metadata (REQ-009), refined once WORK-018 reported. Intended order:
   # 064-066, 067-068, 069-070, 071, 072, 073, 074.
   # -------------------------------------------------------------------------
-
-  - id: WORK-064
-    source_request: REQ-009
-    source_release: null
-    title: Ask MusicBrainz politely, and remember the answers
-    type: feature
-    capability: Metadata
-    status: ready
-    priority: high
-    confidence: medium
-    summary: >-
-      The provider foundation: an adapter contract, a MusicBrainz adapter, one shared rate limit,
-      and a cache of answers with an expiry and their origin. Off until the owner turns it on,
-      because it sends tag text to an outside service.
-    acceptance:
-      - A provider adapter contract returns typed results and typed outcomes - transient, throttled, permanent, authentication and no match. MusicBrainz is its first implementation, with search by text and lookup by recording ID and by ISRC.
-      - Lookups are off by default. The owner turns MusicBrainz on in the application after being told what is sent and to whom, and can turn it off again, which stops further requests.
-      - At most one request a second leaves the deployment, however many workers run and across restarts. Verified by a concurrency test.
-      - Requests carry a User-Agent naming TrackLedger, its running version and the project URL. No path, raw filename or audio is ever sent; a test asserts what a request contains.
-      - Retry-After is a minimum, followed by exponential backoff with jitter inside a retry budget. 429, 503, timeouts and connection failures are never cached as "no match".
-      - Successful and empty answers are cached with provider, request, time and expiry; both lifetimes are configurable. An expired answer is fetched again only when next needed.
-      - Provider tags, genres, ratings and annotations are never requested.
-      - Only the allowed provider host is contacted over HTTPS, redirects elsewhere are refused, and response size is bounded.
-      - docs/PROVIDERS.md records what is sent, the terms and the licence, and NOTICE points to it.
-      - Schema changes round-trip with no model drift. make verify passes, and no automated test contacts a live provider.
-    remaining: Whole item; nothing built.
-    dependencies: []
-    suggested_agents: [principal-architect, backend-developer, devops-engineer, test-engineer]
-    evidence: docs/PRD.md §5.3 META-01, META-06, §7; docs/spikes/WORK-018.md R1, R5, R6, R7, R11, R12, R14
-    done_in: []
-
-  - id: WORK-065
-    source_request: REQ-009
-    source_release: null
-    title: Look up the library and keep every possible match with its reasons
-    type: feature
-    capability: Metadata
-    status: ready
-    priority: high
-    confidence: medium
-    summary: >-
-      A resumable job that looks up tracks one at a time and stores ranked candidates with the
-      evidence for and against each. It names a match only when the evidence is strong and nothing
-      competes; anything else is ambiguous or unmatched, and says so.
-    acceptance:
-      - The owner starts a lookup for one file, a catalogue filter or everything not yet looked up, and sees how many tracks and roughly how long before it starts.
-      - Existing identifiers in the file are used first, then artist, title and duration. Approved tag values are used where there are any, and files approved for removal are skipped (PLAN-06).
-      - Files needing the same question share one lookup.
-      - The job survives a restart without repeating finished lookups, can be cancelled, and does not hold up scans or analyses. A provider outage leaves the remaining tracks pending, never unmatched.
-      - Each candidate keeps recording ID, title, version, artist credit, duration, ISRCs, releases seen, source and time. Recording matches and release matches are separate.
-      - Every candidate says what agreed and disagreed on artist, title, version and duration. The provider search score is never used as confidence.
-      - A different mix, edit, live or language version is never reported as a confident match. Two comparable candidates give ambiguous.
-      - A changed file or approved tag marks its result as out of date.
-      - Tests cover ambiguous recordings, different edits, conflicting credits, no match, 429, 503 and expired cache. It works on a read-only mount and changes no music file. make verify passes, and no automated test contacts a live provider.
-    remaining: Whole item; nothing built.
-    dependencies: [WORK-064]
-    suggested_agents: [principal-architect, backend-developer, test-engineer]
-    evidence: docs/PRD.md §5.3 META-01, META-02, META-03, META-06, §5.5 PLAN-06; docs/spikes/WORK-018.md R5, R8
-    done_in: []
-
-  - id: WORK-066
-    source_request: REQ-009
-    source_release: null
-    title: A Metadata page that shows what was found and why
-    type: feature
-    capability: Metadata
-    status: ready
-    priority: high
-    confidence: medium
-    summary: >-
-      The first version of the metadata workspace: turn MusicBrainz on, start a lookup, and see each
-      track beside the candidates found for it.
-    acceptance:
-      - A Metadata page appears in navigation. Before it is turned on it explains what lookups send and offers to turn them on.
-      - It shows counts for matched, ambiguous, unmatched, out of date and not looked up, each opening its own list, and progress for a running lookup with a way to stop it.
-      - Opening a track shows its current values beside each candidate, with what agreed, what did not, the source and a link to it, and lets the owner play the file.
-      - The file detail panel in the Catalogue shows the same match summary.
-      - It says plainly that nothing can be applied yet, and offers no control that does nothing.
-      - Lists are paginated on the server and answer within a second at p95 with 50,000 files. make verify passes, and no automated test contacts a live provider.
-    remaining: Whole item; nothing built.
-    dependencies: [WORK-065]
-    suggested_agents: [frontend-developer, backend-developer, test-engineer]
-    evidence: docs/PRD.md §5.3 META-03, META-11, §6; docs/spikes/WORK-018.md R11, R12
-    done_in: []
 
   - id: WORK-067
     source_request: REQ-009
@@ -1189,4 +1078,25 @@ items:
     dependencies: [WORK-068]
     suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
     evidence: docs/PRD.md §5.3 META-05, META-11, META-12
+    done_in: []
+
+  - id: WORK-075
+    source_request: null
+    source_release: v0.5.0
+    title: Open the count cards from the keyboard
+    type: bug
+    capability: UI foundations
+    status: ready
+    priority: medium
+    confidence: high
+    summary: >-
+      The count cards on Overview and Metadata open their list on a click, but cannot be reached or
+      opened from the keyboard, unlike every other control.
+    acceptance:
+      - A count that opens a list can be reached with Tab and opened with Enter, with a visible focus outline; a count that opens nothing is not a control.
+      - make verify passes.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [frontend-developer]
+    evidence: frontend/src/components/MetricCard.tsx; 0.5.0 audit
     done_in: []

@@ -19,7 +19,9 @@ from trackledger.catalogue.text import column_limit
 from trackledger.persistence.analysis import KeeperOutcome, ReviewDisposition
 from trackledger.persistence.catalogue import FileKind, FileState, FileTags
 from trackledger.persistence.planning import ActionBasis, ActionType, EvidenceClass
+from trackledger.planning.answers import Answers, answer_proposals
 from trackledger.planning.canonical import canonical_json, digest
+from trackledger.planning.proposal import ACTION_NAMESPACE, EVALUATOR_VERSION, ProposedAction
 
 __all__ = [
     "ACTION_NAMESPACE",
@@ -38,13 +40,10 @@ __all__ = [
     "evidence_fingerprint",
 ]
 
-#: Bump whenever code changes a conclusion without a rule change (ADR-0029).
-EVALUATOR_VERSION: Final = "2"
-
-#: Never change: every proposal id is derived under it.
-ACTION_NAMESPACE: Final = UUID("5b0e6f1a-8c3d-4f7e-9a52-1d6c4e2b7a90")
-
 ARTWORK = "artwork"
+_SKIPS_A_VALUE: Final = frozenset(
+    {"value_may_be_truncated", "field_locked", "accepted_suggestion_overruled"}
+)
 _FRONT_COVER = 3
 _STRENGTH: Final = tuple(EvidenceClass)
 
@@ -130,6 +129,8 @@ class Unit:
     distinct: tuple[tuple[UUID, UUID], ...] = ()
     decisions: tuple[Decision, ...] = ()
     suggestions: tuple[Suggestion, ...] = ()
+    #: Keyed by file id. Deliberately not part of the fingerprint (ADR-0060).
+    answers: Mapping[UUID, Answers] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,27 +142,6 @@ class Rules:
     eligibility: Mapping[str, Any]
     ranking: Mapping[str, Any]
     metadata: Mapping[str, Any]
-
-
-@dataclass(frozen=True, slots=True)
-class ProposedAction:
-    id: UUID
-    action_key: str
-    type: str
-    facet: str
-    target_file_id: UUID
-    target_revision_id: UUID
-    counterpart_file_id: UUID
-    counterpart_revision_id: UUID
-    parameters: dict[str, Any]
-    changes: list[dict[str, Any]]
-    basis: str
-    evidence_class: str
-    evidence_fingerprint: str
-    evidence: dict[str, Any]
-    reasons: list[dict[str, str]]
-    #: Ids of proposals that must be decided, and completed, before this one.
-    depends_on: tuple[UUID, ...] = ()
 
 
 @dataclass(slots=True)
@@ -467,19 +447,11 @@ def _survivor_reason(retained: Member, unkept: str, chosen: list[Member]) -> dic
                 "copy that would remain, not a recommendation."
             ),
         }
-    if unkept == "no_surviving_copy":
-        return {
-            "code": "surviving_copy_kept_elsewhere",
-            "message": (
-                f"You marked every playable copy here as unwanted, but kept {path} in another "
-                "group, so it remains."
-            ),
-        }
     return {
-        "code": "surviving_copy_quality_undecided",
+        "code": "surviving_copy_kept_elsewhere",
         "message": (
-            f"{path} is a surviving copy, not a recommendation: the rules could not tell which "
-            "copy has the better audio."
+            f"You marked every playable copy here as unwanted, but kept {path} in another "
+            "group, so it remains."
         ),
     }
 
@@ -565,9 +537,12 @@ def _may_be_truncated(name: str, value: str) -> bool:
     return limit is not None and len(value) >= limit - 1
 
 
-def _contradicts(keeper: Member, donor: Member, release_fields: list[str]) -> bool:
+def _contradicts(
+    keeper: Member, donor: Member, release_fields: list[str], typed: Mapping[str, str]
+) -> bool:
+    """A value the owner typed stands for what the kept copy says."""
     return any(
-        (mine := _value(keeper, name)) is not None
+        (mine := typed.get(name) or _value(keeper, name)) is not None
         and (theirs := _value(donor, name)) is not None
         and mine != theirs
         for name in release_fields
@@ -590,7 +565,10 @@ class _Metadata:
         rules: Rules,
         suggestions: tuple[Suggestion, ...],
         hold: list[str],
+        answers: Answers | None,
     ) -> None:
+        self.typed: Mapping[str, str] = {} if answers is None else answers.typed
+        self.locked: frozenset[str] = frozenset() if answers is None else answers.locked
         self.group = group
         self.keeper = keeper
         self.why = why
@@ -615,6 +593,15 @@ class _Metadata:
             and s.proposed is not None
         ]
         self.truncated: set[tuple[UUID, str]] = set()
+        overruled = {
+            (s.field, s.proposed)
+            for s, _donor in self.accepted
+            if s.field in self.locked or self.typed.get(s.field, s.proposed) != s.proposed
+        }
+        self.accepted = [
+            (s, donor) for s, donor in self.accepted if (s.field, s.proposed) not in overruled
+        ]
+        hold += ["accepted_suggestion_overruled"] * len(overruled)
 
     def _usable(self, donor: Member, name: str, value: str) -> bool:
         if (name, value) in self.declined:
@@ -696,6 +683,13 @@ class _Metadata:
                 if len(values) > self.most:
                     self.hold.append("too_many_competing_values")
                     continue
+            if name in self.typed:
+                # A copy offering exactly what was typed keeps its proposal and approval.
+                wanted = self.typed[name]
+                values = {wanted: values[wanted]} if wanted in values else {}
+            elif name in self.locked and values:
+                self.hold.append("field_locked")
+                continue
             drafts += [
                 self._draft(
                     ActionType.SET_TAG_FIELDS,
@@ -709,6 +703,15 @@ class _Metadata:
         return drafts
 
     def release(self) -> list[_Draft]:
+        drafts = []
+        for draft in self._release():
+            if any(change["field"] in self.locked for change in draft.changes):
+                self.hold.append("field_locked")
+            else:
+                drafts.append(draft)
+        return drafts
+
+    def _release(self) -> list[_Draft]:
         """Release fields move together, from copies that agree (ADR-0031)."""
         accepted = {name: self._accepted_values(name) for name in self.release_fields}
         accepted = {name: values for name, values in accepted.items() if values}
@@ -748,7 +751,7 @@ class _Metadata:
         albums: dict[str, list[Member]] = {}
         alone: list[list[Member]] = []
         for donor in self.donors:
-            if _contradicts(self.keeper, donor, self.release_fields):
+            if _contradicts(self.keeper, donor, self.release_fields, self.typed):
                 continue
             album = _value(donor, "album")
             if album is None:
@@ -817,7 +820,7 @@ class _Metadata:
             basis = ActionBasis.POLICY
             holders: dict[str, list[Member]] = {}
             for donor in self.donors:
-                if _contradicts(self.keeper, donor, self.release_fields):
+                if _contradicts(self.keeper, donor, self.release_fields, self.typed):
                     continue
                 for image in donor.artwork:
                     if (ARTWORK, image.sha256) not in self.declined:
@@ -864,6 +867,16 @@ def _count_unused_acceptances(
             if any(m.candidate.revision_id == s.target_revision_id for m in group.members)
         ]
         if not holding:
+            # Its file is here at a later revision, or is no longer a copy.
+            changed = any(
+                m.candidate.file_id == s.target_file_id for group in sets for m in group.members
+            )
+            code = (
+                "accepted_answer_needs_another_look"
+                if changed
+                else "accepted_suggestion_not_copies"
+            )
+            result.held.append((code, f"file:{s.target_file_id}"))
             continue
         kept = [
             group
@@ -964,6 +977,7 @@ def _finalise(draft: _Draft, rules: Rules, fingerprint: str) -> ProposedAction:
         evidence_fingerprint=fingerprint,
         evidence=evidence,
         reasons=[{"code": code, "message": message} for code, message in draft.reasons],
+        policy_ids=rules.policy_ids,
     )
 
 
@@ -979,6 +993,30 @@ def _with_dependencies(actions: list[ProposedAction]) -> list[ProposedAction]:
         else a
         for a in actions
     ]
+
+
+def _from_answers(
+    unit: Unit, rules: Rules, drafts: list[_Draft], result: UnitResult
+) -> list[ProposedAction]:
+    actions = []
+    for file_id, answers in sorted(unit.answers.items()):
+        mine = [d for d in drafts if d.target.candidate.file_id == file_id]
+        proposals, held = answer_proposals(
+            answers,
+            library_id=rules.library_id,
+            # The metadata preference is the last of the governing sets.
+            policy_id=rules.policy_ids[-1],
+            already={
+                (change["field"], change["after"])
+                for draft in mine
+                if draft.type is not ActionType.QUARANTINE_FILE
+                for change in draft.changes
+            },
+            being_removed=any(d.type is ActionType.QUARANTINE_FILE for d in mine),
+        )
+        actions += proposals
+        result.held += [(code, f"file:{file_id}") for code in held]
+    return actions
 
 
 def evaluate_unit(unit: Unit, rules: Rules) -> UnitResult:
@@ -1011,15 +1049,24 @@ def evaluate_unit(unit: Unit, rules: Rules) -> UnitResult:
                 _owner_keepers(unit, group),
             )
             if keeper is not None and why is not None:
-                metadata = _Metadata(group, keeper, why, rules, unit.suggestions, hold)
+                metadata = _Metadata(
+                    group,
+                    keeper,
+                    why,
+                    rules,
+                    unit.suggestions,
+                    hold,
+                    unit.answers.get(keeper.candidate.file_id),
+                )
                 drafts += metadata.recording() + metadata.release() + metadata.artwork()
         keepers.append(keeper)
-        # A truncated value is a skipped value, not a held set.
-        if any(code != "value_may_be_truncated" for code in hold):
+        # These skip a value and do not hold the set.
+        if any(code not in _SKIPS_A_VALUE for code in hold):
             result.sets_held += 1
-        # Truncated values are counted one each; every other reason once per set.
-        reasons = [c for c in dict.fromkeys(hold) if c != "value_may_be_truncated"]
-        reasons += [c for c in hold if c == "value_may_be_truncated"]
+        # Counted one each; every other reason once per set.
+        each = ("value_may_be_truncated", "accepted_suggestion_overruled")
+        reasons = [c for c in dict.fromkeys(hold) if c not in each]
+        reasons += [c for c in hold if c in each]
         result.held += [(code, group.keys[0]) for code in reasons]
 
     _count_unused_acceptances(unit, sets, keepers, result)
@@ -1035,6 +1082,8 @@ def evaluate_unit(unit: Unit, rules: Rules) -> UnitResult:
     actions: dict[UUID, ProposedAction] = {}
     for draft in merged.values():
         action = _finalise(draft, rules, fingerprint)
+        actions.setdefault(action.id, action)
+    for action in _from_answers(unit, rules, list(merged.values()), result):
         actions.setdefault(action.id, action)
     result.actions = _with_dependencies(sorted(actions.values(), key=lambda a: str(a.id)))
     return result

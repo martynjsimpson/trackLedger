@@ -367,6 +367,8 @@ def preview_items(
                 func.array_agg(counterpart.relative_path).label("counterparts"),
                 func.count().label("count"),
             )
+            # A proposal from an answer belongs to no group of copies.
+            .where(Action.evidence.has_key("group_keys"))
             .group_by(group_keys)
             .order_by(func.min(item.position))
         )

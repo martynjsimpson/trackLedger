@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import {
-  Alert, Badge, Button, Card, Drawer, Group, List, Loader, SimpleGrid, Stack, Text, Title,
+  Alert, Anchor, Badge, Button, Card, Drawer, Group, List, Loader, SimpleGrid, Stack, Text, Title,
 } from '@mantine/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, wasRefused, type CompetingProposal, type ProposalDetail, type ProposalFile, type Verdict } from '../api';
@@ -103,6 +103,10 @@ function Body({
       !(row.decision === 'approved' && row.applies),
   );
   const waiting = verdict === 'approved' && data.waiting_count > 0;
+
+  // A typed value or an accepted match comes from no other file.
+  const oneFile = data.counterpart.file_id === data.target.file_id;
+  const source = data.evidence?.match?.url;
 
   return (
     <Stack gap="lg">
@@ -313,21 +317,32 @@ function Body({
           ))}
         </List>
         <Text size="sm">
-          Evidence: {EVIDENCE_LABEL[data.evidence_class]}. Confidence that both hold the same
-          recording: {CONFIDENCE_LABEL[data.confidence]}.
+          Evidence: {EVIDENCE_LABEL[data.evidence_class]}.
+          {!oneFile &&
+            ` Confidence that both hold the same recording: ${CONFIDENCE_LABEL[data.confidence]}.`}
         </Text>
+        {source && (
+          <Text size="sm">
+            Source:{' '}
+            <Anchor inherit href={source} target="_blank" rel="noreferrer noopener">
+              MusicBrainz
+            </Anchor>
+          </Text>
+        )}
       </Section>
 
-      <Section title="The two files">
-        <SimpleGrid cols={{ base: 1, sm: 2 }}>
+      <Section title={oneFile ? 'The file' : 'The two files'}>
+        <SimpleGrid cols={{ base: 1, sm: oneFile ? 1 : 2 }}>
           <FileCard
             label={data.type === 'quarantine_file' ? 'Would be set aside' : 'Would be changed'}
             file={data.target}
           />
-          <FileCard
-            label={data.type === 'quarantine_file' ? 'Would be kept' : 'Taken from'}
-            file={data.counterpart}
-          />
+          {!oneFile && (
+            <FileCard
+              label={data.type === 'quarantine_file' ? 'Would be kept' : 'Taken from'}
+              file={data.counterpart}
+            />
+          )}
         </SimpleGrid>
       </Section>
 

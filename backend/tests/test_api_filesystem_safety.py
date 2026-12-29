@@ -76,6 +76,11 @@ MUTATING_ROUTES: dict[tuple[str, str], str] = {
     ("PUT", "/metadata/providers/{provider}"): "records the owner's consent; database only",
     ("POST", "/metadata/lookups/preview"): "read-only computation",
     ("POST", "/metadata/lookups"): "enqueues a lookup job; reads the database, asks a provider",
+    ("POST", "/metadata/files/{file_id}/answers"): "records the owner's answer; database only",
+    ("POST", "/metadata/files/{file_id}/answers/{answer_id}/undo"): "withdraws an answer",
+    ("POST", "/metadata/files/{file_id}/answers/{answer_id}/still-right"): "repeats an answer",
+    ("POST", "/metadata/accept-previews"): "stores a preview; database only",
+    ("POST", "/metadata/accept-previews/{preview_id}/confirm"): "records answers; database only",
 }
 
 _STATE_CHANGING = {"POST", "PUT", "PATCH", "DELETE"}

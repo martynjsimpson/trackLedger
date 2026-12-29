@@ -469,6 +469,9 @@ Each track ends up in one of these lists, and shows what agreed and what did not
 - **Unmatched**: nothing fits, or the file has no artist or title to ask about.
 - **Out of date**: the file or an approved change is newer than the result.
 
+You can then accept a match, reject it, type a value or lock a field, and undo any of it. Answers become
+proposals at the next simulation. Accepting a match fills blanks, and replaces a value only if you say so.
+
 ## Local development
 
 ### Prerequisites

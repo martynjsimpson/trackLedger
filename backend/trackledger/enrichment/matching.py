@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from rapidfuzz import fuzz
 
-from trackledger.analysis.text import extract_version_tokens, normalise_for_matching
+from trackledger.analysis.text import extract_version_tokens, letter_marks, normalise_for_matching
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -28,6 +28,7 @@ __all__ = [
     "FileFacts",
     "candidate_version",
     "compare",
+    "credit",
     "judge",
     "split_title",
     "status_of",
@@ -38,7 +39,7 @@ __all__ = [
 
 #: Raise when a change here could change a stored result; results made by an
 #: older version then show as out of date.
-RULES_VERSION: Final = 1
+RULES_VERSION: Final = 2
 MAX_CANDIDATES: Final = 10
 
 JOINING_WORDS: Final = frozenset(
@@ -187,7 +188,10 @@ def _title(file: FileFacts, recording: Recording) -> str:
     mine, theirs = normalise_for_matching(core), normalise_for_matching(their_core)
     if not mine:
         return "unknown"
-    if normalise_for_matching(file.title) == normalise_for_matching(recording.title):
+    same_letters = letter_marks(file.title) == letter_marks(recording.title)
+    if same_letters and normalise_for_matching(file.title) == normalise_for_matching(
+        recording.title
+    ):
         return "agrees"
 
     credit = [part[key] for part in recording.artist_credit for key in ("name", "artist_name")]
@@ -199,6 +203,8 @@ def _title(file: FileFacts, recording: Recording) -> str:
         close = fuzz.ratio(mine, theirs) >= _TITLE_RATIO
         same_numbers = re.findall(r"\d+", mine) == re.findall(r"\d+", theirs)
         return "partly" if close and same_numbers else "differs"
+    if letter_marks(core) != letter_marks(their_core):
+        return "partly"
     # Text set aside as a guest that the other side never mentions may be title.
     unmentioned = (
         _names(*unbracketed_guests(file.title or "")) - their_mentions
@@ -216,6 +222,11 @@ def _candidate_words(recording: Recording) -> frozenset[str]:
     if recording.video:
         words |= {"video"}
     return words
+
+
+def credit(artist_credit: Sequence[dict[str, Any]]) -> str:
+    """The artists as the recording credits them."""
+    return "".join(part["name"] + part["joinphrase"] for part in artist_credit)
 
 
 def candidate_version(recording: Recording) -> str | None:

@@ -9,6 +9,7 @@ import pytest
 
 from trackledger.analysis.keeper import KeeperCandidate
 from trackledger.persistence.planning import PolicyKind
+from trackledger.planning.answers import Answers, Match, MatchField
 from trackledger.planning.evaluate import (
     Artwork,
     Decision,
@@ -478,3 +479,137 @@ class TestIdentity:
 
         assert ids_for(member("b.mp3", disc_number="1")).isdisjoint(before)
         assert ids_for(member("b.mp3")) == before
+
+
+def from_owner(
+    target: Member,
+    *,
+    typed: dict[str, str] | None = None,
+    locked: tuple[str, ...] = (),
+    matched: dict[str, str] | None = None,
+) -> dict[uuid.UUID, Answers]:
+    match = None
+    if matched is not None:
+        fields = tuple(MatchField(name, value, True) for name, value in matched.items())
+        match = Match("musicbrainz", str(uuid.UUID(int=9)), "T", "A", "https://x", fields)
+    c = target.candidate
+    return {
+        c.file_id: Answers(
+            c.file_id,
+            c.revision_id,
+            c.relative_path,
+            c.tags,
+            typed or {},
+            frozenset(locked),
+            match,
+        )
+    }
+
+
+class TestOwnerAnswers:
+    """How the owner's answers sit beside what copies offer (ADR-0060 to 0062)."""
+
+    keeper = staticmethod(lambda: member("a.mp3", title="T"))
+    donor = staticmethod(
+        lambda: member("b.mp3", bitrate=128_000, artist="A", album="L", year="1999")
+    )
+
+    def settle(self, rules: Rules, **answers: Any) -> UnitResult:
+        keeper, donor = self.keeper(), self.donor()
+        given = unit(
+            keeper,
+            donor,
+            groups=(group(keeper, donor),),
+            decisions=(decided(keeper, "keeper"),),
+            answers=from_owner(keeper, **answers) if answers else {},
+        )
+        return evaluate_unit(given, rules)
+
+    def tags(self, result: UnitResult) -> dict[str, list[tuple[str, str]]]:
+        found: dict[str, list[tuple[str, str]]] = {}
+        for action in result.actions:
+            if action.type == TAGS:
+                for change in action.changes:
+                    found.setdefault(change["field"], []).append(
+                        (action.evidence_class, change["after"])
+                    )
+        return found
+
+    def test_a_typed_value_wins_and_the_same_value_keeps_the_copys_proposal(
+        self, rules: Rules
+    ) -> None:
+        plain = {a.facet: a.id for a in self.settle(rules).actions}
+
+        other = self.tags(self.settle(rules, typed={"artist": "B"}))
+        same = self.settle(rules, typed={"artist": "A"})
+
+        assert other["artist"] == [("owner_typed", "B")]
+        assert {a.facet: a.id for a in same.actions} == plain
+
+    def test_a_match_that_disagrees_with_a_copy_stands_beside_it_but_not_twice(
+        self, rules: Rules
+    ) -> None:
+        differs = self.tags(self.settle(rules, matched={"artist": "B"}))
+        agrees = self.tags(self.settle(rules, matched={"artist": "A"}))
+
+        assert sorted(value for _, value in differs["artist"]) == ["A", "B"]
+        assert len(agrees["artist"]) == 1
+
+    def test_a_lock_holds_back_the_whole_release_proposal(self, rules: Rules) -> None:
+        result = self.settle(rules, locked=("year",))
+
+        assert set(self.tags(result)) == {"artist"}
+        assert [code for code, _ in result.held] == ["field_locked"]
+        assert result.sets_held == 0
+
+    def test_a_match_is_held_for_a_copy_that_is_to_be_removed(self, rules: Rules) -> None:
+        keeper, donor = self.keeper(), self.donor()
+        given = unit(
+            keeper,
+            donor,
+            groups=(group(keeper, donor),),
+            decisions=(decided(keeper, "keeper"),),
+            answers=from_owner(donor, matched={"artist": "Z"}),
+        )
+
+        result = evaluate_unit(given, rules)
+
+        assert "match_on_copy_to_remove" in [code for code, _ in result.held]
+        assert ("metadata_match", "Z") not in self.tags(result).get("artist", [])
+
+    @pytest.mark.parametrize("answers", [{"typed": {"artist": "B"}}, {"locked": ("artist",)}])
+    def test_an_accepted_transfer_into_a_settled_field_is_counted_not_used(
+        self, rules: Rules, answers: dict[str, Any]
+    ) -> None:
+        keeper, donor = self.keeper(), self.donor()
+        given = unit(
+            keeper,
+            donor,
+            groups=(group(keeper, donor),),
+            decisions=(decided(keeper, "keeper"),),
+            suggestions=(answered(keeper, donor, "artist", "A"),),
+            answers=from_owner(keeper, **answers),
+        )
+
+        result = evaluate_unit(given, rules)
+
+        assert "accepted_suggestion_overruled" in [code for code, _ in result.held]
+        assert "A" not in [v for _, v in self.tags(result).get("artist", [])]
+
+    def test_an_accepted_transfer_between_files_no_longer_copies_is_counted(
+        self, rules: Rules
+    ) -> None:
+        keeper, donor = self.keeper(), self.donor()
+        stranger = member("c.mp3")
+        given = unit(
+            keeper,
+            donor,
+            stranger,
+            groups=(group(keeper, donor),),
+            decisions=(decided(keeper, "keeper"),),
+            suggestions=(answered(stranger, donor, "artist", "A"),),
+        )
+
+        result = evaluate_unit(given, rules)
+
+        assert ("accepted_suggestion_not_copies", f"file:{fid(stranger)}") in result.held

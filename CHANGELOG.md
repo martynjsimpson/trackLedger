@@ -15,6 +15,41 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+## 0.5.1 — Choose what is right, and propose it
+
+You can now answer what MusicBrainz found: accept a match, reject it, or type the value yourself. Your answers
+become proposals at the next simulation, to approve like any other. Nothing here changes a file.
+
+### Check before upgrading
+
+- **Back up the database first.** It gains three tables, and 0.5.0 will not start on it afterwards. Your
+  approvals, proposals, batch and lookup results are kept.
+- Results looked up with 0.5.0 show as out of date, because matching now tells apart letters such as カ and ガ.
+  Looking them up again mostly uses the saved answers.
+
+### Added
+
+- **Accept, Not this one and None of these** on each track, all with Undo. Accepting fills a blank artist or
+  title. It replaces a value only if you choose to.
+- **Type a value** for any of eleven fields, or **lock** a field so no change is ever proposed to it. What you
+  type beats a match and a copy.
+- **Accept many matches at once**, from an exact list you can look through first. Ambiguous tracks are never
+  included. You can also take MusicBrainz's spelling where only capitals, accents or punctuation differ.
+- **Needs another look**: if a file changes after you answered, your answer is not used until you confirm it.
+- Proposals say when they come from a match you accepted or a value you typed.
+
+### Good to know
+
+- **Accepting a match often proposes nothing.** A track found by searching already has an artist and title. It
+  records which recording the track is, which the coming album and artist releases build on.
+- Album, year and track number are not filled in from a match yet.
+- An answer pauses approved tag changes for that file until you simulate again.
+
+### Fixed
+
+- The counts on Overview and Metadata can be opened from the keyboard.
+- A simulation now counts accepted transfers it could not use because the files are no longer copies.
+
 ## 0.5.0 — Find out what your tracks are
 
 TrackLedger can now ask MusicBrainz about your tracks and show you what it found, with the reasons for and

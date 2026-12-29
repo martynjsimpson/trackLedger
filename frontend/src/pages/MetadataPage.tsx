@@ -5,6 +5,7 @@ import {
 } from '@mantine/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type LookupRequest, type MetadataState, type MetadataSummary } from '../api';
+import { AcceptDialog } from '../components/AcceptDialog';
 import { FileControls } from '../components/FileControls';
 import { LookupDialog } from '../components/LookupDialog';
 import { MetadataTrackDrawer } from '../components/MetadataTrackDrawer';
@@ -14,11 +15,17 @@ import {
 } from '../components/metadataText';
 import { filename } from '../playback/describe';
 
-/** What MusicBrainz said about the tracks. Findings only: nothing here changes a file. */
+/** What MusicBrainz said about the tracks, and the owner's answers. Nothing here changes a file. */
 
 const STATES = Object.keys(STATE_LABEL) as MetadataState[];
 
-export function MetadataPage({ initialFile = null }: { initialFile?: string | null }) {
+export function MetadataPage({
+  initialFile = null,
+  onOpenProposals,
+}: {
+  initialFile?: string | null;
+  onOpenProposals?: () => void;
+}) {
   const client = useQueryClient();
   const summary = useMetadataSummary();
   const [state, setState] = useState<MetadataState>('not_looked_up');
@@ -90,10 +97,9 @@ export function MetadataPage({ initialFile = null }: { initialFile?: string | nu
       {data && (enabled || hasResults) && (
         <>
           <Alert color="blue">
-            These are findings only. Nothing here can be applied to your files yet; choosing matches
-            comes in a later release.
+            Your answers become proposals at the next simulation. Nothing here changes a file.
           </Alert>
-          <SimpleGrid cols={{ base: 2, sm: 3, lg: 5 }} spacing="md">
+          <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="md">
             {STATES.map((key) => (
               <MetricCard
                 key={key}
@@ -123,7 +129,11 @@ export function MetadataPage({ initialFile = null }: { initialFile?: string | nu
           </Text>
         </Group>
       )}
-      <MetadataTrackDrawer fileId={open} onClose={() => setOpen(null)} />
+      <MetadataTrackDrawer
+        fileId={open}
+        onClose={() => setOpen(null)}
+        onOpenProposals={onOpenProposals}
+      />
     </Stack>
   );
 }
@@ -178,6 +188,7 @@ function Tracks({
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [lookup, setLookup] = useState<LookupRequest | null>(null);
+  const [accepting, setAccepting] = useState(false);
   const filter = { state, search, page, page_size: 50 };
   const { data, error, isPending } = useQuery({
     queryKey: ['metadata-files', filter],
@@ -217,6 +228,15 @@ function Tracks({
         }}
         maw={320}
       />
+      {state === 'matched' && data && data.total > 0 && (
+        <Group>
+          <Button onClick={() => setAccepting(true)}>
+            {data.total === 1
+              ? 'Accept this match'
+              : `Accept these ${data.total.toLocaleString()} matches`}
+          </Button>
+        </Group>
+      )}
       {error && (
         <Alert color="red" title="Could not load the tracks">
           {error.message}
@@ -284,6 +304,7 @@ function Tracks({
         </>
       )}
       <LookupDialog request={lookup} onClose={() => setLookup(null)} />
+      <AcceptDialog search={accepting ? search : null} onClose={() => setAccepting(false)} />
     </Stack>
   );
 }

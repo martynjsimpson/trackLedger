@@ -8,6 +8,9 @@ export const STATE_LABEL: Record<MetadataState, string> = {
   matched: 'Matched',
   ambiguous: 'Ambiguous',
   unmatched: 'Unmatched',
+  accepted: 'Accepted',
+  none_right: 'None right',
+  needs_another_look: 'Needs another look',
   out_of_date: 'Out of date',
   not_looked_up: 'Not looked up',
 };
@@ -20,9 +23,17 @@ const REASONS: Record<string, string> = {
   all_differ: 'Only different versions or recordings were found',
   nothing_found: 'MusicBrainz has nothing that fits',
   missing_tags: 'The file has no artist or title to ask about',
+  all_rejected: 'Nothing fits, apart from what you rejected',
 };
 
+export const CHANGED_SINCE_ANSWER =
+  'The file has changed since you answered. Your answer is not being used.';
+
+/** Once the owner has answered, what the lookup found is no longer the reason. */
+const ANSWERED: MetadataState[] = ['accepted', 'none_right', 'needs_another_look'];
+
 export function reasonWords(state: MetadataState, reason: string | null): string {
+  if (ANSWERED.includes(state)) return '';
   const words = reason ? (REASONS[reason] ?? reason) : '';
   if (state !== 'out_of_date') return words;
   return `${words}${words ? '. ' : ''}The file or an approved change is newer than this result.`;

@@ -8,7 +8,7 @@ import {
 
 export const TYPE_LABEL: Record<ActionType, string> = {
   quarantine_file: 'Set a copy aside',
-  set_tag_fields: 'Fill in tags',
+  set_tag_fields: 'Change tags',
   set_artwork: 'Add artwork',
 };
 
@@ -18,6 +18,8 @@ export const EVIDENCE_LABEL: Record<EvidenceClass, string> = {
   decoded: 'Identical when decoded',
   owner_confirmed: 'Confirmed by you',
   rule_accepted: 'Accepted by your rules',
+  metadata_match: 'Match you accepted',
+  owner_typed: 'Typed by you',
 };
 
 export const CONFIDENCE_LABEL: Record<Confidence, string> = {
@@ -28,7 +30,7 @@ export const CONFIDENCE_LABEL: Record<Confidence, string> = {
 
 export const CONFIDENCE_CLASSES: Record<Confidence, EvidenceClass[]> = {
   proven: ['bytes', 'payload', 'decoded'],
-  confirmed: ['owner_confirmed'],
+  confirmed: ['owner_confirmed', 'metadata_match', 'owner_typed'],
   rule_accepted: ['rule_accepted'],
 };
 

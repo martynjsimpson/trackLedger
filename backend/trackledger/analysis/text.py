@@ -52,6 +52,7 @@ __all__ = [
     "block_keys",
     "compare",
     "extract_version_tokens",
+    "letter_marks",
     "normalise_for_matching",
     "profile_for",
 ]
@@ -129,6 +130,22 @@ def normalise_for_matching(value: str | None) -> str:
     stripped = "".join(char for char in decomposed if not unicodedata.combining(char))
     spaced = _SEPARATORS.sub(" ", stripped)
     return " ".join(spaced.split()).casefold()
+
+
+def letter_marks(value: str | None) -> list[str]:
+    """The marks :func:`normalise_for_matching` drops that make a different letter.
+
+    An accent on a Latin letter is spelling. Elsewhere it is not: カ and ガ, or и and й,
+    are different letters.
+    """
+    kept: list[str] = []
+    base = ""
+    for char in unicodedata.normalize("NFKD", value or ""):
+        if not unicodedata.combining(char):
+            base = char
+        elif not unicodedata.name(base or " ", "").startswith("LATIN"):
+            kept.append(base.casefold() + char)
+    return kept
 
 
 def extract_version_tokens(*values: str | None) -> frozenset[str]:

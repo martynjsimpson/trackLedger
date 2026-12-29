@@ -26,6 +26,7 @@ from trackledger.persistence.analysis import (
     ReviewDecision,
 )
 from trackledger.persistence.catalogue import File, FileState, ScanRun
+from trackledger.persistence.enrichment import MetadataDecision
 from trackledger.persistence.library import resolve_library
 from trackledger.persistence.models import Job, JobKind, JobState
 from trackledger.persistence.planning import (
@@ -66,7 +67,7 @@ from trackledger.planning.decisions import (
 from trackledger.planning.evaluate import EVALUATOR_VERSION
 from trackledger.planning.policies import current_policies
 from trackledger.planning.stages import Stage
-from trackledger.planning.validity import BLOCKED_MEANING, Blocked, validity
+from trackledger.planning.validity import BLOCKED_MEANING, PROPOSES, Blocked, validity
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -112,6 +113,19 @@ HELD_MEANING: dict[str, str] = {
     ),
     "accepted_suggestion_source_unavailable": (
         "You accepted a transfer from a copy that is no longer alongside the kept one."
+    ),
+    "accepted_suggestion_not_copies": (
+        "You accepted a transfer between files that are no longer copies of each other."
+    ),
+    "accepted_suggestion_overruled": (
+        "You accepted a transfer into a field you have since typed or locked."
+    ),
+    "accepted_answer_needs_another_look": (
+        "You accepted or typed this for an earlier version of the file."
+    ),
+    "field_locked": "A copy could fill this, but you locked the field.",
+    "match_on_copy_to_remove": (
+        "You accepted a match for a copy that is itself proposed for removal."
     ),
 }
 
@@ -542,7 +556,7 @@ def list_actions(
 
 _TYPE_LABEL = {
     ActionType.QUARANTINE_FILE.value: "Quarantine",
-    ActionType.SET_TAG_FIELDS.value: "Fill tags",
+    ActionType.SET_TAG_FIELDS.value: "Change tags",
     ActionType.SET_ARTWORK.value: "Add artwork",
 }
 _EVIDENCE_LABEL = {
@@ -551,6 +565,8 @@ _EVIDENCE_LABEL = {
     EvidenceClass.DECODED.value: "Identical decoded audio",
     EvidenceClass.OWNER_CONFIRMED.value: "Confirmed by you",
     EvidenceClass.RULE_ACCEPTED.value: "Accepted by your rules",
+    EvidenceClass.METADATA_MATCH.value: "Match you accepted",
+    EvidenceClass.OWNER_TYPED.value: "Typed by you",
 }
 _STATUS_LABEL = {
     "undecided": "Undecided",
@@ -707,6 +723,11 @@ def inputs_changed(session: Session, library_id: uuid.UUID, run: SimulationRun) 
         or any_row(
             InheritanceSuggestion.library_id == library_id,
             InheritanceSuggestion.decided_at > since,
+        )
+        or any_row(
+            MetadataDecision.library_id == library_id,
+            PROPOSES,
+            or_(MetadataDecision.decided_at > since, MetadataDecision.revoked_at > since),
         )
     ):
         changed.append("decisions")

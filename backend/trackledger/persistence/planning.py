@@ -114,6 +114,9 @@ class EvidenceClass(StrEnum):
     DECODED = "decoded"
     OWNER_CONFIRMED = "owner_confirmed"
     RULE_ACCEPTED = "rule_accepted"
+    #: From the owner's answers about one file, not from copies (ADR-0060).
+    METADATA_MATCH = "metadata_match"
+    OWNER_TYPED = "owner_typed"
 
 
 class Verdict(StrEnum):

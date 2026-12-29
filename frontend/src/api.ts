@@ -186,7 +186,15 @@ export interface FileDetail extends CatalogueFile {
 
 // -- metadata lookups (0.5) --------------------------------------------------
 
-export type MetadataState = 'matched' | 'ambiguous' | 'unmatched' | 'out_of_date' | 'not_looked_up';
+export type MetadataState =
+  | 'matched'
+  | 'ambiguous'
+  | 'unmatched'
+  | 'accepted'
+  | 'none_right'
+  | 'needs_another_look'
+  | 'out_of_date'
+  | 'not_looked_up';
 export type MetadataStatus = 'matched' | 'ambiguous' | 'unmatched';
 
 export interface MetadataProvider {
@@ -273,20 +281,97 @@ export interface MetadataCandidate {
   comparison: Record<'artist' | 'title' | 'version' | 'duration', Agreement>;
   fetched_at: string;
   url: string;
+  artist_credit?: { name: string; joinphrase: string }[];
+  rejected: boolean;
+  /** What accepting would offer for the two fields a match can set. */
+  offer: Record<MatchField, MatchOffer>;
+}
+
+export type MatchField = 'artist' | 'title';
+
+export interface MatchOffer {
+  value: string;
+  compared: 'blank' | 'same' | 'spelling' | 'different';
+  /** What an approved change will put in the blank field. */
+  approved: string | null;
+}
+
+export type TagField =
+  | MatchField
+  | 'genre'
+  | 'bpm'
+  | 'musical_key'
+  | 'comment'
+  | 'album'
+  | 'album_artist'
+  | 'year'
+  | 'track_number'
+  | 'disc_number';
+
+export interface MetadataAnswers {
+  match: {
+    id: string;
+    /** Null: none of the candidates is right. */
+    recording_id: string | null;
+    title: string | null;
+    artist: string | null;
+    fields: { field: MatchField; value: string; replace: boolean }[];
+    decided_at: string;
+    needs_look: boolean;
+  } | null;
+  rejected: {
+    id: string;
+    recording_id: string;
+    title: string | null;
+    artist: string | null;
+  }[];
+  fields: Partial<
+    Record<
+      TagField,
+      { id: string; locked: boolean; value: string | null; decided_at: string; needs_look: boolean }
+    >
+  >;
+}
+
+export type MetadataAnswer =
+  | { answer: 'accept'; recording_id: string; fields: Partial<Record<MatchField, 'fill' | 'replace'>> }
+  | { answer: 'reject'; recording_id: string }
+  | { answer: 'none' }
+  | { answer: 'value'; field: TagField; value: string }
+  | { answer: 'lock'; field: TagField };
+
+export interface AcceptPreview {
+  id: string;
+  matched: number;
+  eligible: number;
+  respelled: Record<MatchField, number>;
+  exceptions: CodeCount[];
+  expires_at: string;
+}
+
+export interface AcceptPreviewPage {
+  total: number;
+  page: number;
+  pages: number;
+  items: {
+    file_id: string;
+    relative_path: string;
+    artist: string | null;
+    new_artist: string | null;
+    title: string | null;
+    new_title: string | null;
+  }[];
 }
 
 export interface MetadataDetail {
+  revision_id: string | null;
+  answers: MetadataAnswers;
   file: MetadataFile;
   state: MetadataState;
   status: MetadataStatus | null;
   reason: string | null;
   looked_up_at: string | null;
-  current: {
-    artist: string | null;
-    title: string | null;
-    album: string | null;
-    duration_seconds: number | null;
-  };
+  current: Record<TagField, string | null> & { duration_seconds: number | null };
   asked: { artist: string | null; title: string | null; duration_seconds: number | null } | null;
   candidates: MetadataCandidate[];
 }
@@ -839,7 +924,8 @@ export interface GroupFilter {
 // ---------------------------------------------------------------------------
 
 export type ActionType = 'quarantine_file' | 'set_tag_fields' | 'set_artwork';
-export type EvidenceClass = 'bytes' | 'payload' | 'decoded' | 'owner_confirmed' | 'rule_accepted';
+export type EvidenceClass = 'bytes' | 'payload' | 'decoded' | 'owner_confirmed' | 'rule_accepted'
+  | 'metadata_match' | 'owner_typed';
 export type Confidence = 'proven' | 'confirmed' | 'rule_accepted';
 export type Verdict = 'approved' | 'rejected';
 export type BulkVerb = 'approve' | 'reject' | 'revoke';
@@ -956,6 +1042,7 @@ export interface PreviousDecision extends ProposalDecision {
 }
 
 export interface ProposalDetail extends Proposal {
+  evidence?: { match?: { url: string } };
   predecessors: RelatedProposal[];
   successors: RelatedProposal[];
   conflicts: { kind: string; key: string; message: string; competing: CompetingProposal[] }[];
@@ -1268,6 +1355,30 @@ export const api = {
   metadataFiles: (filter: { state: MetadataState; search: string; page: number; page_size: number }) =>
     request<MetadataFilePage>(`/metadata/files${query(filter)}`),
   metadataFile: (id: string) => request<MetadataDetail>(`/metadata/files/${id}`),
+  answerMetadata: (fileId: string, revisionId: string | null, answer: MetadataAnswer) =>
+    request<MetadataDetail>(`/metadata/files/${fileId}/answers`, {
+      method: 'POST',
+      body: JSON.stringify({ ...answer, revision_id: revisionId }),
+    }),
+  undoAnswer: (fileId: string, answerId: string) =>
+    request<MetadataDetail>(`/metadata/files/${fileId}/answers/${answerId}/undo`, { method: 'POST' }),
+  confirmAnswerAgain: (fileId: string, answerId: string, revisionId: string | null) =>
+    request<MetadataDetail>(`/metadata/files/${fileId}/answers/${answerId}/still-right`, {
+      method: 'POST',
+      body: JSON.stringify({ revision_id: revisionId }),
+    }),
+  previewAccept: (search: string, respell: MatchField[]) =>
+    request<AcceptPreview>('/metadata/accept-previews', {
+      method: 'POST',
+      body: JSON.stringify({ search: search || undefined, respell }),
+    }),
+  acceptPreviewItems: (id: string, page: number) =>
+    request<AcceptPreviewPage>(`/metadata/accept-previews/${id}/items${query({ page })}`),
+  confirmAccept: (id: string, expectedCount: number) =>
+    request<BulkResult>(`/metadata/accept-previews/${id}/confirm`, {
+      method: 'POST',
+      body: JSON.stringify({ expected_count: expectedCount }),
+    }),
 
   namingTemplate: () => request<SavedNaming>('/naming/template'),
   checkTemplate: (template: PathTemplate) =>

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  Alert, Anchor, Button, Card, Drawer, Group, List, Loader, SimpleGrid, Stack, Text, Title,
+  Alert, Anchor, Badge, Button, Card, Drawer, Group, List, Loader, SimpleGrid, Stack, Text, Title,
 } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -8,6 +8,9 @@ import {
 } from '../api';
 import { filename, formatClock } from '../playback/describe';
 import { FileControls } from './FileControls';
+import {
+  AcceptForm, type Answering, useAnswering, YourAnswer, YourValues,
+} from './MetadataAnswers';
 import { LookupDialog } from './LookupDialog';
 import { AgreementBadge, asPlayable, reasonWords, STATE_LABEL, useMetadataSummary } from './metadataText';
 
@@ -15,9 +18,11 @@ import { AgreementBadge, asPlayable, reasonWords, STATE_LABEL, useMetadataSummar
 export function MetadataTrackDrawer({
   fileId,
   onClose,
+  onOpenProposals,
 }: {
   fileId: string | null;
   onClose: () => void;
+  onOpenProposals?: () => void;
 }) {
   const { data, error } = useQuery({
     queryKey: ['metadata-file', fileId],
@@ -29,17 +34,25 @@ export function MetadataTrackDrawer({
     <Drawer opened={fileId !== null} onClose={onClose} position="right" size="xl" title="Track">
       {error && <Alert color="red">{error.message}</Alert>}
       {!data && !error && <Loader />}
-      {data && <Track data={data} />}
+      {data && <Track key={data.file.file_id} data={data} onOpenProposals={onOpenProposals} />}
     </Drawer>
   );
 }
 
-function Track({ data }: { data: MetadataDetail }) {
+function Track({
+  data,
+  onOpenProposals,
+}: {
+  data: MetadataDetail;
+  onOpenProposals?: () => void;
+}) {
+  const answering = useAnswering(data);
   const summary = useMetadataSummary().data;
   const [lookup, setLookup] = useState<LookupRequest | null>(null);
   const { current, asked, file } = data;
   const askedArtist = asked?.artist ?? current.artist;
   const askedTitle = asked?.title ?? current.title;
+  const reason = data.state === 'not_looked_up' ? '' : reasonWords(data.state, data.reason);
   // Out of date, a difference may come from a later scan rather than an approval.
   const usedApprovals =
     data.state !== 'out_of_date' &&
@@ -59,8 +72,9 @@ function Track({ data }: { data: MetadataDetail }) {
       </Text>
       <Text size="sm">
         <b>{STATE_LABEL[data.state]}</b>
-        {data.state !== 'not_looked_up' && `: ${reasonWords(data.state, data.reason)}`}
+        {reason && `: ${reason}`}
       </Text>
+      <YourAnswer data={data} answering={answering} onOpenProposals={onOpenProposals} />
       {usedApprovals && (
         <Text size="sm">
           Looked up as {askedArtist} - {askedTitle}, using changes you approved.
@@ -100,11 +114,26 @@ function Track({ data }: { data: MetadataDetail }) {
         {data.candidates.length > 0 && (
           <Stack gap="md">
             {data.candidates.map((candidate) => (
-              <Candidate key={candidate.recording_id} candidate={candidate} />
+              <Candidate
+                key={candidate.recording_id}
+                candidate={candidate}
+                data={data}
+                answering={answering}
+              />
             ))}
+            {data.answers.match?.recording_id !== null && (
+              <Button
+                variant="default"
+                disabled={answering.busy}
+                onClick={() => answering.answer({ answer: 'none' })}
+              >
+                None of these
+              </Button>
+            )}
           </Stack>
         )}
       </SimpleGrid>
+      <YourValues data={data} answering={answering} />
       <LookupDialog request={lookup} onClose={() => setLookup(null)} />
     </Stack>
   );
@@ -131,8 +160,21 @@ const SOURCE: Record<MetadataCandidate['source'], string> = {
 
 const RELEASES_SHOWN = 5;
 
-function Candidate({ candidate }: { candidate: MetadataCandidate }) {
-  const { comparison } = candidate;
+function Candidate({
+  candidate,
+  data,
+  answering,
+}: {
+  candidate: MetadataCandidate;
+  data: MetadataDetail;
+  answering: Answering;
+}) {
+  const [choosing, setChoosing] = useState(false);
+  const { comparison, rejected } = candidate;
+  const accepted = data.answers.match?.recording_id === candidate.recording_id;
+  const rejection = data.answers.rejected.find(
+    (row) => row.recording_id === candidate.recording_id,
+  );
   const rows = [
     { key: 'artist', label: 'Artist', value: candidate.artist },
     { key: 'title', label: 'Title', value: candidate.title },
@@ -148,6 +190,29 @@ function Candidate({ candidate }: { candidate: MetadataCandidate }) {
   return (
     <Card withBorder radius="md" padding="sm" role="group" aria-label={candidate.title}>
       <Stack gap="xs">
+        {accepted && (
+          <Badge color="teal" variant="light" radius="sm">
+            Accepted
+          </Badge>
+        )}
+        {rejected && (
+          <Group justify="space-between" gap="xs">
+            <Badge color="gray" variant="light" radius="sm">
+              Not this one
+            </Badge>
+            {rejection && (
+              <Button
+                size="compact-xs"
+                variant="default"
+                disabled={answering.busy}
+                onClick={() => answering.undo(rejection.id)}
+              >
+                Undo
+              </Button>
+            )}
+          </Group>
+        )}
+        <Stack gap="xs" opacity={rejected ? 0.5 : 1}>
         {rows.map((row) => (
           <Group key={row.key} justify="space-between" wrap="nowrap" align="flex-start" gap="xs">
             <div style={{ minWidth: 0 }}>
@@ -191,6 +256,32 @@ function Candidate({ candidate }: { candidate: MetadataCandidate }) {
         <Anchor size="sm" href={candidate.url} target="_blank" rel="noreferrer noopener">
           View on MusicBrainz
         </Anchor>
+        </Stack>
+        {!rejected && !accepted && !choosing && (
+          <Group gap="xs">
+            <Button size="xs" disabled={answering.busy} onClick={() => setChoosing(true)}>
+              Accept
+            </Button>
+            <Button
+              size="xs"
+              variant="default"
+              disabled={answering.busy}
+              onClick={() =>
+                answering.answer({ answer: 'reject', recording_id: candidate.recording_id })
+              }
+            >
+              Not this one
+            </Button>
+          </Group>
+        )}
+        {!rejected && !accepted && choosing && (
+          <AcceptForm
+            candidate={candidate}
+            data={data}
+            answering={answering}
+            onCancel={() => setChoosing(false)}
+          />
+        )}
       </Stack>
     </Card>
   );
