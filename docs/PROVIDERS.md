@@ -7,7 +7,8 @@ Terms last checked: 2026-12-28. This is a reading of published pages, not legal 
 
 ## MusicBrainz
 
-An open music encyclopaedia run by the MetaBrainz Foundation. TrackLedger asks it which recording a track is.
+An open music encyclopaedia run by the MetaBrainz Foundation. TrackLedger asks it which
+recording a track is, and which album that recording came from.
 
 **Off until you turn it on.** Nothing is sent until you turn MusicBrainz on from the Metadata page. You can turn it
 off again there; the next request is not made. What was already found is kept.
@@ -18,7 +19,8 @@ Only `musicbrainz.org` is contacted, over HTTPS, and only while a lookup you sta
 
 | Sent | When |
 |---|---|
-| A MusicBrainz recording ID | The file already contains one |
+| A MusicBrainz recording ID | The file already contains one, or you accepted a match and asked for its album |
+| A MusicBrainz release ID | A track number is needed from that release, and no answer already held gives it |
 | An ISRC (a recording's industry code) | The file already contains one |
 | Artist, title and approximate duration | There is no usable ID or code, or it did not settle the match |
 | TrackLedger's name, version and project address | Every request; MusicBrainz requires it |
@@ -35,8 +37,9 @@ MusicBrainz sees your internet address, as any website does. Its
 
 MusicBrainz allows one request a second from an internet address
 ([rules](https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting)). TrackLedger stays just under that, however
-many workers run, so 10,000 different tracks take about three hours. Other programs on your network that use
-MusicBrainz share the same allowance.
+many workers run, so 10,000 different tracks take about three hours. Finding albums mostly uses
+answers already held; only some tracks need another request. Other programs on your network that use MusicBrainz
+share the same allowance.
 
 When MusicBrainz asks TrackLedger to wait, it waits at least that long. A question it is too
 busy to answer is asked again for up to 30 minutes. On 2026-12-28 it turned away most of our test requests with

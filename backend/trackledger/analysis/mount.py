@@ -29,6 +29,7 @@ as absent rather than as agreement. "Unknown is a valid answer" (PRD §4).
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -85,11 +86,10 @@ class MountCheck:
 def identity_of(path: Path) -> str | None:
     """Observe the mount identity at ``path``, or ``None`` if it cannot be read.
 
-    Uses the existing probe, which reads kernel mount flags and **never
-    writes** — the discipline ADR-0005 established and which this release has
-    no reason to break.
+    Reads the kernel's mount table and nothing in the folder, so that asking when
+    a batch is confirmed touches no part of the library.
 
-    The probe is imported here rather than at module level, and deliberately.
+    The probes are imported here rather than at module level, and deliberately.
     ``trackledger.jobs`` imports the worker, the worker imports the analysis
     job handler, and that handler imports the analysis engine — which imports
     this module. A module-level import would close that cycle and leave the
@@ -97,14 +97,17 @@ def identity_of(path: Path) -> str | None:
     belong under ``jobs``; moving it is a refactor for its own change rather
     than one buried in a release.
     """
-    from trackledger.jobs.probes import probe_music_mount
+    from trackledger.jobs.probes import read_mount_device, read_mount_filesystem
 
-    probe = probe_music_mount(path)
-    if not probe.exists or not probe.readable:
+    try:
+        if not (path.is_dir() and os.access(path, os.R_OK)):
+            return None
+    except OSError:
         return None
-    if probe.device is None:
+    device = read_mount_device(path)
+    if device is None:
         return None
-    return f"{probe.device}:{probe.filesystem or 'unknown'}"
+    return f"{device}:{read_mount_filesystem(path) or 'unknown'}"
 
 
 def check_mount_identity(

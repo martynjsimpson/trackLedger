@@ -1012,6 +1012,11 @@ def _from_answers(
                 if draft.type is not ActionType.QUARANTINE_FILE
                 for change in draft.changes
             },
+            release_already={
+                frozenset((change["field"], change["after"]) for change in draft.changes)
+                for draft in mine
+                if draft.facet == "release"
+            },
             being_removed=any(d.type is ActionType.QUARANTINE_FILE for d in mine),
         )
         actions += proposals

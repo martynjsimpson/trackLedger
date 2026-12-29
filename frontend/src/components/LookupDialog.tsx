@@ -1,7 +1,7 @@
 import { Alert, Button, Group, Loader, Modal, Stack, Text } from '@mantine/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, type LookupRequest } from '../api';
-import { aboutTime } from './metadataText';
+import { api, type LookupPreview, type LookupRequest } from '../api';
+import { aboutTime, duration } from './metadataText';
 
 /** Says what a lookup would cost before it is started. */
 export function LookupDialog({
@@ -12,7 +12,11 @@ export function LookupDialog({
   onClose: () => void;
 }) {
   return (
-    <Modal opened={request !== null} onClose={onClose} title="Look up on MusicBrainz">
+    <Modal
+      opened={request !== null}
+      onClose={onClose}
+      title={request?.question === 'album' ? 'Find albums' : 'Look up on MusicBrainz'}
+    >
       {request && <Body request={request} onClose={onClose} />}
     </Modal>
   );
@@ -44,7 +48,8 @@ function Body({ request, onClose }: { request: LookupRequest; onClose: () => voi
           <Text size="sm">Counting the tracks…</Text>
         </Group>
       )}
-      {data && data.files > 0 && (
+      {data && data.files > 0 && request.question === 'album' && <AlbumCost cost={data} />}
+      {data && data.files > 0 && request.question !== 'album' && (
         <Text size="sm">
           {data.files.toLocaleString()} {data.files === 1 ? 'track' : 'tracks'},{' '}
           {aboutTime(data.seconds)}. MusicBrainz allows one question a second, and tracks that ask
@@ -72,5 +77,21 @@ function Body({ request, onClose }: { request: LookupRequest; onClose: () => voi
         </Button>
       </Group>
     </Stack>
+  );
+}
+
+function AlbumCost({ cost }: { cost: LookupPreview }) {
+  const { files, no_request: free, seconds } = cost;
+  const asked = files - free;
+  return (
+    <>
+      <Text size="sm">
+        {files.toLocaleString()} {files === 1 ? 'track' : 'tracks'}. {free.toLocaleString()}{' '}
+        {free === 1 ? 'needs' : 'need'} no request.
+        {asked > 0 &&
+          ` ${asked.toLocaleString()} ${asked === 1 ? 'needs' : 'need'} at least one: at least ${duration(seconds)}, and longer while MusicBrainz is busy.`}
+      </Text>
+      <Text size="sm">You can stop at any time; what is found is kept.</Text>
+    </>
   );
 }

@@ -1,17 +1,24 @@
-"""One lookup run: resumable, a file at a time (``metadata_lookup_item``)."""
+"""One lookup run: resumable, a file at a time (``metadata_lookup_item``).
+
+A run asks one of two questions: which recording a file is, or which release its
+accepted recording's album comes from.
+"""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final
 
 from sqlalchemy import delete, func, select
 
-from trackledger.enrichment import matching, question, results
+from trackledger.analysis.review import lock_review
+from trackledger.enrichment import albums, matching, question, results
 from trackledger.jobs.handlers import JobAborted, JobFailed
 from trackledger.persistence.catalogue import File, FileRevision, FileTags
-from trackledger.persistence.enrichment import MetadataLookupItem
+from trackledger.persistence.enrichment import MetadataDecision, MetadataLookupItem
 from trackledger.planning import projection
 from trackledger.planning.conflicts import favour_hash_joins, is_one_of
+from trackledger.planning.rules import RELEASE_FIELDS
 from trackledger.providers.contract import Outcome
 from trackledger.providers.gate import (
     Gate,
@@ -23,7 +30,7 @@ from trackledger.providers.gate import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping, Sequence
     from uuid import UUID
 
     from sqlalchemy.orm import Session, sessionmaker
@@ -31,18 +38,83 @@ if TYPE_CHECKING:
     from trackledger.config import Settings
     from trackledger.providers.contract import Provider, RecordingProvider, Reply
 
-__all__ = ["run_lookup"]
+__all__ = ["held_releases", "run_lookup"]
 
 #: Files read at once. Reading the approved state costs seconds on a large library.
 _BATCH: Final = 500
 _ISRC_RECORDINGS: Final = 5
 _MAX_REFUSED_IN_A_ROW: Final = 5
+_MAX_PAGES: Final = 10
+#: What is kept of a suggested or alternative release.
+_KEPT: Final = (
+    "id",
+    "title",
+    "credit",
+    "date",
+    "country",
+    "format",
+    "status",
+    "group_id",
+    "primary_type",
+    "secondary_types",
+    "disc",
+    "track",
+)
 _STAGE: Final = "Asking MusicBrainz"
 _BUSY_STAGE: Final = "MusicBrainz is busy, waiting to try again"
 
 
-class _SearchRefusedError(Exception):
-    """The provider would not take this file's search."""
+class _RequestRefusedError(Exception):
+    """The provider would not take this file's request."""
+
+
+class _NeedsRequestError(Exception):
+    """What is held does not settle this file's album."""
+
+
+class _Run:
+    """What a run keeps count of as files are finished."""
+
+    def __init__(
+        self,
+        files: int,
+        remaining: int,
+        outcomes: tuple[str, ...],
+        should_stop: Callable[[], bool],
+        checkpoint: Callable[..., None],
+    ) -> None:
+        self.files = files
+        self.remaining = remaining
+        self.found = dict.fromkeys((*outcomes, "failed"), 0)
+        #: Still queued, but not to be asked again in this attempt.
+        self.refused: list[UUID] = []
+        self._in_a_row = 0
+        self._should_stop = should_stop
+        self._checkpoint = checkpoint
+
+    def progress(self) -> None:
+        self._checkpoint(current=self.files - self.remaining, total=self.files, stage=_STAGE)
+
+    def before_a_file(self) -> None:
+        if self._should_stop():
+            raise JobAborted("stopped between files")
+
+    def refuse(self, file_id: UUID) -> None:
+        self.refused.append(file_id)
+        self.found["failed"] += 1
+        self._in_a_row += 1
+        if self._in_a_row >= _MAX_REFUSED_IN_A_ROW:
+            raise ProviderRefused("several requests in a row were refused") from None
+        self.done()
+
+    def saved(self, status: str) -> None:
+        self._in_a_row = 0
+        self.found[status] += 1
+        self.done()
+
+    def done(self) -> None:
+        self.remaining -= 1
+        self.progress()
 
 
 def run_lookup(
@@ -56,8 +128,13 @@ def run_lookup(
     files: int,
     should_stop: Callable[[], bool],
     checkpoint: Callable[..., None],
+    album: bool = False,
+    states: Sequence[str] | None = None,
 ) -> dict[str, int]:
     """Look up every file still queued for ``run_id`` and count what was found.
+
+    An ``album`` run takes a file only while its album is in one of ``states``;
+    None means the owner named it.
 
     Raises:
         JobAborted: If asked to stop. What is finished stays finished.
@@ -84,61 +161,14 @@ def run_lookup(
         )
         remaining = session.scalar(select(func.count()).where(*mine)) or 0
 
-    found = {"matched": 0, "ambiguous": 0, "unmatched": 0, "failed": 0}
-    refused: list[UUID] = []
-    in_a_row = 0
+    outcomes = ("clear", "review", "unresolved") if album else ("matched", "ambiguous", "unmatched")
+    run = _Run(files, remaining, outcomes, should_stop, checkpoint)
     try:
-        while True:
-            checkpoint(current=files - remaining, total=files, stage=_STAGE)
-            with factory.begin() as session:
-                ids = list(
-                    session.scalars(
-                        select(MetadataLookupItem.file_id)
-                        .where(*mine, ~is_one_of(MetadataLookupItem.file_id, refused))
-                        .order_by(MetadataLookupItem.file_id)
-                        .limit(_BATCH)
-                    )
-                )
-                if not ids:
-                    if refused:
-                        results.drop_item(session, run_id, *refused)
-                    return found
-                batch = _read(session, library_id, ids)
-                gone = set(ids) - {facts["file_id"] for facts in batch}
-                if gone:
-                    results.drop_item(session, run_id, *gone)
-                    remaining -= len(gone)
-
-            for facts in batch:
-                if should_stop():
-                    raise JobAborted("stopped between files")
-                file_id = facts.pop("file_id")
-                try:
-                    status, reason, candidates = _look_up(gate, facts.pop("file"), facts)
-                except _SearchRefusedError:
-                    refused.append(file_id)
-                    found["failed"] += 1
-                    in_a_row += 1
-                    if in_a_row >= _MAX_REFUSED_IN_A_ROW:
-                        raise ProviderRefused("several requests in a row were refused") from None
-                else:
-                    in_a_row = 0
-                    facts.pop("frames")
-                    with factory.begin() as session:
-                        results.save(
-                            session,
-                            run_id=run_id,
-                            library_id=library_id,
-                            file_id=file_id,
-                            provider=provider.key,
-                            status=status,
-                            reason=reason,
-                            facts=facts,
-                            candidates=candidates,
-                        )
-                    found[status] += 1
-                remaining -= 1
-                checkpoint(current=files - remaining, total=files, stage=_STAGE)
+        if album:
+            _ask_albums(factory, gate, run, library_id, run_id, states)
+        else:
+            _ask_recordings(factory, gate, run, provider.key, library_id, run_id)
+        return run.found
     except Stopped as exc:
         raise JobAborted("stopped while waiting to ask") from exc
     except ProviderUnavailable as exc:
@@ -155,6 +185,309 @@ def run_lookup(
         raise JobFailed(
             f"{provider.name} refused the requests. {_waiting(factory, mine)}", retryable=False
         ) from exc
+
+
+def _queued(session: Session, library_id: UUID, run_id: UUID, set_aside: list[UUID]) -> list[UUID]:
+    return list(
+        session.scalars(
+            select(MetadataLookupItem.file_id)
+            .where(
+                MetadataLookupItem.library_id == library_id,
+                MetadataLookupItem.run_id == run_id,
+                ~is_one_of(MetadataLookupItem.file_id, set_aside),
+            )
+            .order_by(MetadataLookupItem.file_id)
+            .limit(_BATCH)
+        )
+    )
+
+
+def _drop_gone(
+    session: Session,
+    run: _Run,
+    run_id: UUID,
+    ids: list[UUID],
+    batch: list[dict[str, Any]],
+) -> None:
+    gone = set(ids) - {facts["file_id"] for facts in batch}
+    if gone:
+        results.drop_item(session, run_id, *gone)
+        run.remaining -= len(gone)
+
+
+def _ask_recordings(
+    factory: sessionmaker[Session],
+    gate: Gate,
+    run: _Run,
+    provider: str,
+    library_id: UUID,
+    run_id: UUID,
+) -> None:
+    while True:
+        run.progress()
+        with factory.begin() as session:
+            ids = _queued(session, library_id, run_id, run.refused)
+            if not ids:
+                if run.refused:
+                    results.drop_item(session, run_id, *run.refused)
+                return
+            batch = _read(session, library_id, ids)
+            _drop_gone(session, run, run_id, ids, batch)
+
+        for facts in batch:
+            run.before_a_file()
+            file_id = facts.pop("file_id")
+            try:
+                status, reason, candidates = _look_up(gate, facts.pop("file"), facts)
+            except _RequestRefusedError:
+                run.refuse(file_id)
+                continue
+            facts.pop("frames")
+            with factory.begin() as session:
+                results.save(
+                    session,
+                    run_id=run_id,
+                    library_id=library_id,
+                    file_id=file_id,
+                    provider=provider,
+                    status=status,
+                    reason=reason,
+                    facts=facts,
+                    candidates=candidates,
+                )
+            run.saved(status)
+
+
+def _ask_albums(
+    factory: sessionmaker[Session],
+    gate: Gate,
+    run: _Run,
+    library_id: UUID,
+    run_id: UUID,
+    states: Sequence[str] | None,
+) -> None:
+    """Judge what needs no request first: a busy provider then delays only the rest."""
+    #: ``(recording id, file id)`` of what has to be asked about.
+    deferred: list[tuple[str, UUID]] = []
+    set_aside: list[UUID] = []
+
+    def take(facts: dict[str, Any], asking: Gate | None) -> None:
+        run.before_a_file()
+        file_id = facts.pop("file_id")
+        try:
+            values = _album_of(asking, facts)
+        except _NeedsRequestError:
+            deferred.append((facts["recording_id"], file_id))
+            set_aside.append(file_id)
+        except _RequestRefusedError:
+            run.refuse(file_id)
+        else:
+            with factory.begin() as session:
+                results.save_album(
+                    session,
+                    run_id=run_id,
+                    file_id=file_id,
+                    values={"library_id": library_id, **values},
+                )
+            run.saved(values["status"])
+
+    while True:
+        run.progress()
+        with factory.begin() as session:
+            ids = _queued(session, library_id, run_id, set_aside)
+            if not ids:
+                break
+            batch = _read_albums(session, library_id, ids, states)
+            _drop_gone(session, run, run_id, ids, batch)
+        for facts in batch:
+            take(facts, None)
+
+    # By recording, so that tracks sharing one are asked about together.
+    in_order = [file_id for _recording_id, file_id in sorted(deferred)]
+    for start in range(0, len(in_order), _BATCH):
+        ids = in_order[start : start + _BATCH]
+        with factory.begin() as session:
+            batch = _read_albums(session, library_id, ids, states)
+            _drop_gone(session, run, run_id, ids, batch)
+        found = {facts["file_id"]: facts for facts in batch}
+        for file_id in ids:
+            if file_id in found:
+                take(found[file_id], gate)
+    if run.refused:
+        with factory.begin() as session:
+            results.drop_item(session, run_id, *run.refused)
+
+
+def _read_albums(
+    session: Session, library_id: UUID, ids: list[UUID], states: Sequence[str] | None
+) -> list[dict[str, Any]]:
+    """What is needed about each of ``ids`` whose album is still to be looked for."""
+    # Waits for an answer still being saved.
+    lock_review(session, library_id)
+    favour_hash_joins(session)
+    source = results.album_states(library_id, file_ids=ids)
+    wanted = select(source.c.file_id)
+    if states is not None:
+        wanted = wanted.where(source.c.state.in_(states))
+    eligible = list(session.scalars(wanted))
+    decision = MetadataDecision
+    rows = session.execute(
+        select(
+            File.id,
+            File.current_revision_id,
+            decision.recording_id,
+            decision.snapshot,
+            *(getattr(FileTags, name) for name in RELEASE_FIELDS),
+        )
+        .join(
+            decision,
+            (decision.file_id == File.id)
+            & (decision.kind == "match")
+            & decision.revoked_at.is_(None),
+        )
+        .outerjoin(FileTags, FileTags.revision_id == File.current_revision_id)
+        .where(is_one_of(File.id, eligible))
+        .order_by(File.id)
+    )
+    return [
+        {
+            "file_id": row.id,
+            "revision_id": row.current_revision_id,
+            "recording_id": str(row.recording_id),
+            "observed": [getattr(row, name) for name in RELEASE_FIELDS],
+            "snapshot": row.snapshot,
+        }
+        for row in rows
+    ]
+
+
+def held_releases(snapshot: Mapping[str, Any]) -> tuple[list[dict[str, Any]] | None, bool]:
+    """The releases kept with an accepted match, and whether the list is whole.
+
+    None for a list made before releases held what choosing an album needs.
+    """
+    releases = snapshot["releases"]
+    if any("artist_ids" not in release for release in releases):
+        return None, False
+    searched = snapshot["source"] == "search"
+    limit = results.SEARCH_LIMIT if searched else results.LOOKUP_LIMIT
+    return releases, len(releases) < limit
+
+
+def _album_of(gate: Gate | None, facts: Mapping[str, Any]) -> dict[str, Any]:
+    """A file's album suggestion, from what is held where that is enough.
+
+    Raises:
+        _NeedsRequestError: It is not enough and there is no ``gate``.
+    """
+    snapshot, recording_id = facts["snapshot"], facts["recording_id"]
+    artists = [part["artist_id"] for part in snapshot["artist_credit"] if part["artist_id"]]
+    held, whole = held_releases(snapshot)
+    fetched_at = datetime.fromisoformat(snapshot["fetched_at"])
+    positions = _positions(held or [])
+    releases, paged, total = held or [], False, None
+    if not (held is not None and whole and albums.settles(held, artists)):
+        if gate is None:
+            raise _NeedsRequestError
+        listed = None
+        if held is None or len(held) < results.LOOKUP_LIMIT:
+            reply = _taken(gate.recording(recording_id))
+            found = reply.recordings[0].releases if reply.recordings else []
+            positions |= _positions(found)
+            fetched_at = reply.fetched_at or fetched_at
+            if len(found) < results.LOOKUP_LIMIT:
+                listed = found
+        if listed is None:
+            listed, total, fetched_at = _pages(gate, recording_id)
+            paged = True
+        releases = listed
+
+    if total is None:
+        releases = [_placed(release, positions) for release in releases]
+        status, reason, suggestion = albums.choose(releases, artists)
+    else:
+        releases, status, reason, suggestion = [], "unresolved", "list_incomplete", None
+
+    if paged and suggestion is not None and suggestion["track"] is None:
+        assert gate is not None  # noqa: S101
+        reply = _taken(gate.release(suggestion["id"]))
+        places = [
+            (disc, track)
+            for listed_id, disc, track in (reply.releases[0]["tracks"] if reply.releases else [])
+            if listed_id == recording_id
+        ]
+        if len(places) == 1:
+            suggestion = suggestion | {"disc": places[0][0], "track": places[0][1]}
+        else:
+            status, reason = "review", "track_unclear"
+
+    present = dict(zip(RELEASE_FIELDS, facts["observed"], strict=True))
+    if status == "clear" and suggestion is not None and albums.disagrees(suggestion, present):
+        status, reason = "review", "disagrees_with_file"
+
+    def kept(release: dict[str, Any]) -> dict[str, Any]:
+        return {name: release.get(name) for name in _KEPT}
+
+    return {
+        "recording_id": recording_id,
+        "revision_id": facts["revision_id"],
+        "status": status,
+        "reason": reason,
+        "observed": facts["observed"],
+        "release": None if suggestion is None else kept(suggestion),
+        "alternatives": [kept(r) for r in albums.alternatives(releases, artists, suggestion)],
+        "release_count": len(releases) if total is None else total,
+        "fetched_at": fetched_at,
+    }
+
+
+def _taken(reply: Reply) -> Reply:
+    if reply.outcome is Outcome.PERMANENT:
+        raise _RequestRefusedError
+    return reply
+
+
+def _pages(gate: Gate, recording_id: str) -> tuple[list[dict[str, Any]], int | None, datetime]:
+    """Every release of a recording, a page at a time.
+
+    The second value is None for a complete list, else how many the provider
+    says there are (ADR-0065).
+    """
+    found: dict[str, dict[str, Any]] = {}
+    counts: set[int] = set()
+    offsets: list[int] = []
+    offset = 0
+    fetched: list[datetime] = []
+    for _page in range(_MAX_PAGES):
+        reply = _taken(gate.releases(recording_id, offset))
+        offsets.append(offset)
+        fetched.append(reply.fetched_at or datetime.now(UTC))
+        # No count at all is the provider knowing no such recording.
+        count = reply.release_count or 0
+        counts.add(count)
+        found.update((release["id"], release) for release in reply.releases)
+        offset += len(reply.releases)
+        if not reply.releases or offset >= count:
+            break
+    if len(counts) == 1 and len(found) == max(counts):
+        return list(found.values()), None, min(fetched)
+    # Kept, the next search would repeat the failure until they expired.
+    gate.forget_releases(recording_id, offsets)
+    return [], max(counts), min(fetched)
+
+
+def _positions(releases: Sequence[Mapping[str, Any]]) -> dict[str, tuple[Any, Any]]:
+    return {
+        r["id"]: (r.get("disc"), r.get("track")) for r in releases if r.get("track") is not None
+    }
+
+
+def _placed(release: dict[str, Any], positions: Mapping[str, tuple[Any, Any]]) -> dict[str, Any]:
+    """With the disc and track another answer gave for the same release."""
+    release = {"disc": None, "track": None} | release
+    if release["track"] is None and release["id"] in positions:
+        release["disc"], release["track"] = positions[release["id"]]
+    return release
 
 
 def _waiting(factory: sessionmaker[Session], mine: tuple[Any, ...]) -> str:
@@ -239,9 +572,7 @@ def _look_up(
         if settled():
             break
         reply = provider.search(query)
-        if reply.outcome is Outcome.PERMANENT:
-            raise _SearchRefusedError
-        take(reply, "search")
+        take(_taken(reply), "search")
 
     asked = recording_id is not None or isrc is not None or bool(queries)
     status, reason, kept = matching.status_of([c for c, _at in judged], asked=asked)

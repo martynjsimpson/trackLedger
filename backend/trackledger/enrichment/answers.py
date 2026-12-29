@@ -1,4 +1,4 @@
-"""The owner's answers about matches: record, undo, re-confirm and bulk accept.
+"""The owner's answers about matches and albums: record, undo, re-confirm and bulk accept.
 
 Every write takes the review lock first and ends the answer it replaces rather
 than changing it (ADR-0059). Callers own the transaction.
@@ -22,6 +22,7 @@ from sqlalchemy import (
     func,
     insert,
     literal,
+    or_,
     select,
     update,
 )
@@ -31,16 +32,25 @@ from trackledger.analysis.review import lock_review
 from trackledger.analysis.text import letter_marks, normalise_for_matching
 from trackledger.catalogue.text import clean, column_limit
 from trackledger.enrichment import results
+from trackledger.enrichment.albums import (
+    ALBUM_RULES_VERSION,
+    agrees,
+    unchanged,
+    valid_album,
+    values_of,
+)
 from trackledger.enrichment.matching import credit
 from trackledger.persistence.catalogue import File, FileTags
 from trackledger.persistence.enrichment import (
     MetadataAcceptPreview,
     MetadataAcceptPreviewItem,
+    MetadataAlbum,
     MetadataCandidate,
     MetadataDecision,
     MetadataResult,
 )
 from trackledger.planning.conflicts import favour_hash_joins, is_one_of
+from trackledger.planning.rules import RELEASE_FIELDS
 from trackledger.providers.musicbrainz import recording_url
 
 if TYPE_CHECKING:
@@ -54,8 +64,10 @@ __all__ = [
     "SKIP_MEANING",
     "AnswerRefusedError",
     "accept",
+    "choose_album",
     "compared",
     "confirm_preview",
+    "create_album_preview",
     "create_preview",
     "lock",
     "no_match",
@@ -73,7 +85,14 @@ SKIP_MEANING: Final[dict[str, str]] = {
     "file_changed": "The file has changed.",
     "already_answered": "You have already answered for this track.",
     "no_longer_matched": "This is no longer the one match for the track.",
+    "has_album": "The track already has an album.",
+    "album_appeared": "The track has an album now.",
+    "field_locked": "A field that would change is locked.",
+    "typed_disagrees": "You typed a value that does not agree with the release.",
+    "suggestion_changed": "This is no longer the suggested album.",
 }
+
+_PREVIEW_ITEM: Final = ("file_id", "position", "revision_id", "recording_id")
 
 _RESPELLABLE: Final = ("artist", "title")
 _YEAR: Final = re.compile(r"\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?")
@@ -147,11 +166,11 @@ def _record(
 ) -> None:
     """Replace the answer in this slot. The same answer again changes nothing."""
     previous = _active(session, file_id, kind, subject)
-    values = {"recording_id": None, "value": None, "locked": False, "fields": []} | values
+    compared_by = ("recording_id", "release_id", "value", "locked", "fields")
+    values = dict.fromkeys(compared_by) | {"locked": False, "fields": []} | values
     if previous is not None:
         if previous.revision_id == revision_id and all(
-            getattr(previous, name) == values[name]
-            for name in ("recording_id", "value", "locked", "fields")
+            getattr(previous, name) == values[name] for name in compared_by
         ):
             return
         _end(session, previous, "replaced")
@@ -169,6 +188,13 @@ def _record(
         )
     )
     session.flush()
+
+
+def _end_album(session: Session, file_id: UUID, recording_id: UUID | None) -> None:
+    """An album was chosen for one recording, so it ends with any other (ADR-0068)."""
+    album = _active(session, file_id, "album")
+    if album is not None and album.recording_id != recording_id:
+        _end(session, album, "replaced")
 
 
 def _snapshot() -> Any:
@@ -252,6 +278,7 @@ def accept(
     rejection = _active(session, file_id, "reject", str(recording_id))
     if rejection is not None:
         _end(session, rejection, "replaced")
+    _end_album(session, file_id, recording_id)
     _record(
         session,
         library_id,
@@ -277,6 +304,7 @@ def reject(
     acceptance = _active(session, file_id, "match")
     if acceptance is not None and acceptance.recording_id == recording_id:
         _end(session, acceptance, "replaced")
+        _end_album(session, file_id, None)
     _record(
         session,
         library_id,
@@ -293,6 +321,7 @@ def reject(
 def no_match(session: Session, library_id: UUID, file_id: UUID, revision_id: UUID) -> None:
     """None of these."""
     _checked_revision(session, library_id, file_id, revision_id)
+    _end_album(session, file_id, None)
     _record(session, library_id, file_id, revision_id, "match")
 
 
@@ -344,7 +373,10 @@ def _named(session: Session, library_id: UUID, file_id: UUID, decision_id: UUID)
 def undo(session: Session, library_id: UUID, file_id: UUID, decision_id: UUID) -> None:
     """Withdraw an answer. What it had replaced does not come back."""
     lock_review(session, library_id)
-    _end(session, _named(session, library_id, file_id, decision_id), "owner_revoked")
+    decision = _named(session, library_id, file_id, decision_id)
+    _end(session, decision, "owner_revoked")
+    if decision.kind == "match":
+        _end_album(session, file_id, None)
 
 
 def still_right(
@@ -357,7 +389,12 @@ def still_right(
     """Give the same answer again for the file as it is now."""
     _checked_revision(session, library_id, file_id, revision_id)
     decision = _named(session, library_id, file_id, decision_id)
-    if decision.value is None and (decision.kind != "match" or decision.recording_id is None):
+    fields = decision.fields
+    if decision.kind == "album":
+        _accepted_match(session, file_id, revision_id, decision.recording_id)
+        if decision.release_id is not None:
+            fields = _same_release_again(session, decision, revision_id)
+    elif decision.value is None and (decision.kind != "match" or decision.recording_id is None):
         raise AnswerRefusedError("not_confirmable", "That answer cannot be confirmed again.")
     _record(
         session,
@@ -368,9 +405,159 @@ def still_right(
         subject=decision.subject,
         provider=decision.provider,
         recording_id=decision.recording_id,
+        release_id=decision.release_id,
         value=decision.value,
-        fields=decision.fields,
+        fields=fields,
         snapshot=decision.snapshot,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Albums (ADR-0068)
+# ---------------------------------------------------------------------------
+
+
+def _accepted_match(
+    session: Session, file_id: UUID, revision_id: UUID, recording_id: UUID | None = None
+) -> Any:
+    """The match in force, if it is for ``recording_id`` or any recording."""
+    match = _active(session, file_id, "match")
+    if (
+        match is None
+        or match.recording_id is None
+        or match.revision_id != revision_id
+        or recording_id not in (None, match.recording_id)
+    ):
+        raise AnswerRefusedError("no_accepted_match", "Accept a match for this track first.")
+    return match
+
+
+def _observed(session: Session, revision_id: UUID) -> dict[str, str | None]:
+    row = session.execute(
+        select(*(getattr(FileTags, name) for name in RELEASE_FIELDS)).where(
+            FileTags.revision_id == revision_id
+        )
+    ).first()
+    return {name: None if row is None else getattr(row, name) for name in RELEASE_FIELDS}
+
+
+def _typed(session: Session, file_id: UUID) -> dict[str, str]:
+    """Typed values given for the file as it is now."""
+    rows = session.execute(
+        select(MetadataDecision.subject, MetadataDecision.value)
+        .join(File, File.id == MetadataDecision.file_id)
+        .where(
+            MetadataDecision.file_id == file_id,
+            MetadataDecision.kind == "field",
+            MetadataDecision.value.is_not(None),
+            MetadataDecision.revision_id == File.current_revision_id,
+            MetadataDecision.revoked_at.is_(None),
+        )
+    )
+    return {row.subject: row.value for row in rows}
+
+
+def _field(name: str, value: str, present: str) -> dict[str, Any]:
+    return {"field": name, "value": value, "replace": bool(present) and present != value}
+
+
+def _chosen_fields(
+    session: Session,
+    file_id: UUID,
+    observed: Mapping[str, str | None],
+    release: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    """What choosing ``release`` for one track records."""
+    typed, locked = _typed(session, file_id), _locked_fields(session, file_id)
+    fields = []
+    for name, value in values_of(release).items():
+        if value is None:
+            continue
+        present = (observed[name] or "").strip()
+        if not _fits(name, value):
+            raise AnswerRefusedError("too_long", f"The {name} is too long.", invalid=True)
+        if name in typed and not agrees(name, typed[name], value):
+            raise AnswerRefusedError(
+                "typed_disagrees", "You typed a value that does not agree with this release."
+            )
+        if name in locked and not unchanged(name, present, value):
+            raise AnswerRefusedError("field_locked", "A field that would change is locked.")
+        fields.append(_field(name, value, present))
+    return fields
+
+
+def _same_release_again(
+    session: Session, decision: MetadataDecision, revision_id: UUID
+) -> list[dict[str, Any]]:
+    """The release's values for the file as it is now, replacing nothing new.
+
+    The owner agreed to replace what the file held then, and nothing else.
+    """
+    assert decision.snapshot is not None  # noqa: S101
+    then, now = _observed(session, decision.revision_id), _observed(session, revision_id)
+    agreed = {field["field"]: field for field in decision.fields}
+    fields = []
+    for field in _chosen_fields(session, decision.file_id, now, decision.snapshot):
+        name = field["field"]
+        if now[name] == then[name] and name in agreed:
+            fields.append(agreed[name])
+        elif field["replace"]:
+            raise AnswerRefusedError(
+                "would_replace",
+                "The file now has other details, which this release would replace."
+                " Undo this answer, then find the album again to see them.",
+            )
+        else:
+            fields.append(field)
+    return fields
+
+
+def _recorded_match(match: MetadataDecision) -> dict[str, Any]:
+    assert match.snapshot is not None  # noqa: S101
+    return {name: match.snapshot[name] for name in ("title", "artist_credit", "url")}
+
+
+def choose_album(
+    session: Session,
+    library_id: UUID,
+    file_id: UUID,
+    revision_id: UUID,
+    release_id: UUID | None,
+) -> None:
+    """Use a suggested or listed release, or with None leave the album blank."""
+    _checked_revision(session, library_id, file_id, revision_id)
+    match = _accepted_match(session, file_id, revision_id)
+    snapshot: dict[str, Any] = {"recording": _recorded_match(match)}
+    fields: list[dict[str, Any]] = []
+    if release_id is not None:
+        stored = session.get(MetadataAlbum, file_id, populate_existing=True)
+        observed = _observed(session, revision_id)
+        if (
+            stored is None
+            or stored.recording_id != match.recording_id
+            or stored.revision_id != revision_id
+            or stored.rules_version != ALBUM_RULES_VERSION
+            or stored.observed != list(observed.values())
+        ):
+            raise AnswerRefusedError("result_out_of_date", "Search for this album again.")
+        offered = [stored.release, *stored.alternatives]
+        release = next((r for r in offered if r and r["id"] == str(release_id)), None)
+        if release is None:
+            raise AnswerRefusedError("release_gone", "That release is no longer offered.")
+        fields = _chosen_fields(session, file_id, observed, release)
+        reason = stored.reason if release == stored.release else None
+        snapshot |= release | {"reason": reason}
+    _record(
+        session,
+        library_id,
+        file_id,
+        revision_id,
+        "album",
+        provider=match.provider,
+        recording_id=match.recording_id,
+        release_id=release_id,
+        fields=fields,
+        snapshot=snapshot,
     )
 
 
@@ -465,19 +652,33 @@ def create_preview(
             }
         )
 
-    preview = MetadataAcceptPreview(
+    preview = _store_preview(
+        session,
+        items,
+        (*_PREVIEW_ITEM, "fields"),
         library_id=library_id,
         filters=filters,
         respell=sorted(respell),
         matched=len(chosen),
+    )
+    return preview, respelled
+
+
+def _store_preview(
+    session: Session,
+    items: list[dict[str, Any]],
+    names: tuple[str, ...],
+    **values: Any,
+) -> MetadataAcceptPreview:
+    preview = MetadataAcceptPreview(
         eligible=len(items),
         expires_at=func.clock_timestamp() + PREVIEW_LIFETIME,
+        **values,
     )
     session.add(preview)
     session.flush()
     if items:
         item = MetadataAcceptPreviewItem
-        names = ("file_id", "position", "revision_id", "recording_id", "fields")
         # One parameter however many rows there are.
         given = func.jsonb_to_recordset(literal(items, JSONB)).table_valued(
             *(column(name, getattr(item, name).type) for name in names)
@@ -491,7 +692,117 @@ def create_preview(
             )
         )
     session.refresh(preview)
-    return preview, respelled
+    return preview
+
+
+def _settled_fields(
+    session: Session, library_id: UUID
+) -> dict[UUID, tuple[set[str], dict[str, str]]]:
+    """``(locked fields, typed values)`` for each file with either in force."""
+    found: dict[UUID, tuple[set[str], dict[str, str]]] = {}
+    decision = MetadataDecision
+    for row in session.execute(
+        select(decision.file_id, decision.subject, decision.value)
+        .join(File, File.id == decision.file_id)
+        .where(
+            decision.library_id == library_id,
+            decision.kind == "field",
+            decision.revoked_at.is_(None),
+            or_(decision.locked, decision.revision_id == File.current_revision_id),
+        )
+    ):
+        locked, typed = found.setdefault(row.file_id, (set(), {}))
+        if row.value is None:
+            locked.add(row.subject)
+        else:
+            typed[row.subject] = row.value
+    return found
+
+
+def _held_back(
+    fields: Sequence[Mapping[str, Any]], locked: set[str], typed: Mapping[str, str]
+) -> str | None:
+    """Why a lock or a typed value keeps these fields from being accepted in bulk."""
+    if any(chosen["field"] in locked for chosen in fields):
+        return "field_locked"
+    if any(
+        (name := chosen["field"]) in typed and not agrees(name, typed[name], chosen["value"])
+        for chosen in fields
+    ):
+        return "typed_disagrees"
+    return None
+
+
+def create_album_preview(
+    session: Session,
+    library_id: UUID,
+    *,
+    files: Select[UUID],
+    filters: dict[str, Any],
+) -> tuple[MetadataAcceptPreview, dict[str, int]]:
+    """Store what accepting the suggestion for ``files``, all in state clear, would record.
+
+    Only blanks and placeholder albums are filled (ADR-0069). Returns the
+    preview and how many tracks were left out, by reason.
+    """
+    lock_review(session, library_id)
+    favour_hash_joins(session)
+    chosen = list(session.scalars(files))
+    settled = _settled_fields(session, library_id)
+    stored = MetadataAlbum
+    rows = session.execute(
+        select(
+            File.id,
+            File.current_revision_id,
+            stored.recording_id,
+            stored.release,
+            *(getattr(FileTags, name) for name in RELEASE_FIELDS),
+        )
+        .join(stored, stored.file_id == File.id)
+        .outerjoin(FileTags, FileTags.revision_id == File.current_revision_id)
+        .where(is_one_of(File.id, chosen))
+        .order_by(File.relative_path, File.id)
+    )
+    items: list[dict[str, Any]] = []
+    left_out: dict[str, int] = {}
+    for row in rows:
+        locked, typed = settled.get(row.id, (set(), {}))
+        present = {name: (getattr(row, name) or "").strip() for name in RELEASE_FIELDS}
+        values = values_of(row.release)
+        fields = [
+            _field(name, value, present[name])
+            for name, value in values.items()
+            if value is not None and (not present[name] or name == "album") and _fits(name, value)
+        ]
+        code: str | None
+        if valid_album(present["album"]) or valid_album(typed.get("album")):
+            code = "has_album"
+        else:
+            code = _held_back(fields, locked, typed)
+        if code is not None:
+            left_out[code] = left_out.get(code, 0) + 1
+            continue
+        items.append(
+            {
+                "file_id": str(row.id),
+                "position": len(items),
+                "revision_id": str(row.current_revision_id),
+                "recording_id": str(row.recording_id),
+                "release_id": row.release["id"],
+                "fields": fields,
+            }
+        )
+    preview = _store_preview(
+        session,
+        items,
+        (*_PREVIEW_ITEM, "release_id", "fields"),
+        library_id=library_id,
+        kind="album",
+        filters=filters,
+        respell=[],
+        matched=len(chosen),
+    )
+    return preview, left_out
 
 
 def confirm_preview(
@@ -531,18 +842,153 @@ def confirm_preview(
     if not preview.eligible:
         raise AnswerRefusedError("nothing_eligible", "There is nothing to accept.")
 
+    accepted = _accept_albums if preview.kind == "album" else _accept_matches
+    applied, skipped = accepted(session, library_id, preview, now)
+    if applied + skipped != preview.eligible:
+        raise RuntimeError("A bulk acceptance did not account for every item; nothing was written.")
+    preview.confirmed_at = now
+    preview.applied = applied
+    preview.skipped = skipped
+    session.flush()
+    return preview
+
+
+def _skip(session: Session, preview: MetadataAcceptPreview, code: Any) -> int:
+    """Mark the items ``code`` gives a reason for, returning how many."""
+    item = MetadataAcceptPreviewItem
+    marked = session.execute(
+        update(item)
+        .where(item.preview_id == preview.id, code.is_not(None))
+        .values(skip_reason=code)
+        .execution_options(synchronize_session=False, preserve_rowcount=True)
+    )
+    return int(getattr(marked, "rowcount", 0) or 0)
+
+
+def _changed_file() -> Any:
+    item = MetadataAcceptPreviewItem
+    return exists().where(
+        File.id == item.file_id, File.current_revision_id.is_distinct_from(item.revision_id)
+    )
+
+
+def _answered(kind: str) -> Any:
+    item = MetadataAcceptPreviewItem
+    return exists().where(
+        MetadataDecision.file_id == item.file_id,
+        MetadataDecision.kind == kind,
+        MetadataDecision.revoked_at.is_(None),
+    )
+
+
+def _accept_albums(
+    session: Session, library_id: UUID, preview: MetadataAcceptPreview, now: Any
+) -> tuple[int, int]:
+    item, stored = MetadataAcceptPreviewItem, MetadataAlbum
+    state = results.album_states(library_id)
+    in_state: dict[str, list[UUID]] = {}
+    for row in session.execute(
+        select(state.c.file_id, state.c.state).where(
+            state.c.state.in_((results.AlbumState.CLEAR.value, results.AlbumState.HAS_ALBUM.value))
+        )
+    ):
+        in_state.setdefault(row.state, []).append(row.file_id)
+
+    # A field locked or typed since the preview. Few tracks have either.
+    settled = _settled_fields(session, library_id)
+    held: dict[str, list[UUID]] = {"field_locked": [], "typed_disagrees": []}
+    for row in session.execute(
+        select(item.file_id, item.fields).where(
+            item.preview_id == preview.id, is_one_of(item.file_id, list(settled))
+        )
+    ):
+        code = _held_back(row.fields, *settled[row.file_id])
+        if code is not None:
+            held[code].append(row.file_id)
+
+    suggested = exists().where(
+        stored.file_id == item.file_id,
+        stored.release["id"].astext == cast(item.release_id, String),
+    )
+    skip = case(
+        (_changed_file(), "file_changed"),
+        (_answered("album"), "already_answered"),
+        (is_one_of(item.file_id, in_state.get("has_album", [])), "album_appeared"),
+        *((is_one_of(item.file_id, ids), name) for name, ids in held.items()),
+        (
+            ~and_(suggested, is_one_of(item.file_id, in_state.get("clear", []))),
+            "suggestion_changed",
+        ),
+    )
+    skipped = _skip(session, preview, skip)
+
+    match = MetadataDecision.__table__.alias("accepted")
+    recording = func.jsonb_build_object(
+        *(
+            part
+            for name in ("title", "artist_credit", "url")
+            for part in (literal(name), match.c.snapshot[name])
+        )
+    )
+    snapshot = stored.release.op("||")(
+        func.jsonb_build_object("reason", stored.reason, "recording", recording)
+    )
+    inserted = session.execute(
+        insert(MetadataDecision).from_select(
+            [
+                "id",
+                "library_id",
+                "file_id",
+                "revision_id",
+                "kind",
+                "provider",
+                "recording_id",
+                "release_id",
+                "fields",
+                "snapshot",
+                "source",
+                "preview_id",
+                "decided_at",
+            ],
+            select(
+                func.gen_random_uuid(),
+                literal(library_id, Uuid),
+                item.file_id,
+                item.revision_id,
+                literal("album"),
+                match.c.provider,
+                item.recording_id,
+                item.release_id,
+                item.fields,
+                snapshot,
+                literal("bulk"),
+                item.preview_id,
+                literal(now),
+            )
+            .join(stored, stored.file_id == item.file_id)
+            .join(
+                match,
+                and_(
+                    match.c.file_id == item.file_id,
+                    match.c.kind == "match",
+                    match.c.revoked_at.is_(None),
+                ),
+            )
+            .where(item.preview_id == preview.id, item.skip_reason.is_(None)),
+            include_defaults=False,
+        ),
+        execution_options={"preserve_rowcount": True},
+    )
+    return int(getattr(inserted, "rowcount", 0) or 0), skipped
+
+
+def _accept_matches(
+    session: Session, library_id: UUID, preview: MetadataAcceptPreview, now: Any
+) -> tuple[int, int]:
     item, candidate = MetadataAcceptPreviewItem, MetadataCandidate
     state = results.states(library_id)
     matched = list(
         session.scalars(select(state.c.file_id).where(state.c.state == results.State.MATCHED.value))
-    )
-    changed = exists().where(
-        File.id == item.file_id, File.current_revision_id.is_distinct_from(item.revision_id)
-    )
-    answered = exists().where(
-        MetadataDecision.file_id == item.file_id,
-        MetadataDecision.kind == "match",
-        MetadataDecision.revoked_at.is_(None),
     )
     offered = exists().where(
         candidate.file_id == item.file_id,
@@ -551,17 +997,11 @@ def confirm_preview(
         ~_rejected(item.file_id, item.recording_id),
     )
     code = case(
-        (changed, "file_changed"),
-        (answered, "already_answered"),
+        (_changed_file(), "file_changed"),
+        (_answered("match"), "already_answered"),
         (~and_(offered, is_one_of(item.file_id, matched)), "no_longer_matched"),
     )
-    marked = session.execute(
-        update(item)
-        .where(item.preview_id == preview.id, code.is_not(None))
-        .values(skip_reason=code)
-        .execution_options(synchronize_session=False, preserve_rowcount=True)
-    )
-    skipped = int(getattr(marked, "rowcount", 0) or 0)
+    skipped = _skip(session, preview, code)
 
     # A field locked or typed since the preview is left alone. Gathered first: looked
     # up per row, it would scan the table the rows are being written to.
@@ -631,14 +1071,7 @@ def confirm_preview(
         ),
         execution_options={"preserve_rowcount": True},
     )
-    applied = int(getattr(applied_rows, "rowcount", 0) or 0)
-    if applied + skipped != preview.eligible:
-        raise RuntimeError("A bulk acceptance did not account for every item; nothing was written.")
-    preview.confirmed_at = now
-    preview.applied = applied
-    preview.skipped = skipped
-    session.flush()
-    return preview
+    return int(getattr(applied_rows, "rowcount", 0) or 0), skipped
 
 
 def prune_accept_previews(session: Session) -> int:

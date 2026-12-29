@@ -124,6 +124,7 @@ HELD_MEANING: dict[str, str] = {
         "You accepted or typed this for an earlier version of the file."
     ),
     "field_locked": "A copy could fill this, but you locked the field.",
+    "typed_value_disagrees": ("You chose a release and typed a value that does not agree with it."),
     "match_on_copy_to_remove": (
         "You accepted a match for a copy that is itself proposed for removal."
     ),
@@ -692,11 +693,13 @@ def group_actions(
 
 
 def scan_changes(library_id: uuid.UUID, since: datetime) -> tuple[Any, ...]:
-    """A scan that changed the catalogue and finished after ``since``."""
+    """A scan that changed the catalogue and has not finished before ``since``."""
     changed = (
         ScanRun.files_added + ScanRun.files_updated + ScanRun.files_missing + ScanRun.files_promoted
     )
-    return ScanRun.library_id == library_id, ScanRun.finished_at > since, changed > 0
+    # A scan with no finish may have been killed: its counts are saved as it goes.
+    unfinished_or_later = or_(ScanRun.finished_at.is_(None), ScanRun.finished_at > since)
+    return ScanRun.library_id == library_id, unfinished_or_later, changed > 0
 
 
 def inputs_changed(session: Session, library_id: uuid.UUID, run: SimulationRun) -> list[str]:

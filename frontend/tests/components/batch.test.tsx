@@ -56,6 +56,21 @@ async function confirmThroughDialog() {
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 }
 
+describe('what a batch was checked against', () => {
+  it.each([
+    ['2026-12-27T08:00:00Z', `, on ${new Date('2026-12-27T08:00:00Z').toLocaleString()}`],
+    [null, ''],
+  ])('says the last scan, and that later changes are not seen (%s)', async (at, when) => {
+    routes({ [`${API}/batches/b1/changes`]: () => json(changes({ last_scan_at: at })) });
+    mount();
+
+    const said = await screen.findByText(/Files are checked against the last scan/);
+    expect(said.textContent).toBe(
+      `Files are checked against the last scan${when}. A change since then is not seen.`,
+    );
+  });
+});
+
 describe('putting a batch together', () => {
   it('is unavailable while approvals conflict, and names the proposals involved', async () => {
     const competing = (id: string) => ({

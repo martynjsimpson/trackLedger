@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Alert, Button, Card, Group, Loader, Pagination, Progress, SimpleGrid, Stack, Table, Text,
-  TextInput, Title, UnstyledButton,
+  Tabs, TextInput, Title, UnstyledButton,
 } from '@mantine/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type LookupRequest, type MetadataState, type MetadataSummary } from '../api';
 import { AcceptDialog } from '../components/AcceptDialog';
+import { Albums } from '../components/Albums';
 import { FileControls } from '../components/FileControls';
 import { LookupDialog } from '../components/LookupDialog';
 import { MetadataTrackDrawer } from '../components/MetadataTrackDrawer';
@@ -24,7 +25,7 @@ export function MetadataPage({
   onOpenProposals,
 }: {
   initialFile?: string | null;
-  onOpenProposals?: () => void;
+  onOpenProposals?: (proposalId?: string) => void;
 }) {
   const client = useQueryClient();
   const summary = useMetadataSummary();
@@ -45,6 +46,8 @@ export function MetadataPage({
     if (seen.current !== undefined && seen.current !== changed) {
       void client.invalidateQueries({ queryKey: ['metadata-files'] });
       void client.invalidateQueries({ queryKey: ['metadata-file'] });
+      void client.invalidateQueries({ queryKey: ['album-summary'] });
+      void client.invalidateQueries({ queryKey: ['albums'] });
     }
     seen.current = changed;
   }, [changed, client]);
@@ -99,23 +102,36 @@ export function MetadataPage({
           <Alert color="blue">
             Your answers become proposals at the next simulation. Nothing here changes a file.
           </Alert>
-          <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="md">
-            {STATES.map((key) => (
-              <MetricCard
-                key={key}
-                metric={{
-                  key,
-                  label: STATE_LABEL[key],
-                  state: 'ok',
-                  count: data.counts[key],
-                  detail: null,
-                  filter: key,
-                }}
-                onOpen={() => setState(key)}
-              />
-            ))}
-          </SimpleGrid>
-          <Tracks key={state} state={state} summary={data} onOpen={setOpen} />
+          <Tabs defaultValue="tracks" keepMounted={false}>
+            <Tabs.List mb="md">
+              <Tabs.Tab value="tracks">Tracks</Tabs.Tab>
+              <Tabs.Tab value="albums">Albums</Tabs.Tab>
+            </Tabs.List>
+            <Tabs.Panel value="tracks">
+              <Stack gap="md">
+                <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="md">
+                  {STATES.map((key) => (
+                    <MetricCard
+                      key={key}
+                      metric={{
+                        key,
+                        label: STATE_LABEL[key],
+                        state: 'ok',
+                        count: data.counts[key],
+                        detail: null,
+                        filter: key,
+                      }}
+                      onOpen={() => setState(key)}
+                    />
+                  ))}
+                </SimpleGrid>
+                <Tracks key={state} state={state} summary={data} onOpen={setOpen} />
+              </Stack>
+            </Tabs.Panel>
+            <Tabs.Panel value="albums">
+              <Albums summary={data} onOpen={setOpen} onOpenProposals={onOpenProposals} />
+            </Tabs.Panel>
+          </Tabs>
         </>
       )}
 

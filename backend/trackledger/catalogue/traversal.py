@@ -155,7 +155,8 @@ class ExclusionRules:
     """
 
     #: Path segments, relative to the root, that are pruned. Stored as POSIX
-    #: strings with no leading or trailing separator.
+    #: strings with no leading or trailing separator, through :func:`normalise_path`:
+    #: an exclusion typed in other capitals or accent form still excludes.
     excluded: frozenset[str]
     #: Quarantine locations, current and previous. Kept apart from ``excluded``
     #: only so the skip reason can say which it was.
@@ -169,9 +170,9 @@ class ExclusionRules:
         previous_quarantine_paths: Sequence[str] = (),
         exclusions: Sequence[str] = (),
     ) -> ExclusionRules:
-        quarantine = {_clean_relative(p) for p in (quarantine_path, *previous_quarantine_paths)}
+        quarantine = {_comparable(p) for p in (quarantine_path, *previous_quarantine_paths)}
         quarantine.discard("")
-        excluded = {_clean_relative(p) for p in exclusions}
+        excluded = {_comparable(p) for p in exclusions}
         excluded.discard("")
         return cls(excluded=frozenset(excluded), quarantine=frozenset(quarantine))
 
@@ -181,7 +182,7 @@ class ExclusionRules:
         Matches the path itself and any ancestor, so excluding ``a/b`` also
         prunes ``a/b/c`` without needing to list it.
         """
-        candidate = _clean_relative(relative)
+        candidate = _comparable(relative)
         if not candidate:
             return None
         parts = PurePosixPath(candidate).parts
@@ -201,6 +202,10 @@ def _clean_relative(value: str) -> str:
         if value.strip()
         else ""
     )
+
+
+def _comparable(value: str) -> str:
+    return normalise_path(_clean_relative(value))
 
 
 def normalise_path(relative: str) -> str:

@@ -15,6 +15,43 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+## 0.5.2 — Find the missing albums
+
+For a track whose match you accepted and which has no album, TrackLedger now finds the earliest real release:
+the first official album by the artist, or failing that the first single or EP. Nothing here changes a file.
+
+### Check before upgrading
+
+- **Back up the database first.** 0.5.1 will not start on it afterwards. Your answers, approvals, proposals and
+  batch are kept.
+- **Check your excluded folders.** Exclusions now ignore capitals and accent form, so `incoming` also excludes
+  `Incoming`. Files newly excluded are marked missing at the next complete scan.
+- **Run a full scan after upgrading.** It records which music folder was scanned.
+
+### Added
+
+- **An Albums tab on Metadata.** It lists the tracks with no album, says how many need a new question to
+  MusicBrainz, and sorts the results into clear and to review, each with its reason.
+- **One choice, five values.** Album, album artist, year, track and disc number come from the same release and
+  become one proposal, approved whole. A value already in the file is replaced only if you choose to.
+- **Accept every clear album at once**, from an exact list you can look through first.
+- **Pick another release** or **leave the album blank**, with Undo.
+
+### Good to know
+
+- **An album already in the file is never questioned**, compilations included. Only a blank or "Unknown Album"
+  is looked for.
+- If the dates do not settle which release came first, or not every release could be read, the track goes to
+  review. It is never guessed.
+- MusicBrainz is often too busy to answer. Tracks that need no new question are done first, and the rest wait.
+
+### Fixed
+
+- **A batch cannot be confirmed against a different music folder** from the one that was scanned.
+- The Batch page always says when the library was last scanned.
+- A scan that was interrupted now counts as a change, so an older analysis is shown as behind.
+- On a phone, the menu closes when you choose a page.
+
 ## 0.5.1 — Choose what is right, and propose it
 
 You can now answer what MusicBrainz found: accept a match, reject it, or type the value yourself. Your answers

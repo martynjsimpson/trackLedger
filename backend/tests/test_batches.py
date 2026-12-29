@@ -23,6 +23,7 @@ from tests.test_planning_decisions import (
     signed_in,
     standing,
 )
+from trackledger.api import batch_routes
 from trackledger.jobs.worker import Worker
 from trackledger.persistence.catalogue import FileRevision, Library
 from trackledger.persistence.engine import create_database_engine
@@ -316,6 +317,30 @@ class TestFrozen:
         assert (refused.status_code, refused.json()["code"]) == (409, "batch_changed")
         assert codes(refused.json()["changes"]["reasons"]) == {code: 1}
         assert after == batch
+
+    def test_a_different_music_folder_stops_confirmation_and_changes_nothing(
+        self, catalogue: Catalogue, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        pair_of_copies(catalogue)
+        catalogue.run()
+        approve_all(catalogue)
+        with catalogue.factory.begin() as session:
+            session.get_one(Library, catalogue.library_id).mount_identity = "8:1:ext4"
+        monkeypatch.setattr(batch_routes, "identity_of", lambda _path: "9:7:nfs")
+
+        with signed_in(catalogue) as client:
+            batch = assemble(client)
+            refused = confirm(client, batch)
+            after = read(client, f"/batches/{batch['id']}")
+            # A folder that cannot be identified is not known to be different.
+            monkeypatch.setattr(batch_routes, "identity_of", lambda _path: None)
+            accepted = confirm(client, batch)
+
+        assert (refused.status_code, refused.json()["code"]) == (409, "library_mount_changed")
+        assert after == batch
+        assert accepted.status_code == 200, accepted.text
+        with catalogue.factory() as session:
+            assert session.get_one(Library, catalogue.library_id).mount_identity == "8:1:ext4"
 
     @pytest.mark.parametrize(
         ("tampered", "code"), [(False, "manifest_mismatch"), (True, "manifest_damaged")]

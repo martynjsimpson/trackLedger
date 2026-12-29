@@ -17,7 +17,7 @@ const FIELDS: TagField[] = [
   'musical_key', 'comment',
 ];
 
-const UNDO_NOTE = 'Proposals that rest on this stop counting now and go at the next simulation.';
+export const UNDO_NOTE = 'Proposals that rest on this stop counting now and go at the next simulation.';
 
 type Step = MetadataAnswer | { undo: string } | { stillRight: string };
 
@@ -44,9 +44,10 @@ export function useAnswering(data: MetadataDetail): Answering {
     // A refusal usually means the file moved underneath the page, so both outcomes reload.
     onSettled: () =>
       Promise.all(
-        ['metadata-file', 'metadata-files', 'metadata-summary', 'file-projection'].map((key) =>
-          client.invalidateQueries({ queryKey: [key] }),
-        ),
+        [
+          'metadata-file', 'metadata-files', 'metadata-summary', 'album-summary', 'albums',
+          'file-projection',
+        ].map((key) => client.invalidateQueries({ queryKey: [key] })),
       ),
   });
   return {
@@ -255,9 +256,6 @@ export function AcceptForm({
           Guests are kept in the artist for now. A later release will let you choose where they go.
         </Text>
       )}
-      <Text size="xs" c="dimmed">
-        Album, year and track number are not filled in yet, because no release has been chosen.
-      </Text>
       {answering.error && <Alert color="red">{answering.error.message}</Alert>}
       <Group gap="xs">
         <Button

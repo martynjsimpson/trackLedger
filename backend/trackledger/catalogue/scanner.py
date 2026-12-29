@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import delete, func, select, update
 
+from trackledger.analysis.mount import identity_of
 from trackledger.catalogue.artwork import ArtworkStore
 from trackledger.catalogue.formats import reader_version_for
 from trackledger.catalogue.observer import (
@@ -197,6 +198,7 @@ class Scanner:
 
         errors: list[str] = []
         status = ScanStatus.COMPLETED
+        mounted = identity_of(root)
         try:
             self._process(library_id, run_id, root, rules, mode, progress, traversal, errors)
             if self._should_stop():
@@ -220,6 +222,11 @@ class Scanner:
                     "An unreadable directory is not an absent one."
                 ),
             )
+
+        # Only a mount that stayed the same throughout is the one scanned.
+        covered = status is ScanStatus.COMPLETED and traversal.coverage_complete
+        if covered and mounted is not None and mounted == identity_of(root):
+            self._record_mount(library_id, mounted, replace=mode is ScanMode.FULL)
 
         duration = time.monotonic() - started
         self._finalise(run_id, status, progress, traversal, missing, errors)
@@ -677,6 +684,14 @@ class Scanner:
                 .values(state=FileState.MISSING.value, updated_at=func.now())
             )
             return int(getattr(result, "rowcount", 0) or 0)
+
+    def _record_mount(self, library_id: UUID, identity: str, *, replace: bool) -> None:
+        """Record what was scanned. Only a full scan accepts a different mount."""
+        statement = update(Library).where(Library.id == library_id)
+        if not replace:
+            statement = statement.where(Library.mount_identity.is_(None))
+        with self._factory() as session, session.begin():
+            session.execute(statement.values(mount_identity=identity, updated_at=func.now()))
 
     def _finalise(
         self,

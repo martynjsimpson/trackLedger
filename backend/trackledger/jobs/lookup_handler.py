@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
 from trackledger.enrichment.lookup import run_lookup
@@ -22,6 +22,7 @@ def make_lookup_handler(
 ) -> Any:
     def metadata_lookup(context: JobContext) -> dict[str, object]:
         payload = context.payload
+        states = payload.get("states")
         return dict(
             run_lookup(
                 factory,
@@ -33,6 +34,10 @@ def make_lookup_handler(
                 files=int(str(payload["files"])),
                 should_stop=context.should_stop,
                 checkpoint=context.checkpoint,
+                album=payload.get("question") == "album",
+                states=None
+                if states is None
+                else [str(state) for state in cast("list[object]", states)],
             )
         )
 

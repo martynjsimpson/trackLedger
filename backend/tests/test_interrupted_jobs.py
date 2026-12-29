@@ -18,13 +18,19 @@ from sqlalchemy import func, select
 from tests.planning_catalogue import pair_of_copies
 from tests.test_planning_decisions import signed_in
 from tests.test_scanner_branches import Library, library
+from trackledger.analysis.reservations import close_interrupted_runs
+from trackledger.api.planning_routes import inputs_changed
 from trackledger.catalogue import scanner
+from trackledger.config import load_settings
 from trackledger.jobs import queue
 from trackledger.persistence.analysis import AnalysisRun
 from trackledger.persistence.base import utc_now
 from trackledger.persistence.catalogue import File, ScanRun
+from trackledger.persistence.catalogue import Library as LibraryRow
 from trackledger.persistence.models import Job
 from trackledger.persistence.planning import SimulationRun
+from trackledger.planning import simulate
+from trackledger.planning.policies import ensure_policies
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -154,6 +160,70 @@ def test_a_scan_that_fails_part_way_counts_only_what_was_saved(
     run = library.run(result.scan_run_id)
     assert result.status == "failed"
     assert run.files_seen == run.files_added == result.progress.files_seen == saved == 3
+
+
+def test_a_killed_scan_marks_nothing_missing_and_leaves_the_simulation_behind(
+    library: Library, test_database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(scanner, "_COMMIT_EVERY", 2)
+    settings = load_settings(
+        _env_file=None,
+        DATABASE_URL=test_database_url,
+        TRACKLEDGER_MUSIC_DIR=str(library.root),
+    )
+    library.add("kept.mp3")
+    gone = library.add("gone.mp3")
+    library.scan()
+    with library.factory.begin() as session:
+        row = session.get_one(LibraryRow, library.library_id)
+        row.exclusions = ["private"]
+        ensure_policies(session, row, settings)
+    simulate.run_simulation(library.factory, settings, library.library_id)
+
+    def behind() -> bool:
+        with library.factory() as session:
+            run = session.scalars(select(SimulationRun)).one()
+            return "scan" in inputs_changed(session, library.library_id, run)
+
+    assert not behind()
+    gone.unlink()
+    library.add("PRIVATE/secret.mp3")
+    for n in range(4):
+        library.add(f"new{n}.mp3")
+
+    # Not an Exception, so nothing records the end of the run: as a killed worker.
+    class Killed(BaseException):
+        pass
+
+    def die(progress: ScanProgress) -> None:
+        # At the first commit that adds a file: which one depends on the folder's order.
+        if progress.files_added:
+            raise Killed
+
+    with pytest.raises(Killed):
+        library.scan(on_progress=die)
+
+    def catalogued() -> dict[str, str]:
+        with library.factory() as session:
+            return dict(session.execute(select(File.relative_path, File.state)).all())
+
+    saved = catalogued()
+    assert set(saved.values()) == {"present"}
+    assert (
+        {"kept.mp3", "gone.mp3"}
+        < set(saved)
+        < {
+            "kept.mp3",
+            "gone.mp3",
+            *(f"new{n}.mp3" for n in range(4)),
+        }
+    )
+    assert behind()
+
+    with library.factory.begin() as session:
+        assert close_interrupted_runs(session, library_id=library.library_id) == 1
+    assert catalogued() == saved
+    assert behind()
 
 
 def test_an_empty_library_that_has_been_scanned_says_so(catalogue: Catalogue) -> None:

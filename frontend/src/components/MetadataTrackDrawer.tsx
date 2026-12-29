@@ -7,6 +7,7 @@ import {
   api, type LookupRequest, type MetadataCandidate, type MetadataDetail,
 } from '../api';
 import { filename, formatClock } from '../playback/describe';
+import { AlbumSection } from './AlbumSection';
 import { FileControls } from './FileControls';
 import {
   AcceptForm, type Answering, useAnswering, YourAnswer, YourValues,
@@ -22,7 +23,7 @@ export function MetadataTrackDrawer({
 }: {
   fileId: string | null;
   onClose: () => void;
-  onOpenProposals?: () => void;
+  onOpenProposals?: (proposalId?: string) => void;
 }) {
   const { data, error } = useQuery({
     queryKey: ['metadata-file', fileId],
@@ -44,7 +45,7 @@ function Track({
   onOpenProposals,
 }: {
   data: MetadataDetail;
-  onOpenProposals?: () => void;
+  onOpenProposals?: (proposalId?: string) => void;
 }) {
   const answering = useAnswering(data);
   const summary = useMetadataSummary().data;
@@ -74,11 +75,29 @@ function Track({
         <b>{STATE_LABEL[data.state]}</b>
         {reason && `: ${reason}`}
       </Text>
-      <YourAnswer data={data} answering={answering} onOpenProposals={onOpenProposals} />
+      <YourAnswer
+        data={data}
+        answering={answering}
+        onOpenProposals={onOpenProposals && (() => onOpenProposals())}
+      />
       {usedApprovals && (
         <Text size="sm">
           Looked up as {askedArtist} - {askedTitle}, using changes you approved.
         </Text>
+      )}
+      {data.album && (
+        <AlbumSection
+          data={data}
+          album={data.album}
+          answering={answering}
+          onFind={
+            summary?.provider.enabled
+              ? () => setLookup({ scope: 'file', file_id: file.file_id, question: 'album' })
+              : undefined
+          }
+          busy={!!summary?.lookup}
+          onOpenProposals={onOpenProposals}
+        />
       )}
       {summary?.provider.enabled && (
         <Group gap="xs">

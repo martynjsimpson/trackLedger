@@ -1,6 +1,6 @@
 """Tables for metadata providers: consent, limit, cache, lookup queue and results.
 
-ADR-0054 to ADR-0059.
+ADR-0054 to ADR-0059, and ADR-0064 to ADR-0069 for albums.
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ from trackledger.persistence.base import Base, JsonDict, utcnow_column
 __all__ = [
     "MetadataAcceptPreview",
     "MetadataAcceptPreviewItem",
+    "MetadataAlbum",
     "MetadataCandidate",
     "MetadataDecision",
     "MetadataLookupItem",
@@ -73,6 +74,9 @@ class ProviderCache(Base):
     request: Mapped[str] = mapped_column(String(1024), primary_key=True)
     outcome: Mapped[str] = mapped_column(String(16), nullable=False)
     recordings: Mapped[list[Any]] = mapped_column(JsonDict, nullable=False)
+    #: A page of releases, or one release's track list.
+    releases: Mapped[list[Any] | None] = mapped_column(JsonDict)
+    release_count: Mapped[int | None] = mapped_column(Integer)
     fetched_at: Mapped[datetime] = mapped_column(nullable=False)
     expires_at: Mapped[datetime] = mapped_column(nullable=False)
 
@@ -167,12 +171,48 @@ class MetadataCandidate(Base):
     fetched_at: Mapped[datetime] = mapped_column(nullable=False)
 
 
+class MetadataAlbum(Base):
+    """What the last album lookup of a file suggested, and the facts it used."""
+
+    __tablename__ = "metadata_album"
+    __table_args__ = (
+        CheckConstraint("status IN ('clear', 'review', 'unresolved')", name="status_is_known"),
+        CheckConstraint("status <> 'clear' OR release IS NOT NULL", name="clear_has_release"),
+        Index("ix_metadata_album_library_id", "library_id", "status"),
+        Index("ix_metadata_album_revision_id", "revision_id"),
+    )
+
+    file_id: Mapped[UUID] = mapped_column(
+        ForeignKey("file.id", ondelete="CASCADE"), primary_key=True
+    )
+    library_id: Mapped[UUID] = mapped_column(
+        ForeignKey("library.id", ondelete="CASCADE"), nullable=False
+    )
+    #: The accepted recording that was asked about.
+    recording_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    revision_id: Mapped[UUID] = mapped_column(
+        ForeignKey("file_revision.id", ondelete="CASCADE"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    reason: Mapped[str] = mapped_column(String(32), nullable=False)
+    #: The file's values then, in ``RELEASE_FIELDS`` order.
+    observed: Mapped[list[Any]] = mapped_column(JsonDict, nullable=False)
+    rules_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: The suggestion.
+    release: Mapped[dict[str, Any] | None] = mapped_column(JsonDict)
+    alternatives: Mapped[list[Any]] = mapped_column(JsonDict, nullable=False)
+    release_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    fetched_at: Mapped[datetime] = mapped_column(nullable=False)
+    judged_at: Mapped[datetime] = mapped_column(nullable=False, server_default=text("now()"))
+
+
 class MetadataDecision(Base):
     """One answer the owner gave about a file; revoked, never deleted (ADR-0059)."""
 
     __tablename__ = "metadata_decision"
     __table_args__ = (
-        CheckConstraint("kind IN ('field', 'match', 'reject')", name="kind_is_known"),
+        CheckConstraint("kind IN ('album', 'field', 'match', 'reject')", name="kind_is_known"),
+        CheckConstraint("kind <> 'album' OR recording_id IS NOT NULL", name="album_names_one"),
         CheckConstraint("source IN ('bulk', 'owner')", name="source_is_known"),
         CheckConstraint(
             "revoke_reason IN ('owner_revoked', 'replaced')", name="revoke_reason_is_known"
@@ -215,6 +255,8 @@ class MetadataDecision(Base):
     provider: Mapped[str | None] = mapped_column(String(32))
     #: A ``match`` without one means "none of these".
     recording_id: Mapped[UUID | None] = mapped_column(Uuid)
+    #: An ``album`` answer without one means "leave the album blank".
+    release_id: Mapped[UUID | None] = mapped_column(Uuid)
     locked: Mapped[bool] = mapped_column(nullable=False, server_default=text("false"))
     value: Mapped[str | None] = mapped_column(Text)
     #: An accepted match's chosen ``{field, value, replace}``.
@@ -233,15 +275,19 @@ class MetadataDecision(Base):
 
 
 class MetadataAcceptPreview(Base):
-    """What accepting every matched track would do, before it is confirmed."""
+    """What accepting every matched track, or clear album, would do, before it is confirmed."""
 
     __tablename__ = "metadata_accept_preview"
-    __table_args__ = (Index("ix_metadata_accept_preview_expires_at", "expires_at"),)
+    __table_args__ = (
+        CheckConstraint("kind IN ('album', 'match')", name="kind_is_known"),
+        Index("ix_metadata_accept_preview_expires_at", "expires_at"),
+    )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     library_id: Mapped[UUID] = mapped_column(
         ForeignKey("library.id", ondelete="CASCADE"), nullable=False
     )
+    kind: Mapped[str] = mapped_column(String(8), nullable=False, server_default=text("'match'"))
     filters: Mapped[dict[str, Any]] = mapped_column(JsonDict, nullable=False)
     #: The fields whose spelling the owner ticked.
     respell: Mapped[list[Any]] = mapped_column(JsonDict, nullable=False)
@@ -267,5 +313,6 @@ class MetadataAcceptPreviewItem(Base):
     position: Mapped[int] = mapped_column(Integer, nullable=False)
     revision_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     recording_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    release_id: Mapped[UUID | None] = mapped_column(Uuid)
     fields: Mapped[list[Any]] = mapped_column(JsonDict, nullable=False)
     skip_reason: Mapped[str | None] = mapped_column(String(32))

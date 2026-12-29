@@ -3,33 +3,46 @@ import {
   Alert, Button, Checkbox, Group, Loader, Modal, Pagination, Stack, Table, Text,
 } from '@mantine/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, wasRefused, type MatchField } from '../api';
+import { api, wasRefused, type MatchField, type ReleaseField } from '../api';
 import { Counts } from './BulkDecisionModal';
+import { fieldLabel } from './proposalText';
 
-const matches = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'match' : 'matches'}`;
+type Kind = 'match' | 'album';
 
-/** Accepting many matches at once: the exact count first, respelling only when ticked. */
+const counted = (kind: Kind, n: number) => {
+  const [one, many] = kind === 'album' ? ['album', 'albums'] : ['match', 'matches'];
+  return `${n.toLocaleString()} ${n === 1 ? one : many}`;
+};
+
+/** Accepting many at once: the exact count first, respelling only when ticked. */
 export function AcceptDialog({
+  kind = 'match',
   search,
   onClose,
 }: {
+  kind?: Kind;
   /** The list's search; null while closed. */
   search: string | null;
   onClose: () => void;
 }) {
   return (
-    <Modal opened={search !== null} onClose={onClose} title="Accept matches" size="lg">
-      {search !== null && <Body search={search} onClose={onClose} />}
+    <Modal
+      opened={search !== null}
+      onClose={onClose}
+      title={kind === 'album' ? 'Accept albums' : 'Accept matches'}
+      size="lg"
+    >
+      {search !== null && <Body kind={kind} search={search} onClose={onClose} />}
     </Modal>
   );
 }
 
-function Body({ search, onClose }: { search: string; onClose: () => void }) {
+function Body({ kind, search, onClose }: { kind: Kind; search: string; onClose: () => void }) {
   const client = useQueryClient();
   const [respell, setRespell] = useState<MatchField[]>([]);
   const preview = useQuery({
-    queryKey: ['metadata-accept-preview', search, respell],
-    queryFn: () => api.previewAccept(search, respell),
+    queryKey: ['metadata-accept-preview', kind, search, respell],
+    queryFn: () => api.previewAccept(search, respell, kind),
     placeholderData: (previous) => previous,
     // A stored preview is what Accept will do, so it is never silently remade.
     gcTime: 0,
@@ -42,8 +55,8 @@ function Body({ search, onClose }: { search: string; onClose: () => void }) {
     mutationFn: ({ id, count }: { id: string; count: number }) => api.confirmAccept(id, count),
     onSettled: () =>
       Promise.all(
-        ['metadata-summary', 'metadata-files', 'metadata-file'].map((key) =>
-          client.invalidateQueries({ queryKey: [key] }),
+        ['metadata-summary', 'metadata-files', 'metadata-file', 'album-summary', 'albums'].map(
+          (key) => client.invalidateQueries({ queryKey: [key] }),
         ),
       ),
   });
@@ -59,7 +72,7 @@ function Body({ search, onClose }: { search: string; onClose: () => void }) {
       <Stack gap="md">
         <Alert color={result.skipped ? 'yellow' : 'teal'} title="Done">
           <Text size="sm">
-            Accepted {matches(result.applied)}. Skipped {result.skipped.toLocaleString()}.
+            Accepted {counted(kind, result.applied)}. Skipped {result.skipped.toLocaleString()}.
           </Text>
           <Counts rows={result.skips} />
         </Alert>
@@ -73,10 +86,14 @@ function Body({ search, onClose }: { search: string; onClose: () => void }) {
   return (
     <Stack gap="md" style={{ overflowWrap: 'anywhere' }}>
       <Text size="sm">
-        This records which recording each track is. Your artist and title stay as they are
-        {respell.length > 0 ? ', except where you tick below' : ''}.
+        {kind === 'album'
+          ? 'Fills in album, album artist, year, track and disc number together. No other value is replaced.'
+          : `This records which recording each track is. Your artist and title stay as they are${
+              respell.length > 0 ? ', except where you tick below' : ''
+            }.`}
       </Text>
       {data &&
+        kind === 'match' &&
         (['artist', 'title'] as const).map((field) => (
           <Checkbox
             key={field}
@@ -89,13 +106,13 @@ function Body({ search, onClose }: { search: string; onClose: () => void }) {
       {preview.error && <Alert color="red">{preview.error.message}</Alert>}
       {data && !preview.isPlaceholderData && (
         <>
-          <Text fw={600}>{matches(data.eligible)} will be accepted</Text>
+          <Text fw={600}>{counted(kind, data.eligible)} will be accepted</Text>
           {data.exceptions.length > 0 && (
             <Alert color="yellow" title="Left as they are">
               <Counts rows={data.exceptions} />
             </Alert>
           )}
-          {data.eligible > 0 && <Sample key={data.id} previewId={data.id} />}
+          {data.eligible > 0 && <Sample key={data.id} kind={kind} previewId={data.id} />}
         </>
       )}
       {confirm.error && refused && (
@@ -130,7 +147,7 @@ function Body({ search, onClose }: { search: string; onClose: () => void }) {
             disabled={preview.isFetching || data.eligible === 0 || refused}
             onClick={() => confirm.mutate({ id: data.id, count: data.eligible })}
           >
-            Accept {matches(data.eligible)}
+            Accept {counted(kind, data.eligible)}
           </Button>
         )}
       </Group>
@@ -138,11 +155,56 @@ function Body({ search, onClose }: { search: string; onClose: () => void }) {
   );
 }
 
-function Sample({ previewId }: { previewId: string }) {
+const RELEASE_FIELDS: ReleaseField[] = ['album_artist', 'year', 'track_number', 'disc_number'];
+
+async function sampleRows(kind: Kind, previewId: string, page: number) {
+  if (kind === 'album') {
+    const found = await api.albumPreviewItems(previewId, page);
+    return {
+      pages: found.pages,
+      rows: found.items.map((row) => ({
+        id: row.file_id,
+        path: row.relative_path,
+        changes: (
+          <>
+            <Change field="Album" before={row.album} after={row.release.title} />
+            {RELEASE_FIELDS.map((field) => {
+              // A value the file already has is not replaced here.
+              const { value, compared } = row.release.offer[field];
+              return (
+                compared === 'blank' && (
+                  <Text key={field} size="xs">
+                    {fieldLabel(field)}: <b>{value}</b>
+                  </Text>
+                )
+              );
+            })}
+          </>
+        ),
+      })),
+    };
+  }
+  const found = await api.acceptPreviewItems(previewId, page);
+  return {
+    pages: found.pages,
+    rows: found.items.map((row) => ({
+      id: row.file_id,
+      path: row.relative_path,
+      changes: (
+        <>
+          <Change field="Artist" before={row.artist} after={row.new_artist} />
+          <Change field="Title" before={row.title} after={row.new_title} />
+        </>
+      ),
+    })),
+  };
+}
+
+function Sample({ kind, previewId }: { kind: Kind; previewId: string }) {
   const [page, setPage] = useState(1);
   const { data, error } = useQuery({
     queryKey: ['metadata-accept-items', previewId, page],
-    queryFn: () => api.acceptPreviewItems(previewId, page),
+    queryFn: () => sampleRows(kind, previewId, page),
   });
   if (error) return <Alert color="red">{error.message}</Alert>;
   if (!data) return <Loader size="sm" />;
@@ -151,14 +213,13 @@ function Sample({ previewId }: { previewId: string }) {
       <Table.ScrollContainer minWidth={260} mah={320}>
         <Table fz="xs" withTableBorder>
           <Table.Tbody>
-            {data.items.map((row) => (
-              <Table.Tr key={row.file_id}>
+            {data.rows.map((row) => (
+              <Table.Tr key={row.id}>
                 <Table.Td>
                   <Text size="xs" c="dimmed">
-                    {row.relative_path}
+                    {row.path}
                   </Text>
-                  <Change field="Artist" before={row.artist} after={row.new_artist} />
-                  <Change field="Title" before={row.title} after={row.new_title} />
+                  {row.changes}
                 </Table.Td>
               </Table.Tr>
             ))}

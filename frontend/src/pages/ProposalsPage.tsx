@@ -428,7 +428,9 @@ function Review({
   const [filters, setFilters] = useState<Filters>(() => startingFilters(initialFilters));
   const [groupBy, setGroupBy] = useState<ProposalGroupBy | ''>('');
   const [page, setPage] = useState(1);
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(() =>
+    typeof initialFilters.proposal === 'string' ? initialFilters.proposal : null,
+  );
   const sorting = useTableSort({ initial: 'path', onSortChange: () => setPage(1) });
 
   const change = (next: Partial<Filters>) => {

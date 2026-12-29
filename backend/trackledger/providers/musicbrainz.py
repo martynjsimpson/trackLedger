@@ -17,7 +17,7 @@ from trackledger.catalogue.text import clean
 from trackledger.providers import http as transport
 from trackledger.providers.contract import Outcome, Recording, Reply
 
-__all__ = ["MusicBrainz", "recording_url"]
+__all__ = ["MusicBrainz", "recording_url", "release_url"]
 
 _HOST = "musicbrainz.org"
 #: Seconds. A longer wait than a day is not one to store.
@@ -28,6 +28,11 @@ _PROJECT_URL = "https://github.com/martynjsimpson/trackLedger"
 def recording_url(recording_id: object) -> str:
     """The page a person can open for a recording."""
     return f"https://{_HOST}/recording/{recording_id}"
+
+
+def release_url(release_id: object) -> str:
+    """The page a person can open for a release."""
+    return f"https://{_HOST}/release/{release_id}"
 
 
 class MusicBrainz:
@@ -63,6 +68,19 @@ class MusicBrainz:
     def search_request(self, query: str) -> str:
         return "/ws/2/recording?" + urlencode({"fmt": "json", "limit": 10, "query": query})
 
+    def releases_request(self, recording_id: str, offset: int) -> str:
+        # Without track lists: a page would otherwise stop at 500 tracks.
+        return (
+            f"/ws/2/release?recording={UUID(recording_id)}&fmt=json"
+            f"&inc=release-groups+artist-credits+media&limit=100&offset={offset}"
+        )
+
+    def release_request(self, release_id: str) -> str:
+        return (
+            f"/ws/2/release/{UUID(release_id)}"
+            "?fmt=json&inc=recordings+artist-credits+release-groups+media"
+        )
+
     def connect(self) -> http.client.HTTPConnection:
         return transport.connect(self._host, self._port, self._connection_class)
 
@@ -73,10 +91,10 @@ class MusicBrainz:
             return Reply(Outcome.PERMANENT, detail="response too large")
         except (OSError, http.client.HTTPException, ValueError) as exc:
             return Reply(Outcome.TRANSIENT, detail=type(exc).__name__)
-        return _reply(raw, single=request.startswith("/ws/2/recording/"))
+        return _reply(raw, request)
 
 
-def _reply(raw: transport.RawReply, *, single: bool) -> Reply:
+def _reply(raw: transport.RawReply, request: str) -> Reply:
     detail = f"HTTP {raw.status}"
     match raw.status:
         case 200:
@@ -91,8 +109,13 @@ def _reply(raw: transport.RawReply, *, single: bool) -> Reply:
             return Reply(Outcome.TRANSIENT, detail=detail)
         case _:
             return Reply(Outcome.PERMANENT, detail=detail)
+    single = request.startswith("/ws/2/recording/")
     try:
         document = json.loads(raw.body)
+        if request.startswith("/ws/2/release?"):
+            return _page(document)
+        if request.startswith("/ws/2/release/"):
+            return Reply(Outcome.FOUND, releases=[_track_list(document)])
         items = [document] if single else document["recordings"]
         found = [recording for item in items if (recording := _recording(item)) is not None]
         if single and not found:
@@ -100,6 +123,28 @@ def _reply(raw: transport.RawReply, *, single: bool) -> Reply:
     except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
         return Reply(Outcome.TRANSIENT, detail="invalid JSON")
     return Reply(Outcome.FOUND if found else Outcome.NO_MATCH, found)
+
+
+def _page(document: dict[str, Any]) -> Reply:
+    releases = [_release(release) for release in document["releases"]]
+    count = document["release-count"]
+    if not isinstance(count, int):
+        raise ValueError("no release count")
+    outcome = Outcome.FOUND if releases else Outcome.NO_MATCH
+    return Reply(outcome, releases=releases, release_count=count)
+
+
+def _track_list(document: dict[str, Any]) -> dict[str, Any]:
+    """A release's ``[recording id, disc, track]`` for each track."""
+    release_id = _uuid(document.get("id"))
+    if release_id is None:
+        raise ValueError("no release")
+    tracks = [
+        [_uuid((track.get("recording") or {}).get("id")), medium.get("position"), track["position"]]
+        for medium in document["media"]
+        for track in medium.get("tracks") or []
+    ]
+    return {"id": release_id, "tracks": tracks}
 
 
 def _retry_after(raw: transport.RawReply) -> float | None:
@@ -185,6 +230,9 @@ def _position(media: list[dict[str, Any]]) -> dict[str, Any]:
     """
     found: dict[str, Any] = {"disc": None, "track": None, "format": None}
     if len(media) != 1:
+        # A page of releases lists every medium.
+        formats = {_text(medium.get("format")) for medium in media}
+        found["format"] = formats.pop() if len(formats) == 1 else None
         return found
     medium = media[0]
     found["format"] = _text(medium.get("format"))
