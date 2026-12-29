@@ -493,6 +493,18 @@ use and which other spellings to change; a simulation then proposes it, also for
 are told apart by their MusicBrainz identity, so two with the same name stay apart. A track without a match is
 included only if you tick its spelling.
 
+### Many tracks at once
+
+The **Matches** tab groups tracks by what they need from you. **Accept these matches** shows the exact number and a
+sample before anything is recorded; unclear matches are never included. To cover tracks you add later, save a
+**rule**, for the library or one folder. A rule only accepts matches: the changes still wait for your approval, and
+your own answer always wins.
+
+If nothing fits, search MusicBrainz from the track, by artist and title or by a recording's link or ID.
+
+A value is proposed only if the file's format has a standard place for it. An M4A file, for example, cannot hold
+track "A1".
+
 ## Local development
 
 ### Prerequisites
