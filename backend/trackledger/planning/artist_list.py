@@ -7,6 +7,7 @@ Callers own the transaction.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -31,6 +32,7 @@ from trackledger.persistence.planning import (
 from trackledger.planning.artists import Chosen, Identity, action_of, name_key
 from trackledger.planning.canonical import digest
 from trackledger.planning.conflicts import is_one_of
+from trackledger.planning.credits import guests_in
 from trackledger.planning.problems import spelling_group
 
 if TYPE_CHECKING:
@@ -359,6 +361,12 @@ def _cleaned(wanted: Wanted) -> Wanted:
     limit = column_limit(FileTags, "artist")
     if limit is not None and len(name) >= limit:
         raise MappingRefusedError("too_long", "The name is too long.")
+    # Whatever tidying would read as a featured artist is a credit, not a name.
+    # A marker that opens the name, as in "Ft. Minor", has no artist before it.
+    if guests_in(re.sub(r"^(?:ft|feat|featuring)\b\.?\s*", "", name, flags=re.I), None) != []:
+        raise MappingRefusedError(
+            "name_holds_guest", "Give the artist's name only, without featured artists."
+        )
     change, keep, unmatched = (
         sorted({value for value in values if value})
         for values in (wanted.change, wanted.keep, wanted.unmatched)

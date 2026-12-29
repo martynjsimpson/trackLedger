@@ -440,6 +440,8 @@ def guests_in(artist: str | None, title: str | None) -> list[str] | None:
 def guest_lists(title: str) -> list[tuple[int, int]]:
     """``(start, end)`` of each list of featured artists in a title."""
     hidden = _hide(title)
+    # A bracket too many belongs to a name, such as "Sunn O)))".
+    spare = not _balanced(hidden)
     found = []
     for marker in _GUEST_LIST.finditer(hidden):
         start, depth, end = marker.end(), 0, len(hidden)
@@ -452,10 +454,16 @@ def guest_lists(title: str) -> list[tuple[int, int]]:
                     break
                 depth += 1
             elif char in ")]}":
-                if not depth:
-                    end = position
-                    break
-                depth -= 1
+                if depth:
+                    depth -= 1
+                    continue
+                # The last of a run of brackets is the one that closes the list.
+                if spare and hidden[position + 1 : position + 2] in (")", "]", "}"):
+                    continue
+                if spare and not marker[1]:
+                    continue
+                end = position
+                break
             elif not depth and _DASH.match(hidden, position):
                 end = position
                 break

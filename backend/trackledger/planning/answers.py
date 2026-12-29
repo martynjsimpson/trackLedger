@@ -6,6 +6,7 @@ never from what is known about other copies (ADR-0060).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
@@ -452,7 +453,8 @@ def tidy(
         }
 
     values: dict[str, str | None] = {**own, **matched, **typed}
-    lost = _lost_guests(own, values, match) if matched else []
+    # With tidying off no guest is moved or added: the match's change stands as it is.
+    lost = _lost_guests(own, values, match, book) if matched and policy_id is not None else []
     if lost and "title" not in typed:
         values["title"] = " ".join([values["title"] or "", *(f"(feat. {g})" for g in lost)])
 
@@ -483,9 +485,11 @@ def tidy(
     if lost is None:
         return left(safe, review="credit_unclear")
     as_named = {name: named.values[name] for name in _TIDIED}
-    if match is not None and used:
-        match = _renamed(match, used)
-    result = rewritten(as_named, match)
+    # Tidying reads the credit under the names the values now have, on this run and the next.
+    credit = None if match is None else _renamed(match, as_named, book)
+    if used:
+        match = credit
+    result = rewritten(as_named, credit)
     carried = bool(lost) and result.status == "nothing"
     tidied = carried or result.status == "rewrite"
     if result.status == "nothing" and not tidied and not used:
@@ -586,20 +590,40 @@ def _named(values: Mapping[str, str | None], match: Match | None, book: Book) ->
     return apply_names(values, match.artists, match.provider, book)
 
 
-def _renamed(match: Match, used: Sequence[NameUse]) -> Match:
-    """The match with chosen names in its credit, so that tidying recognises them."""
-    chosen = {use.identity[1]: use.name for use in used}
-    return replace(
-        match,
-        names=tuple(
-            (chosen.get(artist.artist_id or "", name), joinphrase)
-            for artist, (name, joinphrase) in zip(match.artists, match.names, strict=True)
-        ),
-    )
+def _renamed(match: Match, values: Mapping[str, str | None], book: Book) -> Match:
+    """The match with each chosen name the values hold in its credit."""
+    text = f"{values['artist'] or ''} {values['title'] or ''}"
+    names = list(match.names)
+    for number, artist in enumerate(match.artists):
+        chosen = book.mappings.get((match.provider, artist.artist_id or ""))
+        if chosen is not None and chosen.name in text:
+            names[number] = (chosen.name, names[number][1])
+    return replace(match, names=tuple(names))
+
+
+def _one_name_each(match: Match | None, book: Book) -> Callable[[str], list[str]]:
+    """The words of a value, with every name of a mapped artist as one word."""
+    tokens: dict[str, str] = {}
+    for number, artist in enumerate(match.artists if match else ()):
+        identity = (match.provider if match else "", artist.artist_id or "")
+        chosen = book.mappings.get(identity)
+        if chosen is None:
+            continue
+        for name in (artist.name, artist.provider_name, chosen.name, *chosen.change, *chosen.keep):
+            if said := " ".join(words(name)):
+                tokens[said] = f"\x00{number}"
+    if not tokens:
+        return words
+    longest = "|".join(map(re.escape, sorted(tokens, key=len, reverse=True)))
+    pattern = re.compile(rf"(?<!\S)(?:{longest})(?!\S)")
+    return lambda value: pattern.sub(lambda m: tokens[m[0]], " ".join(words(value))).split()
 
 
 def _lost_guests(
-    own: Mapping[str, str | None], values: Mapping[str, str | None], match: Match | None
+    own: Mapping[str, str | None],
+    values: Mapping[str, str | None],
+    match: Match | None,
+    book: Book,
 ) -> list[str] | None:
     """Featured artists of the file or the match that ``values`` no longer name.
 
@@ -610,12 +634,13 @@ def _lost_guests(
     if written is None:
         return [] if guests_in(values["artist"], values["title"]) else None
     written += by_role(match.names)[1] if match else []
-    said = words(after)
+    read = _one_name_each(match, book)
+    said = read(after)
     found = {*said, *(one + two for one, two in pairwise(said))}
     lost: list[str] = []
     for guest in written:
-        if not (set(words(guest)) <= found or key(guest) in found) and all(
-            key(guest) != key(other) for other in lost
+        if not (set(read(guest)) <= found or key(guest) in found) and all(
+            read(guest) != read(other) and key(guest) != key(other) for other in lost
         ):
             lost.append(guest)
     return lost

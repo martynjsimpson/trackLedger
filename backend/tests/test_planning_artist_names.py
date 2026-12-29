@@ -295,3 +295,25 @@ def test_a_name_that_carries_the_matchs_spelling_says_so(
     assert action.evidence_class == "artist_mapping" and action.target_file_id == file[0]
     assert [c["after"] for c in action.changes] == ["David Guetta"]
     assert "match_spelling" in {reason["code"] for reason in action.reasons}
+
+
+@pytest.mark.parametrize("name", ["Snoop feat. Friends", "Snoop ft Friends", "Snoop (feat. A)"])
+def test_a_name_holding_a_featured_artist_is_refused(
+    catalogue: Catalogue, client: TestClient, name: str
+) -> None:
+    guetta(catalogue, "a.mp3", "Snoop")
+    catalogue.run()
+    path = f"/musicbrainz/{GUETTA}"
+
+    assert post(client, f"{path}/preview", {"name": name}, status=422)["code"] == "name_holds_guest"
+    post(client, f"{path}/mapping", {"name": name, "seen": ""}, status=422)
+
+
+@pytest.mark.parametrize("name", ["Little Feat", "10 Ft. Ganja Plant", "Ft. Minor"])
+def test_a_real_name_holding_the_word_is_accepted(
+    catalogue: Catalogue, client: TestClient, name: str
+) -> None:
+    guetta(catalogue, "a.mp3", "Snoop")
+    catalogue.run()
+
+    assert choose(client, GUETTA, name)["mapping"]["name"] == name

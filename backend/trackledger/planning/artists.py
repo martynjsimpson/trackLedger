@@ -158,19 +158,72 @@ def _trimmed(text: str, start: int, end: int) -> tuple[int, int]:
     return start + len(part) - len(part.lstrip()), start + len(part.rstrip())
 
 
+def _unpaired(text: str) -> set[int]:
+    """Where a bracket stands without its partner."""
+    opened: list[int] = []
+    alone = set()
+    for position, char in enumerate(text):
+        if char in "([{":
+            opened.append(position)
+        elif char in ")]}":
+            if opened and "([{".index(text[opened[-1]]) == ")]}".index(char):
+                opened.pop()
+            else:
+                alone.add(position)
+    return alone | set(opened)
+
+
+def _same(value: str) -> str:
+    return unicodedata.normalize("NFC", value).casefold()
+
+
 def find(text: str, names: Sequence[str]) -> tuple[int, int] | None:
-    """The one place in ``text`` that is one of ``names``, standing between separators."""
+    """The one place in ``text`` that is one of ``names``, standing between separators.
+
+    Never takes a joiner or a bracket with the name, unless they are part of a
+    name as it is known.
+    """
     keys = {name_key(name) for name in names if name}
+    exact = {_same(name) for name in names}
     separators = list(_SEPARATOR.finditer(text))
+    joiners = [found for found in separators if found[0] not in "()[]{}"]
+    opening = {found.start() for found in joiners}
+    closing = {found.end() for found in joiners}
+    alone = _unpaired(text)
     starts = [0, *(found.end() for found in separators)]
     ends = [*(found.start() for found in separators), len(text)]
     hits: set[tuple[int, int]] = set()
     for number, start in enumerate(starts):
         for end in ends[number : number + _PARTS]:
             a, b = _trimmed(text, start, end)
-            if a < b and _balanced(text[a:b]) and name_key(text[a:b]) in keys:
-                hits.add((a, b))
-    hits = {h for h in hits if not any(o != h and o[0] <= h[0] and h[1] <= o[1] for o in hits)}
+            if a >= b or name_key(text[a:b]) not in keys:
+                continue
+            if (
+                _same(text[a:b]) not in exact
+                and (
+                    a in opening
+                    or b in closing
+                    or not _balanced(text[a:b])
+                    # A stray bracket beside it may be the rest of the name.
+                    or len(text[:a].rstrip()) - 1 in alone
+                    or len(text) - len(text[b:].lstrip()) in alone
+                )
+            ):
+                continue
+            hits.add((a, b))
+
+    def loses(outer: tuple[int, int], inner: tuple[int, int]) -> bool:
+        """Which of two nested places to drop: True for the inner one."""
+        longer = text[slice(*outer)]
+        return name_key(longer) != name_key(text[slice(*inner)]) or _same(longer) in exact
+
+    nested = [
+        (outer, inner)
+        for outer in hits
+        for inner in hits
+        if outer != inner and outer[0] <= inner[0] and inner[1] <= outer[1]
+    ]
+    hits -= {inner if loses(outer, inner) else outer for outer, inner in nested}
     return hits.pop() if len(hits) == 1 else None
 
 
@@ -288,10 +341,25 @@ def apply_names(
             provider,
             book,
         )
+        # Two artists of one track written alike could not be told apart afterwards.
+        written = [
+            {name_key(part.name)}
+            | {name_key(c.name) for c in [book.mappings.get((provider, part.artist_id or ""))] if c}
+            for part in credit
+        ]
         # Last first, so that earlier positions still hold.
         for place in sorted(places, key=lambda p: -p.start):
             artist_id = credit[place.index].artist_id
-            if artist_id and (provider, artist_id) in book.mappings:
+            chosen = book.mappings.get((provider, artist_id or ""))
+            if (
+                artist_id
+                and chosen is not None
+                and not any(
+                    name_key(chosen.name) in theirs
+                    for other, theirs in zip(credit, written, strict=True)
+                    if other.artist_id != artist_id
+                )
+            ):
                 put(place.field, place.start, place.end, (provider, artist_id))
         return Named(after, tuple(reversed(used)))
 

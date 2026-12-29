@@ -159,3 +159,56 @@ def test_an_unmatched_spelling_another_artist_has_too_is_left() -> None:
     named = apply_names({"artist": "NIRVANA"}, None, "", book)
 
     assert named.values["artist"] == "NIRVANA" and named.shared
+
+
+@pytest.mark.parametrize(
+    ("name", "artist", "title", "wanted"),
+    [
+        ("Sunn O)))", "Sunn O)))", "T", ("Sunn O)))", "T")),
+        ("Sunn O)))", "SUNN O)))", "T", ("Sunn O)))", "T")),
+        ("Sunn O)))", "SUNN O))) & Sia", "T", ("Sunn O))) & Sia", "T")),
+        ("Sunn O)))", "SUNN O ))) & Sia", "T", ("SUNN O ))) & Sia", "T")),
+        ("Sunn O)))", "Sia", "T (feat. SUNN O))))", ("Sia", "T (feat. Sunn O))))")),
+        ("Sunn O)))", "Sia", "T (feat. Sunn O))))", ("Sia", "T (feat. Sunn O))))")),
+        ("Sunn O)))", "Sia", "T feat. SUNN O)))", ("Sia", "T feat. Sunn O)))")),
+    ],
+)
+def test_a_name_ending_in_brackets_stays_whole(
+    name: str, artist: str, title: str, wanted: tuple[str, str]
+) -> None:
+    book = Book.of({("mb", "a"): Chosen(name)})
+
+    assert _apply(artist, title, [_artist(name, "a"), SIA], book) == wanted
+
+
+@pytest.mark.parametrize(
+    ("artist", "wanted"),
+    [
+        ("Nirvana (UK) & SIA", "Nirvana (UK) & Sia"),
+        ("Boris, SIA, and DAVID GUETTA", "Boris, Sia, and DAVID GUETTA"),
+        ("DAVID GUETTA, feat. SIA", "DAVID GUETTA, feat. Sia"),
+        ("Boris, and SIA", "Boris, and Sia"),
+        ("(SIA) & Boris", "(Sia) & Boris"),
+    ],
+)
+def test_no_joiner_or_bracket_goes_with_a_name(artist: str, wanted: str) -> None:
+    book = Book.of({("mb", "s"): Chosen("Sia")})
+
+    assert _apply(artist, "T", [DG, SIA], book)[0] == wanted
+
+
+def test_a_listed_spelling_never_starts_with_a_joiner() -> None:
+    artist = "Boris, Sia, and DAVID GUETTA"
+
+    places = locate(artist, "T", None, [SIA, DG], "mb")
+
+    assert sorted(artist[p.start : p.end] for p in places) == ["DAVID GUETTA", "Sia"]
+
+
+@pytest.mark.parametrize("artist", ["Kaskade & Sia", "Kaskade (UK) & Sia"])
+def test_a_name_that_holds_the_old_one_does_not_grow(artist: str) -> None:
+    book = Book.of({("mb", "k"): Chosen("Kaskade (UK)", change=frozenset({"Kaskade"}))})
+    credit = [_artist("Kaskade", "k"), SIA]
+
+    assert _apply(artist, "T", credit, book)[0] == "Kaskade (UK) & Sia"
+    assert _apply("Sia", "T (feat. Kaskade (UK))", credit, book)[1] == "T (feat. Kaskade (UK))"
