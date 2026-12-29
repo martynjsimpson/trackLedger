@@ -15,6 +15,37 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+## 0.5.4 — One name for each artist
+
+Choose how an artist's name is written, once, and TrackLedger proposes it for every track. Artists are told apart
+by who they are on MusicBrainz, not by how they are spelled. Nothing here changes a file.
+
+### Check before upgrading
+
+- **Back up the database first.** 0.5.3 will not start on it afterwards. Your answers, approvals, proposals and
+  batch are kept.
+- **Simulate once after upgrading.** The new list is filled in by a simulation.
+
+### Added
+
+- **An Artists tab on Metadata.** It lists artists written more than one way, with every spelling and its tracks.
+- **Choose the name to use**, and which other spellings to change or keep. You see how many tracks get a proposal
+  and how many approvals are replaced before you confirm. You can undo it.
+- **It covers tracks you add later**, always as a proposal. A spelling not seen before waits for you.
+- Tracks without an accepted match are included only if you tick them.
+- "Also spelled another way" on the Problems tab links to the artist, or says that they are different people.
+
+### Good to know
+
+- **Two artists with the same name stay apart.** Similar spelling alone never joins anyone.
+- Artists are recognised from matches you accepted, so accept some first.
+- A chosen name also applies to the album artist, unless a release you chose already sets it.
+
+### Fixed
+
+- Pages load faster: each page's code is fetched when you first open it.
+- A page that fails says so and offers a reload. Before, the whole screen went blank.
+
 ## 0.5.3 — Find what is wrong with your tags
 
 A simulation now also checks the tags you already have, and proposes one tidy form for featured artists and
