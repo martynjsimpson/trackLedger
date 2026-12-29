@@ -17,7 +17,7 @@ from tests.test_metadata_answers import approve_all, proposals, standing
 from tests.test_planning_decisions import signed_in
 from trackledger.catalogue.scanner import Scanner
 from trackledger.enrichment import answers
-from trackledger.persistence.catalogue import Library, ScanMode
+from trackledger.persistence.catalogue import File, Library, ScanMode
 from trackledger.persistence.enrichment import MetadataDecision
 from trackledger.persistence.planning import (
     Action,
@@ -29,6 +29,7 @@ from trackledger.persistence.planning import (
     Verdict,
 )
 from trackledger.planning import decisions
+from trackledger.planning.credits import words
 from trackledger.planning.policies import current_policies, save_template
 
 if TYPE_CHECKING:
@@ -107,6 +108,12 @@ def chosen_album(catalogue: Catalogue, file: tuple[uuid.UUID, uuid.UUID], album:
 def typed(catalogue: Catalogue, file: tuple[uuid.UUID, uuid.UUID], name: str, value: str) -> None:
     with catalogue.factory.begin() as session:
         answers.type_value(session, catalogue.library_id, *file, name, value)
+
+
+def _guest_words(tags: dict[str, str]) -> set[str]:
+    """The featured artists of the random library, which are "B" and "C"."""
+    found = words(f"{tags.get('artist', '')} {tags.get('title', '')}")
+    return set(found) & {"b", "c"}
 
 
 def decide(catalogue: Catalogue, action_id: uuid.UUID, verdict: Verdict = Verdict.APPROVED) -> None:
@@ -233,6 +240,37 @@ def test_switching_off_ends_only_tidying_approvals_and_brings_the_match_back(
     }
 
 
+@pytest.mark.parametrize("ended_by", ["answer_undone", "tidying_off"])
+def test_an_approval_that_no_longer_counts_settles_nothing(
+    catalogue: Catalogue, ended_by: str
+) -> None:
+    artist = "A" if ended_by == "answer_undone" else "A feat. B"
+    file = catalogue.file("a.mp3", artist=artist, title="Untitled", album=None)
+    if ended_by == "answer_undone":
+        typed(catalogue, file, "title", "Real")
+    catalogue.run()
+    for action in current(catalogue):
+        decide(catalogue, action.id)
+
+    def once_approved() -> tuple[int, int]:
+        with signed_in(catalogue) as client:
+            kinds = client.get(f"{_PROBLEMS}/summary").json()["kinds"]
+            params = {"kind": "placeholder", "view": "approved"}
+            total = client.get(_PROBLEMS, params=params).json()["total"]
+        return kinds["placeholder"]["once_approved"], total
+
+    assert once_approved() == (0, 0)
+
+    if ended_by == "answer_undone":
+        with catalogue.factory.begin() as session:
+            decision = session.scalars(select(MetadataDecision)).one()
+            answers.undo(session, catalogue.library_id, file[0], decision.id)
+    else:
+        tidying(catalogue, False)
+
+    assert once_approved() == (1, 1)
+
+
 def test_every_count_equals_its_list_in_both_views(catalogue: Catalogue) -> None:
     catalogue.file("m/Daft Punk - One.mp3", artist="Daft Punk", title="One")
     catalogue.file("m/justice - Two.mp3", artist="Daft Punk", title="Two", year="99")
@@ -304,6 +342,30 @@ def test_a_cancelled_run_keeps_the_rows_and_a_rescanned_file_drops_them(
     assert rows() == []
 
 
+@pytest.mark.parametrize(
+    ("artist", "title", "replaced", "expected"),
+    [
+        ("A feat. B", "T (feat. B)", "T", {"artist": "A", "title": "T (feat. B)"}),
+        ("A", "T (feat. B)", "T", {"title": "T (feat. B)"}),
+        ("A", "T (feat. B)", "T2", {"title": "T2 (feat. B)"}),
+    ],
+)
+def test_a_match_title_without_the_guest_cannot_lose_it(
+    catalogue: Catalogue, artist: str, title: str, replaced: str, expected: dict[str, str]
+) -> None:
+    file = catalogue.file("a.mp3", artist=artist, title=title)
+    accepted(catalogue, file, [("A", " feat. "), ("B", "")], title=replaced)
+
+    catalogue.run()
+    for action in current(catalogue):
+        decide(catalogue, action.id)
+
+    tags = {"artist": artist, "title": title}
+    for action in current(catalogue):
+        tags |= {change["field"]: change["after"] for change in action.changes}
+    assert tags == {"artist": artist, "title": title} | expected
+
+
 def test_no_field_has_two_proposals_beside_a_credit_whatever_the_answers(
     catalogue: Catalogue,
 ) -> None:
@@ -312,10 +374,15 @@ def test_no_field_has_two_proposals_beside_a_credit_whatever_the_answers(
     titles = ["T", "T (feat. B)", "T feat. C", "T - Radio Edit", "T [Extended Mix]"]
     credits = [[("A", "")], [("A", " feat. "), ("B", "")], [("A", " & "), ("B", "")]]
     files = []
+    featured: dict[uuid.UUID, set[str]] = {}
+    tagged: dict[uuid.UUID, dict[str, str]] = {}
     for n in range(48):
         tags = {"artist": rng.choice(artists), "title": rng.choice(titles)}
         file = catalogue.file(f"{n}/a.mp3", **tags)
         files.append(file)
+        tagged[file[0]] = tags
+        marked = {"feat", "ft"} & set(words(f"{tags['artist']} {tags['title']}"))
+        featured[file[0]] = _guest_words(tags) if marked else set()
         if n % 3 == 0:
             other = {"artist": rng.choice(artists), "title": rng.choice(titles)}
             catalogue.group(file, catalogue.file(f"{n}/b.mp3", album="L", **other))
@@ -360,10 +427,51 @@ def test_no_field_has_two_proposals_beside_a_credit_whatever_the_answers(
                 if row.file_id == credit[0].target_file_id:
                     assert row.subject not in tidied
 
+    def keeps_every_guest(decided: set[uuid.UUID]) -> None:
+        """Approving what is offered loses no guest the owner did not type away."""
+        by_file: dict[uuid.UUID, list[Action]] = {}
+        with catalogue.factory() as session:
+            refused = set(
+                session.scalars(
+                    select(ActionDecision.action_id).where(
+                        ActionDecision.verdict == Verdict.REJECTED.value,
+                        ActionDecision.revoked_at.is_(None),
+                    )
+                )
+            )
+        for action in current(catalogue):
+            if action.id not in refused:
+                by_file.setdefault(action.target_file_id, []).append(action)
+        with catalogue.factory() as session:
+            typed_over = set(
+                session.scalars(
+                    select(MetadataDecision.file_id).where(
+                        MetadataDecision.kind == "field",
+                        MetadataDecision.locked.is_(False),
+                        MetadataDecision.revoked_at.is_(None),
+                    )
+                )
+            )
+        for file_id, actions in by_file.items():
+            if file_id not in featured or file_id in typed_over:
+                continue
+            # What the owner had already approved is their own choice.
+            if any(a.id in decided and a.facet in ("artist", "title") for a in actions):
+                continue
+            if any(a.type == "quarantine_file" for a in actions):
+                continue
+            tags = dict(tagged[file_id])
+            for action in actions:
+                if action.type == "set_tag_fields":
+                    tags |= {c["field"]: c["after"] for c in action.changes}
+            assert featured[file_id] <= _guest_words(tags), (tagged[file_id], tags)
+
     tidying(catalogue, False)
     catalogue.run()
+    with catalogue.factory() as session:
+        order = dict(session.execute(select(File.id, File.relative_path)).all())
     for round_number in range(4):
-        for action in current(catalogue):
+        for action in sorted(current(catalogue), key=lambda a: (order[a.target_file_id], a.facet)):
             if action.type != "quarantine_file" and rng.random() < 0.4:
                 verdict = Verdict.APPROVED if rng.random() < 0.7 else Verdict.REJECTED
                 try:
@@ -379,6 +487,7 @@ def test_no_field_has_two_proposals_beside_a_credit_whatever_the_answers(
         # Nothing changed under them, so the next run ends no approval.
         assert approved <= counted(catalogue)
         check()
+        keeps_every_guest(approved)
     assert any(a.facet == "credit" for a in current(catalogue))
     with catalogue.factory() as session:
         assert session.scalars(select(ActionDecision)).first() is not None

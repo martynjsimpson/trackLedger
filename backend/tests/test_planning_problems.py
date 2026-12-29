@@ -110,6 +110,9 @@ VALUES: list[tuple[str, str, str | None, dict[str, str | None]]] = [
     ("album", "Unknown Pleasures", None, {}),
     ("album", "1989", None, {}),
     ("album", "Unknown Album", "stands_for_unknown", {}),
+    ("album", "( )", None, {}),
+    ("title", "print()", None, {}),
+    ("title", "Title ()", "empty_brackets", {}),
 ]
 
 # path, artist, title, reason or None, the artists elsewhere in the library
@@ -138,6 +141,17 @@ FILES: list[tuple[str, str, str, str | None, tuple[str, ...]]] = [
     ("x/10,000 Maniacs - Trouble Me.mp3", "10,000 Maniacs", "Trouble Me", None, ()),
     ("x/AC-DC - Thunderstruck.mp3", "AC/DC", "Thunderstruck", None, ()),
     ("x/daft_punk-one_more_time.mp3", "Daft Punk", "One More Time", None, ()),
+    ("x/1-01 - Intro.mp3", "Daft Punk", "Intro", None, ()),
+    ("x/1.01 - Intro.mp3", "Daft Punk", "Intro", None, ()),
+    ("x/101 - Intro.mp3", "Daft Punk", "Intro", None, ()),
+    ("x/CD1 - 03 - Intro.mp3", "Daft Punk", "Intro", None, ()),
+    ("x/Disc 2 - Intro.mp3", "Daft Punk", "Intro", None, ()),
+    ("x/1-01 Daft Punk - Intro.mp3", "Daft Punk", "Intro", None, ()),
+    ("x/Utada Hikaru - First Love.mp3", "宇多田ヒカル", "First Love", None, ()),
+    ("x/宇多田ヒカル - First Love.mp3", "Utada Hikaru", "First Love", None, ()),
+    ("x/Sia - Title.mp3", "Guetta", "Title (feat. Sia)", None, ()),
+    ("x/Sia - Title.mp3", "Guetta feat. Sia", "Title", None, ()),
+    ("Greatest Hits/Greatest Hits - Title.mp3", "Daft Punk", "Title", None, ()),
 ]
 
 

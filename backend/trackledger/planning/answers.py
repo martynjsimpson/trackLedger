@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
+from itertools import pairwise
 from typing import Any
 from uuid import UUID, uuid5
 
@@ -17,7 +18,15 @@ from trackledger.enrichment.albums import REASON_WORDS, agrees, unchanged
 from trackledger.persistence.catalogue import FileTags
 from trackledger.persistence.planning import ActionBasis, ActionType, EvidenceClass
 from trackledger.planning.canonical import digest
-from trackledger.planning.credits import ENGINE, Rewrite, key, rewrite
+from trackledger.planning.credits import (
+    ENGINE,
+    Rewrite,
+    by_role,
+    guests_in,
+    key,
+    rewrite,
+    words,
+)
 from trackledger.planning.proposal import ACTION_NAMESPACE, EVALUATOR_VERSION, ProposedAction
 
 __all__ = [
@@ -408,6 +417,11 @@ def tidy(
         ):
             matched[name] = chosen.value
     typed = {name: answers.typed[name] for name in _TIDIED if name in answers.typed}
+    of_match = [
+        p
+        for p in mine
+        if p.evidence_class == EvidenceClass.METADATA_MATCH.value and p.facet in _TIDIED
+    ]
 
     def rewritten(values: Mapping[str, str | None], used: Match | None) -> Rewrite:
         limit = column_limit(FileTags, "title")
@@ -429,32 +443,57 @@ def tidy(
         }
 
     values: dict[str, str | None] = {**own, **matched, **typed}
+    lost = _lost_guests(own, values, match) if matched else []
+    # Without tidying's own proposal these would take a featured artist away.
+    unsafe = [p for p in of_match if lost != [] and p.id not in {*approved, *rejected}]
+    safe = [p for p in proposals if p not in unsafe]
+    if lost is None:
+        return Tidying(safe, review="credit_unclear")
+    if lost and "title" not in typed:
+        values["title"] = " ".join([values["title"] or "", *(f"(feat. {g})" for g in lost)])
     result = rewritten(values, match)
+    carried = bool(lost) and result.status == "nothing"
+    if carried:
+        result = Rewrite(
+            "rewrite", values["artist"], values["title"], guests=" & ".join(lost or ())
+        )
     if result.status == "nothing":
-        return Tidying(proposals)
+        return Tidying(safe)
     if from_copies:
-        return Tidying(proposals, held="credit_waits_for_copy")
+        return Tidying(safe, held="credit_waits_for_copy")
     if result.status == "review":
-        return Tidying(proposals, review=result.reason)
+        return Tidying(safe, review=result.reason)
     after = changed(result)
-    if not after:
-        return Tidying(proposals)
-    if match is not None:
+    if carried:
+        # The owner's own proposal writes what was typed.
+        after = {name: value for name, value in after.items() if value != typed.get(name)}
+    if match is not None and not lost:
         # A match that changes nothing here must not change the proposal's identity.
         plain = rewritten(own | typed, None)
         if plain.status == "rewrite" and changed(plain) == after:
             match, matched, result, values = None, {}, plain, {**own, **typed}
+    # What an approval already writes is left to it.
+    for p in of_match:
+        if p.id in approved and after.get(p.facet) == p.changes[0]["after"]:
+            del after[p.facet]
     if after.keys() & typed.keys():
-        return Tidying(proposals, held="credit_typed_value_kept")
+        return Tidying(safe, held="credit_typed_value_kept")
     if after.keys() & answers.locked:
-        return Tidying(proposals, held="field_locked")
+        return Tidying(safe, held="field_locked")
+    # A match proposal that says otherwise than the result would undo it.
     dropped = [
         p
-        for p in mine
-        if p.evidence_class == EvidenceClass.METADATA_MATCH.value and p.facet in after
+        for p in of_match
+        if p.facet in after
+        or (
+            p.id not in rejected
+            and p.changes[0]["after"] != (getattr(result, p.facet) or own[p.facet])
+        )
     ]
     if any(p.id in approved for p in dropped):
-        return Tidying(proposals, held="credit_approved_change_kept")
+        return Tidying(safe, held="credit_approved_change_kept") if after else Tidying(safe)
+    if not after:
+        return Tidying([p for p in proposals if p not in dropped])
 
     action = _credit_proposal(
         answers,
@@ -476,6 +515,29 @@ def tidy(
     ):
         raise TidyError(f"Two proposals for one field of file {answers.file_id}.")
     return Tidying([*kept, action], replaced={p.id: action.id for p in dropped})
+
+
+def _lost_guests(
+    own: Mapping[str, str | None], values: Mapping[str, str | None], match: Match | None
+) -> list[str] | None:
+    """Featured artists of the file or the match that ``values`` no longer name.
+
+    None when the file's own cannot be read and the new values name none at all.
+    """
+    written = guests_in(own["artist"], own["title"])
+    after = f"{values['artist'] or ''} {values['title'] or ''}"
+    if written is None:
+        return [] if guests_in(values["artist"], values["title"]) else None
+    written += by_role(match.names)[1] if match else []
+    said = words(after)
+    found = {*said, *(one + two for one, two in pairwise(said))}
+    lost: list[str] = []
+    for guest in written:
+        if not (set(words(guest)) <= found or key(guest) in found) and all(
+            key(guest) != key(other) for other in lost
+        ):
+            lost.append(guest)
+    return lost
 
 
 def _credit_proposal(

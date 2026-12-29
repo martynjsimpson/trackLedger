@@ -15,7 +15,16 @@ from typing import Final
 from rapidfuzz import fuzz
 
 from trackledger.analysis.text import normalise_for_matching
-from trackledger.planning.credits import BRACKET, core_title, is_version, key, main_artist, words
+from trackledger.planning.credits import (
+    BRACKET,
+    core_title,
+    guests_in,
+    is_dashed_version,
+    is_version,
+    key,
+    main_artist,
+    words,
+)
 
 __all__ = [
     "VALUE_FIELDS",
@@ -136,7 +145,8 @@ def _name_problem(field: str, value: str, tags: Mapping[str, str | None]) -> Pro
         return Problem("malformed", "wrong_encoding")
     if _WEB.search(value):
         return Problem("malformed", "web_address")
-    if re.search(r"\(\s*\)|\[\s*\]", value):
+    # "print()" and an album called "( )" are written that way.
+    if re.search(r"\s(?:\(\s*\)|\[\s*\])", value) and words(value):
         return Problem("malformed", "empty_brackets")
     unclosed = re.search(r"[(\[]([^()\[\]]*)$", value)
     if unclosed and len([c for c in unclosed[1] if c.isalpha()]) >= 3:
@@ -179,10 +189,25 @@ def _number_problem(field: str, value: str, latest_year: int) -> Problem | None:
     return None
 
 
+_NUMBERING: Final = re.compile(
+    r"^\s*(?:(?:cd|disc|disk|side)\s*\d+[\s._-]*)?"
+    r"(?:\d{1,2}[-.]\d{2}\s+|(?:\d{1,3}\s*[-._)\]]\s*)+|[a-h]\d{0,2}\s+-\s+)?",
+    re.I,
+)
+#: A part of a file name that only numbers it.
+_LABEL: Final = re.compile(r"(?:(?:cd|disc|disk|side)\s*)?(?:[a-h]?\d+|[a-h])?[\s._-]*", re.I)
+
+
+def _scripts(value: str) -> set[str]:
+    return {unicodedata.name(c, " ").split(" ", 1)[0] for c in value if c.isalpha()}
+
+
 def _agree(one: str, other: str) -> bool | None:
     """Whether two values name the same thing; None when it cannot be said."""
     left, right = words(one), words(other)
-    if not left or not right:
+    mine, theirs = _scripts(one), _scripts(other)
+    # A transliteration cannot be compared letter by letter.
+    if not left or not right or (mine and theirs and not mine & theirs):
         return None
     if set(left) <= set(right) or set(right) <= set(left) or "".join(left) == "".join(right):
         return True
@@ -191,17 +216,25 @@ def _agree(one: str, other: str) -> bool | None:
 
 
 def filename_problem(
-    path: str, artist: str | None, title: str | None, known: Callable[[str], bool]
+    path: str,
+    artist: str | None,
+    title: str | None,
+    known: Callable[[str], bool],
+    album: str | None = None,
+    album_artist: str | None = None,
 ) -> tuple[str, Problem] | None:
     """``(field, problem)`` where the file name says otherwise.
 
     ``known`` says whether the key of a name is another track's artist.
     """
-    stem = path.rsplit("/", 1)[-1].rsplit(".", 1)[0].replace("_", " ")
-    # A track number, or a side of a record such as "A - " or "B2 - ".
-    stem = re.sub(r"^\s*(?:\d{1,3}\s*[-._)\]]\s*|[a-h]\d{0,2}\s+-\s+)", "", stem, flags=re.I)
+    folders, _, name = path.rpartition("/")
+    stem = name.rsplit(".", 1)[0].replace("_", " ")
+    # Track and disc numbers, or a side of a record such as "A - " or "B2 - ".
+    stem = _NUMBERING.sub("", stem)
     parts = [part.strip() for part in stem.split(" - ")]
-    if len(parts) == 3 and is_version(parts[2]):
+    while len(parts) > 1 and _LABEL.fullmatch(parts[0]):
+        del parts[0]
+    if len(parts) == 3 and is_dashed_version(parts[2]):
         parts = parts[:2]
     if len(parts) != 2 or not artist or not title:
         return None
@@ -209,6 +242,14 @@ def filename_problem(
     tag_artist, tag_title = main_artist(artist), core_title(title)
     same_artist = _agree(named_artist, tag_artist)
     same_title = _agree(named_title, tag_title)
+    if same_artist is False:
+        if any(_agree(named_artist, guest) for guest in guests_in(artist, title) or ()):
+            same_artist = True
+        elif any(
+            value and _agree(named_artist, value)
+            for value in (album, album_artist, folders.rpartition("/")[2])
+        ):
+            same_artist = None
     says = "filename_disagrees"
     if same_artist is False and same_title is False:
         if _agree(named_artist, tag_title) and _agree(named_title, tag_artist):
@@ -228,7 +269,7 @@ def filename_problem(
 def _version_words(title: str) -> set[str]:
     found = [m for m in BRACKET.findall(title) if is_version(m)]
     _head, separator, tail = title.rpartition(" - ")
-    if separator and is_version(tail):
+    if separator and is_dashed_version(tail):
         found.append(tail)
     return {word for version in found for word in words(version)}
 

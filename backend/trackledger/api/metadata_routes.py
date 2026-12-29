@@ -57,7 +57,7 @@ from trackledger.persistence.planning import (
     Verdict,
 )
 from trackledger.planning import projection
-from trackledger.planning.conflicts import favour_hash_joins, is_one_of
+from trackledger.planning.conflicts import conflicted_ids, favour_hash_joins, is_one_of
 from trackledger.planning.policies import (
     TemplateChangedError,
     current_policies,
@@ -1326,7 +1326,21 @@ def _found(library_id: uuid.UUID, run_id: uuid.UUID, *columns: Any) -> Any:
     )
 
 
-def _once_approved(library_id: uuid.UUID, query: Any) -> tuple[Any, Any]:
+def _counting_approvals(session: Session, library_id: uuid.UUID) -> list[uuid.UUID]:
+    """The approvals that still apply, as the Catalogue's approved view judges them."""
+    approved = select(ActionDecision.action_id).where(
+        ActionDecision.library_id == library_id,
+        ActionDecision.revoked_at.is_(None),
+        ActionDecision.verdict == Verdict.APPROVED.value,
+    )
+    if session.scalar(approved.limit(1)) is None:
+        return []
+    source = projection.judged(library_id, conflicted_ids(session, library_id), approved)
+    applying = projection.applies(source, projection.View.APPROVED)
+    return list(session.scalars(select(source.c.action_id).where(applying)))
+
+
+def _once_approved(approvals: list[uuid.UUID], query: Any) -> tuple[Any, Any]:
     """``query`` joined to the approvals, and what still holds once they are applied.
 
     An approved removal or change of the field settles a problem; an approved
@@ -1341,16 +1355,8 @@ def _once_approved(library_id: uuid.UUID, query: Any) -> tuple[Any, Any]:
             func.array_agg(Action.id).label("ids"),
         )
         .select_from(Action)
-        .join(
-            ActionDecision,
-            and_(
-                ActionDecision.action_id == Action.id,
-                ActionDecision.revoked_at.is_(None),
-                ActionDecision.verdict == Verdict.APPROVED.value,
-            ),
-        )
         .join(change, true())
-        .where(Action.library_id == library_id, Action.status == ActionStatus.PROPOSED.value)
+        .where(is_one_of(Action.id, approvals))
         .group_by(Action.target_file_id)
         .cte("approved_changes")
         .prefix_with("MATERIALIZED")
@@ -1415,7 +1421,8 @@ def problem_summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
         favour_hash_joins(session)
         problem = MetadataProblem
         tracks = func.count(problem.file_id.distinct())
-        query, still = _once_approved(library.id, _found(library.id, run.id, problem.kind))
+        approvals = _counting_approvals(session, library.id)
+        query, still = _once_approved(approvals, _found(library.id, run.id, problem.kind))
         for row in session.execute(
             query.add_columns(
                 tracks.filter(problem.action_id.is_(None)).label("now"),
@@ -1448,6 +1455,7 @@ def list_problems(
     if library is not None and run is not None:
         favour_hash_joins(session)
         problem = MetadataProblem
+        approvals = [] if view == "now" else _counting_approvals(session, library.id)
 
         def wanted(*columns: Any) -> Any:
             query = _found(library.id, run.id, *columns).where(problem.kind == kind)
@@ -1455,7 +1463,7 @@ def list_problems(
                 query = query.where(problem.field == field)
             if view == "now":
                 return query.where(problem.action_id.is_(None))
-            query, still = _once_approved(library.id, query)
+            query, still = _once_approved(approvals, query)
             return query.where(still)
 
         listed = wanted(problem.file_id).distinct().subquery()

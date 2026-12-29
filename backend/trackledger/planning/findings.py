@@ -199,6 +199,8 @@ def track_rows(library: LibraryTags, track: Answers, copies: Iterable[Answers]) 
         _value(track, "artist"),
         _value(track, "title"),
         lambda name_key: _known_elsewhere(library, track, name_key),
+        _value(track, "album"),
+        _value(track, "album_artist"),
     )
     if named is not None:
         add(*named)

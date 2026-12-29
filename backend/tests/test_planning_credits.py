@@ -185,6 +185,52 @@ CASES: list[tuple[str | None, str | None, dict[str, Any], Any]] = [
     ("A", "A Feat for Crows", {}, N),
     ("A", "T ft. B Radio Version", {}, R),
     ("A", "T1 feat. B / T2", {}, R),
+    # "Ft" meaning Fort or feet.
+    ("A", "Road to Ft. Lauderdale", {}, N),
+    ("A", "Leaving Ft. Worth", {}, N),
+    ("A", "Theme from Ft. Apache", {}, N),
+    ("A", "T (Ft. Collins Mix)", {}, N),
+    ("The Ft. Worth Band", "T", {}, N),
+    ("A", "Six Ft. Under", {}, N),
+    ("A", "Six Ft Deep", {}, N),
+    ("A", "Leaving Ft. Worth Tonight", {}, R),
+    ("A", "Back to ft. B", {}, R),
+    ("A", "Number One ft. B", {}, R),
+    (
+        "A feat. B",
+        "Leaving Ft. Worth",
+        {},
+        ("A", "Leaving Ft. Worth (feat. B)"),
+    ),
+    # More than a name after the marker.
+    ("A", "T ft. B prod. C", {}, R),
+    ("A", "T ft. B Clean", {}, R),
+    ("A", "T ft. B Explicit", {}, R),
+    ("A", "T ft. B Reprise", {}, R),
+    ("A", "T ft. B II", {}, R),
+    ("A", "T ft. B 1999", {}, R),
+    ("A", "T ft. B | T2", {}, R),
+    ("A", "T ft. B, T2", {}, R),
+    ("A", "T ft. B \u2013 T2", {}, R),
+    ("A", "T ft. B \u2014 T2", {}, R),
+    ("A", "T ft. B, C", {}, ("A", "T (feat. B, C)")),
+    ("A", "T ft. B, C & D", {}, ("A", "T (feat. B, C & D)")),
+    *(
+        (f"A feat. B {word} C", "T (feat. C)", {}, R)
+        for word in ["y", "e", "und", "et", "con", "with", "\u00d7"]
+    ),
+    ("A feat. B", "T (ft. B Remix)", {}, R),
+    ("A", "T ft. Wayne", {}, R),
+    ("A", "Song - Extended Dub Mix", {}, ("A", "Song (Extended Dub Mix)")),
+    ("A feat. DJ B", "T (feat. B)", {}, R),
+    # A subtitle is not a version.
+    ("A", "Love - Let Me Live", {}, N),
+    ("A", "Love - Live", {}, ("A", "Love (Live)")),
+    ("A", "Love - Radio Edit", {}, ("A", "Love (Radio Edit)")),
+    ("A", "Love - 2011 Mix", {}, ("A", "Love (2011 Mix)")),
+    ("A", "Incredible Feat Ever", {}, R),
+    ("David Guetta", "Titanium feat. Sia", {}, ("David Guetta", "Titanium (feat. Sia)")),
+    ("David Guetta", "Titanium Feat. Sia", {}, ("David Guetta", "Titanium (feat. Sia)")),
 ]
 
 
