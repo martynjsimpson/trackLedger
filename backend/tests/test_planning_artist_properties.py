@@ -126,7 +126,7 @@ def test_only_the_artists_own_name_changes_and_only_once(on: bool) -> None:
 
         after = {**tags, **_run(tags, match, book, on)}
 
-        allowed = []
+        allowed: list[tuple[str | None, str | None]] = []
         for names in itertools.product(*may):
             values = (artist.format(*names), title.format(*names))
             allowed.append(values)
