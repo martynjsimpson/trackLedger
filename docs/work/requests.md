@@ -12,20 +12,7 @@ Status here tracks the ask, not delivery — detailed progress lives in `backlog
 | `needs-refinement` | Needs clarification, scoping, or splitting before work items exist. |
 | `refined` | Work items exist; none are yet selected for delivery. |
 | `in-active-release` | A derived work item is selected in `active-release.md`. |
-| `partially-done` | Some outcome shipped; meaningful scope remains. Reviewed every planning session — file under `### REQ-048
-Request ID: REQ-048
-Title: Identifying songs by sound needs an AcoustID key that only you can get
-Type: chore
-Status: needs-refinement
-Priority: medium
-Summary: AcoustID can name a track from its sound, which helps most where tags are blank. It needs two free keys: one for the application, registered once, and one for your own account. AcoustID's documentation says lookups without a user key are refused from 1 January 2027. An agent cannot register either. Should TrackLedger ship one application key for everybody, or should each person who installs it register their own?
-Notes: docs/spikes/WORK-018.md R3 and R4. The recommendation is to read both keys from environment settings first, and to ship a default application key later if you approve. WORK-073 builds on the settings, so it does not wait for this; without keys the feature stays switched off. Register at https://acoustid.org/new-application, and find the user key at https://acoustid.org/api-key.
-Work items: none yet
-Source: docs/spikes/WORK-018.md R3
-Parked since: 0.4.5
-Reviewed: 0
-
-## Refined requests`, and record what's left in `Notes:`. |
+| `partially-done` | Some outcome shipped; meaningful scope remains. Reviewed every planning session — file under `## Refined requests`, and record what's left in `Notes:`. |
 | `done` | The ask is satisfied. |
 | `blocked` | Needs a `Blocked on:` field naming the dependency. Reviewed every planning session. |
 | `deferred` | Parked, no specific dependency. Reviewed only via `/work-review-deferred`. |
@@ -64,6 +51,19 @@ a decision — do it, reject it, or park it against a named trigger.
 ---
 
 ## Inbox / needs refinement
+
+### REQ-048
+Request ID: REQ-048
+Title: Identifying songs by sound needs an AcoustID key that only you can get
+Type: chore
+Status: needs-refinement
+Priority: medium
+Summary: AcoustID can name a track from its sound, which helps most where tags are blank. It needs two free keys: one for the application, registered once, and one for your own account. AcoustID's documentation says lookups without a user key are refused from 1 January 2027. An agent cannot register either. Should TrackLedger ship one application key for everybody, or should each person who installs it register their own?
+Notes: docs/spikes/WORK-018.md R3 and R4. The recommendation is to read both keys from environment settings first, and to ship a default application key later if you approve. WORK-073 builds on the settings, so it does not wait for this; without keys the feature stays switched off. Register at https://acoustid.org/new-application, and find the user key at https://acoustid.org/api-key.
+Work items: none yet
+Source: docs/spikes/WORK-018.md R3
+Parked since: 0.4.5
+Reviewed: 0
 
 ### REQ-046
 Request ID: REQ-046
