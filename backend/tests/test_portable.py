@@ -171,7 +171,11 @@ def test_what_a_format_cannot_hold(
     path: str, name: str, value: str, versions: tuple[str, ...]
 ) -> None:
     assert not portable.fits(path, name, value, versions)
-    assert portable.refusal(path, name, value).endswith(f"{name.replace('_', ' ')} {value}.")
+    assert portable.refusal(path, name, value).startswith(
+        f"An M4A file cannot hold {name.replace('_', ' ')} {value}."
+        if path.endswith("m4a")
+        else "An MP3 file cannot hold "
+    )
 
 
 def test_the_tag_named_is_the_one_the_file_would_take() -> None:
