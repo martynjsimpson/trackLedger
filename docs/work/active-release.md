@@ -2,7 +2,7 @@
 
 Version: 0.5.3
 Branch: release/trackledger-0.5.3
-Status: in-progress
+Status: ready-for-release
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -66,12 +66,12 @@ Improve the tags already in the library without asking anyone. Find values that 
 
 ### WORK-069 — Find what is wrong with the tags you already have
 Source: REQ-009
-Type: feature | Priority: high | Status: ready
+Type: feature | Priority: high | Status: done
 List each problem with its field, value and reason, now and once approved. Full criteria in backlog.yml.
 
 ### WORK-070 — Tidy featured artists and version labels into one consistent form
 Source: REQ-009
-Type: feature | Priority: high | Status: ready
+Type: feature | Priority: high | Status: done
 Propose "Title (feat. Name) (Version)" with nobody lost, and hold back whatever is unclear. Full criteria in backlog.yml.
 
 ## Decisions
