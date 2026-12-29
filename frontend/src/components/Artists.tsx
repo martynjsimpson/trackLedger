@@ -181,6 +181,9 @@ function List({
                       {row.tracks.toLocaleString()} {row.tracks === 1 ? 'track' : 'tracks'},{' '}
                       {row.spellings.toLocaleString()}{' '}
                       {row.spellings === 1 ? 'spelling' : 'spellings'}
+                      {state === 'several_spellings' &&
+                        row.spellings === 1 &&
+                        ', not the one on MusicBrainz'}
                     </Text>
                     {(row.new_spellings > 0 || row.shares_name) && (
                       <Group gap="xs">

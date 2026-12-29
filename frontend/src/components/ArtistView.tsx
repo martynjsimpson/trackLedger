@@ -94,7 +94,7 @@ export function ArtistView({
                 ` ${data.not_found.toLocaleString()} left alone: the name was not found in the tags.`}
             </Text>
           </Stack>
-          {data.behind && (
+          {data.behind && !notice && (
             <Alert color="yellow">Something has changed since the last simulation.</Alert>
           )}
           {notice && (
@@ -380,7 +380,8 @@ function Confirm({
       {data && (
         <>
           <Text size="sm">
-            {counted(data.to_change)} will get a proposal, now and when more are added.
+            {counted(data.to_change)} will get a proposal at the next simulation. Tracks added later can
+            get one too.
             {data.approvals_replaced > 0 &&
               (data.approvals_replaced === 1
                 ? ' 1 approval will be replaced and needs approving again.'
