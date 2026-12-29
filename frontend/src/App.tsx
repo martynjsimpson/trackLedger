@@ -68,7 +68,7 @@ export function App() {
 
 function Shell({ username, refetchSession }: { username: string | undefined; refetchSession: () => void }) {
   const client = useQueryClient();
-  const [opened, { toggle }] = useDisclosure();
+  const [opened, { toggle, close }] = useDisclosure();
   const [target, setTarget] = useState<{ page: Page; filters: WorkspaceTarget['filters'] }>({
     page: 'overview',
     filters: {},
@@ -169,6 +169,8 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
                 onClick={() => {
                   // The page already showing keeps what it was opened with.
                   if (item.key !== page) open(item.key);
+                  // On a phone the menu covers the page.
+                  close();
                 }}
               />
             ))}

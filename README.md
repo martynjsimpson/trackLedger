@@ -277,7 +277,7 @@ Every setting comes from the environment, so one image serves development, CI an
 | `TRACKLEDGER_JOB_MAX_ATTEMPTS`               | `3`                  | Attempts before a job is marked failed                                                                   |
 | `TRACKLEDGER_LIBRARY_NAME`                   | `Music library`      | Display name for your library                                                                            |
 | `TRACKLEDGER_QUARANTINE_DIR`                 | `_quarantine`        | Subtree reserved and never catalogued, relative to the library root. Changing it is not free — see below |
-| `TRACKLEDGER_SCAN_EXCLUSIONS`                | _(empty)_            | Comma-separated directories to skip, relative to the library root. Capitals do not matter                |
+| `TRACKLEDGER_SCAN_EXCLUSIONS`                | _(empty)_            | Comma-separated directories to skip, relative to the library root. Capitals and accents may differ       |
 
 ### Optional
 
@@ -471,6 +471,10 @@ Each track ends up in one of these lists, and shows what agreed and what did not
 
 You can then accept a match, reject it, type a value or lock a field, and undo any of it. Answers become
 proposals at the next simulation. Accepting a match fills blanks, and replaces a value only if you say so.
+
+The **Albums** tab finds the album for accepted tracks that have none: the earliest official album by the
+artist, or the earliest single or EP. Unclear cases wait for you to choose. Album, album artist, year, track and
+disc number are taken from one release and proposed together. An album already in the file is left alone.
 
 ## Local development
 
