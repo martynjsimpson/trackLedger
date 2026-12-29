@@ -519,7 +519,16 @@ def _rewrite(
             rest = f"{rest[:position].rstrip()} (feat. {guests}) {rest[position:].lstrip()}".strip()
     except _Unclear as exc:
         return Rewrite("review", reason=str(exc))
-    if main == artist and rest == title:
+    # Only another bracket's place would change, such as "(feat. X) [Explicit]".
+    written_so = f" (feat. {guests})"
+    tidy_already = (
+        guests is not None
+        and not version_changed
+        and written_so in title
+        and not any(is_version(b[1]) for b in BRACKET.finditer(title.partition(written_so)[0]))
+        and sorted(rest) == sorted(title)
+    )
+    if main == artist and (rest == title or tidy_already):
         return Rewrite("nothing")
     drop = _MARKERS | _JOINERS
     was = set(words(f"{artist} {title}")) - drop

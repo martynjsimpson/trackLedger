@@ -77,6 +77,8 @@ CASES: list[tuple[str | None, str | None, dict[str, Any], Any]] = [
     ("A x B", "T", {}, N),
     ("A; B", "T", {}, N),
     ("Simon & Garfunkel", "The Boxer", {}, N),
+    ("Jay-Z", "Empire State of Mind (feat. Alicia Keys) [Explicit]", {}, N),
+    ("A", "T (Radio Edit) (feat. B)", {}, ("A", "T (feat. B) (Radio Edit)")),
     ("Earth, Wind & Fire", "September", {}, N),
     ("AC/DC", "T.N.T.", {}, N),
     ("AC/DC feat. X", "T", {}, ("AC/DC", "T (feat. X)")),
