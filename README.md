@@ -277,7 +277,7 @@ Every setting comes from the environment, so one image serves development, CI an
 | `TRACKLEDGER_JOB_MAX_ATTEMPTS`               | `3`                  | Attempts before a job is marked failed                                                                   |
 | `TRACKLEDGER_LIBRARY_NAME`                   | `Music library`      | Display name for your library                                                                            |
 | `TRACKLEDGER_QUARANTINE_DIR`                 | `_quarantine`        | Subtree reserved and never catalogued, relative to the library root. Changing it is not free — see below |
-| `TRACKLEDGER_SCAN_EXCLUSIONS`                | _(empty)_            | Comma-separated directories to skip, relative to the library root                                        |
+| `TRACKLEDGER_SCAN_EXCLUSIONS`                | _(empty)_            | Comma-separated directories to skip, relative to the library root. Capitals do not matter                |
 
 ### Optional
 
