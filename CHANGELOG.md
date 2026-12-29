@@ -15,6 +15,48 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+## 0.5.0 — Find out what your tracks are
+
+TrackLedger can now ask MusicBrainz about your tracks and show you what it found, with the reasons for and
+against each match. **These are findings only.** Choosing a match and turning it into a change comes next.
+
+### Check before upgrading
+
+- **Back up the database first.** It gains six tables, and 0.4.5 will not start on it afterwards. Your
+  approvals, proposals and batch are kept.
+- **Nothing is sent anywhere until you turn it on**, on the new Metadata page. The page says what is sent:
+  artist, title and approximate duration, or an identifier already in the file. Never audio, file names or
+  folders.
+- The metadata service now needs to reach musicbrainz.org if you want lookups. Everything else works without.
+
+### Added
+
+- **A Metadata page.** Start a lookup for one track, a catalogue filter or everything not looked up yet. It
+  says how many tracks and roughly how long first, and you can stop it.
+- **Matched, ambiguous, unmatched, out of date or not looked up**, each with its own list. A track is matched
+  only when exactly one recording agrees on artist, title, version and duration.
+- **Every candidate beside your file**, showing what agrees, what differs, its releases and a link to
+  MusicBrainz. MusicBrainz's own search score is never used or shown.
+- The file panel in the Catalogue shows the same result.
+- Two optional settings for how long answers are reused, in `.env.example`.
+
+### Good to know
+
+- MusicBrainz allows one question a second, so 20,000 different tracks take about six hours. A lookup carries
+  on after a restart, and copies of a track share a question.
+- **MusicBrainz is often busy** and turns questions away. TrackLedger waits and asks again, for up to 30
+  minutes a question, so a large lookup can take much longer than the estimate.
+- **Expect many ambiguous results.** Popular songs often have several recordings that fit equally well, and
+  TrackLedger says so rather than picking one.
+
+### Fixed
+
+- A scan, analysis or simulation cut short by a restart or an upgrade is no longer recorded as succeeded. It
+  says it was interrupted.
+- A stopped or failed scan no longer counts files it did not save.
+- A library that was scanned and found empty says so, instead of "No scan has finished yet".
+- Error text no longer shows part of a path outside your library when the path has a space in it.
+
 ## 0.4.5 — See how your library would be named
 
 Choose a folder and filename pattern and see where every track would end up, using the tags you have

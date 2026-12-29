@@ -20,7 +20,14 @@ from trackledger.persistence.models import JobKind
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-__all__ = ["HANDLERS", "JobAborted", "JobContext", "handler_for", "synthetic_noop"]
+__all__ = [
+    "HANDLERS",
+    "JobAborted",
+    "JobContext",
+    "JobFailed",
+    "handler_for",
+    "synthetic_noop",
+]
 
 _logger = get_logger(__name__)
 
@@ -39,6 +46,14 @@ class JobAborted(Exception):  # noqa: N818 - not an error condition; a control s
     Used for co-operative cancellation and for a lost lease. Not a failure: the
     worker finalises the job's state rather than recording an error.
     """
+
+
+class JobFailed(Exception):  # noqa: N818
+    """A failure with a message for the owner, and whether trying again can help."""
+
+    def __init__(self, message: str, *, retryable: bool) -> None:
+        super().__init__(message)
+        self.retryable = retryable
 
 
 class JobContext(Protocol):
@@ -64,6 +79,11 @@ class JobContext(Protocol):
             JobAborted: If the lease was lost, so the handler stops rather than
                 continuing work whose result will be discarded.
         """
+        ...
+
+    @property
+    def interrupted(self) -> bool:
+        """True once ``should_stop`` has answered True because of a shutdown."""
         ...
 
     def should_stop(self) -> bool:

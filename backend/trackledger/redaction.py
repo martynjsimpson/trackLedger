@@ -131,6 +131,12 @@ _BARE_PATH = re.compile(
 )
 
 
+# Nothing says where an unquoted path ends, so one outside the library takes the
+# rest of the message with it, up to the ": " that starts the reason.
+_PATH_END = re.compile(r": |\n|$")
+_OUTSIDE = "<path outside the library>"
+
+
 def public_error(message: str, library_root: str) -> str:
     """Make an exception's text safe for the owner to read and pass on.
 
@@ -149,8 +155,15 @@ def public_error(message: str, library_root: str) -> str:
             return "the library folder"
         if path.startswith(f"{root}/"):
             return path[len(root) + 1 :]
-        return "<path outside the library>"
+        return _OUTSIDE
 
     text = _QUOTED_PATH.sub(lambda m: f"{m['quote']}{relative(m['path'])}{m['quote']}", text)
-    text = _BARE_PATH.sub(lambda m: relative(m["path"]), text)
+    position = 0
+    while match := _BARE_PATH.search(text, position):
+        shown = relative(match["path"])
+        end = match.end()
+        if shown == _OUTSIDE and (tail := _PATH_END.search(text, end)):
+            end = tail.start()
+        text = text[: match.start()] + shown + text[end:]
+        position = match.start() + len(shown)
     return text[:_MAX_PUBLIC_ERROR]

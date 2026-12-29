@@ -236,7 +236,7 @@ def test_running_cancellation_survives_status_polls(env: Env) -> None:
     assert job and str(job.job_id) == pending["job_id"]
     cancel(env.session, job.job_id)
     env.session.commit()
-    context = Mock(payload=job.payload)
+    context = Mock(payload=job.payload, interrupted=False)
     context.should_stop.return_value = True
     with pytest.raises(JobAborted):
         peaks.make_peak_handler(env.settings, sessionmaker(env.engine))(context)
@@ -244,6 +244,23 @@ def test_running_cancellation_survives_status_polls(env: Env) -> None:
         result = env.client.get(endpoint + "?poll=true").json()
         assert result["reason"] == "cancelled" and result["retryable"]
     assert env.client.get(endpoint).json()["job_id"] != pending["job_id"]
+
+
+def test_a_shutdown_leaves_the_waveform_pending(env: Env) -> None:
+    from trackledger.jobs.handlers import JobAborted
+    from trackledger.jobs.queue import claim
+
+    endpoint = url(env, add(env, "shutdown.flac"))
+    pending = env.client.get(endpoint).json()
+    job = claim(env.session, pool="media", worker_id=uuid4(), lease_seconds=60)
+    assert job
+    env.session.commit()
+    context = Mock(payload=job.payload, interrupted=True)
+    context.should_stop.return_value = True
+    with pytest.raises(JobAborted):
+        peaks.make_peak_handler(env.settings, sessionmaker(env.engine))(context)
+    assert env.client.get(endpoint + "?poll=true").json()["job_id"] == pending["job_id"]
+    assert env.client.get(endpoint + "?poll=true").json()["status"] == "pending"
 
 
 def test_expired_generation_cannot_publish_after_recovery(env: Env) -> None:

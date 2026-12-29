@@ -89,6 +89,10 @@ _API_WRITE_GRANTS: dict[str, str] = {
     "path_preview": "INSERT",
     "path_preview_item": "INSERT",
     "path_preview_clash": "INSERT",
+    # The owner turns providers on and off and chooses what to look up
+    # (ADR-0055). Results are written by the worker.
+    "provider_consent": "INSERT, UPDATE",
+    "metadata_lookup_item": "INSERT",
 }
 
 
@@ -208,6 +212,12 @@ def ensure_roles(engine: Engine, settings: Settings) -> dict[str, str]:
             connection.execute(text(f"REVOKE INSERT, UPDATE ON batch FROM {worker_ident}"))
             connection.execute(
                 text(f"REVOKE INSERT, UPDATE, DELETE ON batch_action FROM {worker_ident}")
+            )
+
+        # Only the owner consents to a provider being contacted (ADR-0055).
+        if _table_exists(connection, "provider_consent"):
+            connection.execute(
+                text(f"REVOKE INSERT, UPDATE, DELETE ON provider_consent FROM {worker_ident}")
             )
 
         # --- Future tables --------------------------------------------------

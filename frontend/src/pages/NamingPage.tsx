@@ -13,6 +13,7 @@ interface Props {
   onDraft: (next: NamingDraft | null | ((current: NamingDraft | null) => NamingDraft | null)) => void;
   onOpenProposals: () => void;
   onOpenDuplicates: () => void;
+  onOpenMetadata?: (fileId: string) => void;
 }
 
 /** The request may have reached the server and finished without its answer reaching us. */
@@ -54,7 +55,7 @@ export function NamingPage(props: Props) {
   );
 }
 
-function Workbench({ saved, draft, onDraft, onOpenProposals, onOpenDuplicates }: Props & { saved: SavedNaming }) {
+function Workbench({ saved, draft, onDraft, onOpenProposals, onOpenDuplicates, onOpenMetadata }: Props & { saved: SavedNaming }) {
   const client = useQueryClient();
   const [justSaved, setJustSaved] = useState(false);
   const base = startingTemplate(saved);
@@ -303,6 +304,7 @@ function Workbench({ saved, draft, onDraft, onOpenProposals, onOpenDuplicates }:
             previewing={create.isPending}
             onOpenProposals={onOpenProposals}
             onOpenDuplicates={onOpenDuplicates}
+            onOpenMetadata={onOpenMetadata}
           />
         )}
       </Stack>

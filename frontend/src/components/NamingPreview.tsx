@@ -26,6 +26,7 @@ export function NamingPreview({
   previewing,
   onOpenProposals,
   onOpenDuplicates,
+  onOpenMetadata,
 }: {
   preview: PathPreview;
   /** The template being edited is not the one this preview used. */
@@ -35,6 +36,7 @@ export function NamingPreview({
   previewing: boolean;
   onOpenProposals: () => void;
   onOpenDuplicates: () => void;
+  onOpenMetadata?: (fileId: string) => void;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const { used, counts } = preview;
@@ -106,7 +108,7 @@ export function NamingPreview({
         onOpenDuplicates={onOpenDuplicates}
       />
       <Files key={`files-${preview.id}`} preview={preview} onOpenFile={setOpen} />
-      <FileDetailDrawer fileId={open} onClose={() => setOpen(null)} />
+      <FileDetailDrawer fileId={open} onClose={() => setOpen(null)} onOpenMetadata={onOpenMetadata} />
     </Stack>
   );
 }

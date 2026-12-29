@@ -1,0 +1,197 @@
+import { useState } from 'react';
+import {
+  Alert, Anchor, Button, Card, Drawer, Group, List, Loader, SimpleGrid, Stack, Text, Title,
+} from '@mantine/core';
+import { useQuery } from '@tanstack/react-query';
+import {
+  api, type LookupRequest, type MetadataCandidate, type MetadataDetail,
+} from '../api';
+import { filename, formatClock } from '../playback/describe';
+import { FileControls } from './FileControls';
+import { LookupDialog } from './LookupDialog';
+import { AgreementBadge, asPlayable, reasonWords, STATE_LABEL, useMetadataSummary } from './metadataText';
+
+/** One track's current values beside what MusicBrainz offered for it. */
+export function MetadataTrackDrawer({
+  fileId,
+  onClose,
+}: {
+  fileId: string | null;
+  onClose: () => void;
+}) {
+  const { data, error } = useQuery({
+    queryKey: ['metadata-file', fileId],
+    queryFn: () => api.metadataFile(fileId as string),
+    enabled: fileId !== null,
+  });
+
+  return (
+    <Drawer opened={fileId !== null} onClose={onClose} position="right" size="xl" title="Track">
+      {error && <Alert color="red">{error.message}</Alert>}
+      {!data && !error && <Loader />}
+      {data && <Track data={data} />}
+    </Drawer>
+  );
+}
+
+function Track({ data }: { data: MetadataDetail }) {
+  const summary = useMetadataSummary().data;
+  const [lookup, setLookup] = useState<LookupRequest | null>(null);
+  const { current, asked, file } = data;
+  const askedArtist = asked?.artist ?? current.artist;
+  const askedTitle = asked?.title ?? current.title;
+  // Out of date, a difference may come from a later scan rather than an approval.
+  const usedApprovals =
+    data.state !== 'out_of_date' &&
+    asked !== null &&
+    (askedArtist !== current.artist || askedTitle !== current.title);
+
+  return (
+    <Stack gap="md" style={{ overflowWrap: 'anywhere' }}>
+      <Group gap="xs" wrap="nowrap" justify="space-between">
+        <Title order={4} style={{ flex: 1, minWidth: 0 }}>
+          {current.title ?? filename(file.relative_path)}
+        </Title>
+        <FileControls file={asPlayable(file)} />
+      </Group>
+      <Text size="xs" c="dimmed" ff="monospace">
+        {file.relative_path}
+      </Text>
+      <Text size="sm">
+        <b>{STATE_LABEL[data.state]}</b>
+        {data.state !== 'not_looked_up' && `: ${reasonWords(data.state, data.reason)}`}
+      </Text>
+      {usedApprovals && (
+        <Text size="sm">
+          Looked up as {askedArtist} - {askedTitle}, using changes you approved.
+        </Text>
+      )}
+      {summary?.provider.enabled && (
+        <Group gap="xs">
+          <Button
+            variant="light"
+            size="xs"
+            disabled={summary.lookup !== null}
+            onClick={() => setLookup({ scope: 'file', file_id: file.file_id })}
+          >
+            {data.state === 'not_looked_up' ? 'Look up' : 'Look up again'}
+          </Button>
+          {summary.lookup && (
+            <Text size="sm" c="dimmed">
+              A lookup is already running
+            </Text>
+          )}
+        </Group>
+      )}
+
+      <SimpleGrid cols={{ base: 1, sm: data.candidates.length ? 2 : 1 }} spacing="md">
+        <Card withBorder radius="md" padding="sm" style={{ alignSelf: 'start' }}>
+          <Stack gap="xs">
+            <Title order={5}>In your file now</Title>
+            <Value label="Artist" value={current.artist} />
+            <Value label="Title" value={current.title} />
+            <Value label="Album" value={current.album} />
+            <Value
+              label="Duration"
+              value={current.duration_seconds === null ? null : formatClock(current.duration_seconds)}
+            />
+          </Stack>
+        </Card>
+        {data.candidates.length > 0 && (
+          <Stack gap="md">
+            {data.candidates.map((candidate) => (
+              <Candidate key={candidate.recording_id} candidate={candidate} />
+            ))}
+          </Stack>
+        )}
+      </SimpleGrid>
+      <LookupDialog request={lookup} onClose={() => setLookup(null)} />
+    </Stack>
+  );
+}
+
+function Value({ label, value }: { label: string; value: string | null }) {
+  return (
+    <div>
+      <Text size="xs" c="dimmed">
+        {label}
+      </Text>
+      <Text size="sm" c={value === null ? 'dimmed' : undefined}>
+        {value ?? 'not set'}
+      </Text>
+    </div>
+  );
+}
+
+const SOURCE: Record<MetadataCandidate['source'], string> = {
+  recording_id: 'MusicBrainz ID',
+  isrc: 'ISRC',
+  search: 'search',
+};
+
+const RELEASES_SHOWN = 5;
+
+function Candidate({ candidate }: { candidate: MetadataCandidate }) {
+  const { comparison } = candidate;
+  const rows = [
+    { key: 'artist', label: 'Artist', value: candidate.artist },
+    { key: 'title', label: 'Title', value: candidate.title },
+    { key: 'version', label: 'Version', value: candidate.version ?? 'None stated' },
+    {
+      key: 'duration',
+      label: 'Duration',
+      value: candidate.length_ms === null ? 'Not given' : formatClock(candidate.length_ms / 1000),
+    },
+  ] as const;
+  const more = candidate.releases.length - RELEASES_SHOWN;
+
+  return (
+    <Card withBorder radius="md" padding="sm" role="group" aria-label={candidate.title}>
+      <Stack gap="xs">
+        {rows.map((row) => (
+          <Group key={row.key} justify="space-between" wrap="nowrap" align="flex-start" gap="xs">
+            <div style={{ minWidth: 0 }}>
+              <Text size="xs" c="dimmed">
+                {row.label}
+              </Text>
+              <Text size="sm">{row.value}</Text>
+            </div>
+            <AgreementBadge value={comparison[row.key]} />
+          </Group>
+        ))}
+        {candidate.isrcs.length > 0 && <Text size="xs">ISRC: {candidate.isrcs.join(', ')}</Text>}
+        {candidate.releases.length > 0 && (
+          <div>
+            <Text size="xs" c="dimmed">
+              Releases seen
+            </Text>
+            <List size="xs">
+              {candidate.releases.slice(0, RELEASES_SHOWN).map((release) => {
+                const about = [
+                  release.date,
+                  [release.primary_type, ...(release.secondary_types ?? [])]
+                    .filter(Boolean)
+                    .join(' + '),
+                ].filter(Boolean);
+                return (
+                  <List.Item key={release.id}>
+                    {release.title}
+                    {about.length > 0 && ` (${about.join(', ')})`}
+                  </List.Item>
+                );
+              })}
+            </List>
+            {more > 0 && <Text size="xs">and {more.toLocaleString()} more</Text>}
+          </div>
+        )}
+        <Text size="xs" c="dimmed">
+          Found by {SOURCE[candidate.source]} on{' '}
+          {new Date(candidate.fetched_at).toLocaleDateString()}
+        </Text>
+        <Anchor size="sm" href={candidate.url} target="_blank" rel="noreferrer noopener">
+          View on MusicBrainz
+        </Anchor>
+      </Stack>
+    </Card>
+  );
+}

@@ -1,0 +1,55 @@
+# Metadata providers
+
+The outside services TrackLedger can contact, what it sends them, and the terms their data comes under. A provider
+is listed here only once TrackLedger uses it.
+
+Terms last checked: 2026-12-28. This is a reading of published pages, not legal advice.
+
+## MusicBrainz
+
+An open music encyclopaedia run by the MetaBrainz Foundation. TrackLedger asks it which recording a track is.
+
+**Off until you turn it on.** Nothing is sent until you turn MusicBrainz on from the Metadata page. You can turn it
+off again there; the next request is not made. What was already found is kept.
+
+### What is sent
+
+Only `musicbrainz.org` is contacted, over HTTPS, and only while a lookup you started is running.
+
+| Sent | When |
+|---|---|
+| A MusicBrainz recording ID | The file already contains one |
+| An ISRC (a recording's industry code) | The file already contains one |
+| Artist, title and approximate duration | There is no usable ID or code, or it did not settle the match |
+| TrackLedger's name, version and project address | Every request; MusicBrainz requires it |
+
+The artist and title are the ones you have approved, where you have approved a change.
+
+**Never sent:** audio, fingerprints, file names, folder names or paths, your name, your TrackLedger username or
+password, or anything about your NAS.
+
+MusicBrainz sees your internet address, as any website does. Its
+[privacy policy](https://metabrainz.org/privacy) says how requests are logged.
+
+### Limits
+
+MusicBrainz allows one request a second from an internet address
+([rules](https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting)). TrackLedger stays just under that, however
+many workers run, so 10,000 different tracks take about three hours. Other programs on your network that use
+MusicBrainz share the same allowance.
+
+When MusicBrainz asks TrackLedger to wait, it waits at least that long. A question it is too
+busy to answer is asked again for up to 30 minutes. On 2026-12-28 it turned away most of our test requests with
+"currently busy". Answers are kept and reused: 90 days for a
+match and 14 days for "nothing found", unless you change them. An old answer is asked for again only when a lookup
+needs it.
+
+### Licence
+
+| Data | Licence | Used |
+|---|---|---|
+| Recordings, artists, releases, ISRCs, dates, durations | [CC0](https://musicbrainz.org/doc/About/Data_License): free to use and keep, no credit required | Yes |
+| Tags, genres, ratings, annotations | [CC BY-NC-SA 3.0](https://musicbrainz.org/doc/About/Data_License): credit, non-commercial, share alike | Never requested |
+
+TrackLedger names MusicBrainz beside what came from it and links to the entry, although CC0 does not require it.
+No account or key is needed.

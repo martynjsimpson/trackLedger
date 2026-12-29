@@ -725,11 +725,9 @@ class TestStoppingARunningJob:
         with factory() as session:
             assert session.execute(select(WorkerHeartbeat)).scalars().all() == []
 
-        # The job it abandoned is not lost: its lease runs out and it is retried.
-        _expire_lease(factory, job_id)
-        with factory() as session, session.begin():
-            assert queue.reap_expired_leases(session) == 1
-        assert _row(factory, job_id).state == JobState.QUEUED.value
+        # The job is not lost: it is queued again at once, with no lease to wait out.
+        assert stopped.state == JobState.QUEUED.value
+        assert stopped.lease_token is None
 
 
 class TestHeartbeatPruning:

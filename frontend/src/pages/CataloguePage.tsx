@@ -6,7 +6,7 @@ import {
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   api, type BrowseGroup, type CatalogueFile, type CatalogueFilter, type CatalogueView,
-  type ListedFile,
+  type ListedFile, type LookupRequest,
 } from '../api';
 import { FileDetailDrawer } from '../components/FileDetailDrawer';
 import { ProjectedNotice, VIEW_LABEL } from '../components/projection';
@@ -14,6 +14,8 @@ import { fieldLabel } from '../components/proposalText';
 import { ResetFiltersButton } from '../components/ResetFiltersButton';
 import { SortableHeader, useTableSort } from '../components/SortableHeader';
 import { ColumnPicker } from '../components/ColumnPicker';
+import { LookupDialog } from '../components/LookupDialog';
+import { useMetadataSummary } from '../components/metadataText';
 import { COLUMNS, MINIMUM_COLUMN, SORT_OPTIONS, type CatalogueColumnId } from '../catalogueColumns';
 import { useCatalogueColumns } from '../preferences';
 
@@ -100,10 +102,12 @@ export function CataloguePage({
   initialIssue = '',
   initialView = 'observed',
   initialState = '',
+  onOpenMetadata,
 }: {
   initialIssue?: string;
   initialView?: CatalogueView;
   initialState?: string;
+  onOpenMetadata?: (fileId: string) => void;
 }) {
   const [view, setView] = useState('files');
   const [showing, setShowing] = useState<CatalogueView>(initialView);
@@ -180,6 +184,9 @@ export function CataloguePage({
     setPage(1);
     setView('files');
   };
+
+  const metadata = useMetadataSummary().data;
+  const [lookup, setLookup] = useState<LookupRequest | null>(null);
 
   const failure = error ?? browse.error;
 
@@ -447,6 +454,23 @@ export function CataloguePage({
               {group ? ` in “${group.label}”` : ''}
               {projected ? ` (projected: ${VIEW_LABEL[showing].toLowerCase()})` : ''}
             </Text>
+            {metadata?.provider.enabled && data.total > 0 && (
+              <Group gap="xs">
+                {metadata.lookup && (
+                  <Text size="sm" c="dimmed">
+                    A lookup is already running
+                  </Text>
+                )}
+                <Button
+                  variant="light"
+                  size="xs"
+                  disabled={metadata.lookup !== null}
+                  onClick={() => setLookup({ scope: 'filter', filter: scope })}
+                >
+                  Look up these tracks
+                </Button>
+              </Group>
+            )}
           </Group>
 
           <Card withBorder radius="md" padding={0}>
@@ -496,7 +520,12 @@ export function CataloguePage({
         </>
       ) : null}
 
-      <FileDetailDrawer fileId={selected} onClose={() => setSelected(null)} />
+      <FileDetailDrawer
+        fileId={selected}
+        onClose={() => setSelected(null)}
+        onOpenMetadata={onOpenMetadata}
+      />
+      <LookupDialog request={lookup} onClose={() => setLookup(null)} />
     </Stack>
   );
 }

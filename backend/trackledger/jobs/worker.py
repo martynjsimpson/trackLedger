@@ -14,9 +14,9 @@ a job can take a long time.
 
 **Shutdown is co-operative.** On ``SIGTERM`` — which is what Docker sends on
 ``docker stop`` and on redeployment — the worker finishes the item it is on,
-finalises its state, removes its heartbeat and exits. It does not abandon a
-running job to a lease timeout, which would otherwise delay the retry by the
-lease duration on every ordinary redeployment.
+records the job as interrupted, removes its heartbeat and exits. It does not
+abandon a running job to a lease timeout, which would otherwise delay the retry
+by the lease duration on every ordinary redeployment.
 
 **A lost lease stops the handler.** If a checkpoint finds the lease gone, the
 handler is aborted rather than left to complete work whose result will be
@@ -41,10 +41,14 @@ from types import FrameType
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
-from trackledger.analysis.reservations import close_interrupted_runs
+from trackledger.analysis.reservations import (
+    INTERRUPTED,
+    close_interrupted_runs,
+    close_job_runs,
+)
 from trackledger.jobs import queue
 from trackledger.jobs.analysis_handler import make_analysis_handler
-from trackledger.jobs.handlers import HANDLERS, JobAborted, handler_for
+from trackledger.jobs.handlers import HANDLERS, JobAborted, JobFailed, handler_for
 from trackledger.jobs.probes import probe_assets_writable, probe_music_mount
 from trackledger.jobs.scan_handler import make_scan_handler
 from trackledger.logging import bind_context, clear_context, get_logger
@@ -54,6 +58,8 @@ from trackledger.persistence.schema import migration_status
 from trackledger.planning.batches import prune_discarded
 from trackledger.planning.decisions import prune_previews
 from trackledger.planning.previews import prune_path_previews
+from trackledger.providers.gate import prune_cache
+from trackledger.providers.musicbrainz import MusicBrainz
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Engine
@@ -61,6 +67,7 @@ if TYPE_CHECKING:
 
     from trackledger.config import Settings
     from trackledger.jobs.queue import ClaimedJob
+    from trackledger.providers.contract import Provider
 
 __all__ = ["Worker", "run_worker"]
 
@@ -91,6 +98,8 @@ class _Context:
         self._factory = factory
         self._lease_seconds = lease_seconds
         self._worker = worker
+        #: Set once the handler has been told to stop because of a shutdown.
+        self.interrupted = False
 
     @property
     def payload(self) -> dict[str, object]:
@@ -117,6 +126,7 @@ class _Context:
     def should_stop(self) -> bool:
         """True when shutdown was requested, or cancellation was."""
         if self._worker.shutting_down:
+            self.interrupted = True
             return True
         with self._factory() as session:
             return queue.is_cancel_requested(session, self._job)
@@ -125,7 +135,14 @@ class _Context:
 class Worker:
     """A worker for one pool."""
 
-    def __init__(self, settings: Settings, pool: str, *, engine: Engine | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        pool: str,
+        *,
+        engine: Engine | None = None,
+        provider: Provider | None = None,
+    ) -> None:
         self.settings = settings
         self.pool = pool
         self.worker_id: UUID = uuid4()
@@ -156,12 +173,16 @@ class Worker:
         # both.
         self._handlers = dict(HANDLERS)
         from trackledger.jobs.keeper_batch import make_keeper_handler
+        from trackledger.jobs.lookup_handler import make_lookup_handler
         from trackledger.jobs.recording_review import make_review_handler
         from trackledger.jobs.simulation_handler import make_simulation_handler
         from trackledger.media.peaks import make_peak_handler
 
         self._handlers[JobKind.POLICY_SIMULATION.value] = make_simulation_handler(
             settings, self._factory
+        )
+        self._handlers[JobKind.METADATA_LOOKUP.value] = make_lookup_handler(
+            settings, self._factory, provider or MusicBrainz(settings.version)
         )
         self._handlers["recording_review"] = make_review_handler(settings, self._factory)
         self._handlers["accept_keepers"] = make_keeper_handler(self._factory)
@@ -315,7 +336,19 @@ class Worker:
         try:
             result = handler(context)
         except JobAborted as exc:
-            self._finalise_aborted(job, str(exc))
+            self._finalise_aborted(job, str(exc), interrupted=context.interrupted)
+            return
+        except JobFailed as exc:
+            with self._factory() as session, session.begin():
+                failed = queue.fail(
+                    session,
+                    job,
+                    worker_id=self.worker_id,
+                    error=str(exc),
+                    retryable=exc.retryable,
+                )
+            if not failed:
+                self._finalise_aborted(job, "handler failed")
             return
         except Exception as exc:
             # Only the exception's type and message, never its full traceback or
@@ -327,6 +360,11 @@ class Worker:
                 failed = queue.fail(session, job, worker_id=self.worker_id, error=summary)
             if not failed:
                 self._finalise_aborted(job, "handler raised")
+            return
+
+        # A handler may return normally after being told to stop.
+        if context.interrupted:
+            self._finalise_aborted(job, "interrupted", interrupted=True)
             return
 
         elapsed = time.monotonic() - started
@@ -347,17 +385,22 @@ class Worker:
             # A handler that stopped for cancellation can also just return.
             self._finalise_aborted(job, "handler returned")
 
-    def _finalise_aborted(self, job: ClaimedJob, reason: str) -> None:
+    def _finalise_aborted(self, job: ClaimedJob, reason: str, *, interrupted: bool = False) -> None:
         """Finalise a job the handler stopped at a safe boundary.
 
-        Either cancellation was requested, or the lease was lost. Cancellation is
-        recorded as cancelled; a lost lease needs nothing, because the job has
-        already been requeued by whoever reaped it.
+        The owner's cancellation is recorded as cancelled, even during a
+        shutdown. A shutdown records the job and its runs as interrupted. A lost
+        lease needs nothing, because whoever reaped it has already requeued it.
         """
         with self._factory() as session, session.begin():
             if queue.is_cancel_requested(session, job):
                 queue.mark_cancelled(session, job, worker_id=self.worker_id)
                 _logger.info("job_cancelled_at_boundary", reason=reason)
+                return
+            if interrupted and queue.interrupt(
+                session, job, worker_id=self.worker_id, error=INTERRUPTED
+            ):
+                close_job_runs(session, job.job_id)
                 return
         _logger.warning("job_abandoned", reason=reason)
 
@@ -440,7 +483,8 @@ class Worker:
                 previews = prune_previews(session)
                 path_previews = prune_path_previews(session)
                 batches = prune_discarded(session)
-            if reaped or interrupted or pruned or previews or path_previews or batches:
+                answers = prune_cache(session)
+            if any((reaped, interrupted, pruned, previews, path_previews, batches, answers)):
                 _logger.info(
                     "worker_maintenance",
                     leases_reaped=reaped,
@@ -449,6 +493,7 @@ class Worker:
                     previews_pruned=previews,
                     path_previews_pruned=path_previews,
                     batches_pruned=batches,
+                    provider_answers_pruned=answers,
                 )
         except Exception as exc:
             _logger.warning("worker_maintenance_failed", error=str(exc))

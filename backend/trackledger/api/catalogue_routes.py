@@ -49,6 +49,7 @@ from trackledger.persistence.catalogue import (
     FileTags,
     ParseStatus,
     ScanRun,
+    ScanStatus,
 )
 from trackledger.persistence.library import resolve_library
 from trackledger.persistence.planning import (
@@ -665,15 +666,9 @@ def list_files(
     }
 
 
-@catalogue_router.post("/catalogue/selection")
-def create_selection(
-    body: SelectionRequest, session: SessionDep, _owner: OwnerDep
-) -> dict[str, Any]:
-    """Freeze the current filter into an explicit list of file ids.
-
-    CAT-09 and §10 both require this: a bulk operation must act on a snapshot
-    with a known count, not on a filter re-evaluated later. Returning the ids
-    makes what will be acted on inspectable before anything happens.
+def selection_query(session: Session, body: SelectionRequest) -> tuple[Any, Any]:
+    """Ids of the files ``body`` matches, and what :func:`~.projection.applying_once`
+    answered for its view, if it was asked.
     """
     projected = _project(
         session,
@@ -695,8 +690,23 @@ def create_selection(
         .join(FileRevision, File.current_revision_id == FileRevision.id, isouter=True)
         .join(FileTags, FileTags.revision_id == FileRevision.id, isouter=True)
     )
-    if projected is not None:
-        query = query.outerjoin(projected.changed, projected.changed.c.file_id == File.id)
+    if projected is None:
+        return query, None
+    changed = projected.changed
+    return query.outerjoin(changed, changed.c.file_id == File.id), projected.applied
+
+
+@catalogue_router.post("/catalogue/selection")
+def create_selection(
+    body: SelectionRequest, session: SessionDep, _owner: OwnerDep
+) -> dict[str, Any]:
+    """Freeze the current filter into an explicit list of file ids.
+
+    CAT-09 and §10 both require this: a bulk operation must act on a snapshot
+    with a known count, not on a filter re-evaluated later. Returning the ids
+    makes what will be acted on inspectable before anything happens.
+    """
+    query, _applied = selection_query(session, body)
 
     ids = [str(row) for row in session.execute(query.limit(MAX_SELECTION + 1)).scalars()]
     truncated = len(ids) > MAX_SELECTION
@@ -1013,14 +1023,26 @@ def scan_history(session: Session) -> tuple[ScanRun | None, bool, bool]:
         select(ScanRun).order_by(ScanRun.started_at.desc()).limit(1)
     ).scalar_one_or_none()
 
-    scanned = last_scan is not None and last_scan.files_seen > 0
-    running = last_scan is not None and last_scan.status == "running"
-    # An interrupted scan records no counts, which says nothing about whether
-    # an earlier one measured the library.
-    if not scanned and not running:
-        scanned = (
-            session.scalar(select(ScanRun.id).where(ScanRun.files_seen > 0).limit(1)) is not None
+    running = last_scan is not None and last_scan.status == ScanStatus.RUNNING.value
+    # A completed scan that read the whole of an empty library has measured it.
+    # An interrupted one that saved nothing says nothing either way.
+    scanned = not running and (
+        session.scalar(
+            select(ScanRun.id)
+            .where(
+                ScanRun.status != ScanStatus.RUNNING.value,
+                or_(
+                    ScanRun.files_seen > 0,
+                    and_(
+                        ScanRun.status == ScanStatus.COMPLETED.value,
+                        ScanRun.coverage_complete,
+                    ),
+                ),
+            )
+            .limit(1)
         )
+        is not None
+    )
     return last_scan, scanned, running
 
 

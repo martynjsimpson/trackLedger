@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
-__all__ = ["LIBRARY_OPERATIONS", "busy_operations", "refuse_if_busy"]
+__all__ = ["LIBRARY_OPERATIONS", "busy_operations", "pending_job", "refuse_if_busy"]
 
 #: Job kinds that reserve a library when they run, and what the owner calls them.
 LIBRARY_OPERATIONS: dict[str, str] = {
@@ -33,28 +33,25 @@ _OPERATION_OF: dict[str, str] = {
 }
 
 
-def _pending(session: Session, library_id: UUID, kind: str) -> bool:
-    """Whether a job of ``kind`` is queued or running with a worker still alive."""
+def pending_job(session: Session, library_id: UUID, kind: str) -> Job | None:
+    """The job of ``kind`` that is queued or running with a worker still alive."""
     # A queued job holds no reservation yet. An expired lease does not count:
     # its worker is gone, and maintenance will release the job.
-    return (
-        session.scalar(
-            select(Job.id)
-            .where(
-                Job.kind == kind,
-                Job.payload["library_id"].as_string() == str(library_id),
-                Job.state.not_in([state.value for state in JobState.terminal()]),
-                or_(Job.lease_expires_at.is_(None), Job.lease_expires_at >= func.now()),
-            )
-            .limit(1)
+    return session.scalar(
+        select(Job)
+        .where(
+            Job.kind == kind,
+            Job.payload["library_id"].as_string() == str(library_id),
+            Job.state.not_in([state.value for state in JobState.terminal()]),
+            or_(Job.lease_expires_at.is_(None), Job.lease_expires_at >= func.now()),
         )
-        is not None
+        .limit(1)
     )
 
 
 def busy_operations(session: Session, library_id: UUID) -> frozenset[str]:
     """``scan``, ``analysis`` and ``simulation``: those queued or running now. Read-only."""
-    busy = {name for kind, name in _OPERATION_OF.items() if _pending(session, library_id, kind)}
+    busy = {name for kind, name in _OPERATION_OF.items() if pending_job(session, library_id, kind)}
     held = reservations.blocking_operation(session, library_id)
     if held is not None:
         busy.add(held.kind)
@@ -88,7 +85,7 @@ def refuse_if_busy(session: Session, library_id: UUID, kind: str) -> None:
             ),
         )
 
-    if _pending(session, library_id, kind):
+    if pending_job(session, library_id, kind):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(

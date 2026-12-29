@@ -73,6 +73,9 @@ MUTATING_ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/duplicates/recording-rules/preview"): "read-only computation",
     ("POST", "/duplicates/recording-rules/verify"): "read-only computation",
     ("PUT", "/duplicates/recording-rules"): "saves the owner's rules to the database",
+    ("PUT", "/metadata/providers/{provider}"): "records the owner's consent; database only",
+    ("POST", "/metadata/lookups/preview"): "read-only computation",
+    ("POST", "/metadata/lookups"): "enqueues a lookup job; reads the database, asks a provider",
 }
 
 _STATE_CHANGING = {"POST", "PUT", "PATCH", "DELETE"}

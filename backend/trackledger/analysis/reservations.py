@@ -50,12 +50,14 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
 __all__ = [
+    "INTERRUPTED",
     "LibraryBusyError",
     "ReservationHeld",
     "acquire",
     "active_operation",
     "blocking_operation",
     "close_interrupted_runs",
+    "close_job_runs",
     "reclaim_stale",
     "release",
     "renew",
@@ -63,7 +65,7 @@ __all__ = [
 
 _logger = get_logger(__name__)
 
-_INTERRUPTED = "Interrupted: the worker stopped before this finished."
+INTERRUPTED = "Interrupted: the worker stopped before this finished."
 
 
 class LibraryBusyError(Exception):
@@ -169,12 +171,33 @@ def close_interrupted_runs(session: Session, *, library_id: UUID | None = None) 
         result = session.execute(
             update(model)
             .where(model.status == running.value, abandoned)
-            .values(status=failed.value, error=_INTERRUPTED, finished_at=func.now())
+            .values(status=failed.value, error=INTERRUPTED, finished_at=func.now())
         )
         closed += int(getattr(result, "rowcount", 0) or 0)
     if closed:
         _logger.warning("interrupted_runs_closed", count=closed)
     return closed
+
+
+def close_job_runs(session: Session, job_id: UUID) -> None:
+    """Mark as interrupted the runs of a job that a worker shutdown stopped.
+
+    The handler has by then recorded them as cancelled, or left them running.
+    """
+    for model, unfinished, failed in (
+        (ScanRun, (ScanStatus.RUNNING, ScanStatus.CANCELLED), ScanStatus.FAILED),
+        (AnalysisRun, (AnalysisStatus.RUNNING, AnalysisStatus.CANCELLED), AnalysisStatus.FAILED),
+        (
+            SimulationRun,
+            (SimulationStatus.RUNNING, SimulationStatus.CANCELLED),
+            SimulationStatus.FAILED,
+        ),
+    ):
+        session.execute(
+            update(model)
+            .where(model.job_id == job_id, model.status.in_([s.value for s in unfinished]))
+            .values(status=failed.value, error=INTERRUPTED, finished_at=func.now())
+        )
 
 
 def active_operation(session: Session, library_id: UUID) -> LibraryOperation | None:

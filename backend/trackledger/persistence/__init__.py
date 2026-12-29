@@ -50,6 +50,14 @@ from trackledger.persistence.engine import (
     server_version,
     session_scope,
 )
+from trackledger.persistence.enrichment import (
+    MetadataCandidate,
+    MetadataLookupItem,
+    MetadataResult,
+    ProviderCache,
+    ProviderConsent,
+    ProviderThrottle,
+)
 from trackledger.persistence.library import ensure_library
 from trackledger.persistence.models import (
     DeploymentMarker,
@@ -118,12 +126,18 @@ __all__ = [
     "KeeperRecommendation",
     "Library",
     "LibraryOperation",
+    "MetadataCandidate",
+    "MetadataLookupItem",
+    "MetadataResult",
     "OperationKind",
     "PairDecision",
     "PairVerdict",
     "ParseStatus",
     "Policy",
     "PolicyKind",
+    "ProviderCache",
+    "ProviderConsent",
+    "ProviderThrottle",
     "ReviewDecision",
     "ReviewDisposition",
     "ScanMode",

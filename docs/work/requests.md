@@ -12,7 +12,20 @@ Status here tracks the ask, not delivery — detailed progress lives in `backlog
 | `needs-refinement` | Needs clarification, scoping, or splitting before work items exist. |
 | `refined` | Work items exist; none are yet selected for delivery. |
 | `in-active-release` | A derived work item is selected in `active-release.md`. |
-| `partially-done` | Some outcome shipped; meaningful scope remains. Reviewed every planning session — file under `## Refined requests`, and record what's left in `Notes:`. |
+| `partially-done` | Some outcome shipped; meaningful scope remains. Reviewed every planning session — file under `### REQ-048
+Request ID: REQ-048
+Title: Identifying songs by sound needs an AcoustID key that only you can get
+Type: chore
+Status: needs-refinement
+Priority: medium
+Summary: AcoustID can name a track from its sound, which helps most where tags are blank. It needs two free keys: one for the application, registered once, and one for your own account. AcoustID's documentation says lookups without a user key are refused from 1 January 2027. An agent cannot register either. Should TrackLedger ship one application key for everybody, or should each person who installs it register their own?
+Notes: docs/spikes/WORK-018.md R3 and R4. The recommendation is to read both keys from environment settings first, and to ship a default application key later if you approve. WORK-073 builds on the settings, so it does not wait for this; without keys the feature stays switched off. Register at https://acoustid.org/new-application, and find the user key at https://acoustid.org/api-key.
+Work items: none yet
+Source: docs/spikes/WORK-018.md R3
+Parked since: 0.4.5
+Reviewed: 0
+
+## Refined requests`, and record what's left in `Notes:`. |
 | `done` | The ask is satisfied. |
 | `blocked` | Needs a `Blocked on:` field naming the dependency. Reviewed every planning session. |
 | `deferred` | Parked, no specific dependency. Reviewed only via `/work-review-deferred`. |
@@ -63,7 +76,7 @@ Notes: Found while fixing WORK-052 in 0.4.1. The decline is matched on target an
 Work items: none yet
 Source: 0.4.1 release finding
 Parked since: 0.4.1
-Reviewed: 0
+Reviewed: 1 - last 0.4.5, still waiting on the question in the Summary. Choosing metadata values in 0.5.1 raises the same question, so an answer would help both.
 
 ### REQ-047
 Request ID: REQ-047
@@ -77,7 +90,7 @@ Work items: none yet
 Source: 0.4.0 pull request, CI
 Parked since: 0.4.1
 Blocked on: Pillow publishing a fixed version. The owner accepted this one advisory by name on 2026-12-28; once a fix ships, upgrade and remove the exception from ci.yml.
-Reviewed: 0
+Reviewed: 1 - last 0.4.5, Pillow 13.0.0 is still the newest release.
 
 ### REQ-038
 Request ID: REQ-038
@@ -90,7 +103,7 @@ Notes: Raised by product-manager during the 0.3.10 planning session, from eviden
 Work items: none yet
 Source: product-manager, during the 0.3.10 planning session, from docs/TECHNICAL_ARCHITECTURE.md §11 and the 0.3.10 release verification record
 Parked since: 0.3.10
-Reviewed: 2 - last 0.3.11, still waiting on the decision asked at the end of the Summary. One thing changed in its favour and one against. In favour: 0.3.11's WORK-039 found a defect that only a browser could have caught - the catalogue table's state badge column is unreachable at 390 pixels, which a layout-blind test recorded as "0 of 52 clipped" - so the cost of not having this layer is now a concrete shipped defect rather than a projection. Against: nothing, except that 0.3.11 dropped the entries that needed it with this request cited, so the decision stayed visible exactly as intended and nothing is silently stuck. Note the adjacent request raised this session, REQ-045, on tests whose reach is narrower than their name; the layout half of that pattern is this question, and answering this one answers part of that.
+Reviewed: 3 - last 0.4.5, unchanged; waiting on the question in the Summary.
 
 ---
 
@@ -105,7 +118,7 @@ Notes: Mechanism, for whoever picks it up. backend/tests resets the public schem
 Work items: none yet
 Source: docs/work/active-release.md 0.3.5 deferred item "Integration tests share one development database and cannot be run concurrently"
 Parked since: 0.3.9
-Reviewed: 3 - last 0.3.11, still waiting on the choice between the three approaches asked at the end of the Summary, and still deliberately not refined on a recommendation: they differ by about an order of magnitude in both effort and effect, so picking one is a call about ambition rather than mechanism. Checked again and the repository is unchanged - backend/tests still resets the public schema in _reset_schema, nothing warns and nothing prevents a second concurrent run. One new data point, and it cuts against the cheapest option for the first time: 0.3.11 is the release where WORK-049 was raised to separate the dev stack's port from the disposable test database's, and that item and this request are two halves of the same hazard. If WORK-049 is built, the loud-failure option becomes less necessary and the per-run database option becomes easier to reach. Worth answering this before WORK-049 is scheduled rather than after, so the two are not solved twice.
+Reviewed: 4 - last 0.4.5, unchanged; waiting on the question in the Summary.
 
 ### REQ-035
 Request ID: REQ-035
@@ -118,7 +131,7 @@ Notes: Established by reading the roster in docs/work/project.yml rather than in
 Work items: none yet
 Source: product-manager, during the 0.3.9 planning session
 Parked since: 0.3.9
-Reviewed: 3 - last 0.3.11, unchanged: only the SECURITY.md and NOTICE question remains and nothing is waiting on it. The CONTRIBUTING.md half stayed answered and proved its worth this release - WORK-029 shipped in 0.3.11 precisely because principal-architect now owns that file, and WORK-049 will need the same ownership to correct the paragraph it added. Still housekeeping rather than a blockage. Note for whoever answers that there is now a second manifest decision waiting alongside this one, REQ-042 on whether the frontend lockfile is a version mirror; both need `/work-init --repair` and both are the owner's, so they are cheaper answered together than separately.
+Reviewed: 4 - last 0.4.5, unchanged; waiting on the question in the Summary.
 
 ### REQ-036
 Request ID: REQ-036
@@ -131,7 +144,7 @@ Notes: Raised by the 0.3.5 release coordinator while reconciling the work files,
 Work items: none yet
 Source: docs/work/active-release.md, release coordinator's reconciliation note of 5 December 2026
 Parked since: 0.3.9
-Reviewed: 3 - last 0.3.11, still open and narrowed further by evidence rather than by argument: 0.3.11 was cut on release/trackledger-0.3.11, so the long form is now what the three most recent releases of record used. The short form's only remaining argument - that it matched what the owner was actually doing - has been gone for two releases. This is a yes or no, no work follows from yes, and a no means asking for a branch-name template the plugin does not offer. Of the four standing questions in this intake it is the cheapest to answer and the least consequential either way; it is recorded again rather than escalated because two checks is not yet five, but it would be reasonable to simply say yes and close it.
+Reviewed: 4 - last 0.4.5, unchanged; waiting on the question in the Summary.
 
 ### REQ-041
 Request ID: REQ-041
@@ -144,7 +157,7 @@ Notes: Raised by the 0.3.11 release coordinator at closeout, having found it whi
 Work items: none yet
 Source: docs/work/active-release.md 0.3.11 deferred item on the `(Released)` marker
 Parked since: 0.3.11
-Reviewed: 1
+Reviewed: 2 - last 0.4.5, unchanged; waiting on the question in the Summary.
 
 ---
 
@@ -159,7 +172,7 @@ Notes: Found by the 0.3.11 release coordinator while writing the version bump, a
 Work items: none yet
 Source: docs/work/active-release.md 0.3.11 deferred item on frontend/package-lock.json
 Parked since: 0.3.11
-Reviewed: 1
+Reviewed: 2 - last 0.4.5, unchanged; waiting on the question in the Summary.
 
 ---
 
@@ -174,7 +187,7 @@ Notes: Verified rather than reported — the 0.3.11 release coordinator confirme
 Work items: none yet
 Source: docs/work/active-release.md 0.3.11 deferred item on CheckState.DEGRADED
 Parked since: 0.3.11
-Reviewed: 1
+Reviewed: 2 - last 0.4.5, unchanged; waiting on the question in the Summary.
 
 ---
 
@@ -189,7 +202,7 @@ Notes: `TRACKLEDGER_ANALYSIS_CONCURRENCY` exists in backend/trackledger/config.p
 Work items: none yet
 Source: docs/work/active-release.md 0.3.11 deferred item on TRACKLEDGER_ANALYSIS_CONCURRENCY
 Parked since: 0.3.11
-Reviewed: 1
+Reviewed: 2 - last 0.4.5, unchanged; waiting on the question in the Summary.
 
 ---
 
@@ -204,7 +217,7 @@ Notes: Raised by product-manager at 0.3.11 closeout, grouping three entries from
 Work items: none yet
 Source: docs/work/active-release.md 0.3.11 deferred items on the badge measurement, the vacuous route-guard test, the macOS-only test, and the release coordinator's closing note
 Parked since: 0.3.11
-Reviewed: 1
+Reviewed: 2 - last 0.4.5, unchanged; waiting on the question in the Summary.
 
 ---
 
@@ -222,7 +235,7 @@ Work items: none yet
 Source: human request (direct)
 Blocked on: the owner supplying the text of a failed waveform job. WORK-050 shipped in 0.4.4, so Jobs now offers that text to copy.
 Parked since: 0.3.11
-Reviewed: 0
+Reviewed: 1 - last 0.4.5, still waiting for the text of a failed waveform job, which Jobs has offered to copy since 0.4.4.
 Notes (refinement, 0.3.11 closeout): Classified bug / medium as captured and moved from inbox to blocked rather than refined, because the blocker is real and named: nothing can be specified about an intermittent failure whose cause is unrecorded. WORK-050 is the dependency and is `ready`, so this unblocks itself as soon as that ships and the owner pastes one failed job's details. Deliberately not refined into a speculative work item - the request says so in terms, and guessing at an intermittent failure is how the wrong thing gets fixed. Being `blocked` rather than `deferred` is the correct distinction here and means this is re-checked every planning session, which is what should happen: the moment WORK-050 ships, this becomes actionable.
 
 ---
@@ -240,7 +253,7 @@ Work items: WORK-023
 Source: docs/PRD.md §5.1 CAT-09
 Done in: v0.3.10
 Parked since: 0.3.1
-Reviewed: 3 - last 0.3.11, and the two halves of what remains have now genuinely diverged, so this check records them separately. The Identity narrowing is covered and moving: WORK-037 was promoted from needs-refinement to ready this session without a criterion changing, so it is selectable for a release rather than waiting on a planning step. The bulk-operations question at the end of the Summary is not covered and cannot be, because it is a product decision and three sessions have now asked it without an answer - which is itself worth reading as evidence. The honest position after three checks is that a cross-page catalogue selection may simply have nothing useful to do in a read-only product: bulk review already exists, and from 0.4 generating proposals from a filtered set is WORK-008's. If that is right, the answer is to close this half as rejected rather than to keep asking, and the owner is being offered that explicitly rather than at the five-check escalation. Nothing is waiting on it either way - WORK-037 proceeds regardless.
+Reviewed: 4 - last 0.4.5, still waiting on what a catalogue selection should do that it cannot do today. WORK-037 covers the other half. One check from the point where the choice is do it, reject it or name a trigger; rejecting looks right.
 
 ### REQ-026
 
@@ -285,15 +298,12 @@ Remaining: WORK-060 - turning a preview into moves that can be approved. Best af
 Request ID: REQ-009
 Title: Fill in missing and wrong metadata from authoritative sources
 Type: feature
-Status: blocked
+Status: in-active-release
 Priority: high
 Summary: There is no provider integration of any kind today — no HTTP client exists anywhere in the backend, and the AcoustID reference in the fingerprinting code is only Chromaprint's algorithm selector, not a lookup. The product needs a provider adapter interface, with MusicBrainz and AcoustID/Chromaprint as first integrations and optional further providers behind explicit terms and credentials, using existing identifiers before textual or fingerprint lookup and caching positive and negative results with expiry and provider provenance. Model artist credits, title, version or remix, recording identity, release identity, release track and disc number, release date, genre and identifiers independently, keeping recording and release matches separate; the single-track workflow is first-class and album matching is never forced. Retain ranked candidates, source IDs, evidence, match reasons, competing candidates and uncertainty, leaving a missing or ambiguous release unresolved, and support manual correction, rejection, field locks and per-field approval. Propose changes at field level against old values, preserving untouched frames and respecting policies such as fill-blanks-only, normalise-case or prefer-confirmed-sources, and never replacing a useful tag with an empty value by default. Identify missing, placeholder, malformed, conflicting, inconsistent and potentially incorrect metadata rather than merely empty fields, escalating through tags, filename and path hints, external textual search and acoustic identification only as needed.
-Notes: PRD priorities P0 for META-01..04 and META-07..12, P1 for META-05 (optional Discogs or other lawfully accessible services, subject to their terms; no scraping by default) and META-06 (batch enrichment with provider throttling, backoff, retry budgets and progress, where one provider outage does not stop unrelated processing). Target release 0.5 per PRD §8, gated on "rate limits, provenance, portability of proposed tags and ambiguity tests". Three substantial sub-policies are specified in detail and should survive refinement intact: META-08 artist identity and alias resolution, MusicBrainz preferred, never merging homonymous artists on string similarity alone, remembering approved mappings with scope and allowing revocation; META-09 album policy, preserving a valid existing album, correcting verified formatting errors, inheriting from equivalent duplicates, otherwise preferring the earliest verified artist album containing the same recording or version and falling back to a verified single or EP, and never replacing a valid compilation merely because an original artist album exists; META-10 portable credit formatting, primary artist in Artist and the featured credit appended once to Title as `(feat. Guest Artist)` followed by version or remix in parentheses, rendering as Artist `David Guetta` and Title `Titanium (feat. Sia) (Extended Mix)`, normalising `ft`, `ft.`, `feat` and `featuring` to `feat.`, written into standard interoperable tags with no dependency on database-only credit relationships. META-12 requires a decision to apply to the current item, an explicitly previewed matching set, or a scoped, editable, revocable reusable rule — with no implicit learning from a one-off decision. Not refined into work items this session: WORK-018 may find that a provider's terms forbid the caching model META-01 assumes, or require a registered application key, which would change the adapter's shape rather than merely its configuration. Writing acceptance criteria before that answer would be guessing at the design, so the request waits.
-Work items: none yet
+Notes: PRD priorities are P0 for META-01..04 and META-07..12, P1 for META-05 and META-06. Unblocked by WORK-018, which found that MusicBrainz and AcoustID both permit cached results with an expiry. Refined into eleven items, each citing its PRD requirement: lookups (064-066), deciding (067-068), local problems and credits (069-070), artists (071), albums (072), AcoustID (073), bulk review and rules (074). Discogs (META-05) is left out: its API terms appear to require data no older than six hours, which could not be confirmed because the page refuses automated reading.
+Work items: WORK-064, WORK-065, WORK-066, WORK-067, WORK-068, WORK-069, WORK-070, WORK-071, WORK-072, WORK-073, WORK-074
 Source: docs/PRD.md §5.3 META-01..META-12
-Blocked on: WORK-018 — the metadata provider terms spike. Its findings determine whether META-01's cache-positive-and-negative-with-expiry model is permitted, and what credentials, attribution and rate limits each provider imposes on the adapter design.
-Parked since: 0.3.1
-Reviewed: 3 - last 0.3.11, still blocked and nothing has changed in the repository: WORK-018 is still `ready`, still unrun, and docs/spikes is still empty. Three checks, three identical answers. The reason is now worth stating plainly rather than recording again - this spike has never been selected into a release, and it is the single blocker on the highest-priority unbuilt feature in the PRD. It is not waiting on anything external; it is waiting on being chosen. The owner's instruction this session is that every release must carry a feature from the PRD, which makes running it the cheapest way to make META-01..META-12 specifiable at all. Escalation at five checks is two sessions away and would offer reject as a real option; raising it now instead, because rejecting a high-priority PRD feature for want of a spike nobody has scheduled would be the wrong answer to the wrong question.
 
 ### REQ-010
 
@@ -306,9 +316,9 @@ Summary: Partially built. The artwork inventory half shipped in 0.2 and works: e
 Notes: PRD priority P0 for ART-01, which is built; the remaining ART-02, AUD-01 and AUD-02 are all P1, hence medium. Target release 0.6 Enrichment per PRD §8, gated on "local analysis and candidate workflows verified". Evidence for the built half: `FileDetail.artwork` in `frontend/src/api.ts` carries sha256, mime_type, width, height, size_bytes, picture_type, source as id3-apic / flac-picture / mp4-covr, and has_thumbnail, with an `artworkUrl` endpoint. Note a trap for refinement: `bpm` and `musical_key` columns already exist in the catalogue (`backend/trackledger/catalogue/scanner.py:581`) but are read from tags, not calculated — so the fields being populated is not evidence that AUD-01 is done. Depends on the key and BPM library licensing spike; the PRD records that Essentia remains unassessed. Not refined into work items this session for the same reason as REQ-009: AUD-01 has no chosen library, so its acceptance criteria cannot name one, and ART-02's permitted caching and attribution are a Cover Art Archive terms question. AUD-02 (spectral, clipping and suspected-transcode heuristics) is the one part that depends on neither spike and could be refined separately if the owner wants it brought forward — FFmpeg is already available as a separate process under ADR-0016.
 Work items: none yet
 Source: docs/PRD.md §5.4 ART-01, ART-02, AUD-01, AUD-02
-Blocked on: WORK-017 — the BPM and key library licensing spike, which must name a library before AUD-01 can be specified; and WORK-018 for the Cover Art Archive half of ART-02.
+Blocked on: WORK-017 — the BPM and key library licensing spike, which must name a library before AUD-01 can be specified.
 Parked since: 0.3.1
-Reviewed: 3 - last 0.3.11, still blocked; WORK-017 and WORK-018 are both still `ready` and unrun and docs/spikes is still empty. Unchanged for the third check running. The split named at the last two checks is now the actionable part and is being put to the owner rather than noted again: AUD-02, the spectral and clipping heuristics, depends on neither spike, is a PRD feature in its own right, and can be specified and built without either licensing or provider answer. If the owner wants this request's value brought forward without waiting on a spike, that is the half to take, and it would need splitting into its own request first.
+Reviewed: 4 - last 0.4.5, half unblocked. WORK-018 found the Cover Art Archive usable, so ART-02 can be specified for 0.6 following docs/spikes/WORK-018.md R9. BPM and key still wait on WORK-017. AUD-02 waits on neither.
 
 ### REQ-011
 
@@ -323,7 +333,7 @@ Work items: none yet
 Source: docs/PRD.md §5.6 EXEC-02..EXEC-13
 Blocked on: WORK-019 — the NAS write, rename and capacity spike. Its findings determine whether the filesystem guarantees EXEC-02 through EXEC-13 assume actually hold on the target hardware, and which requirements change if they do not.
 Parked since: 0.3.1
-Reviewed: 3 - last 0.3.11, still blocked; WORK-019 is still `ready` and unrun and docs/spikes is still empty. Unchanged, and still the least urgent of the three spike-blocked features for the reason given at the last check: this is the 0.7 milestone, the roadmap gates it on a separate owner go/no-go, and nothing downstream is waiting on it yet. Worth keeping that distinction in view when scheduling the spikes - WORK-018 unblocks work the PRD wants soon, WORK-019 unblocks work that is gated anyway, so they are not equally urgent despite looking alike in the backlog.
+Reviewed: 4 - last 0.4.5, still blocked on WORK-019. This is the 0.7 milestone, so the spike is only due before that starts.
 
 ### REQ-012
 
@@ -347,18 +357,6 @@ Priority: medium
 Summary: Local BPM and musical key analysis is required by AUD-01 for release 0.6, but no library has been chosen and the licensing question is open. The PRD records that FFmpeg and Chromaprint licensing is resolved for 0.3 in ADR-0016, and that Essentia specifically remains unassessed — Essentia is AGPL-3.0, which would be a material constraint on an Apache-2.0 project distributing container images. Establish what is actually available: which libraries can compute tempo and key to a usable standard, under what licence, whether they can be invoked as a separate process in the way ADR-0016 established for FFmpeg and Chromaprint rather than linked, what that means for the published GHCR images, and what the packaging cost is on the amd64 NAS target. Which library should release 0.6 use, and does its licence permit the distribution model TrackLedger already has?
 Notes: Blocks REQ-010. The separate-process pattern in ADR-0016 exists precisely because it keeps a dependency's licence from reaching the application, so the first question is whether that pattern applies here too. Expect a new ADR either way — this is a dependency choice with a compatibility reason, which CONTRIBUTING.md names as an ADR trigger.
 Work items: WORK-017
-Source: docs/PRD.md §9 and docs/TECHNICAL_ARCHITECTURE.md §13
-
-### REQ-015
-
-Request ID: REQ-015
-Title: What do the metadata providers actually permit us to do?
-Type: spike
-Status: refined
-Priority: high
-Summary: Release 0.5 depends on MusicBrainz, AcoustID and optionally Discogs, and nothing about their terms has been checked. Each has its own rules on credentials, attribution, rate limits, caching and redistribution, and those rules constrain the design rather than merely the deployment: whether negative results may be cached and for how long, whether retrieved metadata may be stored in the user's catalogue indefinitely, whether a self-hosted single-user application needs its own registered application key, what user-agent and contact identification is required, and what must be displayed as attribution. Cover Art Archive has separate terms again, and the PRD already warns that provider content and artwork are not covered by the project's own licence. Establish for each provider what is required, what is forbidden, and what must be shown to the user. Which providers can release 0.5 use, under what obligations, and do any of them rule out the caching model META-01 assumes?
-Notes: Blocks REQ-009, and partially REQ-010 for the Cover Art Archive half. NOTICE already promises "See docs/ for provider terms and attribution requirements as integrations are added", so this spike has a documentation home waiting. The PRD's privacy requirement in §7 is a constraint on the answer: external queries transmit only what is necessary, and full audio is never uploaded to a metadata service by default. Priority raised from medium to high at refinement: of the three spikes that block a milestone, this one blocks the nearest (0.5), and it blocks the most work — REQ-009 is twelve PRD requirements that cannot be specified until it lands.
-Work items: WORK-018
 Source: docs/PRD.md §9 and docs/TECHNICAL_ARCHITECTURE.md §13
 
 ### REQ-016
@@ -408,21 +406,6 @@ Summary: Support is deliberately narrow: MP3, FLAC and M4A containing AAC or ALA
 Notes: A rare spike that can be largely answered from data the project already holds — the format distribution endpoint built for CAT-06 reports every inventoried extension, not only the analysed ones. Start there rather than from first principles. ADR-0014's per-format reader versions and the 0.2.5 promotion mechanism mean a format added later is reprocessed by the next incremental scan without re-reading existing files, so the upgrade path is already solved; the question is purely whether the reader work is justified.
 Work items: WORK-022
 Source: docs/PRD.md §9
-
-### REQ-021
-
-Request ID: REQ-021
-Title: Confirm whether the published container images are actually public
-Type: chore
-Status: blocked
-Priority: medium
-Summary: The deployment model assumes the GHCR packages are public, so that Portainer on the NAS pulls them with no registry credentials. That has never been confirmed, and the available evidence is contradictory: an anonymous manifest request returns 404, which is what GHCR returns for a private package, yet the NAS pull succeeds. Either the packages are public and the probe is misleading, or they are private and Portainer is holding registry credentials nobody has written down. Both readings have consequences — the second means a fresh deployment on another machine would fail in a way that looks like a broken image. Check the package settings directly and record which it is, then either make them public or document the registry authentication the deployment depends on.
-Notes: Open since 0.2.0. Needs the owner to look at github.com/users/martynjsimpson/packages; it cannot be settled from inside the repository. Tracked as K6. Not refined into a work item at refinement because the two possible answers produce different work — flipping a visibility setting, or documenting registry authentication in .env.example and the deployment docs — and writing criteria for both would mean specifying work that will half be thrown away. The owner check is a minute's work and unblocks it immediately.
-Work items: none yet
-Source: docs/archive/PROGRESS.md §8 K6
-Blocked on: The owner inspecting the GHCR package settings at github.com/users/martynjsimpson/packages and reporting whether the packages are public or private. No agent can read that page.
-Parked since: 0.3.1
-Reviewed: 3 - last 0.3.11, still blocked on the same owner check, now across five releases. Nothing in the repository can resolve it and no agent can read that page, so there is no version of this that gets answered by work. It remains about a minute of the owner's time at github.com/users/martynjsimpson/packages. Stated once more because the cost is asymmetric rather than to nag: if the packages are private then the published images cannot be pulled by anyone the project is published for, which would make the open-source release incomplete in a way nothing else would reveal. Two checks from escalation, where reject becomes one of three options offered - and reject would mean deciding the project does not need to know, which is a defensible answer the owner has not yet been asked for directly.
 
 ### REQ-023
 

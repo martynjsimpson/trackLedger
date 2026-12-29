@@ -13,7 +13,7 @@ License at:
 TrackLedger reads and reconciles music metadata. Metadata, artwork and other
 content retrieved from third-party providers is NOT covered by this project's
 licence and remains subject to the terms of its respective provider. See
-docs/ for provider terms and attribution requirements as integrations are added.
+docs/PROVIDERS.md for the providers in use, their terms and what is sent.
 
 Third-party dependency licences are inventoried as part of the release process.
 An SBOM for each published image is attached to its GitHub release.

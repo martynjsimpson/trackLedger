@@ -325,6 +325,16 @@ class Settings(BaseSettings):
         default="", validation_alias="TRACKLEDGER_KEEPER_PATH_PREFERENCES"
     )
 
+    # -- Metadata providers (release 0.5) ------------------------------------
+
+    #: How long a provider's answer is reused (ADR-0056).
+    metadata_cache_days: int = Field(
+        default=90, ge=1, le=3650, validation_alias="TRACKLEDGER_METADATA_CACHE_DAYS"
+    )
+    metadata_empty_cache_days: int = Field(
+        default=14, ge=1, le=3650, validation_alias="TRACKLEDGER_METADATA_EMPTY_CACHE_DAYS"
+    )
+
     # -- Policy simulation (release 0.4) -------------------------------------
 
     #: Evaluation units handled per transaction.
@@ -588,6 +598,10 @@ class Settings(BaseSettings):
                 "poll_interval_seconds": self.job_poll_interval_seconds,
                 "max_attempts": self.job_max_attempts,
             },
+            "metadata": {
+                "cache_days": self.metadata_cache_days,
+                "empty_cache_days": self.metadata_empty_cache_days,
+            },
             "simulation": {
                 "batch_size": self.simulation_batch_size,
                 "max_proposals": self.simulation_max_proposals,
@@ -704,6 +718,8 @@ _ENV_VARIABLE_BY_FIELD: dict[str, str] = {
     "owner_password": "TRACKLEDGER_OWNER_PASSWORD",
     "session_lifetime_seconds": "TRACKLEDGER_SESSION_LIFETIME_SECONDS",
     "allow_insecure_cookies": "TRACKLEDGER_ALLOW_INSECURE_COOKIES",
+    "metadata_cache_days": "TRACKLEDGER_METADATA_CACHE_DAYS",
+    "metadata_empty_cache_days": "TRACKLEDGER_METADATA_EMPTY_CACHE_DAYS",
     "simulation_batch_size": "TRACKLEDGER_SIMULATION_BATCH_SIZE",
     "simulation_max_proposals": "TRACKLEDGER_SIMULATION_MAX_PROPOSALS",
     "api_host": "TRACKLEDGER_API_HOST",

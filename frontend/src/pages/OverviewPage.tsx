@@ -423,7 +423,7 @@ function LastScan({ scan }: { scan: ScanSummary }) {
   // The API sends every unreadable directory, so the array length is the total.
   const unreadable = scan.inaccessible_paths?.length ?? 0;
   const incomplete = !scan.coverage_complete && unreadable > 0;
-  // An interrupted scan never recorded its counts, so its zeros mean nothing.
+  // A failed scan that saw no files has no counts worth showing.
   const uncounted = scan.status === 'failed' && scan.files_seen === 0;
   const hidden = Math.max(0, unreadable - UNREADABLE_SHOWN);
   return (
