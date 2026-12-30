@@ -1,7 +1,8 @@
 # Active Release
 
-Version: TBD
-Status: approved
+Version: 0.6.3
+Branch: release/trackledger-0.6.3
+Status: in-progress
 
 ## Release goal
 
