@@ -132,6 +132,10 @@ class EvidenceClass(StrEnum):
     ARTIST_MAPPING = "artist_mapping"
     #: The owner's saved naming template.
     PATH_TEMPLATE = "path_template"
+    #: Measured from the audio, for a blank field (ADR-0103).
+    MEASURED = "measured"
+    #: The same, approved one at a time (ADR-0106).
+    MEASURED_CHECK = "measured_check"
 
 
 class Verdict(StrEnum):

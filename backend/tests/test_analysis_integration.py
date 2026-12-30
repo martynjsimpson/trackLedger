@@ -227,7 +227,11 @@ class TestTheRunItself:
     def test_the_capabilities_are_recorded_with_the_run(self, analysed: dict[str, Any]) -> None:
         """So a run that could not fingerprint says why, months later."""
         capabilities = analysed["result"].detail["capabilities"]
-        assert {program["name"] for program in capabilities["programs"]} == {"ffmpeg", "fpcalc"}
+        assert {program["name"] for program in capabilities["programs"]} == {
+            "ffmpeg",
+            "fpcalc",
+            "keyfinder-cli",
+        }
 
     def test_coverage_excludes_superseded_revisions(self, analysed: dict[str, Any]) -> None:
         from unittest.mock import Mock
@@ -915,8 +919,10 @@ class TestCapabilityDegradation:
             side_effect=[
                 capabilities.ExternalProgramTimeoutError("slow startup"),
                 (b"fpcalc version 1", ""),
+                (b"", ""),
                 (b"ffmpeg version 7", ""),
                 (b"fpcalc version 1", ""),
+                (b"", ""),
             ]
         )
         monkeypatch.setattr(capabilities, "time", SimpleNamespace(monotonic=clock))
@@ -929,7 +935,7 @@ class TestCapabilityDegradation:
         assert capability_report(*paths).ffmpeg.is_available
         clock.return_value = 3600.0
         assert capability_report(*paths).ffmpeg.is_available
-        assert probe.call_count == 4
+        assert probe.call_count == 6
 
     def test_a_missing_decoder_is_reported_not_fatal(self, analysed: dict[str, Any]) -> None:
         """ADR-0016's central requirement, exercised rather than asserted.

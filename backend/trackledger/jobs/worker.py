@@ -49,7 +49,7 @@ from trackledger.analysis.reservations import (
 from trackledger.enrichment.answers import prune_accept_previews
 from trackledger.jobs import queue
 from trackledger.jobs.analysis_handler import make_analysis_handler
-from trackledger.jobs.handlers import HANDLERS, JobAborted, JobFailed, handler_for
+from trackledger.jobs.handlers import HANDLERS, GaveWay, JobAborted, JobFailed, handler_for
 from trackledger.jobs.probes import probe_assets_writable, probe_music_mount
 from trackledger.jobs.scan_handler import make_scan_handler
 from trackledger.logging import bind_context, clear_context, get_logger
@@ -134,6 +134,10 @@ class _Context:
         with self._factory() as session:
             return queue.is_cancel_requested(session, self._job)
 
+    def others_waiting(self) -> bool:
+        with self._factory() as session:
+            return queue.others_waiting(session, self._job)
+
 
 def _acoustid(settings: Settings) -> SoundProvider | None:
     """The adapter, or None where the owner has not given both keys."""
@@ -190,12 +194,16 @@ class Worker:
         from trackledger.jobs.move_handler import make_move_handler
         from trackledger.jobs.recording_review import make_review_handler
         from trackledger.jobs.simulation_handler import make_simulation_handler
+        from trackledger.measurement.job import make_measurement_handler
         from trackledger.media.peaks import make_peak_handler
 
         self._handlers[JobKind.POLICY_SIMULATION.value] = make_simulation_handler(
             settings, self._factory
         )
         self._handlers[JobKind.MOVE_PLANNING.value] = make_move_handler(self._factory)
+        self._handlers[JobKind.AUDIO_MEASUREMENT.value] = make_measurement_handler(
+            settings, self._factory
+        )
         self._handlers[JobKind.METADATA_LOOKUP.value] = make_lookup_handler(
             settings,
             self._factory,
@@ -356,6 +364,12 @@ class Worker:
             result = handler(context)
         except JobAborted as exc:
             self._finalise_aborted(job, str(exc), interrupted=context.interrupted)
+            return
+        except GaveWay:
+            with self._factory() as session, session.begin():
+                gave = queue.give_way(session, job, worker_id=self.worker_id)
+            if not gave:
+                self._finalise_aborted(job, "gave way")
             return
         except JobFailed as exc:
             with self._factory() as session, session.begin():

@@ -161,14 +161,14 @@ def answer_proposals(
     proposals = [
         _proposal(answers, name, value, library_id, policy_id)
         for name, value in sorted(answers.typed.items())
-        if _present(answers, name) != value and (name, value) not in already
+        if present_value(answers, name) != value and (name, value) not in already
     ]
     held: list[str] = []
     matched = []
     match = answers.match
     if match is not None:
         for chosen in match.fields:
-            name, present = chosen.field, _present(answers, chosen.field)
+            name, present = chosen.field, present_value(answers, chosen.field)
             if name in answers.typed or present == chosen.value:
                 continue
             if name in answers.locked:
@@ -246,7 +246,7 @@ def _cover_proposal(
         "picture_type": FRONT,
         "replaces": replaces,
     }
-    described = _described(answers)
+    described = describe_file(answers)
     evidence: dict[str, Any] = {"target": described, "counterpart": described}
     answer: dict[str, Any] = {"kind": "cover", "choice": cover.choice}
     release = answers.release
@@ -286,7 +286,7 @@ def _cover_proposal(
             "answer": answer,
         }
     )
-    return _action(
+    return action_for(
         answers,
         library_id,
         policy_id,
@@ -327,7 +327,7 @@ def _release_proposal(
     changes: list[dict[str, Any]] = []
     codes = []
     for chosen in release.fields:
-        name, present = chosen.field, _present(answers, chosen.field)
+        name, present = chosen.field, present_value(answers, chosen.field)
         if name in answers.typed:
             # What was typed has its own proposal, if it agrees.
             if not agrees(name, answers.typed[name], chosen.value):
@@ -354,7 +354,7 @@ def _release_proposal(
         "release_id": release.release_id,
     }
     answer: dict[str, Any] = {"kind": "album", **which, "values": values}
-    described = _described(answers)
+    described = describe_file(answers)
     reasons = [
         {
             "code": "chosen_release",
@@ -378,7 +378,7 @@ def _release_proposal(
     }
     fingerprint = digest({"revision_id": answers.revision_id, "before": before, "answer": answer})
     return (
-        _action(
+        action_for(
             answers,
             library_id,
             policy_id,
@@ -394,16 +394,16 @@ def _release_proposal(
     )
 
 
-def _present(answers: Answers, name: str) -> str | None:
+def present_value(answers: Answers, name: str) -> str | None:
     return (answers.tags.get(name) or "").strip() or None
 
 
 def _before(answers: Answers, name: str) -> str | None:
     """The value as the file has it, or None for a blank one."""
-    return None if _present(answers, name) is None else answers.tags[name]
+    return None if present_value(answers, name) is None else answers.tags[name]
 
 
-def _described(answers: Answers) -> dict[str, str]:
+def describe_file(answers: Answers) -> dict[str, str]:
     return {
         "file_id": str(answers.file_id),
         "revision_id": str(answers.revision_id),
@@ -422,7 +422,7 @@ def _proposal(
     """A typed value's proposal, or with ``accepted`` a match's."""
     before = _before(answers, name)
     parameters: dict[str, Any] = {"fields": {name: value}}
-    described = _described(answers)
+    described = describe_file(answers)
     evidence: dict[str, Any] = {"target": described, "counterpart": described}
     if accepted is None:
         evidence_class = EvidenceClass.OWNER_TYPED
@@ -450,7 +450,7 @@ def _proposal(
     fingerprint = digest(
         {"revision_id": answers.revision_id, "field": name, "before": before, "answer": answer}
     )
-    return _action(
+    return action_for(
         answers,
         library_id,
         policy_id,
@@ -474,7 +474,7 @@ def _match_evidence(match: Match) -> dict[str, str]:
     }
 
 
-def _action(
+def action_for(
     answers: Answers,
     library_id: UUID,
     policy_id: UUID | None,
@@ -561,7 +561,7 @@ def tidy(
     """
     if any(p.type == ActionType.QUARANTINE_FILE.value for p in proposals):
         return Tidying(proposals)
-    own = {name: _present(answers, name) for name in _TIDIED}
+    own = {name: present_value(answers, name) for name in _TIDIED}
     mine = [p for p in proposals if p.type == ActionType.SET_TAG_FIELDS.value]
     from_copies = any(
         change["field"] in _TIDIED
@@ -617,7 +617,7 @@ def tidy(
 
     # An album artist that something else sets, or that the owner settled, is left.
     others = {change["field"] for p in mine for change in p.changes}
-    album_artist = _present(answers, "album_artist")
+    album_artist = present_value(answers, "album_artist")
     settled = "album_artist" in {*answers.typed, *answers.locked, *others}
     named = _named(values | {"album_artist": None if settled else album_artist}, match, book)
     notes = ["artist_name_shared"] if named.shared else []
@@ -815,7 +815,7 @@ def _credit_proposal(
     library_id: UUID,
     policy_id: UUID | None,
 ) -> ProposedAction:
-    described = _described(answers)
+    described = describe_file(answers)
     evidence: dict[str, Any] = {
         "target": described,
         "counterpart": described,
@@ -828,7 +828,7 @@ def _credit_proposal(
     }
     identity: dict[str, Any] = {
         "revision_id": answers.revision_id,
-        "before": {name: _present(answers, name) for name in _TIDIED},
+        "before": {name: present_value(answers, name) for name in _TIDIED},
         "engine": ENGINE,
     }
     if match is not None:
@@ -880,7 +880,7 @@ def _credit_proposal(
                 "message": "This also uses the accepted MusicBrainz spelling.",
             }
         )
-    return _action(
+    return action_for(
         answers,
         library_id,
         policy_id,

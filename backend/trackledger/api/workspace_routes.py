@@ -69,6 +69,7 @@ _ISSUES: Final = (
     ("missing_album", "Missing album"),
     ("no_tags", "No tags at all"),
     ("no_artwork", "No embedded artwork"),
+    ("missing_bpm_key", "Missing BPM or key"),
 )
 
 _NOT_ANALYSED: Final = {
@@ -77,7 +78,7 @@ _NOT_ANALYSED: Final = {
     "simulation": "No simulation has been run yet.",
 }
 
-_NOT_AVAILABLE: Final = "This release does not measure tempo or key, or carry out changes."
+_NOT_AVAILABLE: Final = "This release does not carry out changes."
 
 #: ``(state, stage, label)`` for the figures about moves.
 _MOVE_FIGURES: Final = (
@@ -252,6 +253,7 @@ def get_workspace(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
                 from_analysis(keepers, KEEPERS_TARGET),
             ),
             stage(Stage.NEEDS_CHOICE, "Proposals that contradict each other"),
+            stage(Stage.TO_CHECK, "Measured values to check"),
         ],
         "approved": [stage(Stage.APPROVED_READY, "Approved changes")],
         "exceptions": [
@@ -313,6 +315,7 @@ def get_workspace(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
             needs_choice=totals[Stage.NEEDS_CHOICE.value],
             keepers=keepers,
             pairs=pairs,
+            to_check=totals[Stage.TO_CHECK.value],
             lapsed=totals["out_of_date"],
             approved_ready=totals[Stage.APPROVED_READY.value],
             moves_lapsed=totals["moves_out_of_date"],

@@ -43,6 +43,10 @@ _ROWS = """
                 when j.kind='metadata_lookup' and event.job_id is not null then format('Matched %s, Ambiguous %s, Unmatched %s',
                 event.detail->>'matched',event.detail->>'ambiguous',event.detail->>'unmatched')
                 || case when event.detail->>'failed' <> '0' then format(', Failed %s',event.detail->>'failed') else '' end
+                when j.kind='audio_measurement' and event.job_id is not null then format(
+                'Clear %s · To check %s · Could not tell %s',
+                event.detail->>'clear',event.detail->>'check',event.detail->>'unknown')
+                || case when event.detail->>'failed' <> '0' then format(' · Failed %s',event.detail->>'failed') else '' end
                 when j.kind='recording_review' and event.job_id is not null then format('Checked %s pairs', event.detail->>'checked')
                 when j.kind='peak_envelope' and event.detail->>'status'='superseded' then 'Superseded'
                 when p.status='ok' or (j.kind='peak_envelope' and event.detail->>'status'='ok') then 'Waveform recorded'
@@ -71,6 +75,7 @@ _TASKS = {
     "move_planning": ("Plan moves", "the previewed tracks"),
     "metadata_lookup": ("Metadata lookup", "the chosen tracks"),
     "recording_review": ("Recording review", "candidate pairs"),
+    "audio_measurement": ("Measure tempo and key", "tracks with no BPM or key"),
     "accept_keepers": ("Accept suggested keepers", "the previewed duplicate groups"),
     "peak_envelope": ("Waveform", "one file"),
     "synthetic_noop": ("Test job", "no files"),

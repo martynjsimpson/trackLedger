@@ -107,6 +107,9 @@ class JobKind(StrEnum):
     #: Release 0.5.8. Writes move proposals from a stored path preview.
     MOVE_PLANNING = "move_planning"
 
+    #: Release 0.6.1. Measures tempo and key from the audio (ADR-0105).
+    AUDIO_MEASUREMENT = "audio_measurement"
+
 
 class JobEventKind(StrEnum):
     """Lifecycle events recorded against a job."""

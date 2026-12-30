@@ -28,6 +28,7 @@ CHANGED_WORDS: dict[str, str] = {
     "decisions": "you made or withdrew review decisions",
     "policy": "the rules changed",
     "evaluator": "an upgrade changed how proposals are worked out",
+    "measurements": "tempo or key was measured",
 }
 
 
@@ -67,6 +68,8 @@ class Facts:
     needs_choice: int = 0
     keepers: int = 0
     pairs: int = 0
+    #: Measured values that are approved one at a time.
+    to_check: int = 0
     lapsed: int = 0
     approved_ready: int = 0
     #: Moves are counted apart from the figures above (ADR-0095).
@@ -232,7 +235,9 @@ def next_step(facts: Facts) -> NextStep:
             "The library has been checked, but no changes have been proposed yet. "
             "The standard rules are ready to use, so there is nothing to set up.",
         )
-    behind = [key for key in facts.changed if key != "decisions"]
+    #: These add to what there is to review rather than put it out of date.
+    later = ("decisions", "measurements")
+    behind = [key for key in facts.changed if key not in later]
     if behind:
         words = ", and ".join(CHANGED_WORDS[key] for key in facts.changed)
         return simulate(
@@ -305,7 +310,21 @@ def next_step(facts: Facts) -> NextStep:
             count,
             PAIRS_TARGET,
         )
+    if count := facts.to_check:
+        return NextStep(
+            "check_measured",
+            _n(count, "Check {n} measured value", "Check {n} measured values"),
+            "The tempo or key is less certain. Listen, then approve it or choose another.",
+            count,
+            stage_target(Stage.TO_CHECK),
+        )
 
+    if "measurements" in facts.changed:
+        words = ", and ".join(CHANGED_WORDS[key] for key in facts.changed)
+        return simulate(
+            "Simulate again",
+            f"Since the last simulation, {words}. The proposals do not reflect it yet.",
+        )
     if "decisions" in facts.changed:
         return simulate(
             "Simulate again",

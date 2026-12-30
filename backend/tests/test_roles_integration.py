@@ -526,6 +526,38 @@ def test_only_the_worker_keeps_what_was_found_for_a_cover(
         engine.dispose()
 
 
+def test_only_the_worker_records_a_measurement(
+    catalogue: Catalogue, role_settings: Settings
+) -> None:
+    catalogue.file("a.mp3")
+    ensure_roles(catalogue.engine, role_settings)
+    insert = (
+        "INSERT INTO audio_analysis (revision_id, measure, library_id, status, value, level, "
+        "algorithm, version) SELECT current_revision_id, 'tempo', library_id, 'measured', '120', "
+        "'clear', 'tl-tempo', '1' FROM file"
+    )
+    engine = _connect_as(catalogue.engine, "trackledger_api", API_PASSWORD)
+    try:
+        with engine.connect() as connection:
+            for statement in (
+                insert,
+                "UPDATE audio_analysis SET level = 'clear'",
+                "DELETE FROM audio_analysis",
+            ):
+                with pytest.raises(ProgrammingError, match="permission denied"):
+                    connection.execute(text(statement))
+                connection.rollback()
+    finally:
+        engine.dispose()
+    engine = _connect_as(catalogue.engine, "trackledger_worker", WORKER_PASSWORD)
+    try:
+        with engine.begin() as connection:
+            connection.execute(text(insert))
+            assert connection.execute(text("SELECT count(*) FROM audio_analysis")).scalar() == 1
+    finally:
+        engine.dispose()
+
+
 class TestPasswordRotation:
     """Changing a configured password must change the role, not leave the old one valid.
 

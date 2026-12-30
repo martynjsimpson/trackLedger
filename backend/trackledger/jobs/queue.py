@@ -50,7 +50,9 @@ __all__ = [
     "complete",
     "enqueue",
     "fail",
+    "give_way",
     "interrupt",
+    "others_waiting",
     "prune_heartbeats",
     "reap_expired_leases",
     "record_heartbeat",
@@ -506,6 +508,59 @@ def interrupt(session: Session, job: ClaimedJob, *, worker_id: UUID, error: str)
             detail={"reason": "interrupted"},
         )
         _logger.info("job_interrupted", job_id=str(job.job_id), kind=job.kind, requeued=requeue)
+    return applied
+
+
+def others_waiting(session: Session, job: ClaimedJob) -> bool:
+    """Whether a job of another kind is due in this job's pool.
+
+    Not of its own kind: two such jobs would hand over to each other for ever.
+    """
+    return bool(
+        session.scalar(
+            select(
+                select(Job.id)
+                .where(
+                    Job.pool == job.pool,
+                    Job.kind != job.kind,
+                    Job.state == JobState.QUEUED.value,
+                    Job.not_before <= func.now(),
+                )
+                .exists()
+            )
+        )
+    )
+
+
+def give_way(session: Session, job: ClaimedJob, *, worker_id: UUID) -> bool:
+    """Put a running job back in the queue so that waiting work runs first.
+
+    No attempt is spent. Refused, returning ``False``, if the lease was lost or
+    cancellation has been requested.
+    """
+    applied = _fenced_update(
+        session,
+        job.job_id,
+        job.lease_token,
+        {
+            "state": JobState.QUEUED.value,
+            "lease_token": None,
+            "lease_expires_at": None,
+            "claimed_by": None,
+            "attempts": Job.attempts - 1,
+            "not_before": func.now(),
+            "progress_stage": "Waiting for other work",
+        },
+    )
+    if applied:
+        _record_event(
+            session,
+            job.job_id,
+            JobEventKind.RETRY_SCHEDULED,
+            worker_id=worker_id,
+            detail={"reason": "gave_way"},
+        )
+        _logger.info("job_gave_way", job_id=str(job.job_id), kind=job.kind)
     return applied
 
 

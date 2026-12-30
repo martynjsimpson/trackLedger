@@ -81,12 +81,14 @@ class Confidence(StrEnum):
     PROVEN = "proven"
     CONFIRMED = "confirmed"
     RULE_ACCEPTED = "rule_accepted"
+    MEASURED = "measured"
 
 
 CONFIDENCE_LABEL: Final[dict[Confidence, str]] = {
     Confidence.PROVEN: "Identical audio",
     Confidence.CONFIRMED: "Confirmed by you",
     Confidence.RULE_ACCEPTED: "Accepted by your rules",
+    Confidence.MEASURED: "Measured from the audio",
 }
 
 _CONFIDENCE: Final[dict[EvidenceClass, Confidence]] = {
@@ -100,6 +102,8 @@ _CONFIDENCE: Final[dict[EvidenceClass, Confidence]] = {
     EvidenceClass.CREDIT_FORMAT: Confidence.RULE_ACCEPTED,
     EvidenceClass.ARTIST_MAPPING: Confidence.CONFIRMED,
     EvidenceClass.PATH_TEMPLATE: Confidence.RULE_ACCEPTED,
+    EvidenceClass.MEASURED: Confidence.MEASURED,
+    EvidenceClass.MEASURED_CHECK: Confidence.MEASURED,
 }
 
 
@@ -115,6 +119,7 @@ EXCEPTION_MEANING: Final[dict[str, str]] = {
     "already_approved": "Already approved.",
     "already_rejected": "Already rejected.",
     "already_revoked": "That decision had already been withdrawn or replaced.",
+    "measured_to_check": "A measured value to check. Approve it by itself.",
     **{code.value: message for code, message in BLOCKED_MEANING.items()},
 }
 
@@ -515,6 +520,13 @@ def _codes(session: Session, preview: DecisionPreview, ids: Any, *, confirming: 
             case(*decided),
             checked.c.code,
             case((conflicted, literal(Blocked.CONFLICTING.value))),
+            # Never approved in bulk, whatever filter chose it (ADR-0106).
+            case(
+                (
+                    action.evidence_class == EvidenceClass.MEASURED_CHECK.value,
+                    literal("measured_to_check"),
+                )
+            ),
         )
         statement = (
             select(action.id.label("action_id"), code.label("code"))

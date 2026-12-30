@@ -121,7 +121,9 @@ def analysis_status(session: SessionDep, settings: SettingsDep, _owner: OwnerDep
             detail="No library is configured. Set one in Settings first.",
         )
 
-    capabilities = capability_report(settings.ffmpeg_path, settings.fpcalc_path)
+    capabilities = capability_report(
+        settings.ffmpeg_path, settings.fpcalc_path, settings.keyfinder_path
+    )
     eligible_revisions = (
         select(FileRevision.id)
         .select_from(File)

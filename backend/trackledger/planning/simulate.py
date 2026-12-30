@@ -26,6 +26,7 @@ from trackledger.enrichment.effective import effective_answers
 from trackledger.enrichment.matching import credit
 from trackledger.enrichment.rules import Rule, active_rules, apply_rules, kept_fields
 from trackledger.logging import get_logger
+from trackledger.measurement.states import current_method
 from trackledger.persistence.analysis import (
     DuplicateGroup,
     DuplicateGroupMember,
@@ -47,6 +48,7 @@ from trackledger.persistence.catalogue import (
     FileTags,
 )
 from trackledger.persistence.enrichment import MetadataDecision
+from trackledger.persistence.measurement import AudioAnalysis
 from trackledger.persistence.planning import (
     Action,
     ActionDecision,
@@ -75,6 +77,7 @@ from trackledger.planning.answers import (
 )
 from trackledger.planning.artists import Book
 from trackledger.planning.conflicts import conflict_counts, favour_hash_joins, is_one_of
+from trackledger.planning.measured import measured_proposals
 from trackledger.planning.policies import LoadedPolicy, load_current
 from trackledger.providers.musicbrainz import release_url
 
@@ -919,6 +922,15 @@ def _evaluate_batch(
         by_file.setdefault(action.target_file_id, []).append(action)
     removed = {a.target_file_id for a in actions if a.type == ActionType.QUARANTINE_FILE.value}
 
+    # A removal the owner rejected no longer keeps a measured value from the file.
+    removals = {
+        a.id: a.target_file_id for a in actions if a.type == ActionType.QUARANTINE_FILE.value
+    }
+    refused = _rejected(session, list(removals))
+    kept = {target for ident, target in removals.items() if ident not in refused}
+    measured = _measured(session, [t.revision_id for f, t in tracks.items() if f not in kept])
+    declined = declined_for(session, library_id, sorted(measured)) if measured else {}
+
     problems: list[findings.Row] = []
     policy_id = rules.credit_policy_id
     # Chosen names are written even with tidying off.
@@ -945,11 +957,53 @@ def _evaluate_batch(
             held += [(code, f"file:{file_id}") for code in tidied.names_held]
             if tidied.review is not None:
                 problems.append(findings.credit_row(track, tidied.review))
+        if file_id not in kept and track.revision_id in measured:
+            found, codes = measured_proposals(
+                track,
+                by_file.get(file_id, []),
+                measured[track.revision_id],
+                library_id=library_id,
+                policy_id=rules.policy_ids[-1],
+                fields=rules.metadata["recording_fields"],
+                declined=declined.get(track.revision_id, ()),
+            )
+            if found:
+                by_file.setdefault(file_id, []).extend(found)
+            held += [(code, f"file:{file_id}") for code in codes]
         theirs = () if file_id in removed else copies.get(file_id, ())
         problems += findings.track_rows(library, track, [tracks[i] for i in theirs if i in tracks])
         for action in by_file.get(file_id, []):
             problems += findings.proposed_rows(library, track, action)
     return [a for found in by_file.values() for a in found], held, problems
+
+
+def _rejected(session: Session, action_ids: list[UUID]) -> set[UUID]:
+    if not action_ids:
+        return set()
+    return set(
+        session.scalars(
+            select(ActionDecision.action_id).where(
+                is_one_of(ActionDecision.action_id, action_ids),
+                ActionDecision.revoked_at.is_(None),
+                ActionDecision.verdict == Verdict.REJECTED.value,
+            )
+        )
+    )
+
+
+def _measured(session: Session, revision_ids: list[UUID]) -> dict[UUID, dict[str, AudioAnalysis]]:
+    """What the method now in use measured of each revision, by measure."""
+    found: dict[UUID, dict[str, AudioAnalysis]] = {}
+    for chunk in _chunks(revision_ids, 10_000):
+        for row in session.scalars(
+            select(AudioAnalysis).where(
+                is_one_of(AudioAnalysis.revision_id, list(chunk)),
+                AudioAnalysis.status == "measured",
+                current_method(AudioAnalysis),
+            )
+        ):
+            found.setdefault(row.revision_id, {})[row.measure] = row
+    return found
 
 
 def would_end(
