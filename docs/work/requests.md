@@ -238,6 +238,18 @@ Notes: This changes the owner's decision of 2026-12-29, recorded in REQ-048, tha
 Work items: WORK-097, WORK-098
 Source: human request (direct)
 
+### REQ-054
+
+Request ID: REQ-054
+Title: Leave .DS_Store and similar system files out of the catalogue
+Type: bug
+Status: refined
+Priority: medium
+Summary: The catalogue is full of .DS_Store files, which macOS leaves in every folder it opens. They are not music and there is nothing to do with them, so they should be ignored. Expected: they never appear in the catalogue or its counts.
+Notes: Seen on the owner's library on 2026-12-30, in the list of files TrackLedger cannot read. The scanner already means to skip .DS_Store but checks its list only for folders. Refined to cover the other system files of the same kind (Thumbs.db, ehthumbs.db, desktop.ini and macOS "._" files). Other unreadable files stay listed, because the PRD asks for every file to be accounted for. Not part of 0.6.3.
+Work items: WORK-099
+Source: human request (direct), with a screenshot
+
 ### REQ-020
 
 Request ID: REQ-020

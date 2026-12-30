@@ -1068,3 +1068,34 @@ items:
     suggested_agents: [frontend-developer, test-engineer]
     evidence: "docs/work/requests.md REQ-051; frontend/src/pages/SettingsPage.tsx"
     done_in: []
+
+  - id: WORK-099
+    source_request: REQ-054
+    source_release: null
+    title: Leave system files such as .DS_Store out of the catalogue
+    type: bug
+    capability: Catalogue
+    status: ready
+    priority: medium
+    confidence: high
+    summary: >-
+      walk_library in backend/trackledger/catalogue/traversal.py has a list of names that are always
+      skipped, and .DS_Store is on it, but the list is only checked for directories. .DS_Store is a
+      file, so every one is catalogued as an "other" file. Skip a short, fixed list of files that
+      operating systems create and that never hold anything of the owner's.
+    acceptance:
+      - A scan does not catalogue files named .DS_Store, Thumbs.db, ehthumbs.db or desktop.ini, in any mix of capitals, or macOS companion files whose name starts with "._" (including names such as "._Song.mp3").
+      - A name that only looks similar is still catalogued, for example "DS_Store.mp3" or a track whose name starts with a single dot or underscore.
+      - Nothing else is ignored. Other files the catalogue cannot read, such as .bak, .cpr, .plist and .dat, are still listed, as PRD section 2 and CAT-02 require.
+      - Skipped files are recorded as skipped with a reason, and the scan's counts still add up to the files seen.
+      - After the next completed scan, system files catalogued by an earlier version no longer appear in any list or count. They are not reported as missing or as a change to the library.
+      - A scan that stops part way or cannot read a folder does not remove entries for files it did not reach.
+      - Nothing on disk is changed or deleted.
+      - Tests cover the skipped names, a similar name that is kept, and the clean-up of entries from an earlier version. The first is shown to fail against the code before the change.
+      - The upgrade notes say that total file counts will fall after the next scan, and why.
+      - make verify passes and was run.
+    remaining: Whole item; nothing built. If removing old entries needs a migration or a new file state, principal-architect decides how first.
+    dependencies: []
+    suggested_agents: [principal-architect, backend-developer, test-engineer]
+    evidence: docs/work/requests.md REQ-054; docs/PRD.md §5.1 CAT-02; backend/trackledger/catalogue/traversal.py ALWAYS_PRUNED and walk_library
+    done_in: []
