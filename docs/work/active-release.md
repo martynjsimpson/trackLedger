@@ -1,7 +1,7 @@
 # Active Release
 
 Version: none
-Status: in-progress
+Status: ready-for-release
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -65,7 +65,7 @@ Find out which tools can measure tempo and musical key, and whether their licenc
 
 ### WORK-017 — Spike: local BPM and key library licensing and packaging
 Source: REQ-014
-Type: spike | Priority: medium | Status: ready
+Type: spike | Priority: medium | Status: done
 Output: docs/spikes/WORK-017.md
 Full criteria in backlog.yml.
 
