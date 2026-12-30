@@ -15,6 +15,34 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+## 0.5.8 — Plan where files should go
+
+Turn a naming preview into moves you can review, approve and put in a batch. No file is moved: that comes in 0.7.
+
+### Check before upgrading
+
+- **Back up the database first.** 0.5.7 will not start on it afterwards. Your answers, approvals, proposals and
+  batch are kept.
+
+### Added
+
+- **"Plan moves" on the Naming page.** Check what can move, then plan an exact number, for the whole library or only
+  the tracks your search matches. Planning approves nothing.
+- **Clashes are named before you plan.** Files that cannot move stay where they are, and only if you agree. That
+  includes tracks that would swap names.
+- **Moves on the Proposals page**, listed and counted apart from other proposals, and approved with the same bulk
+  preview.
+- **Moves in a batch** come after tag changes and removals, each after whatever has to clear its place first.
+
+### Good to know
+
+- A move stops counting if its file, its approved tag changes, your saved template or its new place changes, and says
+  why. Plan it again: if the result is the same, your approval counts again.
+- A file that may be removed is not moved. Settle the removal first.
+- When only the spelling of a folder changes, such as its capitals, its moves wait until all of them are approved.
+- Artwork and lyrics files beside a track stay where they are, and emptied folders are left in place. 0.7 decides
+  what happens to them.
+
 ## 0.5.7 — A no covers every copy
 
 When you decline a tag or artwork that another copy offers, TrackLedger now remembers it for the track, not only for
