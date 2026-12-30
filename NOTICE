@@ -22,10 +22,10 @@ An SBOM for each published image is attached to its GitHub release.
 Programs distributed inside the backend container image
 --------------------------------------------------------------------------------
 
-From release 0.3 the backend image contains two programs that TrackLedger runs
-as separate processes. They are unmodified Debian packages. TrackLedger does not
-link against them, incorporate their code, or derive from them: it passes file
-paths as command-line arguments and reads their output.
+From release 0.3 the backend image contains programs that TrackLedger runs as
+separate processes. The first two are unmodified Debian packages. TrackLedger
+does not link against them, incorporate their code, or derive from them: it
+passes arguments and data and reads their output.
 
   FFmpeg            7.1.5-0+deb13u1 (Debian trixie, package "ffmpeg")
                     Predominantly LGPL-2.1-or-later, built with --enable-gpl.
@@ -41,12 +41,29 @@ paths as command-line arguments and reads their output.
                     libav* libraries, which carry the FFmpeg terms above.
                     Used to generate acoustic fingerprints locally.
 
-The complete corresponding source for these packages, at the exact versions
-above, is available from the Debian archive and from snapshot.debian.org. Each
-image's SBOM records every installed package and its version.
+  From release 0.6.1:
 
-Both programs are OPTIONAL at runtime. With neither installed, TrackLedger runs
+  keyfinder-cli     1.2.0, commit 3546595255ce7f4b80d52cb7a5e4e9cc342705a5
+                    (https://github.com/evanpurkhiser/keyfinder-cli)
+                    Distributed with the text of the GPL, version 3.
+                    Used to work out the musical key of audio.
+
+  libKeyFinder      2.2.6, commit a409c7447e9f440a12627ff4a540a43e41b48a55
+                    (https://github.com/mixxxdj/libkeyfinder)
+                    GPL-3.0-or-later. Compiled into keyfinder-cli.
+
+These two are not Debian packages. The project compiles them, without changes,
+in the image build. Their complete source and licences are inside every image,
+under /usr/share/doc/keyfinder-cli and /usr/share/doc/libkeyfinder.
+
+The complete corresponding source for the Debian packages, at the exact
+versions above, is available from the Debian archive and from
+snapshot.debian.org. Each image's SBOM records every installed package and its
+version.
+
+All of these programs are OPTIONAL at runtime. Without them, TrackLedger runs
 and reports the mechanisms that depend on them as unavailable. An operator who
 prefers not to distribute them can remove them from backend/Dockerfile without
 any code change. See
-docs/adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md.
+docs/adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md and
+docs/adr/0101-key-comes-from-libkeyfinder-built-by-us-and-run-as-a-separate-program.md.

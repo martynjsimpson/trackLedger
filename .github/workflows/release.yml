@@ -203,6 +203,17 @@ jobs:
           echo "Backend image ID: ${backend_id}"
           echo "Web image ID:     ${web_id}"
 
+      - name: Check the key program in the exact image
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --read-only --entrypoint sh "${BACKEND_IMAGE}:${VERSION}" -ec '
+            test -s /usr/share/doc/keyfinder-cli/LICENSE
+            test -s /usr/share/doc/keyfinder-cli/keyfinder-cli-1.2.0.tar.gz
+            test -s /usr/share/doc/libkeyfinder/LICENSE
+            test -s /usr/share/doc/libkeyfinder/libkeyfinder-2.2.6.tar.gz'
+          key=$(docker run --rm --network none --read-only -i --entrypoint sh "${BACKEND_IMAGE}:${VERSION}" < scripts/key-check.sh)
+          test "$key" = "Am" || { echo "::error::Expected Am, got '${key}'"; exit 1; }
+
       # -- the mandatory pre-publication gate ---------------------------------
 
       - name: Start the production topology with the exact built images
@@ -371,6 +382,23 @@ jobs:
           image: ${{ env.WEB_IMAGE }}:${{ env.VERSION }}
           artifact-name: sbom-web-${{ env.VERSION }}.spdx.json
           output-file: ./sbom-web.spdx.json
+
+      # The scanner cannot see programs compiled from source, so they are named here.
+      - name: Add the programs compiled in the image
+        run: |
+          set -euo pipefail
+          jq '.packages += [
+              {"SPDXID":"SPDXRef-keyfinder-cli","name":"keyfinder-cli","versionInfo":"1.2.0","filesAnalyzed":false,
+               "downloadLocation":"https://github.com/evanpurkhiser/keyfinder-cli/archive/3546595255ce7f4b80d52cb7a5e4e9cc342705a5.tar.gz",
+               "licenseConcluded":"NOASSERTION","licenseDeclared":"GPL-3.0-only","copyrightText":"NOASSERTION"},
+              {"SPDXID":"SPDXRef-libkeyfinder","name":"libKeyFinder","versionInfo":"2.2.6","filesAnalyzed":false,
+               "downloadLocation":"https://github.com/mixxxdj/libkeyfinder/archive/a409c7447e9f440a12627ff4a540a43e41b48a55.tar.gz",
+               "licenseConcluded":"NOASSERTION","licenseDeclared":"GPL-3.0-or-later","copyrightText":"NOASSERTION"}]
+            | .relationships += [
+              {"spdxElementId":"SPDXRef-DOCUMENT","relationshipType":"DESCRIBES","relatedSpdxElement":"SPDXRef-keyfinder-cli"},
+              {"spdxElementId":"SPDXRef-DOCUMENT","relationshipType":"DESCRIBES","relatedSpdxElement":"SPDXRef-libkeyfinder"}]' \
+            sbom-backend.spdx.json > sbom.tmp
+          mv sbom.tmp sbom-backend.spdx.json
 
       - name: Write the deployment notes
         run: |
