@@ -392,13 +392,13 @@ the review drawer while you compare copies.
 
 ### Finding duplicates
 
-Analysis is **separate from scanning** and you start it yourself. A scan records what is on disk; analysis
-works out what the recordings mean. Nothing analyses on deployment, and a scan and an analysis can never run
-at the same time.
+The check for duplicates is **separate from scanning** and you start it yourself. A scan records what is on disk;
+the check works out which recordings are the same. Nothing is checked on deployment, and the two can never run at
+the same time.
 
-Open **Duplicates** and press _Analyse_. The first run on a large library is slow — it reads every file twice
+Open **Duplicates** and press _Check for duplicates_. The first run on a large library is slow — it reads every file twice
 over, once to hash its encoded audio and once to fingerprint it. Every run after that is incremental: only
-new and changed files are examined, so re-running after adding a few albums takes seconds. _Full reanalysis_
+new and changed files are examined, so re-running after adding a few albums takes seconds. _Check everything again_
 recomputes everything from scratch, and is the answer to not trusting what is stored.
 
 #### What the evidence means
@@ -421,7 +421,7 @@ Under **Candidates → Automatic recording matches**, enable audio matches, matc
 audio, or both. Choose similarity, coverage, duration and leading/trailing silence limits. **Verify
 candidate audio** measures the current backlog. **Preview rules** shows how many pairs qualify and how
 many would return to review. **Apply rules to this library** records qualifying verdicts and enables
-the same checks after future duplicate analyses. Manual verdicts take precedence.
+the same rules after future checks for duplicates. Manual verdicts take precedence.
 
 **Needs review** shows unresolved pairs. A full-track check compares short audio windows through both
 fades. Extra near-digital silence can qualify within the configured allowance. A changed mix ending
@@ -516,7 +516,7 @@ two **different** keys, both from acoustid.org once you have signed in:
 4. Redeploy the stack.
 5. Turn AcoustID on in **Settings**.
 
-Run the duplicate analysis first: the fingerprints it stores are what is sent, so a track it has not analysed
+Check for duplicates first: the fingerprints that stores are what is sent, so a track not yet checked
 cannot be identified by sound. Each request carries a fingerprint of the sound, the track's length and your two
 keys, never audio, tags, file names or folders. Lookups are tied to your AcoustID account.
 [`docs/PROVIDERS.md`](docs/PROVIDERS.md#acoustid) has the details.
