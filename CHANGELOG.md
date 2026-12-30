@@ -15,6 +15,40 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+## 0.6.1 — Tempo and key, measured on your NAS
+
+TrackLedger can now work out the BPM and musical key of tracks that have none, and offer them for you to approve.
+Nothing here changes a file.
+
+### Check before upgrading
+
+- **Back up the database first.** 0.6.0 will not start on it afterwards. Your answers, approvals, proposals and
+  batch are kept.
+
+### Added
+
+- **An Audio tab** on the Metadata page that measures tempo and key. It starts only when you ask, can be stopped and
+  carried on, and lets scans and other work go first. Nothing is sent anywhere.
+- **How sure it is.** Each value is "Clear" or "To check". Clear values can be approved many at once. Values to check
+  are approved one at a time.
+- **Half and double tempo, and the related key,** beside each value on the track, to choose with one press.
+- **Compare with my tags.** Measures up to 500 tracks you have already tagged and shows how often it agrees.
+- **Camelot or Open Key** beside each key, if you want it. Tags always hold the standard key.
+- **Missing BPM or key** on the Overview is now a real count that opens the list.
+
+### Changed
+
+- A simulation can hold 250,000 proposals instead of 100,000, unless you have set your own limit.
+- The backend image now contains keyfinder-cli and libKeyFinder, with their source and licences. See `NOTICE`.
+
+### Good to know
+
+- **Compare with your own tags before approving many values.** This was tested only on generated sound.
+- Measuring 50,000 tracks may take 4 to 7 days on a NAS. That is an estimate.
+- Tracks under 30 seconds or over 20 minutes are not measured.
+- An M4A file can hold only a whole number, so a tempo such as 87.5 is not offered for it.
+- Approving a tempo or key means any planned move for that file has to be planned again.
+
 ## 0.6.0 — Front covers for your chosen releases
 
 TrackLedger can now find the front cover of a release you have chosen, and lets you use it, keep what a file has, or
