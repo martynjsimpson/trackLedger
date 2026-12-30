@@ -87,10 +87,12 @@ class FileFacts:
 @dataclass(frozen=True)
 class Candidate:
     recording: Recording
-    source: str  # recording_id, isrc or search
+    source: str  # recording_id, isrc, search or sound
     comparison: dict[str, str]
     verdict: str
     duration_gap: float | None
+    #: AcoustID names this recording for the file's sound.
+    heard: bool = False
 
 
 def split_title(title: str) -> tuple[str, list[str], list[str]]:
@@ -293,9 +295,13 @@ def verdict_of(comparison: dict[str, str]) -> str:
     return "different" if "differs" in comparison.values() else "possible"
 
 
-def judge(file: FileFacts, recording: Recording, source: str) -> Candidate:
+def judge(file: FileFacts, recording: Recording, source: str, *, heard: bool = False) -> Candidate:
     comparison = compare(file, recording)
-    return Candidate(recording, source, comparison, verdict_of(comparison), _gap(file, recording))
+    verdict = verdict_of(comparison)
+    # Tags that disagree with the sound are for the owner to weigh (ADR-0088).
+    if heard and verdict == "different" and comparison["duration"] != "differs":
+        verdict = "possible"
+    return Candidate(recording, source, comparison, verdict, _gap(file, recording), heard)
 
 
 def _rank(candidate: Candidate) -> tuple[int, int, int, float, str]:
@@ -326,7 +332,9 @@ def status_of(candidates: Sequence[Candidate], *, asked: bool) -> tuple[str, str
         status, reason = "unmatched", "nothing_found"
     elif len(holding) > 1:
         status, reason = "ambiguous", "several_matches"
-    elif holding and any(c.source != "search" and c.verdict == "possible" for c in ranked):
+    elif holding and any(
+        c.source not in ("search", "sound") and c.verdict == "possible" for c in ranked
+    ):
         status, reason = "ambiguous", "identifier_conflict"
     elif holding:
         status, reason = "matched", "one_match"

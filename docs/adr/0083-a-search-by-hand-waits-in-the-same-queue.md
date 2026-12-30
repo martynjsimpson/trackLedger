@@ -1,6 +1,6 @@
 # 0083. A search by hand goes through the same queue, and changes nothing until the owner accepts
 
-**Status:** Accepted
+**Status:** Accepted — extended by [0087](0087-sound-is-the-last-step-of-a-lookup-and-never-stops-it.md)
 **Date:** 2026-12-28
 **Deviates from specification:** No. Implements the manual part of META-05
 

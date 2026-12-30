@@ -12,13 +12,16 @@ if TYPE_CHECKING:
 
     from trackledger.config import Settings
     from trackledger.jobs.handlers import JobContext
-    from trackledger.providers.contract import Provider
+    from trackledger.providers.contract import Provider, SoundProvider
 
 __all__ = ["make_lookup_handler"]
 
 
 def make_lookup_handler(
-    settings: Settings, factory: sessionmaker[Session], provider: Provider
+    settings: Settings,
+    factory: sessionmaker[Session],
+    provider: Provider,
+    sound_provider: SoundProvider | None = None,
 ) -> Any:
     def metadata_lookup(context: JobContext) -> dict[str, object]:
         payload = context.payload
@@ -38,6 +41,7 @@ def make_lookup_handler(
                 states=None
                 if states is None
                 else [str(state) for state in cast("list[object]", states)],
+                sound_provider=sound_provider,
             )
         )
 

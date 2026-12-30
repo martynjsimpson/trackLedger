@@ -2,6 +2,7 @@ import { Alert, Button, Group, Stack, Text } from '@mantine/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { api, isTerminal, type RecordingRules } from '../api';
+import { readJobHandle, saveJobHandle } from '../jobHandles';
 
 export function RecordingRulePanel() {
   const saved = useQuery({ queryKey: ['recording-rules'], queryFn: api.recordingRules });
@@ -15,10 +16,10 @@ export function RecordingRulePanel() {
 }
 function RuleForm({ initial }: { initial: RecordingRules }) {
   const [rules, setRules] = useState(initial);
-  const [jobId, setJobId] = useState(() => localStorage.getItem('recordingReviewJob'));
+  const [jobId, setJobId] = useState(() => readJobHandle('recording-review'));
   const client = useQueryClient();
   const track = ({ job_id }: { job_id: string }) => {
-    localStorage.setItem('recordingReviewJob', job_id);
+    saveJobHandle('recording-review', job_id);
     setJobId(job_id);
   };
   const verify = useMutation({ mutationFn: api.verifyCandidates, onSuccess: track });

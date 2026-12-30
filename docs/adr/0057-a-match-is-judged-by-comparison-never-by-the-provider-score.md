@@ -1,6 +1,6 @@
 # 0057. A match is judged by comparing four facts, never by the provider's score
 
-**Status:** Accepted
+**Status:** Accepted — extended by [0088](0088-sound-alone-never-settles-a-match.md)
 **Date:** 2026-12-28
 **Deviates from specification:** No
 

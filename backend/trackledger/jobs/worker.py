@@ -59,6 +59,7 @@ from trackledger.persistence.schema import migration_status
 from trackledger.planning.batches import prune_discarded
 from trackledger.planning.decisions import prune_previews
 from trackledger.planning.previews import prune_path_previews
+from trackledger.providers.acoustid import AcoustID
 from trackledger.providers.gate import prune_cache
 from trackledger.providers.musicbrainz import MusicBrainz
 
@@ -68,7 +69,7 @@ if TYPE_CHECKING:
 
     from trackledger.config import Settings
     from trackledger.jobs.queue import ClaimedJob
-    from trackledger.providers.contract import Provider
+    from trackledger.providers.contract import Provider, SoundProvider
 
 __all__ = ["Worker", "run_worker"]
 
@@ -133,6 +134,14 @@ class _Context:
             return queue.is_cancel_requested(session, self._job)
 
 
+def _acoustid(settings: Settings) -> SoundProvider | None:
+    """The adapter, or None where the owner has not given both keys."""
+    app_key, user_key = settings.acoustid_app_key, settings.acoustid_user_key
+    if app_key is None or user_key is None:
+        return None
+    return AcoustID(settings.version, app_key.get_secret_value(), user_key.get_secret_value())
+
+
 class Worker:
     """A worker for one pool."""
 
@@ -143,6 +152,7 @@ class Worker:
         *,
         engine: Engine | None = None,
         provider: Provider | None = None,
+        sound_provider: SoundProvider | None = None,
     ) -> None:
         self.settings = settings
         self.pool = pool
@@ -183,7 +193,10 @@ class Worker:
             settings, self._factory
         )
         self._handlers[JobKind.METADATA_LOOKUP.value] = make_lookup_handler(
-            settings, self._factory, provider or MusicBrainz(settings.version)
+            settings,
+            self._factory,
+            provider or MusicBrainz(settings.version),
+            sound_provider or _acoustid(settings),
         )
         self._handlers["recording_review"] = make_review_handler(settings, self._factory)
         self._handlers["accept_keepers"] = make_keeper_handler(self._factory)

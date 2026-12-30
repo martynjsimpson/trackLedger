@@ -23,14 +23,6 @@ import {
  * ever migrated between versions: a preference carries nothing the user cannot
  * re-set in seconds, so discarding is the correct migration. That reasoning
  * is for preferences only and must not be cited for durable state.
- *
- * KNOWN NON-CONFORMING STORAGE CALL SITES. This is not the only use of
- * `localStorage` in the app. `recordingReviewJob` (components/RecordingRulePanel.tsx)
- * and `keeperBatch` (pages/DuplicatesPage.tsx) are in-flight job handles, not
- * preferences: bare keys, no version, no validation. They are left as they are
- * because renaming them would lose a job handle mid-flight; moving them to
- * `trackledger:job:<name>` with a dual read is a deferred item (ADR-0027,
- * "Follow-up").
  */
 
 const NAMESPACE = 'trackledger:pref:';

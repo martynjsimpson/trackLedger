@@ -17,12 +17,20 @@ or ``%`` work without the operator knowing what percent-encoding is.
 from __future__ import annotations
 
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import quote, urlsplit
 
-from pydantic import BeforeValidator, Field, SecretStr, ValidationError, model_validator
+from pydantic import (
+    AfterValidator,
+    BeforeValidator,
+    Field,
+    SecretStr,
+    ValidationError,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from trackledger.__about__ import __version__
@@ -76,6 +84,18 @@ def _empty_to_none(value: Any) -> Any:
     return value
 
 
+def _stripped(value: Any) -> Any:
+    """Without surrounding whitespace, and absent if nothing is left."""
+    return (value.strip() or None) if isinstance(value, str) else value
+
+
+def _header_safe(value: SecretStr | None) -> SecretStr | None:
+    # The message must not carry the value: it is a secret.
+    if value is not None and not re.fullmatch(r"[!-~]+", value.get_secret_value()):
+        raise ValueError("may hold only letters, digits and punctuation, with no spaces.")
+    return value
+
+
 def _lower(value: Any) -> Any:
     return value.lower() if isinstance(value, str) else value
 
@@ -110,6 +130,8 @@ class Settings(BaseSettings):
         # a real value. For DATABASE_URL that surfaced as
         # "Could not parse SQLAlchemy URL from given URL string" on startup.
         env_ignore_empty=True,
+        # A rejected value can be a secret, and pydantic repeats it in its error.
+        hide_input_in_errors=True,
     )
 
     # -- Database: discrete variables are canonical (ADR-0003) ---------------
@@ -392,6 +414,15 @@ class Settings(BaseSettings):
         description="Commit SHA baked in at image build time, for traceability.",
     )
 
+    # -- AcoustID (ADR-0089) --------------------------------------------------
+
+    acoustid_app_key: Annotated[
+        SecretStr | None, BeforeValidator(_stripped), AfterValidator(_header_safe)
+    ] = Field(default=None, validation_alias="TRACKLEDGER_ACOUSTID_APP_KEY")
+    acoustid_user_key: Annotated[
+        SecretStr | None, BeforeValidator(_stripped), AfterValidator(_header_safe)
+    ] = Field(default=None, validation_alias="TRACKLEDGER_ACOUSTID_USER_KEY")
+
     # -- Validation ----------------------------------------------------------
 
     @model_validator(mode="after")
@@ -440,6 +471,8 @@ class Settings(BaseSettings):
             self.db_api_password,
             self.db_worker_password,
             self.owner_password,
+            self.acoustid_app_key,
+            self.acoustid_user_key,
         ):
             if secret is not None:
                 register_secret(secret.get_secret_value())
@@ -483,6 +516,15 @@ class Settings(BaseSettings):
             "fingerprint_duration_tolerance": self.fingerprint_duration_tolerance,
             "text_match": self.text_match_threshold,
         }
+
+    @property
+    def acoustid_missing(self) -> list[str]:
+        """The AcoustID settings still to be given. Identifying by sound needs both."""
+        given = {
+            "TRACKLEDGER_ACOUSTID_APP_KEY": self.acoustid_app_key,
+            "TRACKLEDGER_ACOUSTID_USER_KEY": self.acoustid_user_key,
+        }
+        return [name for name, value in given.items() if value is None]
 
     @property
     def version(self) -> str:
@@ -601,6 +643,8 @@ class Settings(BaseSettings):
             "metadata": {
                 "cache_days": self.metadata_cache_days,
                 "empty_cache_days": self.metadata_empty_cache_days,
+                "acoustid_app_key_set": self.acoustid_app_key is not None,
+                "acoustid_user_key_set": self.acoustid_user_key is not None,
             },
             "simulation": {
                 "batch_size": self.simulation_batch_size,
@@ -720,6 +764,8 @@ _ENV_VARIABLE_BY_FIELD: dict[str, str] = {
     "allow_insecure_cookies": "TRACKLEDGER_ALLOW_INSECURE_COOKIES",
     "metadata_cache_days": "TRACKLEDGER_METADATA_CACHE_DAYS",
     "metadata_empty_cache_days": "TRACKLEDGER_METADATA_EMPTY_CACHE_DAYS",
+    "acoustid_app_key": "TRACKLEDGER_ACOUSTID_APP_KEY",
+    "acoustid_user_key": "TRACKLEDGER_ACOUSTID_USER_KEY",
     "simulation_batch_size": "TRACKLEDGER_SIMULATION_BATCH_SIZE",
     "simulation_max_proposals": "TRACKLEDGER_SIMULATION_MAX_PROPOSALS",
     "api_host": "TRACKLEDGER_API_HOST",

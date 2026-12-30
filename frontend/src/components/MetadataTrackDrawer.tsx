@@ -89,6 +89,7 @@ function Track({
         <b>{STATE_LABEL[data.state]}</b>
         {reason && `: ${reason}`}
       </Text>
+      {data.sound && data.sound !== 'heard' && <Text size="sm">{SOUND_WORDS[data.sound]}</Text>}
       {data.problems.length > 0 && (
         <Card withBorder radius="md" padding="sm" role="group" aria-label="Problems">
           <Stack gap="xs">
@@ -183,10 +184,12 @@ function Track({
       <ManualSearch
         data={data}
         offered={summary?.provider.enabled ?? false}
+        bySound={!!summary?.sound.configured && summary.sound.enabled}
         result={(candidate, acceptable) => (
           <Candidate
             key={candidate.recording_id}
             acceptable={acceptable}
+            soundSearch={data.search?.kind === 'sound'}
             candidate={candidate}
             data={data}
             answering={answering}
@@ -216,7 +219,16 @@ const SOURCE: Record<MetadataCandidate['source'], string> = {
   recording_id: 'MusicBrainz ID',
   isrc: 'ISRC',
   search: 'search',
+  sound: 'how it sounds',
   manual: 'your search',
+};
+
+const SOUND_WORDS: Record<Exclude<NonNullable<MetadataDetail['sound']>, 'heard'>, string> = {
+  nothing: 'AcoustID does not know this recording.',
+  no_fingerprint: 'Not identified by sound: this track has not been analysed.',
+  refused: 'Not identified by sound: AcoustID refused the key.',
+  unavailable: 'Not identified by sound: AcoustID did not answer.',
+  unusable: 'Not identified by sound: AcoustID could not use the fingerprint.',
 };
 
 const RELEASES_SHOWN = 5;
@@ -226,11 +238,14 @@ function Candidate({
   data,
   answering,
   acceptable = true,
+  soundSearch = false,
 }: {
   candidate: MetadataCandidate;
   data: MetadataDetail;
   answering: Answering;
   acceptable?: boolean;
+  /** A result of "Identify by sound", which arrives as `manual` like any search by hand. */
+  soundSearch?: boolean;
 }) {
   const [choosing, setChoosing] = useState(false);
   const { comparison, rejected } = candidate;
@@ -320,9 +335,14 @@ function Candidate({
           </div>
         )}
         <Text size="xs" c="dimmed">
-          Found by {SOURCE[candidate.source]} on{' '}
+          Found by {soundSearch ? `${SOURCE.sound},` : SOURCE[candidate.source]} on{' '}
           {new Date(candidate.fetched_at).toLocaleDateString()}
         </Text>
+        {candidate.heard && candidate.source !== 'sound' && !soundSearch && (
+          <Text size="xs" c="dimmed">
+            Its sound matches too
+          </Text>
+        )}
         <Anchor size="sm" href={candidate.url} target="_blank" rel="noreferrer noopener">
           View on MusicBrainz
         </Anchor>

@@ -11,7 +11,7 @@ import ssl
 import time
 from dataclasses import dataclass
 
-__all__ = ["RawReply", "ResponseTooLargeError", "connect", "get"]
+__all__ = ["RawReply", "ResponseTooLargeError", "connect", "get", "post"]
 
 #: Seconds any one socket operation may take.
 SOCKET_TIMEOUT = 10.0
@@ -50,8 +50,24 @@ def connect(
 
 
 def get(connection: http.client.HTTPConnection, path: str, headers: dict[str, str]) -> RawReply:
+    return _exchange(connection, "GET", path, headers, None)
+
+
+def post(
+    connection: http.client.HTTPConnection, path: str, headers: dict[str, str], body: bytes
+) -> RawReply:
+    return _exchange(connection, "POST", path, headers, body)
+
+
+def _exchange(
+    connection: http.client.HTTPConnection,
+    method: str,
+    path: str,
+    headers: dict[str, str],
+    sent: bytes | None,
+) -> RawReply:
     deadline = time.monotonic() + DEADLINE
-    connection.request("GET", path, headers={**headers, "Connection": "close"})
+    connection.request(method, path, body=sent, headers={**headers, "Connection": "close"})
     response = connection.getresponse()
     body = bytearray()
     while chunk := response.read1(65536):

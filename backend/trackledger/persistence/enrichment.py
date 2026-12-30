@@ -62,6 +62,9 @@ class ProviderThrottle(Base):
     next_request_at: Mapped[datetime] = mapped_column(
         nullable=False, server_default=utcnow_column()
     )
+    #: Set while the provider's last word was to refuse our credentials.
+    refused_at: Mapped[datetime | None] = mapped_column()
+    refused_for: Mapped[str | None] = mapped_column(String(32))
 
 
 class ProviderCache(Base):
@@ -113,6 +116,10 @@ class MetadataResult(Base):
             "'nothing_found', 'one_match', 'several_matches')",
             name="reason_is_known",
         ),
+        CheckConstraint(
+            "sound IN ('heard', 'no_fingerprint', 'nothing', 'refused', 'unavailable', 'unusable')",
+            name="sound_is_known",
+        ),
         Index("ix_metadata_result_library_id", "library_id"),
         Index("ix_metadata_result_revision_id", "revision_id"),
     )
@@ -138,6 +145,8 @@ class MetadataResult(Base):
     asked_title: Mapped[str | None] = mapped_column(String(512))
     asked_duration_seconds: Mapped[float | None] = mapped_column(Float)
     looked_up_at: Mapped[datetime] = mapped_column(nullable=False, server_default=text("now()"))
+    #: What asking by sound came to; null when it was not asked.
+    sound: Mapped[str | None] = mapped_column(String(16))
 
 
 class MetadataCandidate(Base):
@@ -145,7 +154,9 @@ class MetadataCandidate(Base):
 
     __tablename__ = "metadata_candidate"
     __table_args__ = (
-        CheckConstraint("source IN ('isrc', 'recording_id', 'search')", name="source_is_known"),
+        CheckConstraint(
+            "source IN ('isrc', 'recording_id', 'search', 'sound')", name="source_is_known"
+        ),
         CheckConstraint(
             "verdict IN ('different', 'holds_up', 'possible')", name="verdict_is_known"
         ),
@@ -175,6 +186,8 @@ class MetadataCandidate(Base):
     #: ``{artist, title}``: how each compares with the file's own tag. Set on one
     #: that holds up.
     compared: Mapped[dict[str, Any] | None] = mapped_column(JsonDict)
+    #: AcoustID names it for the file's sound, however it was found.
+    heard: Mapped[bool] = mapped_column(nullable=False, server_default=text("false"))
 
 
 class MetadataAlbum(Base):
@@ -412,7 +425,7 @@ class MetadataManualSearch(Base):
 
     __tablename__ = "metadata_manual_search"
     __table_args__ = (
-        CheckConstraint("kind IN ('recording', 'words')", name="kind_is_known"),
+        CheckConstraint("kind IN ('recording', 'sound', 'words')", name="kind_is_known"),
         CheckConstraint(
             "status IN ('done', 'failed', 'stopped', 'waiting')", name="status_is_known"
         ),

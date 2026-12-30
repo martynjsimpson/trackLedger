@@ -1658,7 +1658,7 @@ items:
     done_in: ["v0.5.2"]
 
   - id: WORK-062
-    source_request: REQ-007
+    source_request: null
     source_release: v0.4.5
     title: Notice a swapped library mount when a batch is confirmed
     type: bug
@@ -1797,3 +1797,27 @@ items:
     suggested_agents: [principal-architect, frontend-developer, test-engineer]
     evidence: 0.4.1 release finding; frontend/vite.config.ts
     done_in: ["v0.5.4"]
+
+  - id: WORK-074
+    source_request: REQ-009
+    source_release: null
+    title: Settle metadata in bulk, and turn a decision into a rule
+    type: feature
+    capability: Metadata
+    status: done
+    priority: high
+    confidence: medium
+    summary: >-
+      Completes the reconciliation workspace so routine matches are settled together and only the
+      exceptions need individual attention.
+    acceptance:
+      - Tracks can be reviewed by recording, field, source, problem and strength of evidence.
+      - The owner accepts many matches at once for chosen fields, from an exact stored preview with a sample to check. Ambiguous matches are never included.
+      - A decision can apply to this track, a previewed matching set, or a named rule for later tracks. Rules are listed, scoped, editable and revocable, and none is created without being asked for.
+      - The owner can search MusicBrainz by hand and look up a recording by its ID or link.
+      - It works on a read-only mount and changes no music file. make verify passes, and no automated test contacts a live provider.
+    remaining: None.
+    dependencies: [WORK-068]
+    suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.3 META-05, META-11, META-12
+    done_in: ["v0.5.5"]

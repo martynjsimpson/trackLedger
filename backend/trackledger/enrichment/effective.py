@@ -44,10 +44,11 @@ def strength_of(source: Any, artist: Any) -> Any:
 
     ``source`` is how a candidate was found and ``artist`` how its artist compared.
     """
+    searched = source.in_(("search", "sound"))
     return case(
         (source.in_(("isrc", "recording_id")), "named"),
-        (and_(source == "search", artist == "agrees"), "agrees"),
-        (and_(source == "search", artist == "partly"), "partly"),
+        (and_(searched, artist == "agrees"), "agrees"),
+        (and_(searched, artist == "partly"), "partly"),
     )
 
 

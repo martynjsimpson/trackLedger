@@ -3,6 +3,7 @@ import { Alert, Button, Card, Group, Loader, Progress, Stack, Text, Tabs, Title 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   api, type ArtistRef, type MetadataState, type MetadataSummary, type RuleRef,
+  type SoundProvider,
 } from '../api';
 import { Albums } from '../components/Albums';
 import { Artists } from '../components/Artists';
@@ -102,11 +103,23 @@ export function MetadataPage({
             <Text size="sm">
               Nothing is sent until you start a lookup. You can turn this off at any time.
             </Text>
-            <Button loading={enable.isPending} onClick={() => setEnabled(true)}>
+            <Button
+              loading={enable.isPending && enable.variables.key === data.provider.key}
+              onClick={() => setEnabled(true)}
+            >
               Turn on MusicBrainz
             </Button>
           </Stack>
         </Card>
+      )}
+
+      {data && (
+        <SoundCard
+          sound={data.sound}
+          musicBrainzOn={enabled}
+          busy={enable.isPending && enable.variables.key === data.sound.key}
+          onSet={(value) => enable.mutate({ key: data.sound.key, enabled: value })}
+        />
       )}
 
       {data?.lookup && <Running lookup={data.lookup} />}
@@ -129,7 +142,11 @@ export function MetadataPage({
 
       {enabled && (
         <Group gap="xs">
-          <Button variant="default" loading={enable.isPending} onClick={() => setEnabled(false)}>
+          <Button
+            variant="default"
+            loading={enable.isPending && enable.variables.key === data?.provider.key}
+            onClick={() => setEnabled(false)}
+          >
             Turn off MusicBrainz
           </Button>
           <Text size="sm" c="dimmed">
@@ -144,6 +161,79 @@ export function MetadataPage({
         onOpenArtist={openArtist}
       />
     </Stack>
+  );
+}
+
+const REFUSED = {
+  application_key: 'application key',
+  user_key: 'user key',
+  access: 'request',
+};
+
+function SoundCard({
+  sound,
+  musicBrainzOn,
+  busy,
+  onSet,
+}: {
+  sound: SoundProvider;
+  musicBrainzOn: boolean;
+  busy: boolean;
+  onSet: (enabled: boolean) => void;
+}) {
+  return (
+    <Card
+      withBorder
+      radius="md"
+      padding="md"
+      role="group"
+      aria-label="Identify tracks by how they sound"
+    >
+      <Stack gap="xs" align="flex-start">
+        <Title order={4}>Identify tracks by how they sound</Title>
+        {!sound.configured ? (
+          <Text size="sm">
+            Identifying by sound is not set up. It needs two free keys from AcoustID, added to your
+            deployment settings: {sound.missing.join(' and ')}. Everything else works without it.
+          </Text>
+        ) : (
+          <>
+            {sound.refused && (
+              <Alert color="red">
+                AcoustID refused the {REFUSED[sound.refused.because]} on{' '}
+                {new Date(sound.refused.at).toLocaleString()}. Check the setting, redeploy, then
+                look the tracks up again. MusicBrainz lookups still work.
+              </Alert>
+            )}
+            {sound.enabled ? (
+              <>
+                {!musicBrainzOn && <Text size="sm">Used only while MusicBrainz is on.</Text>}
+                <Button variant="default" loading={busy} onClick={() => onSet(false)}>
+                  Turn off AcoustID
+                </Button>
+              </>
+            ) : (
+              <>
+                <Text size="sm">
+                  Used only when MusicBrainz cannot settle a track, or when you ask.
+                </Text>
+                <Text size="sm">
+                  <b>Sent to acoustid.org:</b> a fingerprint of the sound, the track&apos;s length
+                  and your two keys.
+                </Text>
+                <Text size="sm">
+                  <b>Never sent:</b> your audio, tags, file names or folders.
+                </Text>
+                <Text size="sm">Lookups are tied to your AcoustID account.</Text>
+                <Button loading={busy} onClick={() => onSet(true)}>
+                  Turn on AcoustID
+                </Button>
+              </>
+            )}
+          </>
+        )}
+      </Stack>
+    </Card>
   );
 }
 

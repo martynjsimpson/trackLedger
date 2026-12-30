@@ -24,12 +24,13 @@ from trackledger.api.catalogue_routes import (
     selection_query,
     split_search_terms,
 )
-from trackledger.api.deps import OwnerDep, SessionDep
+from trackledger.api.deps import OwnerDep, SessionDep, SettingsDep
 from trackledger.api.planning_routes import current_library, inputs_changed
 from trackledger.enrichment import albums, answers, manual, question, results, rules
 from trackledger.enrichment.effective import effective_answers
 from trackledger.enrichment.matching import compared, credit
 from trackledger.enrichment.results import AlbumState, Group, State
+from trackledger.enrichment.sound import stored_fingerprints
 from trackledger.jobs import queue
 from trackledger.logging import get_logger
 from trackledger.media.resolution import playable
@@ -45,6 +46,7 @@ from trackledger.persistence.enrichment import (
     MetadataResult,
     MetadataRule,
     ProviderConsent,
+    ProviderThrottle,
 )
 from trackledger.persistence.library import resolve_library
 from trackledger.persistence.models import Job, JobKind
@@ -70,6 +72,7 @@ from trackledger.planning.policies import (
 )
 from trackledger.planning.problems import reason_words, spelling_group
 from trackledger.planning.rules import RELEASE_FIELDS
+from trackledger.providers.acoustid import AcoustID
 from trackledger.providers.gate import INTERVAL, is_enabled
 from trackledger.providers.musicbrainz import MusicBrainz, recording_url, release_url
 
@@ -78,6 +81,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
+    from trackledger.config import Settings
     from trackledger.persistence.catalogue import Library
 
 __all__ = ["lookup_refusal", "metadata_router"]
@@ -87,6 +91,7 @@ _logger = get_logger(__name__)
 metadata_router = APIRouter(tags=["metadata"])
 
 _PROVIDER = MusicBrainz.key
+_SOUND = AcoustID.key
 _MAX_PAGE_SIZE = 200
 _LOOKUP_ATTEMPTS = 5
 #: How many tracks a preview shows to check at a time.
@@ -203,7 +208,7 @@ class StillRightRequest(_Answer):
 
 
 _Strength = Literal["named", "agrees", "partly"]
-_Source = Literal["recording_id", "isrc", "search", "manual"]
+_Source = Literal["recording_id", "isrc", "search", "sound", "manual"]
 _Compared = Literal["blank", "same", "spelling", "different"]
 _Respelled = Literal["artist", "title"]
 _Problem = Literal["placeholder", "malformed", "conflicting", "spelled", "credit", "missing"]
@@ -276,11 +281,16 @@ class SearchRequest(_Body):
     artist: Annotated[str | None, Field(max_length=256)] = None
     title: Annotated[str | None, Field(max_length=256)] = None
     recording: Annotated[str | None, Field(max_length=2048)] = None
+    #: Identify the track by how it sounds.
+    sound: Literal[True] | None = None
 
     @model_validator(mode="after")
     def _one_way(self) -> SearchRequest:
         words = self.artist is not None or self.title is not None
-        if words == (self.recording is not None):
+        if self.sound:
+            if words or self.recording is not None:
+                raise ValueError("Ask by sound on its own.")
+        elif words == (self.recording is not None):
             raise ValueError("Give an artist and a title, or a recording.")
         return self
 
@@ -344,6 +354,24 @@ def _provider(session: Session) -> dict[str, Any]:
     }
 
 
+def _sound(session: Session, settings: Settings) -> dict[str, Any]:
+    consent = session.get(ProviderConsent, _SOUND)
+    throttle = session.get(ProviderThrottle, _SOUND)
+    refused = None
+    if throttle is not None and throttle.refused_at is not None:
+        refused = {"at": throttle.refused_at, "because": throttle.refused_for}
+    missing = settings.acoustid_missing
+    return {
+        "key": _SOUND,
+        "name": AcoustID.name,
+        "enabled": consent is not None and consent.enabled,
+        "changed_at": None if consent is None else consent.changed_at,
+        "configured": not missing,
+        "missing": missing,
+        "refused": refused,
+    }
+
+
 def _running(session: Session, library_id: uuid.UUID) -> dict[str, Any] | None:
     """The lookup now queued or running, if any."""
     job = _lookup_job(session, library_id)
@@ -360,7 +388,7 @@ def _running(session: Session, library_id: uuid.UUID) -> dict[str, Any] | None:
 
 
 @metadata_router.get("/metadata/summary")
-def summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
+def summary(session: SessionDep, settings: SettingsDep, _owner: OwnerDep) -> dict[str, Any]:
     library = resolve_library(session)
     counted = {state.value: 0 for state in State}
     lookup = None
@@ -368,16 +396,28 @@ def summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
         favour_hash_joins(session)
         counted = results.counts(session, library.id)
         lookup = _running(session, library.id)
-    return {"provider": _provider(session), "counts": counted, "lookup": lookup}
+    return {
+        "provider": _provider(session),
+        "sound": _sound(session, settings),
+        "counts": counted,
+        "lookup": lookup,
+    }
 
 
-@metadata_router.put("/metadata/providers/{provider}")
+@metadata_router.put("/metadata/providers/{provider}", response_model=None)
 def set_consent(
-    provider: str, body: ConsentRequest, session: SessionDep, _owner: OwnerDep
-) -> dict[str, Any]:
+    provider: str,
+    body: ConsentRequest,
+    request: Request,
+    session: SessionDep,
+    settings: SettingsDep,
+    _owner: OwnerDep,
+) -> dict[str, Any] | JSONResponse:
     """Turn a provider on or off. Off stops a running lookup at its next request."""
-    if provider != _PROVIDER:
+    if provider not in (_PROVIDER, _SOUND):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such provider.")
+    if provider == _SOUND and body.enabled and settings.acoustid_missing:
+        return _refused(request, "sound_not_set_up", "Identifying by sound is not set up.")
     consent = session.get(ProviderConsent, provider, with_for_update=True)
     if consent is None:
         session.add(ProviderConsent(provider=provider, enabled=body.enabled))
@@ -385,7 +425,7 @@ def set_consent(
         consent.enabled = body.enabled
         consent.changed_at = func.now()
     session.commit()
-    return _provider(session)
+    return _sound(session, settings) if provider == _SOUND else _provider(session)
 
 
 def _chosen(session: Session, library: Library, body: LookupRequest) -> tuple[Any, int]:
@@ -478,11 +518,14 @@ def _album_preview(
         "questions": found.questions,
         "seconds": round(found.questions * INTERVAL),
         "no_request": found.held,
+        "sound": None,
     }
 
 
 @metadata_router.post("/metadata/lookups/preview")
-def preview_lookup(body: LookupRequest, session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
+def preview_lookup(
+    body: LookupRequest, session: SessionDep, settings: SettingsDep, _owner: OwnerDep
+) -> dict[str, Any]:
     """How many tracks and questions a lookup would be. Sends nothing."""
     library = current_library(session)
     chosen, skipped = _chosen(session, library, body)
@@ -506,7 +549,30 @@ def preview_lookup(body: LookupRequest, session: SessionDep, _owner: OwnerDep) -
         "questions": questions,
         "seconds": round(questions * INTERVAL),
         "no_request": 0,
+        "sound": _unanalysed(session, chosen) if _sound_in_use(session, settings) else None,
     }
+
+
+def _sound_in_use(session: Session, settings: Settings) -> bool:
+    return not settings.acoustid_missing and is_enabled(session, _SOUND)
+
+
+def _unanalysed(session: Session, chosen: Any) -> dict[str, int]:
+    """How many of ``chosen`` have nothing to be identified by."""
+    fingerprints = stored_fingerprints().subquery()
+    count = session.scalar(
+        select(func.count())
+        .select_from(chosen)
+        .outerjoin(FileRevision, FileRevision.id == chosen.c.revision_id)
+        .outerjoin(fingerprints, fingerprints.c.revision_id == chosen.c.revision_id)
+        .where(
+            or_(
+                fingerprints.c.value.is_(None),
+                func.coalesce(FileRevision.duration_seconds, 0) == 0,
+            )
+        )
+    )
+    return {"unanalysed": count or 0}
 
 
 @metadata_router.post(
@@ -1335,6 +1401,7 @@ def _file_detail(session: Session, library: Library, file_id: uuid.UUID) -> dict
         },
         "answers": active,
         "history": history,
+        "sound": None if result is None else result.sound,
         "album": _album(session, library.id, file_id, revision_id, tags),
         "problems": problems,
         "search": None
@@ -1342,7 +1409,9 @@ def _file_detail(session: Session, library: Library, file_id: uuid.UUID) -> dict
         else search
         | {
             "candidates": [
-                found
+                # A search stored before there was sound says nothing of it.
+                {"heard": False}
+                | found
                 | {
                     # Stored is how it was asked for; the owner's asking is what counts.
                     "source": "manual",
@@ -1425,6 +1494,7 @@ def search_by_hand(
     body: SearchRequest,
     request: Request,
     session: SessionDep,
+    settings: SettingsDep,
     _owner: OwnerDep,
 ) -> dict[str, Any] | JSONResponse:
     """Queue a search; the lookup job asks it under the same limit and switch."""
@@ -1432,6 +1502,11 @@ def search_by_hand(
     manual.admission_lock(session, library.id)
     if not is_enabled(session, _PROVIDER):
         return _refused(request, "provider_off", "MusicBrainz is turned off.")
+    if body.sound:
+        if settings.acoustid_missing:
+            return _refused(request, "sound_not_set_up", "Identifying by sound is not set up.")
+        if not is_enabled(session, _SOUND):
+            return _refused(request, "sound_off", "AcoustID is turned off.")
     answering = _answering(session, library.id)
     try:
         manual.request(
@@ -1441,6 +1516,7 @@ def search_by_hand(
             artist=body.artist,
             title=body.title,
             recording=body.recording,
+            sound=bool(body.sound),
             answering=answering,
         )
     except LookupError as exc:

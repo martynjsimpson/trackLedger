@@ -254,7 +254,9 @@ def _rejudged(library_id: UUID) -> CTE:
             candidate.file_id,
             func.count().filter(left, candidate.verdict == "holds_up").label("holding"),
             func.bool_or(possible).label("possible"),
-            func.bool_or(and_(possible, candidate.source != "search")).label("conflicting"),
+            func.bool_or(and_(possible, candidate.source.not_in(("search", "sound")))).label(
+                "conflicting"
+            ),
         )
         .join(touched, touched.c.file_id == candidate.file_id)
         .outerjoin(
@@ -558,6 +560,7 @@ def save(
                     "position": position,
                     "provider": provider,
                     "recording_id": candidate.recording.recording_id,
+                    "heard": candidate.heard,
                     "title": candidate.recording.title,
                     "version": candidate_version(candidate.recording),
                     "artist_credit": candidate.recording.artist_credit,
