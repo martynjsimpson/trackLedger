@@ -379,7 +379,12 @@ function Rows({ rows }: { rows: [string, string | null | undefined][] }) {
             </Table.Td>
             <Table.Td>
               {value ? (
-                <Text size="sm" ff={label === 'SHA-256' ? 'monospace' : undefined} fz={label === 'SHA-256' ? 'xs' : 'sm'}>
+                <Text
+                  size="sm"
+                  ff={label === 'SHA-256' ? 'monospace' : undefined}
+                  fz={label === 'SHA-256' ? 'xs' : 'sm'}
+                  style={{ overflowWrap: 'anywhere' }}
+                >
                   {value}
                 </Text>
               ) : (
