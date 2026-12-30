@@ -111,6 +111,26 @@ A deletion only. No migration may result.
 
 None.
 
+## Deferred items for PM
+
+- **Some tests use the database without being marked `integration`.** `pytest -m 'not integration'`, and so
+  `make test-unit`, still connects to the shared test database and resets it when it is reachable. During this release
+  that broke another run. Candidates, not confirmed one by one: test_api_filesystem_safety.py, test_auth.py,
+  test_catalogue_api.py, test_catalogue_search.py and test_media_streaming.py in backend/tests. Related to WORK-090.
+  Looks like specified work for test-engineer.
+- **CI's side-by-side test parts share two database roles.** test_roles_integration.py and test_metadata_bulk.py both
+  call ensure_roles, which sets passwords on the server-wide roles trackledger_api and trackledger_worker, with different
+  values. scripts/test-backend-in-parts.py can put them in different parts, so CI could fail now and then. Found by
+  reading, not reproduced. Keeping both files in one part would fix it. Looks like specified work.
+- **A duplicate group whose kept copy has gone is never asked about again.** If only Not wanted answers remain, the
+  group is listed as decided. Nothing is removed, but only the simulation's held count shows it. It was so before 0.6.3.
+- **The apply_decisions docstring promises a check that is not there.** It says a decision is refused when a file has
+  changed since the review was loaded. Only the background keeper job checks that. Either the check or the docstring is
+  wrong, which is a decision.
+- **Remove duplicates and tidy cannot be skipped (ADR-0111).** An owner who means to leave some possible duplicates or
+  tag problems alone will be pointed at them until they are settled, though everything else stays open. Needs the
+  owner's view after using it.
+
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
 /work-spike when every item is a spike), closed out by /work-plan. Not a second backlog —
