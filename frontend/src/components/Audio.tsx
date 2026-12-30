@@ -394,13 +394,13 @@ function PoorAudio({
   // Clipping is checked on every file, so its failures are the files that failed.
   const failed = quality.clipping.failed;
   const { sign, none, unknown } = quality.clipping;
-  const checked = sign + none + unknown > 0;
+  const tried = sign + none + unknown + failed > 0;
   const bothWaiting = waiting > 0 && data.to_measure > 0 && data.programs.tempo.available;
   const both = bothWaiting && together;
-  // Doing both together takes no longer than doing one after the other.
+  // One decode serves both, so the longer of the two is the guide, not their sum.
   const seconds =
     both && quality.seconds !== null && data.seconds !== null
-      ? quality.seconds + data.seconds
+      ? Math.max(quality.seconds, data.seconds)
       : quality.seconds;
 
   return (
@@ -466,7 +466,7 @@ function PoorAudio({
           </Stack>
         )
       )}
-      {checked && (
+      {tried && (
         <SignCards
           quality={quality}
           onOpen={(chosen) => onOpenCatalogue?.({ quality: chosen })}

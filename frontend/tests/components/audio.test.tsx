@@ -103,6 +103,27 @@ it('checks for signs alone or with tempo and key, and shows no result before any
   expect(screen.queryByRole('group', { name: 'May be clipped' })).toBeNull();
 });
 
+it('offers failed checks again, and counts none of them as checked', async () => {
+  const clipping = { ...none, failed: 2, total: 2 };
+  const net = mockFetch({
+    [`${API}/audio/summary`]: () =>
+      json({ ...summary, quality: { ...summary.quality, clipping } }),
+    [`${API}/audio/tracks`]: () => json({ total: 0, page: 1, pages: 0, files: [] }),
+    [`${API}/audio/measurements`]: () => json({ job_id: 'j1' }, 202),
+  });
+  renderWithProviders(<Audio onOpen={() => undefined} />);
+
+  const card = within(await screen.findByRole('group', { name: 'May be clipped' }));
+  expect(card.getByText('Checked 0 of 2 files')).toBeTruthy();
+  expect(card.getByRole('button', { name: 'Failed: 2' })).toBeTruthy();
+  expect(card.queryByText('0')).toBeNull();
+  expect(card.queryByText('Not checked yet')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Try 2 failed files again' }));
+  await waitFor(() => expect(net.requests.some((r) => r.method === 'POST')).toBe(true));
+  const posted = net.requests.find((r) => r.method === 'POST');
+  expect(JSON.parse(posted?.body ?? 'null')).toEqual({ what: 'quality', retry_failed: true });
+});
+
 it('opens the catalogue on the files a result counts', async () => {
   const clipping = { ...none, sign: 2, total: 2 };
   mockFetch({

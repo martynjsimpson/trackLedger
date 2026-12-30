@@ -18,6 +18,9 @@ export const SIGNS: { key: SignName; title: string; group: string }[] = [
   { key: 'clipping', title: 'May be clipped', group: 'Clipping' },
 ];
 
+/** Nothing is stored as unavailable, so a filter for it would always be empty. */
+const FILTERED = Object.entries(SIGN_STATE_LABEL).filter(([state]) => state !== 'unavailable');
+
 /** A closed filter shows one label, so each names its reading. */
 export const SIGN_FILTER_OPTIONS = [
   { value: '', label: 'Any' },
@@ -25,7 +28,7 @@ export const SIGN_FILTER_OPTIONS = [
     group: sign.group,
     items: [
       { value: `${sign.key}:sign`, label: sign.title },
-      ...Object.entries(SIGN_STATE_LABEL).map(([state, label]) => ({
+      ...FILTERED.map(([state, label]) => ({
         value: `${sign.key}:${state}`,
         label: `${sign.group}: ${label.toLowerCase()}`,
       })),
@@ -130,12 +133,27 @@ const present = (quality: Quality) =>
     return reading ? [{ name, reading }] : [];
   });
 
-/** One line for each thing to say; readings that say the same thing share it. */
-export function signLines(quality: Quality, length: 'full' | 'short'): SignLine[] {
+export const notChecked = (quality: Quality) =>
+  present(quality).some(({ reading }) => reading.state === 'not_checked');
+
+/**
+ * One line for each thing to say; readings that say the same thing share it. Without a
+ * decoder, a reading never made cannot be made, and says so.
+ */
+export function signLines(
+  quality: Quality,
+  length: 'full' | 'short',
+  available = true,
+): SignLine[] {
   const words = length === 'full' ? full : short;
   const lines = new Map<string, boolean>();
   for (const { name, reading } of present(quality)) {
-    const said = words(name, reading);
+    const said = words(
+      name,
+      !available && reading.state === 'not_checked'
+        ? { ...reading, state: 'unavailable' }
+        : reading,
+    );
     if (said) lines.set(said, lines.get(said) === true || reading.state === 'sign');
   }
   return [...lines].map(([text, sign]) => ({ words: text, sign }));

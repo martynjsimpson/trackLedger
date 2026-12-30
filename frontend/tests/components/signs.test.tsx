@@ -6,10 +6,16 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 
 import type { Quality, QualityReading, SignCounts } from '../../src/api';
+import { FileDetailDrawer } from '../../src/components/FileDetailDrawer';
+import { GroupDetailDrawer } from '../../src/components/GroupDetailDrawer';
 import { signLines } from '../../src/components/qualityText';
 import { SignsToCheck } from '../../src/components/SignsToCheck';
 import { CataloguePage } from '../../src/pages/CataloguePage';
-import { API, installDomPolyfills, json, mockFetch, renderWithProviders } from '../support/app';
+import { DuplicatesPage } from '../../src/pages/DuplicatesPage';
+import {
+  API, appRoutes, fileDetail, fileProjection, installDomPolyfills, json, mockFetch, renderWithProviders,
+} from '../support/app';
+import { playableFile, renderPage } from '../support/catalogue';
 
 installDomPolyfills();
 
@@ -30,6 +36,16 @@ it('says each state differently, and nothing about a lossy source for a lossy fi
   expect(said('failed', { reason_text: 'The audio could not be read.' })).toEqual([
     'Failed: The audio could not be read.',
   ]);
+
+  expect(said('unknown', { reason: 'stops_sharply', detail: { stops_at: 16800 } })).toEqual([
+    'Could not tell. The sound stops sharply at about 16.8 kHz. A lossy source does this, and so do some masters and old recordings.',
+  ]);
+  expect(
+    signLines(
+      { bandwidth: reading({}), clipping: reading({ state: 'sign', value: '12' }), transcode: null },
+      'full',
+    ).map((line) => line.words),
+  ).toContain('May be clipped: 12 peaks are cut off flat. Some music is made this way on purpose.');
 
   const lossy: Quality = {
     bandwidth: reading({ state: 'reading', value: '16800' }),
@@ -71,6 +87,56 @@ it('opens the files a figure counts, and gives no figure before anything is chec
   fireEvent.click(clipped.getByRole('button', { name: /View these files/ }));
   fireEvent.click(clipped.getByRole('button', { name: 'Could not tell: 1' }));
   expect(open.mock.calls).toEqual([['clipping:sign'], ['clipping:unknown']]);
+});
+
+it('shows the signs beside copies, and that they choose nothing', async () => {
+  const unchecked = reading({});
+  const quality: Quality = { bandwidth: unchecked, clipping: unchecked, transcode: unchecked };
+  const clipped: Quality = { ...quality, clipping: reading({ state: 'sign', value: '12' }) };
+  const side = (id: string) => ({
+    ...playableFile(id), file_id: id, path: `/music/${id}.flac`, tags: {}, artwork: [],
+    evidence: [], disposition: null, decision_is_stale: false, valid: true,
+    quality: id === 'a' ? clipped : quality,
+  });
+  mockFetch(
+    appRoutes({
+      // No decoder, so what was never checked cannot be.
+      [`${API}/audio/summary`]: () => json({ job: null, quality: { available: false } }),
+      [`${API}/catalogue/files/a`]: (r) =>
+        json(r.url.endsWith('/projection') ? fileProjection('a') : { ...fileDetail('a'), quality }),
+      [`${API}/duplicates/group`]: () =>
+        json({
+          group_key: 'bytes:one', relation: 'bytes', meaning: {}, member_count: 2,
+          members: [side('a'), side('b')], recommendation: null, stale_decisions: [],
+          inheritance: [], declined: [], decision_history: [],
+        }),
+      [`${API}/duplicates/pairs`]: () =>
+        json({
+          total: 1, page: 1, pages: 1,
+          pairs: [{
+            id: 'p', classification: 'probable_recording', method: 'acoustic', score: null,
+            meaning: {}, evidence: {}, decision: null, verification: null,
+            review_group_key: 'x', a: side('a'), b: side('b'),
+          }],
+        }),
+    }),
+  );
+  const unavailable = 'Not available: FFmpeg is not installed';
+
+  const drawer = renderPage(<FileDetailDrawer fileId="a" onClose={() => undefined} />);
+  expect(await screen.findByText(`${unavailable}.`)).toBeTruthy();
+  drawer.unmount();
+
+  for (const view of [
+    <GroupDetailDrawer key="group" groupKey="bytes:one" onClose={() => undefined} />,
+    <DuplicatesPage key="pairs" initial={{ tab: 'candidates' }} />,
+  ]) {
+    const shown = renderPage(view);
+    expect(await screen.findByText('May be clipped')).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByText(unavailable)).toHaveLength(2));
+    expect(screen.getAllByText('These do not affect the suggested copy.')).toHaveLength(1);
+    shown.unmount();
+  }
 });
 
 it('lists the files of an audio sign it was opened with, until the filters are reset', async () => {

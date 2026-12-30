@@ -59,21 +59,21 @@ function SignCard({
 }) {
   const counts = quality[name];
   const done = counts.sign + counts.none + counts.unknown;
+  // A check that failed was still made, so it is coverage to report.
+  const tried = done + counts.failed + counts.unavailable > 0;
   const noLossless = name === 'transcode' && counts.total === 0 && quality.clipping.total > 0;
-  // With nothing checked there is no figure to give, and a zero would read as one.
-  const shown = LINES.filter((state) =>
-    done === 0
-      ? (state === 'failed' || state === 'unavailable') && counts[state] > 0
-      : state === 'none' || counts[state] > 0,
-  );
+  const shown = tried
+    ? LINES.filter((state) => counts[state] > 0 || (state === 'none' && done > 0))
+    : [];
   return (
     <Card withBorder radius="md" padding="md" role="group" aria-label={title}>
       <Stack gap={6} align="flex-start">
         <Text size="xs" c="dimmed" tt="uppercase" fw={600} lh={1.2}>
           {title}
         </Text>
-        {done > 0 ? (
+        {tried ? (
           <>
+            {/* With no file checked, a zero would read as nothing found. */}
             {counts.sign > 0 ? (
               <UnstyledButton onClick={() => onOpen(`${name}:sign`)}>
                 <Text fz={32} fw={700} lh={1}>
@@ -84,9 +84,11 @@ function SignCard({
                 </Text>
               </UnstyledButton>
             ) : (
-              <Text fz={32} fw={700} lh={1}>
-                0
-              </Text>
+              done > 0 && (
+                <Text fz={32} fw={700} lh={1}>
+                  0
+                </Text>
+              )
             )}
             <Text size="sm">
               Checked {done.toLocaleString()} of {counts.total.toLocaleString()}{' '}
