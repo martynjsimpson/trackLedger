@@ -12,6 +12,8 @@ import {
   API, appRoutes, installDomPolyfills, json, mockFetch, renderWithProviders,
 } from '../support/app';
 import { withMediaFake } from '../support/media';
+import { stage } from '../support/workspace';
+import { PAGE_NAME } from '../../src/components/navigation';
 
 installDomPolyfills();
 withMediaFake();
@@ -40,8 +42,9 @@ const measure = (count: number, filters: Record<string, string>) => ({
 function workspace(step: Partial<Workspace['next_step']> = {}): Workspace {
   return {
     computed_at: '2026-12-27T09:00:00Z',
+    stages: [stage('duplicates')],
     next_step: {
-      key: 'compare', title: 'Compare 3 possible duplicates', reason: 'Only you can decide.',
+      key: 'compare', stage: 'duplicates', title: 'Compare 3 possible duplicates', reason: 'Only you can decide.',
       count: 3, opens: { page: 'duplicates', filters: {} }, ...step,
     },
     not_available: 'This release does not carry out changes.',
@@ -141,10 +144,21 @@ describe('inside the application', () => {
     mount();
     await screen.findByText('Where things stand');
 
-    for (const name of ['Catalogue', 'Duplicates', 'Proposals', 'Batch', 'Naming', 'Jobs', 'Settings', 'Overview']) {
-      const item = screen.getByText(name, { selector: '[class*="NavLink-label"]' });
+    const items = () =>
+      [...document.querySelectorAll<HTMLElement>('[class*="NavLink-root"]')];
+    expect(items()).toHaveLength(Object.keys(PAGE_NAME).length);
+    // Overview is already showing, so it goes last.
+    for (const index of [...items().keys()].slice(1).concat(0)) {
+      const item = items()[index] as HTMLElement;
+      expect(item.hasAttribute('disabled') || item.hasAttribute('data-disabled')).toBe(false);
       fireEvent.click(item);
-      await waitFor(() => expect(item.closest('a')?.getAttribute('data-active')).toBe('true'));
+      await waitFor(() => expect(item.getAttribute('data-active')).toBe('true'));
+    }
+    // Every item but Overview sits in a group whose heading is its accessible name.
+    const grouped = items().slice(1).map((item) => item.closest('[role="group"]'));
+    for (const group of grouped) {
+      const heading = document.getElementById(group?.getAttribute('aria-labelledby') ?? '');
+      expect(heading?.textContent).toBeTruthy();
     }
   });
 

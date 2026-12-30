@@ -358,8 +358,8 @@ function withSound(enabled: boolean, sound: Partial<MetadataSummary['sound']>) {
 it.each([
   [null, null],
   [{ unanalysed: 0 }, null],
-  [{ unanalysed: 1 }, '1 track has not been analysed, so it cannot'],
-  [{ unanalysed: 3 }, '3 tracks have not been analysed, so they cannot'],
+  [{ unanalysed: 1 }, '1 track has not been checked for duplicates, so it cannot'],
+  [{ unanalysed: 3 }, '3 tracks have not been checked for duplicates, so they cannot'],
 ])('says before a lookup what sound will add: %j', async (sound, unanalysed) => {
   mount(<MetadataPage />, withSound(true, SOUND_ON), {
     [`${API}/metadata/lookups/preview`]: () =>
@@ -371,7 +371,7 @@ it.each([
   await within(dialog).findByText(/7 tracks, about/);
   expect(dialog.textContent?.includes('identified by sound, which takes longer')).toBe(!!sound);
   if (unanalysed) expect(dialog.textContent).toContain(unanalysed);
-  else expect(dialog.textContent).not.toContain('analysed');
+  else expect(dialog.textContent).not.toContain('checked for duplicates');
 });
 
 function openTrack(shown: MetadataDetail, sound: Partial<MetadataSummary['sound']> = SOUND_ON) {

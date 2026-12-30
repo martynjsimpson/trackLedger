@@ -122,7 +122,7 @@ describe('starting an analysis', () => {
       [`${API}/analysis/runs`]: () => json({ detail: 'A scan is already running on this library.' }, 409),
     });
     renderPage(<DuplicatesPage />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Analyse' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Check for duplicates' }));
 
     expect(await screen.findByText('A scan is already running on this library.')).toBeTruthy();
   });

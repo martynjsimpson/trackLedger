@@ -6,6 +6,7 @@ import { CreditTidying } from '../components/CreditTidying';
 import { useMetadataSummary } from '../components/metadataText';
 import { OnlineServices } from '../components/OnlineServices';
 import { StateBadge } from '../components/StateBadge';
+import { PageIntro } from '../components/PageIntro';
 
 /** A part of the page that another page can link to. */
 export type SettingsSection = 'online-services' | 'credit-tidying';
@@ -44,6 +45,7 @@ export function SettingsPage({
   return (
     <Stack gap="lg">
       <Title order={2}>Settings</Title>
+      <PageIntro page="settings" />
 
       {mismatch && backend.data && (
         <Alert color="orange" variant="light" title="Image versions do not match">

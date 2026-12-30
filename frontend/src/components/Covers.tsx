@@ -21,12 +21,20 @@ interface Opening {
   onOpenProposals?: (proposalId: string) => void;
 }
 
-export function Covers({ summary, ...opening }: { summary: MetadataSummary } & Opening) {
+export function Covers({
+  summary,
+  initialState = '',
+  ...opening
+}: {
+  summary: MetadataSummary;
+  /** The list another page asked for. */
+  initialState?: string;
+} & Opening) {
   const counts = useQuery({ queryKey: ['cover-summary'], queryFn: api.coverSummary });
   // A card pressed again starts its list afresh, so the list holds what the card counts.
-  const [picked, setPicked] = useState<{ state: CoverState; times: number }>({
-    state: 'to_find',
-    times: 0,
+  const [picked, setPicked] = useState<{ state: CoverState; times: number }>(() => {
+    const asked = STATES.find((key) => key === initialState);
+    return { state: asked ?? 'to_find', times: asked ? 1 : 0 };
   });
   const data = counts.data;
 

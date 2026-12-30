@@ -19,6 +19,7 @@ import { api, type JobActivity, type JobFailure } from '../api';
 import { JobFailureReport } from '../components/JobFailureReport';
 import { ResetFiltersButton } from '../components/ResetFiltersButton';
 import { SortableHeader, useTableSort } from '../components/SortableHeader';
+import { PageIntro } from '../components/PageIntro';
 
 type Pane = 'running' | 'history' | 'queued';
 const date = (value: string | null) => (value ? new Date(value).toLocaleString() : '—');
@@ -303,6 +304,7 @@ export function JobsPage() {
   return (
     <Stack>
       <Title order={2}>Jobs</Title>
+      <PageIntro page="jobs" />
       <details onToggle={(e) => setQueueOpen(e.currentTarget.open)}>
         <summary>Queue controls</summary>
         {queueOpen && <Activity pane="queued" />}

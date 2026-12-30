@@ -122,6 +122,7 @@ export function OverviewPage({
             Scan for changes
           </Button>
           <Button
+            variant="default"
             loading={scan.isPending}
             disabled={running || !data.library}
             onClick={() => scan.mutate('full')}
@@ -187,7 +188,16 @@ export function OverviewPage({
         );
       })()}
 
-      {data.library && <WorkspaceSummary onOpen={onOpen} />}
+      {data.library && (
+        <WorkspaceSummary
+          onOpen={onOpen}
+          onScan={() => {
+            // A second press while one is running would be refused.
+            if (!running) scan.mutate('incremental');
+          }}
+          scanBusy={scan.isPending || running}
+        />
+      )}
 
       <Stack gap="xs">
         <Text size="sm" fw={600} c="dimmed" tt="uppercase">

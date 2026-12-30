@@ -241,7 +241,7 @@ const SOURCE: Record<MetadataCandidate['source'], string> = {
 
 const SOUND_WORDS: Record<Exclude<NonNullable<MetadataDetail['sound']>, 'heard'>, string> = {
   nothing: 'AcoustID does not know this recording.',
-  no_fingerprint: 'Not identified by sound: this track has not been analysed.',
+  no_fingerprint: 'Not identified by sound: this track has not been checked for duplicates.',
   refused: 'Not identified by sound: AcoustID refused the key.',
   unavailable: 'Not identified by sound: AcoustID did not answer.',
   unusable: 'Not identified by sound: AcoustID could not use the fingerprint.',

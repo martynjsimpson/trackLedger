@@ -26,15 +26,20 @@ export function Albums({
   summary,
   rule,
   onClearRule,
+  initialState = '',
   ...opening
 }: {
+  /** The list another page asked for. */
+  initialState?: string;
   summary: MetadataSummary;
   /** Only the albums this rule chose. */
   rule: RuleRef | null;
   onClearRule: () => void;
 } & Opening) {
   const counts = useQuery({ queryKey: ['album-summary'], queryFn: api.albumSummary });
-  const [state, setState] = useState<AlbumState>(rule ? 'chosen' : 'to_find');
+  const [state, setState] = useState<AlbumState>(
+    rule ? 'chosen' : (STATES.find((key) => key === initialState) ?? 'to_find'),
+  );
   const data = counts.data;
 
   if (counts.error) {

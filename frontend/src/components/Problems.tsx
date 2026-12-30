@@ -35,14 +35,20 @@ export function Problems({
   onOpenProposals,
   onOpenCatalogue,
   onOpenTidying,
+  initialKind = '',
 }: {
+  /** The list another page asked for. */
+  initialKind?: string;
   onOpen: (fileId: string) => void;
   onOpenArtist?: (artist: ArtistRef) => void;
   onOpenProposals?: () => void;
   onOpenCatalogue?: (target: CatalogueTarget) => void;
   onOpenTidying?: () => void;
 }) {
-  const [shown, setShown] = useState<{ kind: ProblemKind; view: ProblemView } | null>(null);
+  const [shown, setShown] = useState<{ kind: ProblemKind; view: ProblemView } | null>(() => {
+    const kind = (Object.keys(KINDS) as ProblemKind[]).find((key) => key === initialKind);
+    return kind ? { kind, view: 'now' } : null;
+  });
   const summary = useQuery({ queryKey: ['metadata-problem-summary'], queryFn: api.problemSummary });
   const data = summary.data;
 

@@ -2,13 +2,18 @@ import { useState } from 'react';
 import { Alert, Button, Card, Group, Loader, Stack, Text, Title } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ApiError, api, type PathTemplate, type SavedNaming } from '../api';
+import {
+  ApiError, api, type PathTemplate, type SavedNaming, type WorkspaceTarget,
+} from '../api';
 import { NamingEditor, optionProblems } from '../components/NamingEditor';
 import { PathTable } from '../components/NamingPaths';
 import { NamingPreview } from '../components/NamingPreview';
 import { cleanTemplate, sameTemplate, startingTemplate, type NamingDraft } from '../components/namingText';
+import { PageIntro } from '../components/PageIntro';
 
 interface Props {
+  /** What another page asked to be shown first. */
+  initial?: WorkspaceTarget['filters'];
   draft: NamingDraft | null;
   onDraft: (next: NamingDraft | null | ((current: NamingDraft | null) => NamingDraft | null)) => void;
   onOpenProposals: () => void;
@@ -32,9 +37,7 @@ export function NamingPage(props: Props) {
     <Stack gap="lg">
       <Stack gap={2}>
         <Title order={2}>Naming</Title>
-        <Text size="sm" c="dimmed">
-          Choose how folders and files would be named, and see the result for your library.
-        </Text>
+        <PageIntro page="naming" />
       </Stack>
       <Alert color="blue">
         TrackLedger has not renamed or moved anything, and cannot do so yet. You can plan moves here
@@ -56,7 +59,7 @@ export function NamingPage(props: Props) {
   );
 }
 
-function Workbench({ saved, draft, onDraft, onOpenProposals, onOpenDuplicates, onOpenMetadata }: Props & { saved: SavedNaming }) {
+function Workbench({ saved, draft, onDraft, onOpenProposals, onOpenDuplicates, onOpenMetadata, initial }: Props & { saved: SavedNaming }) {
   const client = useQueryClient();
   const [justSaved, setJustSaved] = useState(false);
   const base = startingTemplate(saved);
@@ -298,6 +301,7 @@ function Workbench({ saved, draft, onDraft, onOpenProposals, onOpenDuplicates, o
         )}
         {latest.data && (
           <NamingPreview
+            initial={initial}
             preview={latest.data}
             savedVersion={saved.version}
             earlierPattern={!sameTemplate(latest.data.template, template)}

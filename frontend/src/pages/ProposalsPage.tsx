@@ -19,6 +19,7 @@ import {
   ChangeSummary, CONFIDENCE_CLASSES, CONFIDENCE_LABEL, DecisionBadge, EVIDENCE_LABEL, fieldLabel,
   TYPE_LABEL,
 } from '../components/proposalText';
+import { PageIntro } from '../components/PageIntro';
 
 type Status = 'undecided' | 'approved' | 'rejected' | 'stale' | 'any';
 
@@ -127,7 +128,7 @@ const CONFLICT_WORDS: Record<string, string> = {
 
 const CHANGED_WORDS: Record<string, string> = {
   scan: 'a scan found changed files',
-  analysis: 'the library was analysed again',
+  analysis: 'the library was checked for duplicates again',
   decisions: 'you made or withdrew decisions or answers',
   policy: 'the rules changed',
   evaluator: 'an upgrade changed how proposals are worked out',
@@ -221,9 +222,7 @@ export function ProposalsPage({
       <Group justify="space-between" align="flex-start">
         <Stack gap={2}>
           <Title order={2}>Proposals</Title>
-          <Text size="sm" c="dimmed">
-            Changes TrackLedger suggests, for you to approve or reject.
-          </Text>
+          <PageIntro page="proposals" />
         </Stack>
         {simulated && (
           <Button loading={start.isPending} disabled={busy} onClick={simulate}>

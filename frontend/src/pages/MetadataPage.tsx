@@ -3,6 +3,7 @@ import { Alert, Button, Card, Group, Loader, Progress, Stack, Text, Tabs, Title 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   api, type ArtistRef, type MetadataState, type MetadataSummary, type RuleRef,
+  type WorkspaceTarget,
 } from '../api';
 import { Albums } from '../components/Albums';
 import { Artists } from '../components/Artists';
@@ -14,6 +15,7 @@ import { CoverRefused, SoundRefused } from '../components/OnlineServices';
 import { Problems } from '../components/Problems';
 import { REVIEW_KEYS, STATE_LABEL, useMetadataSummary } from '../components/metadataText';
 import { Rules } from '../components/Rules';
+import { PageIntro } from '../components/PageIntro';
 import type { CatalogueTarget } from './CataloguePage';
 import type { SettingsSection } from './SettingsPage';
 
@@ -21,14 +23,34 @@ import type { SettingsSection } from './SettingsPage';
 
 const STATES = Object.keys(STATE_LABEL) as MetadataState[];
 
+const TABS = ['matches', 'albums', 'covers', 'artists', 'audio', 'problems'];
+/** Tabs that are otherwise hidden until there is something to show. */
+const LOOKUP_TABS = ['matches', 'albums', 'covers', 'artists'];
+
+const TAB_ABOUT: Record<string, string> = {
+  matches:
+    'What was found for each track, for you to accept or reject. AcoustID, which identifies a '
+    + 'track by its sound, needs the duplicate check to have run, but not the keepers to have '
+    + 'been chosen.',
+  albums: 'Choose which release each track belongs to.',
+  covers: 'Find and add front covers for the releases you have chosen.',
+  artists: 'Give each artist one name.',
+  audio: 'Measure the speed (BPM) and musical key of your tracks.',
+  problems: 'What is wrong with the tags your files already have.',
+  rules: 'Saved choices that accept matches for you.',
+};
+
 export function MetadataPage({
   initialFile = null,
+  initial = {},
   onOpenProposals,
   onOpenCatalogue,
   onOpenNaming,
   onOpenSettings,
 }: {
   initialFile?: string | null;
+  /** The tab, and what to show on it, as another page asked for it. */
+  initial?: WorkspaceTarget['filters'];
   onOpenProposals?: (proposalId?: string) => void;
   onOpenCatalogue?: (target: CatalogueTarget) => void;
   onOpenNaming?: () => void;
@@ -38,7 +60,9 @@ export function MetadataPage({
   const summary = useMetadataSummary();
   const [open, setOpen] = useState<string | null>(initialFile);
   // Held here because the track drawer and the problems both link to an artist.
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(
+    TABS.includes(String(initial.tab)) ? String(initial.tab) : null,
+  );
   const [artist, setArtist] = useState<ArtistRef | null>(null);
   const openArtist = (chosen: ArtistRef) => {
     setOpen(null);
@@ -74,6 +98,7 @@ export function MetadataPage({
   return (
     <Stack gap="md">
       <Title order={2}>Metadata</Title>
+      <PageIntro page="metadata" />
       {summary.error && (
         <Alert color="red" title="Could not load the metadata page">
           {summary.error.message}
@@ -88,7 +113,8 @@ export function MetadataPage({
       {data && (
         <Sections
           summary={data}
-          looked={enabled || hasResults}
+          initial={initial}
+          looked={enabled || hasResults || LOOKUP_TABS.includes(String(initial.tab))}
           picked={picked}
           onPick={setPicked}
           artist={artist}
@@ -156,6 +182,7 @@ function Services({
 
 function Sections({
   summary,
+  initial,
   looked,
   picked,
   onPick,
@@ -169,6 +196,7 @@ function Sections({
   onOpenTidying,
 }: {
   summary: MetadataSummary;
+  initial: WorkspaceTarget['filters'];
   /** There are lookups to show, or one can be started. */
   looked: boolean;
   /** Null until a tab is picked, so that turning the provider on brings the tracks forward. */
@@ -184,7 +212,9 @@ function Sections({
   onOpenTidying?: () => void;
 }) {
   // Held here because the rules link to the tracks one of them accepted.
-  const [filters, setFilters] = useState<MatchFilters>(STARTING_FILTERS);
+  const [filters, setFilters] = useState<MatchFilters>(() => startingFilters(initial));
+  // What was asked for applies to its own tab only.
+  const asked = (tab: string) => (initial.tab === tab ? String(initial.state ?? '') : '');
   const [albumRule, setAlbumRule] = useState<RuleRef | null>(null);
 
   return (
@@ -207,6 +237,7 @@ function Sections({
           {looked && <Tabs.Tab value="rules">Rules</Tabs.Tab>}
         </Tabs.List>
         <Tabs.Panel value="matches">
+          <About tab="matches" />
           <Matches
             summary={summary}
             filters={filters}
@@ -216,7 +247,9 @@ function Sections({
           />
         </Tabs.Panel>
         <Tabs.Panel value="albums">
+          <About tab="albums" />
           <Albums
+            initialState={asked('albums')}
             summary={summary}
             rule={albumRule}
             onClearRule={() => setAlbumRule(null)}
@@ -225,10 +258,18 @@ function Sections({
           />
         </Tabs.Panel>
         <Tabs.Panel value="covers">
-          <Covers summary={summary} onOpen={onOpen} onOpenProposals={onOpenProposals} />
+          <About tab="covers" />
+          <Covers
+            initialState={asked('covers')}
+            summary={summary}
+            onOpen={onOpen}
+            onOpenProposals={onOpenProposals}
+          />
         </Tabs.Panel>
         <Tabs.Panel value="artists">
+          <About tab="artists" />
           <Artists
+            initialState={asked('artists')}
             summary={summary}
             artist={artist}
             onArtist={onArtist}
@@ -237,10 +278,17 @@ function Sections({
           />
         </Tabs.Panel>
         <Tabs.Panel value="audio">
-          <Audio onOpen={onOpen} onOpenCatalogue={onOpenCatalogue} />
+          <About tab="audio" />
+          <Audio
+            initialState={asked('audio')}
+            onOpen={onOpen}
+            onOpenCatalogue={onOpenCatalogue}
+          />
         </Tabs.Panel>
         <Tabs.Panel value="problems">
+          <About tab="problems" />
           <Problems
+            initialKind={initial.tab === 'problems' ? String(initial.kind ?? '') : ''}
             onOpen={onOpen}
             onOpenArtist={onOpenArtist}
             onOpenProposals={onOpenProposals && (() => onOpenProposals())}
@@ -249,6 +297,7 @@ function Sections({
           />
         </Tabs.Panel>
         <Tabs.Panel value="rules">
+          <About tab="rules" />
           <Rules
             onShowTracks={(rule) => {
               if (rule.kind === 'accept_album') {
@@ -266,6 +315,20 @@ function Sections({
         </Tabs.Panel>
       </Tabs>
     </>
+  );
+}
+
+function startingFilters({ tab, state, sound }: WorkspaceTarget['filters']): MatchFilters {
+  if (tab !== 'matches') return STARTING_FILTERS;
+  if (sound === 'to_ask') return { sound };
+  return state ? { state: String(state) } : STARTING_FILTERS;
+}
+
+function About({ tab }: { tab: string }) {
+  return (
+    <Text size="sm" c="dimmed" mb="md">
+      {TAB_ABOUT[tab]}
+    </Text>
   );
 }
 

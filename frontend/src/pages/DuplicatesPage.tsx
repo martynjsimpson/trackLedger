@@ -16,6 +16,7 @@ import { readJobHandle, saveJobHandle } from '../jobHandles';
 import { GroupDetailDrawer } from '../components/GroupDetailDrawer';
 import { QualityShort } from '../components/Quality';
 import { SIGNS_DO_NOT_CHOOSE } from '../components/qualityText';
+import { PageIntro } from '../components/PageIntro';
 
 /**
  * The duplicate review workspace.
@@ -257,10 +258,7 @@ export function DuplicatesPage({ initial = {} }: { initial?: DuplicatesTarget })
       <Group justify="space-between" align="flex-start">
         <Stack gap={2}>
           <Title order={2}>Duplicates</Title>
-          <Text size="sm" c="dimmed">
-            What may be the same audio, what says so, and which copies to keep. Nothing here moves
-            or changes a file.
-          </Text>
+          <PageIntro page="duplicates" />
         </Stack>
         <Group gap="xs">
           <Button
@@ -269,7 +267,7 @@ export function DuplicatesPage({ initial = {} }: { initial?: DuplicatesTarget })
             disabled={job !== undefined}
             onClick={() => start.mutate('incremental')}
           >
-            {job ? 'Analysing…' : 'Analyse'}
+            {job ? 'Checking for duplicates…' : 'Check for duplicates'}
           </Button>
           <Tooltip
             multiline
@@ -284,7 +282,7 @@ export function DuplicatesPage({ initial = {} }: { initial?: DuplicatesTarget })
               disabled={job !== undefined}
               onClick={() => start.mutate('full')}
             >
-              Full reanalysis
+              Check everything again
             </Button>
           </Tooltip>
         </Group>
@@ -293,7 +291,7 @@ export function DuplicatesPage({ initial = {} }: { initial?: DuplicatesTarget })
       {start.error && <Alert color="red">{start.error.message}</Alert>}
 
       {job && (
-        <Alert color="blue" title="Analysis is running">
+        <Alert color="blue" title="Checking for duplicates">
           <Text size="sm">{job.progress.stage ?? 'starting'}</Text>
         </Alert>
       )}
@@ -381,7 +379,7 @@ export function DuplicatesPage({ initial = {} }: { initial?: DuplicatesTarget })
             <Alert color="gray" title="Nothing proven identical">
               {status.data?.last_analysis
                 ? 'No group of files is byte, audio or sample identical. Candidates may still be worth a look.'
-                : 'No analysis has run yet, so nothing has been compared.'}
+                : 'The library has not been checked for duplicates yet, so nothing has been compared.'}
             </Alert>
           )}
           {groups.data && groups.data.total > 0 && (
@@ -482,7 +480,7 @@ export function DuplicatesPage({ initial = {} }: { initial?: DuplicatesTarget })
         {batchStatus.data && <Stack>
           <Text>{batchStatus.data.state} · {batchStatus.data.processed} of {batchStatus.data.total} processed · {batchStatus.data.saved} saved · {batchStatus.data.processed-batchStatus.data.saved} skipped</Text>
           {batchStatus.data.error && <Alert color="red">{batchStatus.data.error}</Alert>}
-          {batchStatus.data.skips.map(s=><Text key={s.group_key} size="xs">{s.group_key}: {s.reason}</Text>)}
+          {batchStatus.data.skips.map(s=><Text key={s.group_key} size="xs" style={{overflowWrap:'anywhere'}}>{s.group_key}: {s.reason}</Text>)}
           {batchStatus.data.processed-batchStatus.data.saved>50 && <Pagination value={skipPage} onChange={setSkipPage} total={Math.ceil((batchStatus.data.processed-batchStatus.data.saved)/50)}/>}
           {['failed','cancelled'].includes(batchStatus.data.state) && <Button loading={resumeBatch.isPending} onClick={()=>{if(batchStatus.data.job_id) resumeBatch.mutate(batchStatus.data.job_id);}}>Resume unfinished groups</Button>}
           {resumeBatch.error && <Alert color="red">{resumeBatch.error.message}</Alert>}
@@ -522,12 +520,12 @@ function Coverage({ status }: { status: NonNullable<Awaited<ReturnType<typeof ap
       ))}
 
       {lastRun && !lastRun.coverage_complete && (
-        <Alert color="yellow" title="The last analysis did not cover everything">
+        <Alert color="yellow" title="The last check for duplicates did not cover everything">
           <Stack gap={2}>
             <Text size="sm">
               Treat the counts below as a partial picture.
               {lastRun.evidence_failed > 0 &&
-                ` ${lastRun.evidence_failed.toLocaleString()} file(s) could not be analysed.`}
+                ` ${lastRun.evidence_failed.toLocaleString()} file(s) could not be checked.`}
               {lastRun.evidence_unavailable > 0 &&
                 ` ${lastRun.evidence_unavailable.toLocaleString()} evidence checks were unavailable.`}
               {lastRun.blocks_capped > 0 &&
@@ -539,9 +537,9 @@ function Coverage({ status }: { status: NonNullable<Awaited<ReturnType<typeof ap
       )}
 
       {status.analysis_is_stale && (
-        <Alert color="blue" title="The library has been scanned since it was analysed">
-          Files may have been added or changed. Run analysis again to bring the evidence up to date —
-          it only looks at what is new.
+        <Alert color="blue" title="The library has been scanned since it was checked for duplicates">
+          Files may have been added or changed. Check for duplicates again to bring the results up to
+          date — it only looks at what is new.
         </Alert>
       )}
 
@@ -580,7 +578,7 @@ function MechanismCard({ mechanism }: { mechanism: MechanismCoverage }) {
               <Stack gap={0}>
                 {mechanism.not_yet_analysed > 0 && (
                   <Text fz={10} c="dimmed">
-                    {mechanism.not_yet_analysed.toLocaleString()} not analysed yet
+                    {mechanism.not_yet_analysed.toLocaleString()} not checked yet
                   </Text>
                 )}
                 {mechanism.not_applicable > 0 && (
@@ -721,7 +719,11 @@ function GroupTable({
               </Table.Td>
               <Table.Td>
                 <Group gap={4}>
-                  {row.needs_review ? (
+                  {row.settled_by ? (
+                    <Badge size="xs" color="teal">
+                      settled by wider group
+                    </Badge>
+                  ) : row.needs_review ? (
                     <Badge size="xs" color="gray">
                       not reviewed
                     </Badge>
@@ -1039,7 +1041,7 @@ function BulkPreviewBody({
         <Alert color="yellow" title={`${preview.exceptions.length} group(s) will be skipped`}>
           <Stack gap={2}>
             {preview.exceptions.slice(0, 8).map((exception) => (
-              <Text key={exception.group_key} fz="xs">
+              <Text key={exception.group_key} fz="xs" style={{ overflowWrap: 'anywhere' }}>
                 {exception.reason}
               </Text>
             ))}

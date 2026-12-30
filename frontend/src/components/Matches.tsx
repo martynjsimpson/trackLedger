@@ -5,7 +5,7 @@ import {
 } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 import {
-  api, type LookupRequest, type MetadataSummary, type ReviewFile, type ReviewFilter,
+  api, type LookupRequest, type MetadataState, type MetadataSummary, type ReviewFile, type ReviewFilter,
   type ReviewGroup,
 } from '../api';
 import { filename } from '../playback/describe';
@@ -14,7 +14,7 @@ import { FileControls } from './FileControls';
 import { LookupDialog } from './LookupDialog';
 import { MetricCard } from './MetricCard';
 import {
-  asPlayable, GROUP_LABEL, reasonWords, recordingName, STRENGTH_LABEL,
+  asPlayable, GROUP_LABEL, reasonWords, recordingName, STATE_LABEL, STRENGTH_LABEL,
 } from './metadataText';
 import { ResetFiltersButton } from './ResetFiltersButton';
 
@@ -136,7 +136,27 @@ export function Matches({
                 </Button>
               </Group>
             )}
-            {group === 'not_looked_up' && summary.provider.enabled && (
+            {(filters.state || filters.sound) && (
+              <Group gap="xs">
+                <Text size="sm">
+                  Showing only:{' '}
+                  {filters.sound
+                    ? 'not yet identified by sound'
+                    : (STATE_LABEL[filters.state as MetadataState] ?? filters.state).toLowerCase()}
+                </Text>
+                <Button
+                  size="compact-xs"
+                  variant="default"
+                  onClick={() => change({ ...filters, state: undefined, sound: undefined })}
+                >
+                  All tracks
+                </Button>
+              </Group>
+            )}
+            {(group === 'not_looked_up'
+              || filters.state === 'not_looked_up'
+              || filters.state === 'out_of_date')
+              && summary.provider.enabled && (
               <LookUp summary={summary} onLookUp={setLookup} />
             )}
             {group === 'changes_to_approve' && onOpenProposals && (

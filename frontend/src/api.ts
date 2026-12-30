@@ -76,7 +76,9 @@ export interface Overview {
 
 /** The page, and its filters, that lists exactly what a workspace figure counted. */
 export interface WorkspaceTarget {
-  page: 'catalogue' | 'duplicates' | 'proposals' | 'batch' | 'jobs' | 'naming';
+  page:
+    | 'catalogue' | 'duplicates' | 'proposals' | 'batch' | 'jobs' | 'naming' | 'metadata'
+    | 'settings';
   filters: Record<string, string | boolean>;
 }
 
@@ -91,13 +93,29 @@ export interface WorkspaceMeasure {
 export interface WorkspaceFigure extends WorkspaceMeasure {
   key: string;
   label: string;
-  unit: 'file' | 'job' | 'proposal' | 'pair' | 'group' | 'change';
+  unit: 'file' | 'job' | 'proposal' | 'pair' | 'group' | 'change' | 'track' | 'artist';
+}
+
+export interface Stage {
+  key: string;
+  step: number;
+  label: string;
+  state: 'done' | 'left' | 'working' | 'waiting' | 'skipped';
+  can_skip: boolean;
+  /** Set only while waiting. */
+  waiting_for: { stage: string | null; what: string; owner_can_act: boolean } | null;
+  detail: string | null;
+  opens: WorkspaceTarget | null;
+  figures: (WorkspaceFigure & { keeps_open: boolean })[];
 }
 
 export interface Workspace {
   computed_at: string;
+  stages: Stage[];
   next_step: {
     key: string;
+    /** Null when there is nothing to do. */
+    stage: string | null;
     title: string;
     reason: string;
     count: number | null;
@@ -304,6 +322,10 @@ export interface ReviewSummary {
 
 export interface ReviewFilter {
   group?: ReviewGroup;
+  /** Where the track stands, as the Overview counts it. */
+  state?: string;
+  /** Tracks still to be identified by how they sound. */
+  sound?: 'to_ask';
   strength?: Strength;
   source?: MetadataCandidate['source'];
   field?: MatchField;
@@ -1154,6 +1176,8 @@ export interface DuplicateGroupRow {
   /** Members whose decision was made against a revision that has since changed. */
   stale_decisions: number;
   needs_review: boolean;
+  /** The wider identical-audio group that already settles this one. */
+  settled_by: string | null;
 }
 
 export interface GroupPage {
@@ -1249,6 +1273,7 @@ export interface GroupDetail {
     computed_at: string;
   }) | null;
   stale_decisions: string[];
+  settled_by: string | null;
   inheritance: InheritanceRow[];
   declined: DeclinedValue[];
   decision_history: {
@@ -1953,13 +1978,28 @@ export interface MovePlanCheck {
   problems: { code: string; message: string }[];
 }
 
+export interface ConflictFile {
+  file_id: string;
+  path: string;
+}
+
+/** A review group a refused decision would have left with no copy to keep. */
+export interface DecisionConflict {
+  group_key: string;
+  reason: string;
+  members?: number;
+  files?: ConflictFile[];
+  /** The copy to keep. Null when none of them is playable. */
+  keep?: ConflictFile | null;
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
     readonly correlationId?: string,
     /** Groups a refused decision would have left with no copy to keep. */
-    readonly conflicts?: { group_key: string; reason: string; members?: number }[],
+    readonly conflicts?: DecisionConflict[],
     /** A refused batch request: which rule refused it, and what had changed. */
     readonly batch?: { code?: string; changes?: BatchChanges },
   ) {
@@ -1981,7 +2021,7 @@ interface ErrorBody {
   /** Structured refusal detail. Release 0.3's decision refusals name the
    * review groups they would empty, and the interface has to show them. */
   details?: {
-    conflicts?: { group_key: string; reason: string; members?: number }[];
+    conflicts?: DecisionConflict[];
     /** Why the audio endpoint refused (ADR-0024), e.g. `file_missing`. */
     reason?: string;
   } | null;
@@ -1999,7 +2039,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     let message = `Request failed with HTTP ${response.status}`;
     let correlationId: string | undefined;
-    let conflicts: { group_key: string; reason: string; members?: number }[] | undefined;
+    let conflicts: DecisionConflict[] | undefined;
     let batch: ApiError['batch'];
     try {
       const body = (await response.json()) as ErrorBody;
@@ -2186,7 +2226,10 @@ export const api = {
   createPreview: (template: PathTemplate) =>
     request<PathPreview>('/naming/previews', { method: 'POST', body: JSON.stringify({ template }) }),
   latestPreview: () => request<PathPreview | null>('/naming/previews/latest'),
-  previewFiles: (id: string, filter: { status: string; search: string; page: number; page_size: number }) =>
+  previewFiles: (
+    id: string,
+    filter: { status: string; planned?: 'no'; search: string; page: number; page_size: number },
+  ) =>
     request<{ files: PreviewFile[]; total: number; page: number; pages: number }>(
       `/naming/previews/${id}/files${query(filter)}`,
     ),
@@ -2216,6 +2259,11 @@ export const api = {
 
   overview: () => request<Overview>('/catalogue/overview'),
   workspace: () => request<Workspace>('/workspace'),
+  skipStage: (stage: string, skipped: boolean) =>
+    request<{ stage: string; skipped: boolean; changed_at: string }>(
+      `/workspace/stages/${stage}/skip`,
+      { method: 'PUT', body: JSON.stringify({ skipped }) },
+    ),
   files: (filter: CatalogueFilter) => request<FilePage>(`/catalogue/files${query(filter)}`),
   browse: (by: string, params: { search?: string; page?: number; page_size?: number }) =>
     request<BrowsePage>(`/catalogue/browse${query({ by, ...params })}`),
