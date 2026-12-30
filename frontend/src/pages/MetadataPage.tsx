@@ -369,7 +369,7 @@ function Sections({
           />
         </Tabs.Panel>
         <Tabs.Panel value="audio">
-          <Audio onOpen={onOpen} />
+          <Audio onOpen={onOpen} onOpenCatalogue={onOpenCatalogue} />
         </Tabs.Panel>
         <Tabs.Panel value="problems">
           <Problems

@@ -3,7 +3,7 @@
 // Covers: the notation shown beside a key, what the Audio tab lists and starts, and what a
 // reading offers to type into the tag.
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import type { AudioSummary, MetadataDetail, Reading } from '../../src/api';
 import { Audio } from '../../src/components/Audio';
@@ -80,7 +80,7 @@ it.each([
   expect(await screen.findAllByText(words)).toHaveLength(2);
 });
 
-it('checks for signs alone, or with tempo and key in the same run', async () => {
+it('checks for signs alone or with tempo and key, and shows no result before any', async () => {
   const net = mockFetch({
     [`${API}/audio/summary`]: () =>
       json({ ...summary, quality: { ...summary.quality, to_check: 5 } }),
@@ -100,6 +100,22 @@ it('checks for signs alone, or with tempo and key in the same run', async () => 
   await waitFor(() => expect((check as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(check);
   await waitFor(() => expect(posted()).toEqual(['all', 'quality']));
+  expect(screen.queryByRole('group', { name: 'May be clipped' })).toBeNull();
+});
+
+it('opens the catalogue on the files a result counts', async () => {
+  const clipping = { ...none, sign: 2, total: 2 };
+  mockFetch({
+    [`${API}/audio/summary`]: () =>
+      json({ ...summary, quality: { ...summary.quality, clipping } }),
+    [`${API}/audio/tracks`]: () => json({ total: 0, page: 1, pages: 0, files: [] }),
+  });
+  const open = vi.fn();
+  renderWithProviders(<Audio onOpen={() => undefined} onOpenCatalogue={open} />);
+
+  const card = within(await screen.findByRole('group', { name: 'May be clipped' }));
+  fireEvent.click(card.getByRole('button', { name: /View these files/ }));
+  expect(open).toHaveBeenCalledWith({ quality: 'clipping:sign' });
 });
 
 const reading = (more: Partial<Reading>): Reading => ({

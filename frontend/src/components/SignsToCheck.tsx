@@ -16,20 +16,31 @@ export function SignsToCheck({ onOpen }: { onOpen: (quality: string) => void }) 
           {error.message}
         </Alert>
       )}
-      {data && (
-        <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
-          {SIGNS.map((sign) => (
-            <SignCard
-              key={sign.key}
-              name={sign.key}
-              title={sign.title}
-              quality={data.quality}
-              onOpen={onOpen}
-            />
-          ))}
-        </SimpleGrid>
-      )}
+      {data && <SignCards quality={data.quality} onOpen={onOpen} />}
     </Stack>
+  );
+}
+
+/** One card for each sign, also shown under the Audio tab's own heading. */
+export function SignCards({
+  quality,
+  onOpen,
+}: {
+  quality: AudioSummary['quality'];
+  onOpen: (quality: string) => void;
+}) {
+  return (
+    <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
+      {SIGNS.map((sign) => (
+        <SignCard
+          key={sign.key}
+          name={sign.key}
+          title={sign.title}
+          quality={quality}
+          onOpen={onOpen}
+        />
+      ))}
+    </SimpleGrid>
   );
 }
 

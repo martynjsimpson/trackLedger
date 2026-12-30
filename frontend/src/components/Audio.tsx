@@ -8,19 +8,27 @@ import {
   api, type AudioSummary, type AudioTrack, type MeasureState, type MeasureWhat, type Reading,
 } from '../api';
 import { filename } from '../playback/describe';
+import type { CatalogueTarget } from '../pages/CataloguePage';
 import { useKeyNotation, type KeyNotation } from '../preferences';
 import { useKeyWords } from './keyText';
 import { isMeasured, MEASURE_STATE_LABEL, tempoWords } from './measuredText';
 import { MetricCard } from './MetricCard';
 import { aboutTime } from './metadataText';
+import { SignCards } from './SignsToCheck';
 import { useAudioSummary } from './useAudioSummary';
 
 /** Everything measured from the audio. Each kind of measurement is one section. */
-export function Audio({ onOpen }: { onOpen: (fileId: string) => void }) {
+export function Audio({
+  onOpen,
+  onOpenCatalogue,
+}: {
+  onOpen: (fileId: string) => void;
+  onOpenCatalogue?: (target: CatalogueTarget) => void;
+}) {
   return (
     <Stack gap="xl">
       <TempoAndKey onOpen={onOpen} />
-      <PoorAudio />
+      <PoorAudio onOpenCatalogue={onOpenCatalogue} />
     </Stack>
   );
 }
@@ -366,7 +374,11 @@ function Tracks({
 const files = (count: number) => `${count.toLocaleString()} ${count === 1 ? 'file' : 'files'}`;
 
 /** The second kind of measuring. One job does both, so a running one shows here too. */
-function PoorAudio() {
+function PoorAudio({
+  onOpenCatalogue,
+}: {
+  onOpenCatalogue?: (target: CatalogueTarget) => void;
+}) {
   const client = useQueryClient();
   const { data } = useAudioSummary();
   const start = useMutation({
@@ -381,6 +393,8 @@ function PoorAudio() {
   const waiting = quality.to_check;
   // Clipping is checked on every file, so its failures are the files that failed.
   const failed = quality.clipping.failed;
+  const { sign, none, unknown } = quality.clipping;
+  const checked = sign + none + unknown > 0;
   const bothWaiting = waiting > 0 && data.to_measure > 0 && data.programs.tempo.available;
   const both = bothWaiting && together;
   // Doing both together takes no longer than doing one after the other.
@@ -451,6 +465,12 @@ function PoorAudio() {
             </Group>
           </Stack>
         )
+      )}
+      {checked && (
+        <SignCards
+          quality={quality}
+          onOpen={(chosen) => onOpenCatalogue?.({ quality: chosen })}
+        />
       )}
     </Stack>
   );
