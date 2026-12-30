@@ -1,8 +1,7 @@
 # Active Release
 
-Version: 0.6.1
-Branch: release/trackledger-0.6.1
-Status: ready-for-release
+Version: TBD
+Status: approved
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -60,21 +59,20 @@ Section skeleton for a proposed release:
 
 ## Release goal
 
-Fill in missing BPM and musical key. TrackLedger measures both on the NAS, says how sure it is, and offers them as proposals for blank fields.
+Point out signs of poor audio: files that may be clipped, and lossless files that may have been made from a lossy one. Signs to check, never a score.
 
 ## Selected work items
 
-### WORK-079 — Work out BPM and key from the audio
+### WORK-078 — Point out signs of poor audio, without scoring it
 Source: REQ-010
-Type: feature | Priority: high | Status: done
+Type: feature | Priority: medium | Status: ready
 Full criteria in backlog.yml.
 
 ## Decisions
 
-- Key comes from libKeyFinder, built into the image from checked source. Tempo is our own code.
-- The job holds no library reservation, because a full run can take days. It gives way to other work after each track.
-- Only clear values can be approved in bulk. Camelot is shown beside a key by default. No tempo is rounded for M4A.
-- The simulation limit rises from 100,000 to 250,000 proposals, so that an untagged library of 50,000 tracks still publishes.
+- A lossy source needs two signs together. Anything less is "could not tell".
+- Nothing that recommends, chooses or proposes reads these.
+- They use the 0.6.1 job, table and page.
 
 ## Decisions needed
 
@@ -82,24 +80,23 @@ None.
 
 ## Out of scope
 
-- A preferred tempo range (decided after WORK-083).
-- Quality hints (WORK-078).
-- Writing any value to a file (0.7).
+- Any score, ranking or comparison of bitrates.
+- Sorting or filtering by bandwidth.
 
 ## Required agents
 
-- principal-architect - design, ADR-0101 to 0106
-- backend-developer - measuring, the job, planning and API
-- devops-engineer - the image, the release gate, NOTICE and settings
-- frontend-developer - the Audio tab, the track drawer and notation
+- principal-architect - design, ADR-0107 and 0108
+- backend-developer - measuring, counts and API
+- frontend-developer - the Audio tab, Overview, catalogue filter and duplicate review
 - test-engineer - tests, and an audit against the criteria
 
 ## Verification bar
 
-- Every criterion holds on the container stack with generated audio, including the key program in the built image.
-- Approvals made on 0.6.0 survive the upgrade.
+- Every criterion holds on the container stack with generated audio.
+- The suggested keeper and every proposal are the same with and without readings, shown by a test.
+- Approvals made on 0.6.1 survive the upgrade.
 - Used in a browser at desktop and phone width; make verify passes and source files are unchanged.
 
 ## Blockers
 
-None. Accuracy on real music can only be checked by the owner (WORK-083).
+None.

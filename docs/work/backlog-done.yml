@@ -2126,3 +2126,32 @@ items:
     suggested_agents: [principal-architect]
     evidence: docs/PRD.md §9; docs/TECHNICAL_ARCHITECTURE.md §13; docs/adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md
     done_in: ["SPIKE: WORK-017"]
+
+  - id: WORK-079
+    source_request: REQ-010
+    source_release: null
+    title: Work out BPM and key from the audio
+    type: feature
+    capability: Audio analysis
+    status: done
+    priority: high
+    confidence: medium
+    summary: >-
+      Measures tempo and musical key locally, for tracks that have no value, and shows how sure the
+      result is.
+    acceptance:
+      - Measuring starts only when the owner asks. It can be stopped, resumes without repeating finished tracks, and gives way to other work after each track. It covers tracks with no BPM or no key, shows how many first, and an estimated time once 20 have been measured.
+      - At most the middle 6 minutes are used. Under 30 seconds or over 20 minutes is unknown, with the reason. One FFmpeg process opens the file and no other program does. Memory stays under 250 MB for a track, and each program has a time limit.
+      - Each reading shows its value, how sure it is, half and double or the related key, the part measured, and the method with its version. Out-of-date readings are measured again only when the owner asks.
+      - A measured value is proposed only for a blank field. A tag, a typed value, a lock, a copy, a match or a decline comes first, and a disagreement is never called a problem. A value marked to check cannot be approved in bulk.
+      - The tag always holds standard key notation. Camelot or Open Key is only shown beside it. An M4A file is never offered a tempo that is not a whole number.
+      - Not measured, measured, unknown, failed and unavailable are told apart. Without the key program tempo still works, and without FFmpeg the rest of TrackLedger is unaffected.
+      - The Overview figure for missing BPM or key is a real count that opens the matching list.
+      - The owner can compare up to 500 tracks that already have a BPM or key with what is measured. It changes and proposes nothing.
+      - Every published image holds the key program, its source and licences, NOTICE and the README name them, and the release gate checks the key of a generated file in the built image.
+      - It works on a read-only mount and changes no music file. Tests use generated audio only. make verify passes.
+    remaining: None.
+    dependencies: [WORK-017]
+    suggested_agents: [principal-architect, backend-developer, frontend-developer, devops-engineer, test-engineer]
+    evidence: docs/PRD.md §5.4 AUD-01; docs/spikes/WORK-017.md R1 to R8, R10, R11, R12
+    done_in: ["v0.6.1"]
