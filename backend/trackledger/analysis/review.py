@@ -23,7 +23,8 @@ actually uses. It answers three questions:
   groups at once — byte-identical to one copy, payload-identical to another,
   acoustically matched to a third — and marking it unwanted in the group you are
   looking at can empty a group you are not. :func:`apply_decisions` checks every
-  group the affected files belong to, and refuses with those groups named.
+  group of the affected audio, and refuses with the files named (ADR-0109,
+  ADR-0110).
 
 **Everything here is intent.** "Unwanted" means the owner does not want to keep
 that copy. It quarantines nothing, moves nothing, deletes nothing and proposes
@@ -36,7 +37,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, func, select, tuple_, update
+from sqlalchemy import and_, exists, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from trackledger.analysis.keeper import KeeperCandidate
@@ -69,7 +70,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from uuid import UUID
 
-    from sqlalchemy import ColumnElement
+    from sqlalchemy import ColumnElement, Select
     from sqlalchemy.orm import Session
 
     from trackledger.analysis.keeper import KeeperDecision
@@ -93,7 +94,9 @@ __all__ = [
     "parse_pair_group_key",
     "recommendation_for",
     "revoke_decision",
+    "settling_groups",
     "store_recommendation",
+    "waiting_for_decision",
 ]
 
 _logger = get_logger(__name__)
@@ -101,6 +104,14 @@ _logger = get_logger(__name__)
 #: Group keys for owner-confirmed pairs. Distinguishable from an equality
 #: group's key by construction, so one key space addresses both.
 PAIR_KEY_PREFIX = "pair"
+
+#: The source recorded by both bulk routes. Any other value is a decision made
+#: by hand (ADR-0110).
+_BULK_SOURCE = "bulk_accept"
+_UNWANTED = ReviewDisposition.UNWANTED.value
+_NARROW_LIMIT = 500
+#: How many paths a refusal message spells out; the conflicts carry them all.
+_NAMED_PATHS = 5
 
 #: Tag columns a candidate's metadata completeness is measured over. Named here
 #: rather than read from the model so that adding a column to ``file_tags``
@@ -160,6 +171,152 @@ def parse_pair_group_key(group_key: str) -> tuple[str, str] | None:
     if len(parts) != 3 or parts[0] != PAIR_KEY_PREFIX:
         return None
     return parts[1], parts[2]
+
+
+def _live_rows(library_id: UUID) -> Select[str, UUID, str]:
+    """Active decisions made against the revision the file still has."""
+    return (
+        select(ReviewDecision.group_key, ReviewDecision.file_id, ReviewDecision.disposition)
+        .join(
+            File,
+            and_(
+                File.id == ReviewDecision.file_id,
+                File.current_revision_id == ReviewDecision.revision_id,
+            ),
+        )
+        .where(ReviewDecision.library_id == library_id, ReviewDecision.revoked_at.is_(None))
+    )
+
+
+def _covered_groups(library_id: UUID, group_keys: Sequence[str] | None = None) -> Select[Any]:
+    """``(group_key, covering_key, covering_size)`` for groups another one answers.
+
+    Another equality group contains every member, has a live decision on each of
+    them, and keeps at least one of its copies. Whether the group also has
+    answers of its own is the caller's question. ``group_keys`` narrows the work
+    to those groups, for callers that ask one group at a time.
+    """
+    live = _live_rows(library_id)
+    narrowed: list[ColumnElement[bool]] = []
+    nearby: list[ColumnElement[bool]] = []
+    if group_keys is not None:
+        own_files = (
+            select(DuplicateGroupMember.file_id)
+            .join(DuplicateGroup, DuplicateGroup.id == DuplicateGroupMember.group_id)
+            .where(
+                DuplicateGroup.library_id == library_id,
+                DuplicateGroup.group_key.in_(group_keys),
+            )
+        )
+        wide_ids = select(DuplicateGroupMember.group_id).where(
+            DuplicateGroupMember.file_id.in_(own_files)
+        )
+        live = live.where(
+            ReviewDecision.file_id.in_(
+                select(DuplicateGroupMember.file_id).where(
+                    DuplicateGroupMember.group_id.in_(wide_ids)
+                )
+            )
+        )
+        narrowed = [DuplicateGroup.group_key.in_(group_keys)]
+        nearby = [DuplicateGroup.id.in_(wide_ids)]
+
+    decided = live.cte().prefix_with("MATERIALIZED")
+    wide = (
+        select(
+            DuplicateGroup.id.label("group_id"),
+            DuplicateGroup.group_key,
+            DuplicateGroup.member_count,
+            DuplicateGroupMember.file_id,
+            func.bool_or(decided.c.disposition != ReviewDisposition.UNWANTED.value)
+            .over(partition_by=DuplicateGroup.id)
+            .label("kept"),
+        )
+        .join(DuplicateGroupMember, DuplicateGroupMember.group_id == DuplicateGroup.id)
+        .join(
+            decided,
+            and_(
+                decided.c.group_key == DuplicateGroup.group_key,
+                decided.c.file_id == DuplicateGroupMember.file_id,
+            ),
+        )
+        .where(DuplicateGroup.library_id == library_id, *nearby)
+        .cte()
+        .prefix_with("MATERIALIZED")
+    )
+    return (
+        select(
+            DuplicateGroup.group_key,
+            wide.c.group_key.label("covering_key"),
+            wide.c.member_count.label("covering_size"),
+        )
+        .join(DuplicateGroupMember, DuplicateGroupMember.group_id == DuplicateGroup.id)
+        .join(
+            wide,
+            and_(
+                wide.c.file_id == DuplicateGroupMember.file_id,
+                wide.c.group_id != DuplicateGroup.id,
+                wide.c.kept,
+            ),
+        )
+        .where(DuplicateGroup.library_id == library_id, *narrowed)
+        .group_by(
+            DuplicateGroup.id,
+            DuplicateGroup.group_key,
+            DuplicateGroup.member_count,
+            wide.c.group_id,
+            wide.c.group_key,
+            wide.c.member_count,
+        )
+        .having(func.count() == DuplicateGroup.member_count)
+    )
+
+
+def waiting_for_decision(library_id: UUID) -> ColumnElement[bool]:
+    """Whether a ``DuplicateGroup`` row still needs an answer from the owner.
+
+    True when the group has no live decision of its own (a stale one does not
+    count) and no wider group's answers settle it. Use it in a query over
+    ``DuplicateGroup`` already restricted to ``library_id``; its negation is
+    "decided or settled". On a whole library, call ``favour_hash_joins`` first.
+    """
+    own = _live_rows(library_id).where(ReviewDecision.group_key == DuplicateGroup.group_key)
+    covered = _covered_groups(library_id).cte().prefix_with("MATERIALIZED")
+    return and_(
+        ~own.correlate(DuplicateGroup).exists(),
+        ~exists().where(covered.c.group_key == DuplicateGroup.group_key).correlate(DuplicateGroup),
+    )
+
+
+def settling_groups(
+    session: Session, library_id: UUID, group_keys: Sequence[str]
+) -> dict[str, str]:
+    """For each settled group among ``group_keys``, the widest group that settles it."""
+    from trackledger.planning.conflicts import favour_hash_joins
+
+    if not group_keys:
+        return {}
+    asked = set(group_keys)
+    # A long list is read as the whole library: it would pass the driver's limit
+    # on parameters, and the narrowing no longer saves anything.
+    narrowed = list(asked) if len(asked) <= _NARROW_LIMIT else None
+    answered_query = _live_rows(library_id).with_only_columns(ReviewDecision.group_key)
+    if narrowed is None:
+        favour_hash_joins(session)
+    else:
+        answered_query = answered_query.where(ReviewDecision.group_key.in_(narrowed))
+    answered = set(session.scalars(answered_query))
+
+    found: dict[str, tuple[int, str]] = {}
+    for key, covering, size in session.execute(_covered_groups(library_id, narrowed)):
+        if key not in asked or key in answered:
+            continue
+        rank = (-size, covering)
+        if key not in found or rank < found[key]:
+            found[key] = rank
+    if narrowed is None:
+        favour_hash_joins(session, on=False)
+    return {key: covering for key, (_size, covering) in found.items()}
 
 
 def group_members(session: Session, library_id: UUID, group_key: str) -> list[tuple[UUID, UUID]]:
@@ -412,6 +569,300 @@ def lock_review(session: Session, library_id: UUID) -> None:
     session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(str(library_id), 0))))
 
 
+@dataclass(frozen=True, slots=True)
+class _AudioSet:
+    """The copies a change can affect, and what is decided about them now."""
+
+    #: Equality groups of the touched files' audio, to their member files.
+    groups: dict[str, set[UUID]]
+    #: Each of those groups, to every file proven to have the same audio.
+    same_audio: dict[str, set[UUID]]
+    #: Confirmed pairs holding a touched file.
+    pairs: dict[str, set[UUID]]
+    #: ``(group_key, file_id)`` to disposition, for every live decision.
+    rows: dict[tuple[str, UUID], str]
+    valid: set[UUID]
+    paths: dict[UUID, str]
+
+    def without_a_copy(
+        self,
+        rows: Mapping[tuple[str, UUID], str],
+        request: Mapping[UUID, str] | None = None,
+    ) -> set[str]:
+        """The groups ``rows`` would leave with no copy to keep (ADR-0109).
+
+        An equality group needs a valid member not marked Not wanted anywhere,
+        or a valid copy of the same audio marked Keep or Also keep. A pair is
+        judged on its own rows and ``request`` alone.
+        """
+        unwanted = {file_id for (_key, file_id), value in rows.items() if value == _UNWANTED}
+        kept = {
+            file_id
+            for (key, file_id), value in rows.items()
+            if value != _UNWANTED and audio_is_identical_for(key)
+        } - unwanted
+
+        failing = {
+            key
+            for key, members in self.groups.items()
+            if not (members & self.valid) - unwanted
+            and not self.same_audio[key] & kept & self.valid
+        }
+        for key, members in self.pairs.items():
+            if not any(
+                (request or {}).get(file_id, rows.get((key, file_id))) != _UNWANTED
+                for file_id in members & self.valid
+            ):
+                failing.add(key)
+        return failing
+
+
+def _audio_set(session: Session, library_id: UUID, touched: set[UUID], group_key: str) -> _AudioSet:
+    """Follow equality groups from ``touched`` until no new file appears."""
+    files = set(touched)
+    while True:
+        members = [
+            (key, file_id, revision_id)
+            for key, file_id, revision_id in session.execute(
+                select(
+                    DuplicateGroup.group_key,
+                    DuplicateGroupMember.file_id,
+                    DuplicateGroupMember.revision_id,
+                )
+                .join(DuplicateGroupMember, DuplicateGroupMember.group_id == DuplicateGroup.id)
+                .where(
+                    DuplicateGroup.library_id == library_id,
+                    DuplicateGroup.id.in_(
+                        select(DuplicateGroupMember.group_id).where(
+                            DuplicateGroupMember.file_id.in_(files)
+                        )
+                    ),
+                )
+            )
+            if audio_is_identical_for(key)
+        ]
+        found = {file_id for _key, file_id, _revision in members} - files
+        if not found:
+            break
+        files |= found
+
+    groups: dict[str, set[UUID]] = {}
+    holding = {file_id: {file_id} for file_id in files}
+    for key, file_id, _revision in members:
+        groups.setdefault(key, set()).add(file_id)
+    for group in groups.values():
+        merged = set().union(*(holding[file_id] for file_id in group))
+        for file_id in merged:
+            holding[file_id] = merged
+    same_audio = {key: holding[next(iter(group))] for key, group in groups.items()}
+
+    pair_keys = {
+        key
+        for key in groups_containing(session, library_id, list(touched)) | {group_key}
+        if parse_pair_group_key(key) is not None
+    }
+    pairs: dict[str, set[UUID]] = {}
+    memberships = {(file_id, revision_id) for _key, file_id, revision_id in members}
+    for key in pair_keys:
+        pair_members = group_members(session, library_id, key)
+        if pair_members:
+            pairs[key] = {file_id for file_id, _revision in pair_members}
+            memberships.update(pair_members)
+
+    everything = files.union(*pairs.values())
+    valid: set[UUID] = set()
+    paths: dict[UUID, str] = {}
+    for file_id, revision_id, path, state, parse_status, codec in session.execute(
+        select(
+            File.id,
+            File.current_revision_id,
+            File.relative_path,
+            File.state,
+            FileRevision.parse_status,
+            FileRevision.audio_codec,
+        )
+        .join(FileRevision, FileRevision.id == File.current_revision_id, isouter=True)
+        .where(File.id.in_(everything))
+    ):
+        paths[file_id] = path
+        if (
+            state == FileState.PRESENT.value
+            and parse_status == ParseStatus.OK.value
+            and codec is not None
+            and (file_id, revision_id) in memberships
+        ):
+            valid.add(file_id)
+
+    rows = {
+        (key, file_id): disposition
+        for key, file_id, disposition in session.execute(
+            _live_rows(library_id).where(ReviewDecision.file_id.in_(everything))
+        )
+    }
+    return _AudioSet(
+        groups=groups,
+        same_audio=same_audio,
+        pairs=pairs,
+        rows=rows,
+        valid=valid,
+        paths=paths,
+    )
+
+
+def _conflict(
+    session: Session,
+    library_id: UUID,
+    group_key: str,
+    reason: str,
+    *,
+    files: set[UUID],
+    members: set[UUID],
+    valid: set[UUID],
+    paths: Mapping[UUID, str],
+) -> dict[str, Any]:
+    """One refusal: the files it is about, and which copy of the group to keep."""
+
+    def entry(file_id: UUID) -> dict[str, str]:
+        return {"file_id": str(file_id), "path": paths.get(file_id, "")}
+
+    playable_members = members & valid
+    keep: UUID | None = None
+    if playable_members:
+        recommendation = recommendation_for(session, library_id, group_key)
+        suggested = recommendation.recommended_file_id if recommendation else None
+        keep = (
+            suggested
+            if suggested in playable_members
+            else min(playable_members, key=lambda file_id: paths.get(file_id, ""))
+        )
+    return {
+        "group_key": group_key,
+        "reason": reason,
+        "files": sorted((entry(file_id) for file_id in files), key=lambda item: item["path"]),
+        "keep": None if keep is None else entry(keep),
+    }
+
+
+def _survival_conflicts(
+    session: Session, library_id: UUID, audio: _AudioSet, failing: set[str]
+) -> list[dict[str, Any]]:
+    """Conflicts for the failing groups, widest first."""
+    everyone = {**audio.groups, **audio.pairs}
+    return [
+        _conflict(
+            session,
+            library_id,
+            key,
+            "every valid copy would be marked unwanted"
+            if everyone[key] & audio.valid
+            else "none is playable",
+            files=everyone[key],
+            members=everyone[key],
+            valid=audio.valid,
+            paths=audio.paths,
+        )
+        for key in sorted(failing, key=lambda key: (-len(everyone[key]), key))
+    ]
+
+
+def _named(conflict: Mapping[str, Any]) -> str:
+    paths = [item["path"] for item in conflict["files"]]
+    named = ", ".join(paths[:_NAMED_PATHS])
+    if len(paths) > _NAMED_PATHS:
+        named += f" and {len(paths) - _NAMED_PATHS} more"
+    return named
+
+
+def _refusal_message(conflicts: list[dict[str, Any]]) -> str:
+    first = conflicts[0]
+    keep = first["keep"]
+    advice = (
+        "None of these copies is playable."
+        if keep is None
+        else f"Keep {keep['path']}, or another of these copies."
+    )
+    more = f" {len(conflicts) - 1} other group(s) are affected too." if len(conflicts) > 1 else ""
+    return (
+        f"This would leave no copy to keep of {_named(first)}, so nothing was changed. "
+        f"{advice}{more}"
+    )
+
+
+def _bulk_refusal(
+    session: Session,
+    library_id: UUID,
+    group_key: str,
+    wanted: Mapping[UUID, ReviewDisposition],
+    *,
+    settled: bool,
+) -> dict[str, Any] | None:
+    """Why a bulk accept must leave this group alone, or ``None`` (ADR-0110).
+
+    One definition for the preview and for applying, so every bulk route agrees.
+    """
+    members = {file_id for file_id, _revision in group_members(session, library_id, group_key)}
+    rows = session.execute(
+        select(
+            ReviewDecision.group_key,
+            ReviewDecision.file_id,
+            ReviewDecision.disposition,
+            ReviewDecision.source,
+            ReviewDecision.revision_id,
+            File.current_revision_id,
+            File.relative_path,
+        )
+        .join(File, File.id == ReviewDecision.file_id)
+        .where(
+            ReviewDecision.library_id == library_id,
+            ReviewDecision.revoked_at.is_(None),
+            ReviewDecision.file_id.in_(list(wanted)),
+        )
+        .order_by(File.relative_path)
+    ).all()
+
+    reason: str | None = None
+    named: set[UUID] = set()
+    if settled:
+        reason = "already decided: the answers on a wider group settle every copy here"
+        named = members
+    else:
+        for row in rows:
+            if row.revision_id != row.current_revision_id:
+                if not audio_is_identical_for(row.group_key):
+                    continue
+                reason = (
+                    f"{row.relative_path} has changed since it was last reviewed, so this "
+                    "group needs looking at again"
+                )
+            elif row.source != _BULK_SOURCE and (row.disposition == _UNWANTED) != (
+                wanted[row.file_id].value == _UNWANTED
+            ):
+                choice = (
+                    f"you marked {row.relative_path} Not wanted by hand"
+                    if row.disposition == _UNWANTED
+                    else f"you chose to keep {row.relative_path} by hand"
+                )
+                reason = f"{choice}, and a bulk accept never replaces that"
+            else:
+                continue
+            named = {row.file_id}
+            break
+    if reason is None:
+        return None
+
+    audio = _audio_set(session, library_id, members, group_key)
+    return _conflict(
+        session,
+        library_id,
+        group_key,
+        reason,
+        files=named,
+        members=members,
+        valid=audio.valid,
+        paths=audio.paths,
+    )
+
+
 def apply_decisions(
     session: Session,
     library_id: UUID,
@@ -427,10 +878,14 @@ def apply_decisions(
     set could leave a group with no keeper, which is the one outcome this
     function exists to prevent.
 
+    By hand on an equality group, it ends every earlier decision about the same
+    files in other equality groups. From a bulk accept it ends only bulk
+    decisions (ADR-0110).
+
     Raises:
-        DecisionRefusedError: A file is not a member of the group, its revision has
-            changed since the review was loaded, or applying the set would leave
-            some group containing these files with no valid surviving copy.
+        DecisionRefusedError: A file is not a member of the group, applying the
+            set would leave some group with no copy to keep, or a bulk accept
+            would override an answer it may not.
     """
     lock_review(session, library_id)
     members = dict(group_members(session, library_id, group_key))
@@ -447,68 +902,73 @@ def apply_decisions(
             "group. Reload the review: the group has changed since it was loaded."
         )
 
-    # Simulate first. Every group any affected file belongs to is checked,
-    # because marking a file unwanted here can empty a group over there.
-    affected = groups_containing(session, library_id, list(wanted))
-    affected.add(group_key)
-
-    conflicts: list[dict[str, Any]] = []
-    for candidate_key in sorted(affected):
-        state = group_state(session, library_id, candidate_key)
-        if not state.members:
-            continue
-        projected = dict(state.dispositions)
-        for file_id, disposition in wanted.items():
-            if any(file_id == member for member, _revision in state.members):
-                projected[file_id] = disposition.value
-
-        survives = any(
-            file_id in state.valid_files
-            and projected.get(file_id) != ReviewDisposition.UNWANTED.value
-            for file_id, _revision in state.members
+    bulk = source == _BULK_SOURCE
+    if bulk:
+        refusal = _bulk_refusal(
+            session,
+            library_id,
+            group_key,
+            wanted,
+            settled=group_key in settling_groups(session, library_id, [group_key]),
         )
-        if not survives:
-            conflicts.append(
-                {
-                    "group_key": candidate_key,
-                    "members": len(state.members),
-                    "valid_members": len(state.valid_files),
-                    "reason": (
-                        "every valid copy in this group would be marked unwanted"
-                        if state.valid_files
-                        else "this group contains no valid, playable copy at all"
-                    ),
-                }
+        if refusal is not None:
+            raise DecisionRefusedError(
+                f"Nothing was changed: {refusal['reason']}.", conflicts=[refusal]
             )
 
-    if conflicts:
-        raise DecisionRefusedError(
-            (
-                "This would leave "
-                f"{'a group' if len(conflicts) == 1 else f'{len(conflicts)} groups'} "
-                "with no copy to keep, so nothing was changed. Choose a keeper in "
-                "the group(s) listed, or retain one of these copies instead."
-            ),
-            conflicts=conflicts,
+    everywhere = audio_is_identical_for(group_key)
+    existing = session.execute(
+        select(
+            ReviewDecision.id,
+            ReviewDecision.group_key,
+            ReviewDecision.file_id,
+            ReviewDecision.source,
+        ).where(
+            ReviewDecision.library_id == library_id,
+            ReviewDecision.revoked_at.is_(None),
+            ReviewDecision.file_id.in_(list(wanted)),
         )
+    ).all()
+    replaced = [
+        row
+        for row in existing
+        if (audio_is_identical_for(row.group_key) if everywhere else row.group_key == group_key)
+        and (not bulk or row.source == _BULK_SOURCE)
+    ]
+    ended = {row.id for row in replaced}
+    # A bulk accept that agrees with an answer given by hand leaves it standing.
+    standing = {
+        row.file_id for row in existing if row.group_key == group_key and row.id not in ended
+    }
+    inserted = {f: d for f, d in wanted.items() if f not in standing}
 
-    recorded: list[ReviewDecision] = []
+    audio = _audio_set(session, library_id, set(wanted), group_key)
+    projected = dict(audio.rows)
+    for row in replaced:
+        projected.pop((row.group_key, row.file_id), None)
+    projected.update({(group_key, f): d.value for f, d in inserted.items()})
+
+    failing = audio.without_a_copy(projected, {f: d.value for f, d in wanted.items()})
+    if failing:
+        conflicts = _survival_conflicts(session, library_id, audio, failing)
+        raise DecisionRefusedError(_refusal_message(conflicts), conflicts=conflicts)
+
     now = utc_now()
-    for file_id, disposition in wanted.items():
-        # Supersede rather than overwrite: the previous judgement is history
-        # worth keeping, and DUP-04 requires prior intent never to be silently
-        # discarded.
-        session.execute(
-            update(ReviewDecision)
-            .where(
-                ReviewDecision.library_id == library_id,
-                ReviewDecision.group_key == group_key,
-                ReviewDecision.file_id == file_id,
-                ReviewDecision.revoked_at.is_(None),
+    # Superseded rather than overwritten: DUP-04 requires prior intent to stay
+    # on record. Done first, or the new rows collide with the active ones.
+    for reason, ids in (
+        ("superseded", [row.id for row in replaced if row.group_key == group_key]),
+        ("replaced in another group", [r.id for r in replaced if r.group_key != group_key]),
+    ):
+        if ids:
+            session.execute(
+                update(ReviewDecision)
+                .where(ReviewDecision.id.in_(ids))
+                .values(revoked_at=now, revoke_reason=reason)
             )
-            .values(revoked_at=now, revoke_reason="superseded")
-        )
-        decision = ReviewDecision(
+
+    recorded = [
+        ReviewDecision(
             library_id=library_id,
             group_key=group_key,
             file_id=file_id,
@@ -517,14 +977,15 @@ def apply_decisions(
             source=source,
             rationale=rationale,
         )
-        session.add(decision)
-        recorded.append(decision)
-
+        for file_id, disposition in inserted.items()
+    ]
+    session.add_all(recorded)
     session.flush()
     _logger.info(
         "review_decisions_recorded",
         group_key=group_key,
         count=len(recorded),
+        replaced=len(replaced),
         source=source,
     )
     return recorded
@@ -618,34 +1079,26 @@ def revoke_decision(
 ) -> bool:
     """Withdraw one review decision.
 
-    The same surviving-copy check as :func:`apply_decisions`, and worth being
-    straight about what it is: **a guard against a future change, not a path
-    reachable today.** Revoking removes a decision, and a file with no decision
-    is not unwanted — it is undecided, which is a copy nothing proposes to
-    remove. So withdrawing even the only keeper leaves the group needing review
-    with a survivor, rather than leaving it with none.
-
-    It stays because "surviving" is a definition that could change — if a
-    future release required an *explicit* keeper before quarantine, revoking
-    one would become dangerous, and this is where that would be caught.
+    Held to the same surviving-copy rule as :func:`apply_decisions`: withdrawing
+    a Keep is refused where another group relies on that copy. Only a group the
+    withdrawal itself would empty counts, so withdrawing a Not wanted answer is
+    never refused.
     """
     lock_review(session, library_id)
     decision = session.get(ReviewDecision, decision_id)
     if decision is None or decision.library_id != library_id or decision.revoked_at is not None:
         return False
 
-    state = group_state(session, library_id, decision.group_key)
-    projected = dict(state.dispositions)
-    projected.pop(decision.file_id, None)
-    survives = any(
-        file_id in state.valid_files and projected.get(file_id) != ReviewDisposition.UNWANTED.value
-        for file_id, _revision in state.members
-    )
-    if state.members and not survives:
+    audio = _audio_set(session, library_id, {decision.file_id}, decision.group_key)
+    projected = dict(audio.rows)
+    projected.pop((decision.group_key, decision.file_id), None)
+    failing = audio.without_a_copy(projected) - audio.without_a_copy(audio.rows)
+    if failing:
+        conflicts = _survival_conflicts(session, library_id, audio, failing)
         raise DecisionRefusedError(
-            "Withdrawing this would leave the group with no copy to keep. Choose "
-            "another keeper first.",
-            conflicts=[{"group_key": decision.group_key, "reason": "no surviving copy"}],
+            f"Withdrawing this would leave no copy to keep of {_named(conflicts[0])}. "
+            "Withdraw the Not wanted answers on them first.",
+            conflicts=conflicts,
         )
 
     decision.revoked_at = utc_now()
@@ -710,6 +1163,7 @@ def bulk_acceptable(
     """
     eligible: list[str] = []
     exceptions: list[dict[str, Any]] = []
+    settled = settling_groups(session, library_id, group_keys)
 
     for group_key in group_keys:
         if not is_bulk_eligible(group_key):
@@ -768,6 +1222,21 @@ def bulk_acceptable(
                     ),
                 }
             )
+            continue
+        refusal = _bulk_refusal(
+            session,
+            library_id,
+            group_key,
+            {
+                file_id: ReviewDisposition.KEEPER
+                if file_id == recommendation.recommended_file_id
+                else ReviewDisposition.UNWANTED
+                for file_id, _revision in state.members
+            },
+            settled=group_key in settled,
+        )
+        if refusal is not None:
+            exceptions.append({"group_key": group_key, "reason": refusal["reason"]})
             continue
         eligible.append(group_key)
 
