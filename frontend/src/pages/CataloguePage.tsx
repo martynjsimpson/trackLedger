@@ -16,6 +16,7 @@ import { SortableHeader, useTableSort } from '../components/SortableHeader';
 import { ColumnPicker } from '../components/ColumnPicker';
 import { LookupDialog } from '../components/LookupDialog';
 import { useMetadataSummary } from '../components/metadataText';
+import { SIGN_FILTER_OPTIONS, signFilterLabel } from '../components/qualityText';
 import { COLUMNS, MINIMUM_COLUMN, SORT_OPTIONS, type CatalogueColumnId } from '../catalogueColumns';
 import { useCatalogueColumns } from '../preferences';
 
@@ -97,17 +98,20 @@ export interface CatalogueTarget {
   issue?: string;
   view?: CatalogueView;
   state?: string;
+  quality?: string;
 }
 
 export function CataloguePage({
   initialIssue = '',
   initialView = 'observed',
   initialState = '',
+  initialQuality = '',
   onOpenMetadata,
 }: {
   initialIssue?: string;
   initialView?: CatalogueView;
   initialState?: string;
+  initialQuality?: string;
   onOpenMetadata?: (fileId: string) => void;
 }) {
   const [view, setView] = useState('files');
@@ -120,6 +124,7 @@ export function CataloguePage({
   const [album, setAlbum] = useState<BrowseGroup | null>(null);
   const [format, setFormat] = useState('');
   const [codec, setCodec] = useState('');
+  const [quality, setQuality] = useState(initialQuality);
   const [page, setPage] = useState(1);
   const sorting = useTableSort({ initial: 'path', onSortChange: () => setPage(1) });
   const { sort, descending } = sorting;
@@ -139,6 +144,7 @@ export function CataloguePage({
   const direction: 'asc' | 'desc' = descending ? 'desc' : 'asc';
   const scope: CatalogueFilter = {
     search, issue, format, codec, ...groupFilter,
+    ...(quality ? { quality } : {}),
     ...(state ? { state } : {}),
     ...(projected ? { view: showing } : {}),
   };
@@ -191,13 +197,14 @@ export function CataloguePage({
 
   const failure = error ?? browse.error;
 
-  const filtered = !!(search || issue || format || codec || group || state);
+  const filtered = !!(search || issue || format || codec || quality || group || state);
   // Filters only. Sorting, the view and the frozen selection are deliberately left alone.
   const resetFilters = () => {
     setSearch('');
     setIssue('');
     setFormat('');
     setCodec('');
+    setQuality('');
     setArtist(null);
     setAlbum(null);
     setState('');
@@ -329,6 +336,19 @@ export function CataloguePage({
             w={170}
             allowDeselect={false}
           />
+          <Select
+            label="Audio signs"
+            disabled={view !== 'files'}
+            data={SIGN_FILTER_OPTIONS}
+            value={quality}
+            onChange={(value) => {
+              setQuality(value ?? '');
+              setPage(1);
+            }}
+            w={270}
+            maw="100%"
+            allowDeselect={false}
+          />
           <ResetFiltersButton filtered={filtered} onReset={resetFilters} />
           <Select
             label="Sort by"
@@ -452,6 +472,7 @@ export function CataloguePage({
             <Text size="sm" c="dimmed">
               {data.total.toLocaleString()} file{data.total === 1 ? '' : 's'}
               {issue ? ` matching “${ISSUE_OPTIONS.find((o) => o.value === issue)?.label ?? issue}”` : ''}
+              {quality ? ` matching “${signFilterLabel(quality)}”` : ''}
               {group ? ` in “${group.label}”` : ''}
               {projected ? ` (projected: ${VIEW_LABEL[showing].toLowerCase()})` : ''}
             </Text>

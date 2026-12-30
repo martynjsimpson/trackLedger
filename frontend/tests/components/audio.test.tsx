@@ -28,7 +28,12 @@ it('names all 24 keys in Camelot and Open Key', () => {
   expect(minor.map((key) => notationOf(key, 'open_key'))).toEqual(round(1, 'm'));
 });
 
+const none = { sign: 0, none: 0, unknown: 0, failed: 0, unavailable: 0, not_checked: 0, total: 0 };
+
 const summary: AudioSummary = {
+  quality: {
+    available: true, detail: null, to_check: 0, seconds: null, clipping: none, transcode: none,
+  },
   programs: { tempo: { available: true, detail: null }, key: { available: true, detail: null } },
   counts: { not_measured: 3, clear: 0, check: 2, unknown: 0, failed: 0, unavailable: 0 },
   to_measure: 3,
@@ -71,7 +76,30 @@ it.each([
   });
   renderWithProviders(<Audio onOpen={() => undefined} />);
 
-  expect(await screen.findByText(words)).toBeTruthy();
+  // Both sections show the one job.
+  expect(await screen.findAllByText(words)).toHaveLength(2);
+});
+
+it('checks for signs alone, or with tempo and key in the same run', async () => {
+  const net = mockFetch({
+    [`${API}/audio/summary`]: () =>
+      json({ ...summary, quality: { ...summary.quality, to_check: 5 } }),
+    [`${API}/audio/tracks`]: () => json({ total: 0, page: 1, pages: 0, files: [] }),
+    [`${API}/audio/measurements`]: () => json({ job_id: 'j1' }, 202),
+  });
+  renderWithProviders(<Audio onOpen={() => undefined} />);
+  const posted = () =>
+    net.requests
+      .filter((r) => r.method === 'POST')
+      .map((r) => (JSON.parse(r.body ?? 'null') as { what: string }).what);
+
+  const check = await screen.findByRole('button', { name: 'Check 5 files' });
+  fireEvent.click(check);
+  await waitFor(() => expect(posted()).toEqual(['all']));
+  fireEvent.click(screen.getByRole('checkbox'));
+  await waitFor(() => expect((check as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(check);
+  await waitFor(() => expect(posted()).toEqual(['all', 'quality']));
 });
 
 const reading = (more: Partial<Reading>): Reading => ({

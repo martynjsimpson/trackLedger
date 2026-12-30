@@ -2,6 +2,7 @@ import { Alert, Badge, Button, Card, Code, Group, Loader, Progress, SimpleGrid, 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, isTerminal, type Distribution, type ScanSummary, type WorkspaceTarget } from '../api';
 import { MetricCard } from '../components/MetricCard';
+import { SignsToCheck } from '../components/SignsToCheck';
 import { WorkspaceSummary } from '../components/WorkspaceSummary';
 
 /**
@@ -219,6 +220,12 @@ export function OverviewPage({
             ))}
         </SimpleGrid>
       </Stack>
+
+      {data.library && (
+        <SignsToCheck
+          onOpen={(quality) => onOpen?.({ page: 'catalogue', filters: { quality } })}
+        />
+      )}
 
       <Stack gap="xs">
         <Text size="sm" fw={600} c="dimmed" tt="uppercase">

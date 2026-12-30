@@ -14,6 +14,8 @@ import {
 } from '../api';
 import { readJobHandle, saveJobHandle } from '../jobHandles';
 import { GroupDetailDrawer } from '../components/GroupDetailDrawer';
+import { QualityShort } from '../components/Quality';
+import { SIGNS_DO_NOT_CHOOSE } from '../components/qualityText';
 
 /**
  * The duplicate review workspace.
@@ -454,6 +456,11 @@ export function DuplicatesPage({ initial = {} }: { initial?: DuplicatesTarget })
               Nothing matches this filter.
             </Alert>
           )}
+          {pairs.data?.pairs.some((pair) => pair.a?.quality || pair.b?.quality) && (
+            <Text size="xs" c="dimmed">
+              {SIGNS_DO_NOT_CHOOSE}
+            </Text>
+          )}
           {pairs.data?.pairs.map((pair) => (
             <PairCard key={pair.id} pair={pair} previews={previews.data} previewError={previews.isError} onReviewed={refresh} onOpenGroup={setOpenGroup} />
           ))}
@@ -882,6 +889,7 @@ function PairCard({
                         ).padStart(2, '0')}`
                       : ''}
                   </Text>
+                  {side.quality && <QualityShort quality={side.quality} />}
                 </Stack>
               </Card>
             ) : (

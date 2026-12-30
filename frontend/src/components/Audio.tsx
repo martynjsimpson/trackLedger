@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Alert, Button, Card, Group, Loader, NativeSelect, Pagination, Progress, SimpleGrid, Stack, Table,
+  Alert, Button, Card, Checkbox, Group, Loader, NativeSelect, Pagination, Progress, SimpleGrid, Stack, Table,
   Text, TextInput, Title, UnstyledButton,
 } from '@mantine/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -13,10 +13,16 @@ import { useKeyWords } from './keyText';
 import { isMeasured, MEASURE_STATE_LABEL, tempoWords } from './measuredText';
 import { MetricCard } from './MetricCard';
 import { aboutTime } from './metadataText';
+import { useAudioSummary } from './useAudioSummary';
 
 /** Everything measured from the audio. Each kind of measurement is one section. */
 export function Audio({ onOpen }: { onOpen: (fileId: string) => void }) {
-  return <TempoAndKey onOpen={onOpen} />;
+  return (
+    <Stack gap="xl">
+      <TempoAndKey onOpen={onOpen} />
+      <PoorAudio />
+    </Stack>
+  );
 }
 
 const STATES = Object.keys(MEASURE_STATE_LABEL) as MeasureState[];
@@ -37,20 +43,22 @@ const tracks = (count: number) => `${count.toLocaleString()} ${count === 1 ? 'tr
 
 function TempoAndKey({ onOpen }: { onOpen: (fileId: string) => void }) {
   const client = useQueryClient();
-  const summary = useQuery({
-    queryKey: ['audio-summary'],
-    queryFn: api.audioSummary,
-    refetchInterval: (query) => (query.state.data?.job ? 2000 : false),
-  });
+  const summary = useAudioSummary();
   const data = summary.data;
 
   // The list and an open track follow the counts and the job's progress.
-  const changed = data && JSON.stringify([data.counts, data.job?.job_id, data.job?.current]);
+  const changed =
+    data && JSON.stringify([data.counts, data.quality, data.job?.job_id, data.job?.current]);
   const seen = useRef(changed);
   useEffect(() => {
     if (seen.current !== undefined && seen.current !== changed) {
       void client.invalidateQueries({ queryKey: ['audio-tracks'] });
       void client.invalidateQueries({ queryKey: ['metadata-file'] });
+      // Where the signs of poor audio are shown.
+      void client.invalidateQueries({ queryKey: ['files'] });
+      void client.invalidateQueries({ queryKey: ['file'] });
+      void client.invalidateQueries({ queryKey: ['duplicate-group'] });
+      void client.invalidateQueries({ queryKey: ['duplicate-pairs'] });
     }
     seen.current = changed;
   }, [changed, client]);
@@ -201,6 +209,7 @@ function Running({ job }: { job: NonNullable<AudioSummary['job']> }) {
     onSettled: () => client.invalidateQueries({ queryKey: ['audio-summary'] }),
   });
   const { current, total } = job;
+  const doing = job.what === 'quality' ? 'Checking' : 'Measuring';
   const stopping = job.state === 'cancel_requested';
   return (
     <Card withBorder radius="md" padding="md">
@@ -209,7 +218,7 @@ function Running({ job }: { job: NonNullable<AudioSummary['job']> }) {
           <Stack gap={0}>
             {total !== null && total > 0 && (
               <Text size="sm">
-                Measuring: {(current ?? 0).toLocaleString()} of {total.toLocaleString()}
+                {doing}: {(current ?? 0).toLocaleString()} of {total.toLocaleString()}
               </Text>
             )}
             {job.stage === GAVE_WAY ? (
@@ -229,7 +238,7 @@ function Running({ job }: { job: NonNullable<AudioSummary['job']> }) {
           </Button>
         </Group>
         <Progress
-          aria-label="Measuring progress"
+          aria-label={`${doing} progress`}
           value={total ? Math.min(100, (100 * (current ?? 0)) / total) : 100}
           animated={!total}
         />
@@ -349,6 +358,99 @@ function Tracks({
             </Group>
           )}
         </>
+      )}
+    </Stack>
+  );
+}
+
+const files = (count: number) => `${count.toLocaleString()} ${count === 1 ? 'file' : 'files'}`;
+
+/** The second kind of measuring. One job does both, so a running one shows here too. */
+function PoorAudio() {
+  const client = useQueryClient();
+  const { data } = useAudioSummary();
+  const start = useMutation({
+    mutationFn: api.measureAudio,
+    onSettled: () => client.invalidateQueries({ queryKey: ['audio-summary'] }),
+  });
+  const [together, setTogether] = useState(true);
+
+  // A failure to load is reported once, by the section above.
+  if (!data) return null;
+  const { quality, job } = data;
+  const waiting = quality.to_check;
+  // Clipping is checked on every file, so its failures are the files that failed.
+  const failed = quality.clipping.failed;
+  const bothWaiting = waiting > 0 && data.to_measure > 0 && data.programs.tempo.available;
+  const both = bothWaiting && together;
+  // Doing both together takes no longer than doing one after the other.
+  const seconds =
+    both && quality.seconds !== null && data.seconds !== null
+      ? quality.seconds + data.seconds
+      : quality.seconds;
+
+  return (
+    <Stack gap="md" component="section" aria-label="Signs of poor audio">
+      <Title order={3}>Signs of poor audio</Title>
+      <Text size="sm">
+        TrackLedger can look for sound that has been cut off, and for lossless files that may have
+        been made from an MP3 or AAC. These are signs to check, not facts. They never change which
+        copy is suggested.
+      </Text>
+      {!quality.available && <Alert color="yellow">{quality.detail}</Alert>}
+      {start.error && <Alert color="red">{start.error.message}</Alert>}
+      {job ? (
+        <Running job={job} />
+      ) : (
+        (waiting > 0 || failed > 0) && (
+          <Stack gap="xs" align="flex-start">
+            {waiting > 0 && (
+              <>
+                <Text size="sm">
+                  {waiting === 1
+                    ? '1 file has not been checked.'
+                    : `${waiting.toLocaleString()} files have not been checked.`}
+                </Text>
+                <Text size="sm">
+                  {seconds === null
+                    ? 'Expect a few seconds for each file. A better estimate appears once 20 have been checked.'
+                    : `This should take ${aboutTime(seconds)}.`}
+                </Text>
+              </>
+            )}
+            {bothWaiting && (
+              <Checkbox
+                checked={together}
+                onChange={(event) => setTogether(event.currentTarget.checked)}
+                label={`Also work out the tempo and key of ${tracks(data.to_measure)}. Doing both together is quicker.`}
+              />
+            )}
+            <Text size="sm">
+              You can stop at any time and carry on later. Scans and other work go first.
+            </Text>
+            <Group gap="xs">
+              {waiting > 0 && (
+                <Button
+                  disabled={!quality.available || start.isPending}
+                  onClick={() =>
+                    start.mutate({ what: both ? 'all' : 'quality', retry_failed: false })
+                  }
+                >
+                  Check {files(waiting)}
+                </Button>
+              )}
+              {failed > 0 && (
+                <Button
+                  variant="default"
+                  disabled={!quality.available || start.isPending}
+                  onClick={() => start.mutate({ what: 'quality', retry_failed: true })}
+                >
+                  Try {failed.toLocaleString()} failed {failed === 1 ? 'file' : 'files'} again
+                </Button>
+              )}
+            </Group>
+          </Stack>
+        )
       )}
     </Stack>
   );

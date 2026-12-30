@@ -1,3 +1,4 @@
+import { QualityWords } from './Quality';
 import { FileControls } from '../components/FileControls';
 import { Alert, Badge, Code, Drawer, Group, Image, Loader, Stack, Table, Text, Title } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
@@ -176,6 +177,12 @@ export function FileDetailDrawer({
               </Alert>
             )}
           </Section>
+
+          {data.quality && (
+            <Section title="Signs to check">
+              <QualityWords quality={data.quality} />
+            </Section>
+          )}
 
           <Section title={`Native metadata (${String(data.raw_frames.length)})`}>
             <Text size="xs" c="dimmed" mb="xs">
