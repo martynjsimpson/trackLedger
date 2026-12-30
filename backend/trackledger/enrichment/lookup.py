@@ -46,7 +46,7 @@ if TYPE_CHECKING:
         SoundProvider,
     )
 
-__all__ = ["held_releases", "run_lookup"]
+__all__ = ["held_releases", "make_gates", "run_lookup"]
 
 #: Files read at once. Reading the approved state costs seconds on a large library.
 _BATCH: Final = 500
@@ -129,6 +129,41 @@ class _Run:
         self.progress()
 
 
+def make_gates(
+    factory: sessionmaker[Session],
+    settings: Settings,
+    provider: Provider,
+    sound_provider: SoundProvider | None,
+    *,
+    should_stop: Callable[[], bool],
+    checkpoint: Callable[..., None],
+) -> tuple[Gate, sound.Listener | None]:
+    """The gate to ask ``provider`` through, and what listens for it where it can."""
+    gate = Gate(
+        provider,
+        factory,
+        cache_days=settings.metadata_cache_days,
+        empty_cache_days=settings.metadata_empty_cache_days,
+        should_stop=should_stop,
+        checkpoint=checkpoint,
+        busy=lambda waiting: checkpoint(stage=_BUSY_STAGE if waiting else _STAGE),
+    )
+    if sound_provider is None:
+        return gate, None
+    listening = Gate(
+        sound_provider,
+        factory,
+        cache_days=settings.metadata_cache_days,
+        empty_cache_days=settings.metadata_empty_cache_days,
+        should_stop=should_stop,
+        checkpoint=checkpoint,
+        busy=lambda waiting: checkpoint(stage=_SOUND_BUSY_STAGE if waiting else _STAGE),
+        interval=acoustid.INTERVAL,
+        busy_budget=acoustid.BUSY_BUDGET_SECONDS,
+    )
+    return gate, sound.Listener(factory, sound_provider, listening)
+
+
 def run_lookup(
     factory: sessionmaker[Session],
     settings: Settings,
@@ -153,32 +188,14 @@ def run_lookup(
         JobAborted: If asked to stop. What is finished stays finished.
         JobFailed: If the provider cannot go on serving the run.
     """
-    gate = Gate(
-        provider,
+    gate, listener = make_gates(
         factory,
-        cache_days=settings.metadata_cache_days,
-        empty_cache_days=settings.metadata_empty_cache_days,
+        settings,
+        provider,
+        sound_provider,
         should_stop=should_stop,
         checkpoint=checkpoint,
-        busy=lambda waiting: checkpoint(stage=_BUSY_STAGE if waiting else _STAGE),
     )
-    listener = None
-    if sound_provider is not None:
-        listener = sound.Listener(
-            factory,
-            sound_provider,
-            Gate(
-                sound_provider,
-                factory,
-                cache_days=settings.metadata_cache_days,
-                empty_cache_days=settings.metadata_empty_cache_days,
-                should_stop=should_stop,
-                checkpoint=checkpoint,
-                busy=lambda waiting: checkpoint(stage=_SOUND_BUSY_STAGE if waiting else _STAGE),
-                interval=acoustid.INTERVAL,
-                busy_budget=acoustid.BUSY_BUDGET_SECONDS,
-            ),
-        )
     mine = (MetadataLookupItem.library_id == library_id, MetadataLookupItem.run_id == run_id)
     remaining = 0
     if question != "manual":

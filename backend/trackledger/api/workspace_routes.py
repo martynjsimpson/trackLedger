@@ -77,9 +77,7 @@ _NOT_ANALYSED: Final = {
     "simulation": "No simulation has been run yet.",
 }
 
-_NOT_AVAILABLE: Final = (
-    "This release does not find artwork, measure tempo or key, or carry out changes."
-)
+_NOT_AVAILABLE: Final = "This release does not measure tempo or key, or carry out changes."
 
 #: ``(state, stage, label)`` for the figures about moves.
 _MOVE_FIGURES: Final = (

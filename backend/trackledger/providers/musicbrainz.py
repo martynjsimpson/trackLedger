@@ -7,8 +7,6 @@ from __future__ import annotations
 
 import http.client
 import json
-from datetime import UTC, datetime
-from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import urlencode
 from uuid import UUID
@@ -20,8 +18,6 @@ from trackledger.providers.contract import Outcome, Recording, Reply
 __all__ = ["MusicBrainz", "recording_url", "release_url"]
 
 _HOST = "musicbrainz.org"
-#: Seconds. A longer wait than a day is not one to store.
-_MAX_RETRY_AFTER = 86_400.0
 _PROJECT_URL = "https://github.com/martynjsimpson/trackLedger"
 
 
@@ -102,7 +98,7 @@ def _reply(raw: transport.RawReply, request: str) -> Reply:
         case 404:
             return Reply(Outcome.NO_MATCH, detail=detail)
         case 429 | 503:
-            return Reply(Outcome.THROTTLED, retry_after=_retry_after(raw), detail=detail)
+            return Reply(Outcome.THROTTLED, retry_after=transport.retry_after(raw), detail=detail)
         case 401 | 403:
             return Reply(Outcome.AUTHENTICATION, detail=detail)
         case status if status >= 500:
@@ -145,19 +141,6 @@ def _track_list(document: dict[str, Any]) -> dict[str, Any]:
         for track in medium.get("tracks") or []
     ]
     return {"id": release_id, "tracks": tracks}
-
-
-def _retry_after(raw: transport.RawReply) -> float | None:
-    value = (raw.retry_after or "").strip()
-    if value.isascii() and value.isdigit():
-        # Not int(): a header of any length must stay a number.
-        seconds = float(value)
-    else:
-        try:
-            seconds = (parsedate_to_datetime(value) - datetime.now(UTC)).total_seconds()
-        except (ValueError, TypeError, OverflowError):
-            return None
-    return min(max(0.0, seconds), _MAX_RETRY_AFTER)
 
 
 def _text(value: Any) -> str | None:

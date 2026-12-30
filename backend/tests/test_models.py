@@ -103,6 +103,8 @@ EXPECTED_TABLES = {
     "artist_mapping",
     # 0.5.8: what a planned move rests on (ADR-0094).
     "action_move",
+    # 0.6.0: the cover found for a release (ADR-0099).
+    "release_cover",
 }
 
 

@@ -597,6 +597,8 @@ class _Metadata:
         self.locked: frozenset[str] = frozenset() if answers is None else answers.locked
         self.kept: frozenset[str] = frozenset() if answers is None else answers.kept
         self.answers = answers
+        #: While a cover answer counts, the only image a copy may offer.
+        self.covering = None if answers is None else answers.covering
         self.group = group
         self.keeper = keeper
         self.why = why
@@ -627,7 +629,13 @@ class _Metadata:
         overruled = {
             (s.field, s.proposed)
             for s, _donor in self.accepted
-            if s.field in self.locked or self.typed.get(s.field, s.proposed) != s.proposed
+            if s.field in self.locked
+            or self.typed.get(s.field, s.proposed) != s.proposed
+            or (
+                s.field == ARTWORK
+                and self.covering is not None
+                and self.covering.asset_sha256 != s.asset_sha256
+            )
         }
         self.accepted = [
             (s, donor) for s, donor in self.accepted if (s.field, s.proposed) not in overruled
@@ -934,6 +942,12 @@ class _Metadata:
                 for image in donor.artwork:
                     if not self._declined(ARTWORK, image.sha256):
                         holders.setdefault(image.sha256, []).append(donor)
+            if self.covering is not None:
+                holders = {
+                    sha: donors
+                    for sha, donors in holders.items()
+                    if sha == self.covering.asset_sha256
+                }
             if holders:
                 best = min(
                     (a for donor in self.donors for a in donor.artwork if a.sha256 in holders),
@@ -945,6 +959,11 @@ class _Metadata:
                     ),
                 )
                 accepted = {best.sha256: holders[best.sha256]}
+        if self.covering is not None:
+            # Keeping or removing names no image, so none is left.
+            accepted = {
+                sha: donors for sha, donors in accepted.items() if sha == self.covering.asset_sha256
+            }
         return [
             self._draft(
                 ActionType.SET_ARTWORK,

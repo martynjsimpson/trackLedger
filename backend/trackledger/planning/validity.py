@@ -264,6 +264,20 @@ def _answer_changes(library_id: UUID) -> Any:
     )
 
 
+def _cover_changes(library_id: UUID) -> Any:
+    """``(file_id, changed_at)``: the latest answer about each file's cover.
+
+    Only the file's own artwork proposals depend on it.
+    """
+    stamp = func.greatest(MetadataDecision.decided_at, MetadataDecision.revoked_at)
+    return (
+        select(MetadataDecision.file_id, func.max(stamp).label("changed_at"))
+        .where(MetadataDecision.library_id == library_id, MetadataDecision.kind == "cover")
+        .group_by(MetadataDecision.file_id)
+        .cte()
+    )
+
+
 def _unaccepted(library_id: UUID, scope: list[Any]) -> Any:
     """Proposals resting on a match or release that is no longer the file's (ADR-0080)."""
     match_of, release_of = Action.evidence["match"], Action.evidence["match"]["release"]
@@ -819,6 +833,7 @@ def validity(library_id: UUID, action_ids: Any | None = None) -> Subquery:
     present = FileState.PRESENT.value
     copies = _copies(library_id, scope, changes)
     answers = _answer_changes(library_id)
+    covers = _cover_changes(library_id)
     renamed = _renamed_since(library_id, scope)
     unaccepted = _unaccepted(library_id, scope)
     moves = _moves(library_id, scope)
@@ -872,6 +887,7 @@ def validity(library_id: UUID, action_ids: Any | None = None) -> Subquery:
                 counterpart_change.c.changed_at > SimulationRun.started_at,
                 copies.c.decided,
                 answers.c.changed_at > SimulationRun.started_at,
+                covers.c.changed_at > SimulationRun.started_at,
                 renamed.c.action_id.is_not(None),
                 unaccepted.c.action_id.is_not(None),
             ),
@@ -898,6 +914,13 @@ def validity(library_id: UUID, action_ids: Any | None = None) -> Subquery:
             and_(
                 answers.c.file_id == Action.target_file_id,
                 Action.type == ActionType.SET_TAG_FIELDS.value,
+            ),
+        )
+        .outerjoin(
+            covers,
+            and_(
+                covers.c.file_id == Action.target_file_id,
+                Action.type == ActionType.SET_ARTWORK.value,
             ),
         )
         .outerjoin(

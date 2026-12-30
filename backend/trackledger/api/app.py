@@ -592,7 +592,7 @@ def _install_routes(
 
         if job.kind == JobKind.METADATA_LOOKUP:
             library_id = uuid.UUID(job.payload["library_id"])
-            refusal = lookup_refusal(session, library_id)
+            refusal = lookup_refusal(session, library_id, job.payload.get("question", "recording"))
             if replaced(session, library_id, job.id):
                 refusal = ("lookup_replaced", REPLACED)
             if refusal is not None:

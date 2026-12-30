@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, Final
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -174,7 +174,10 @@ def _projected(changed: Any, *, normalised: bool) -> Columns:
         title_normalised=form("title_normalised"),
         album_normalised=form("album_normalised"),
         no_tags=and_(OBSERVED.no_tags, *(changed.c[name].is_(None) for name in TAG_FIELDS)),
-        no_artwork=and_(OBSERVED.no_artwork, changed.c.artwork.is_(None)),
+        no_artwork=or_(
+            changed.c.artwork_removed.is_(True),
+            and_(OBSERVED.no_artwork, changed.c.artwork.is_(None)),
+        ),
     )
 
 
@@ -211,10 +214,7 @@ def _issue_filters(columns: Columns) -> dict[str, Any]:
         "no_bitrate": _audio_only(FileRevision.bitrate_bps.is_(None)),
         # Scoped to MP3, and to a bitrate that was actually measured. See IS_MP3.
         "low_bitrate": _audio_only(and_(IS_MP3, FileRevision.bitrate_bps < 192_000)),
-        # Embedded artwork only. Whether artwork *should* be retrieved from
-        # elsewhere is release 0.6; whether the file carries any is something this
-        # release genuinely reads, for all three formats, so it is measured rather
-        # than deferred.
+        # Embedded artwork only: what the file carries, for all three formats.
         "no_artwork": _audio_only(columns.no_artwork),
         # Not issues: destinations. The Overview links here so these files have
         # somewhere to live other than everyone else's totals.
@@ -1178,7 +1178,7 @@ def overview(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
         (
             "no_artwork",
             "No embedded artwork",
-            "Measured across MP3, FLAC and M4A. Retrieving artwork arrives in release 0.6.",
+            "Measured across MP3, FLAC and M4A.",
         ),
     ):
         measured(key, label, ISSUE_FILTERS[key], detail=detail)
@@ -1195,7 +1195,7 @@ def overview(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
     # simply not been examined.
     # `missing_artwork` is deliberately absent: embedded artwork coverage is
     # measured above, for every supported format, because this release genuinely
-    # reads it. What 0.6 adds is *retrieving* artwork that is not there.
+    # reads it.
     for key, label, release in (("missing_bpm_key", "Missing BPM or key", "0.6"),):
         metrics.append(
             MetricState(
@@ -1577,6 +1577,12 @@ def _count_audio(session: Session, predicate: Any) -> int:
     return int(session.execute(query.where(IS_AUDIO).where(predicate)).scalar_one())
 
 
+#: What is served as a picture; anything else is only downloaded.
+_PICTURE_TYPES: Final = frozenset(
+    {"image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp"}
+)
+
+
 @catalogue_router.get("/catalogue/artwork/{sha256}")
 def get_artwork(
     sha256: str, session: SessionDep, _owner: OwnerDep, thumbnail: bool = True
@@ -1608,12 +1614,16 @@ def get_artwork(
     if not path.is_relative_to(root) or not path.is_file():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset file missing.")
 
-    media_type = "image/webp" if key.endswith(".webp") else (asset.mime_type or "image/jpeg")
-    return Response(
-        content=path.read_bytes(),
-        media_type=media_type,
-        headers={"Cache-Control": "private, max-age=86400"},
-    )
+    headers = {"Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff"}
+    media_type = "image/webp"
+    if not key.endswith(".webp"):
+        # A file declares this itself, so it could claim to be HTML or SVG.
+        declared = (asset.mime_type or "").strip().lower()
+        media_type = "image/jpeg" if declared == "image/jpg" else declared
+        if media_type not in _PICTURE_TYPES:
+            media_type = "application/octet-stream"
+            headers["Content-Disposition"] = "attachment"
+    return Response(content=path.read_bytes(), media_type=media_type, headers=headers)
 
 
 class ScanRequest(BaseModel):

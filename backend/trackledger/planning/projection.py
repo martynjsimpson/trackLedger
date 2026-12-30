@@ -203,7 +203,8 @@ def applying_once(session: Session, library_id: UUID) -> CTE:
 
 
 def overlay(applied: CTE, view: View, *, normalised: bool = False) -> CTE:
-    """One row per changed file: ``file_id``, ``removed``, ``artwork`` and each tag field.
+    """One row per changed file: ``file_id``, ``removed``, ``artwork``, ``artwork_removed``
+    (no picture is left) and each tag field.
 
     ``normalised`` adds ``artist_normalised``, ``title_normalised`` and
     ``album_normalised``. At most one applying proposal touches a field of a
@@ -217,6 +218,9 @@ def overlay(applied: CTE, view: View, *, normalised: bool = False) -> CTE:
             applied.c.target_file_id.label("file_id"),
             func.bool_or(applied.c.type == ActionType.QUARANTINE_FILE.value).label("removed"),
             func.max(after).filter(name == "artwork").label("artwork"),
+            func.bool_or(
+                and_(name == "artwork", after.is_(None), change.c.value.op("->>")("others") == "0")
+            ).label("artwork_removed"),
             *(func.max(after).filter(name == field).label(field) for field in TAG_FIELDS),
         )
         .select_from(applied)

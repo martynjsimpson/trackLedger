@@ -122,7 +122,9 @@ class Gate:
         busy: Callable[[bool], None] = lambda _waiting: None,
         interval: float | None = None,
         busy_budget: float | None = None,
+        max_tries: int = _MAX_TRIES,
     ) -> None:
+        self._max_tries = max_tries
         self._interval = interval
         self._busy_budget = busy_budget
         self._provider = provider
@@ -199,6 +201,15 @@ class Gate:
         cached = self._cached(request)
         if cached is not None:
             return cached
+        reply = self.send(request)
+        return self._store(request, reply) if reply.outcome in self._days else reply
+
+    def send(self, request: str) -> Reply:
+        """:meth:`ask` without the cache: always a request, and nothing is kept.
+
+        For answers the caller keeps itself. It must call :meth:`clear_refusal`
+        after one that was found or had no match.
+        """
         self._ensure_throttle()
         # Busy answers and failures are counted, and their time budgeted, apart.
         tries = {Outcome.THROTTLED: 0, Outcome.TRANSIENT: 0}
@@ -219,9 +230,7 @@ class Gate:
             if not throttled and self._turned_away:
                 self._turned_away = False
                 self._busy(False)
-            if reply.outcome in self._days:
-                return self._store(request, reply)
-            if reply.outcome is Outcome.PERMANENT:
+            if reply.outcome in self._days or reply.outcome is Outcome.PERMANENT:
                 return reply
             if reply.outcome is Outcome.AUTHENTICATION:
                 self._refused(reply.detail)
@@ -254,7 +263,7 @@ class Gate:
                 if not self._turned_away:
                     self._turned_away = True
                     self._busy(True)
-            elif tries[kind] >= _MAX_TRIES or spent[kind] + delay > _BUDGET_SECONDS:
+            elif tries[kind] >= self._max_tries or spent[kind] + delay > _BUDGET_SECONDS:
                 raise ProviderUnavailable(reply.detail)
 
     def _claim(self) -> tuple[HTTPConnection | None, Reply | None]:

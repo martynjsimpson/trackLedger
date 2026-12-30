@@ -40,6 +40,7 @@ __all__ = [
     "ProviderCache",
     "ProviderConsent",
     "ProviderThrottle",
+    "ReleaseCover",
 ]
 
 
@@ -225,12 +226,48 @@ class MetadataAlbum(Base):
     judged_at: Mapped[datetime] = mapped_column(nullable=False, server_default=text("now()"))
 
 
+class ReleaseCover(Base):
+    """The front cover a provider gave for one release, or why there is none (ADR-0099)."""
+
+    __tablename__ = "release_cover"
+    __table_args__ = (
+        CheckConstraint("outcome IN ('failed', 'found', 'not_found')", name="outcome_is_known"),
+        CheckConstraint("(outcome = 'found') = (asset_sha256 IS NOT NULL)", name="found_has_image"),
+        CheckConstraint("(outcome = 'failed') = (reason IS NOT NULL)", name="failed_has_reason"),
+        CheckConstraint(
+            "(outcome = 'not_found') = (expires_at IS NOT NULL)", name="not_found_expires"
+        ),
+        Index("ix_release_cover_asset_sha256", "asset_sha256"),
+        {"comment": "The front cover a provider gave for one release, or why there is none."},
+    )
+
+    provider: Mapped[str] = mapped_column(String(32), primary_key=True)
+    release_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    outcome: Mapped[str] = mapped_column(String(16), nullable=False)
+    reason: Mapped[str | None] = mapped_column(String(32))
+    asset_sha256: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("asset.sha256", ondelete="RESTRICT")
+    )
+    fetched_at: Mapped[datetime] = mapped_column(nullable=False, server_default=text("now()"))
+    expires_at: Mapped[datetime | None] = mapped_column()
+
+
 class MetadataDecision(Base):
     """One answer the owner gave about a file; revoked, never deleted (ADR-0059)."""
 
     __tablename__ = "metadata_decision"
     __table_args__ = (
-        CheckConstraint("kind IN ('album', 'field', 'match', 'reject')", name="kind_is_known"),
+        CheckConstraint(
+            "kind IN ('album', 'cover', 'field', 'match', 'reject')", name="kind_is_known"
+        ),
+        CheckConstraint(
+            "CASE WHEN kind = 'cover' THEN value IS NULL "
+            "AND (asset_sha256 IS NULL) = (release_id IS NULL) "
+            "AND (asset_sha256 IS NULL) = (recording_id IS NULL) "
+            "AND NOT (locked AND asset_sha256 IS NOT NULL) "
+            "ELSE asset_sha256 IS NULL END",
+            name="cover_is_one_thing",
+        ),
         CheckConstraint("kind <> 'album' OR recording_id IS NOT NULL", name="album_names_one"),
         CheckConstraint("source IN ('bulk', 'owner')", name="source_is_known"),
         CheckConstraint(
@@ -257,6 +294,11 @@ class MetadataDecision(Base):
         Index("ix_metadata_decision_file_id", "file_id", "decided_at"),
         Index("ix_metadata_decision_revision_id", "revision_id"),
         Index("ix_metadata_decision_preview_id", "preview_id"),
+        Index(
+            "ix_metadata_decision_asset_sha256",
+            "asset_sha256",
+            postgresql_where=text("asset_sha256 IS NOT NULL"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
@@ -276,6 +318,10 @@ class MetadataDecision(Base):
     recording_id: Mapped[UUID | None] = mapped_column(Uuid)
     #: An ``album`` answer without one means "leave the album blank".
     release_id: Mapped[UUID | None] = mapped_column(Uuid)
+    #: The image a ``cover`` answer uses; none keeps or removes what the file has.
+    asset_sha256: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("asset.sha256", ondelete="RESTRICT")
+    )
     locked: Mapped[bool] = mapped_column(nullable=False, server_default=text("false"))
     value: Mapped[str | None] = mapped_column(Text)
     #: An accepted match's chosen ``{field, value, replace}``.
@@ -298,7 +344,7 @@ class MetadataAcceptPreview(Base):
 
     __tablename__ = "metadata_accept_preview"
     __table_args__ = (
-        CheckConstraint("kind IN ('album', 'match')", name="kind_is_known"),
+        CheckConstraint("kind IN ('album', 'cover', 'match')", name="kind_is_known"),
         Index("ix_metadata_accept_preview_expires_at", "expires_at"),
     )
 

@@ -24,8 +24,10 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 
 from trackledger.logging import get_logger
 from trackledger.persistence.catalogue import Asset
@@ -85,19 +87,22 @@ class ArtworkStore:
 
         width, height, thumbnail_key, error = self._make_thumbnail(image)
 
-        asset = Asset(
-            sha256=image.sha256,
-            size_bytes=len(image.data),
-            mime_type=image.mime_type,
-            width=width,
-            height=height,
-            storage_key=storage_key,
-            thumbnail_key=thumbnail_key,
-            thumbnail_error=error,
+        # The scanner and the metadata worker may store the same image at once.
+        session.execute(
+            insert(Asset)
+            .values(
+                sha256=image.sha256,
+                size_bytes=len(image.data),
+                mime_type=image.mime_type,
+                width=width,
+                height=height,
+                storage_key=storage_key,
+                thumbnail_key=thumbnail_key,
+                thumbnail_error=error,
+            )
+            .on_conflict_do_nothing(index_elements=["sha256"])
         )
-        session.add(asset)
-        session.flush()
-        return asset
+        return session.get_one(Asset, image.sha256)
 
     # -- internals ------------------------------------------------------------
 
@@ -107,9 +112,13 @@ class ArtworkStore:
         target.parent.mkdir(parents=True, exist_ok=True)
         if target.exists():
             return True
-        temporary = target.with_suffix(target.suffix + ".partial")
-        temporary.write_bytes(data)
-        temporary.replace(target)
+        # A name of its own, so that two writers never share a half-written file.
+        temporary = target.with_name(f"{target.name}.{uuid4().hex}.partial")
+        try:
+            temporary.write_bytes(data)
+            temporary.replace(target)
+        finally:
+            temporary.unlink(missing_ok=True)
         return True
 
     def _make_thumbnail(
