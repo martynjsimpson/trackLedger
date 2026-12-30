@@ -107,7 +107,12 @@ def conflict_members(
         cast(Action.counterpart_file_id, String).label("counterpart"),
         cast(Action.changes, String).label("changes"),
         Action.changes.label("change_list"),
-    ).where(Action.library_id == library_id, Action.status == ActionStatus.PROPOSED.value)
+    ).where(
+        Action.library_id == library_id,
+        Action.status == ActionStatus.PROPOSED.value,
+        # A move contradicts nothing: what is in its way is a matter of validity.
+        Action.type != ActionType.MOVE_FILE.value,
+    )
     if not with_rejected:
         # NOT EXISTS, not a left join filtered on NULL: the planner reads the latter
         # as leaving one row, and nests loops over the whole library.

@@ -69,6 +69,10 @@ class Facts:
     pairs: int = 0
     lapsed: int = 0
     approved_ready: int = 0
+    #: Moves are counted apart from the figures above (ADR-0095).
+    moves_lapsed: int = 0
+    moves_ready: int = 0
+    moves_approved_ready: int = 0
     #: ``draft``, ``confirmed`` or none, and its size.
     open_batch: str | None = None
     batch_operations: int = 0
@@ -239,8 +243,27 @@ def next_step(facts: Facts) -> NextStep:
             ),
             count,
         )
-    if facts.approved_ready and facts.open_batch is None:
-        count = facts.approved_ready
+    if count := facts.moves_lapsed:
+        return NextStep(
+            "replan_moves",
+            _n(count, "Plan {n} move again", "Plan {n} moves again"),
+            _n(
+                count,
+                "Something it rests on has changed.",
+                "Something they rest on has changed.",
+            ),
+            count,
+            Target("naming"),
+        )
+    if count := facts.moves_ready:
+        return NextStep(
+            "approve_moves",
+            _n(count, "Review {n} planned move", "Review {n} planned moves"),
+            _n(count, "Nothing stands in its way.", "Nothing stands in their way."),
+            count,
+            Target("proposals", {"stage": Stage.READY_TO_APPROVE.value, "type": "move_file"}),
+        )
+    if (count := facts.approved_ready + facts.moves_approved_ready) and facts.open_batch is None:
         return NextStep(
             "batch",
             _n(

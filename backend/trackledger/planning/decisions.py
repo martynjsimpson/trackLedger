@@ -24,6 +24,7 @@ from trackledger.persistence.planning import (
     ActionDependency,
     ActionPolicy,
     ActionStatus,
+    ActionType,
     DecisionPreview,
     DecisionPreviewItem,
     DecisionSource,
@@ -97,6 +98,7 @@ _CONFIDENCE: Final[dict[EvidenceClass, Confidence]] = {
     EvidenceClass.OWNER_TYPED: Confidence.CONFIRMED,
     EvidenceClass.CREDIT_FORMAT: Confidence.RULE_ACCEPTED,
     EvidenceClass.ARTIST_MAPPING: Confidence.CONFIRMED,
+    EvidenceClass.PATH_TEMPLATE: Confidence.RULE_ACCEPTED,
 }
 
 
@@ -261,6 +263,9 @@ def filter_conditions(
 ) -> list[Any]:
     """The filters the list, the groups and a bulk preview share."""
     where: list[Any] = [Action.library_id == library_id]
+    # Moves are listed apart, unless one file's proposals are asked for (ADR-0095).
+    if action_type is None and file_id is None:
+        where.append(Action.type != ActionType.MOVE_FILE.value)
     if action_type is not None:
         where.append(Action.type == action_type)
     if facet is not None:
@@ -377,6 +382,7 @@ def decide(
 
     rejected: list[UUID] = []
     if verdict is Verdict.APPROVED:
+        favour_hash_joins(session)
         checked = validity(library_id, [action_id])
         blocked = session.scalar(select(checked.c.code))
         if blocked is not None:

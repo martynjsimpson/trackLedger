@@ -47,6 +47,7 @@ __all__ = [
     "projected_tags",
     "waiting",
     "waiting_counts",
+    "with_predecessors",
 ]
 
 
@@ -132,9 +133,8 @@ def applying(
     """
     action_ids = None
     scope = None
-    if file_ids is None:
-        favour_hash_joins(session)
-    else:
+    favour_hash_joins(session)
+    if file_ids is not None:
         scope = list(file_ids)
         # A list: a subquery as validity's scope plans as nested loops over everything.
         action_ids = list(session.scalars(_scoped_ids(library_id, scope)))
@@ -153,7 +153,8 @@ def applying(
             source.c.changes,
             source.c.approved,
         )
-        .where(applies(source, View.ALL_PROPOSED))
+        # A move changes where a file is, not what it holds.
+        .where(applies(source, View.ALL_PROPOSED), source.c.type != ActionType.MOVE_FILE.value)
         .cte()
         .prefix_with("MATERIALIZED")
     )
@@ -290,19 +291,55 @@ def projected_tags(
     return tags
 
 
-def waiting_counts(source: CTE, action_ids: Collection[UUID] | None = None) -> Subquery:
-    """``(action_id, count)``: predecessors not rejected and not in the approved state.
+def with_predecessors(session: Session, action_ids: Collection[UUID]) -> list[UUID]:
+    """Everything the proposals ``action_ids`` wait for, however far back."""
+    before = (
+        select(ActionDependency.predecessor_id)
+        .where(is_one_of(ActionDependency.successor_id, list(action_ids)))
+        .cte(recursive=True)
+    )
+    # Lateral with an offset so each step is an index lookup. PostgreSQL guesses
+    # badly at a recursion's size and would otherwise read every dependency at
+    # every step of a long chain.
+    further = (
+        select(ActionDependency.predecessor_id)
+        .where(ActionDependency.successor_id == before.c.predecessor_id)
+        .offset(0)
+        .lateral()
+    )
+    before = before.union(
+        select(further.c.predecessor_id).select_from(before).join(further, true())
+    )
+    return list(session.scalars(select(before.c.predecessor_id)))
 
-    ``source`` is a :func:`judged` covering at least the predecessors in question.
+
+def waiting_counts(source: CTE, action_ids: Collection[UUID] | None = None) -> Subquery:
+    """``(action_id, count)``: predecessors not rejected and not ready to be carried out.
+
+    One that is in the approved state but itself waits is not ready, since moves
+    wait for each other in chains. ``source`` is a :func:`judged` covering at
+    least every predecessor in question, however far back.
     """
-    statement = (
-        select(ActionDependency.successor_id.label("action_id"), func.count().label("count"))
+    links = (
+        select(
+            ActionDependency.successor_id.label("action_id"),
+            ActionDependency.predecessor_id.label("before"),
+            (~applies(source, View.APPROVED)).label("short"),
+        )
         .join(source, source.c.action_id == ActionDependency.predecessor_id)
-        .where(~source.c.rejected, ~applies(source, View.APPROVED))
-        .group_by(ActionDependency.successor_id)
+        .where(~source.c.rejected)
+        .cte()
+        .prefix_with("MATERIALIZED")
+    )
+    held = select(links.c.action_id).where(links.c.short).cte(recursive=True)
+    held = held.union(select(links.c.action_id).join(held, held.c.action_id == links.c.before))
+    statement = (
+        select(links.c.action_id, func.count().label("count"))
+        .where(or_(links.c.short, links.c.before.in_(select(held.c.action_id))))
+        .group_by(links.c.action_id)
     )
     if action_ids is not None:
-        statement = statement.where(ActionDependency.successor_id.in_(action_ids))
+        statement = statement.where(links.c.action_id.in_(action_ids))
     return statement.subquery()
 
 
@@ -325,16 +362,9 @@ def waiting(library_id: UUID, conflicted: list[UUID]) -> Subquery:
 
 def judged_for_files(session: Session, library_id: UUID, file_ids: list[UUID]) -> CTE:
     """:func:`judged` over proposals targeting ``file_ids`` and their predecessors."""
-    mine = _scoped_ids(library_id, file_ids)
-    ids = list(
-        session.scalars(
-            mine.union(
-                select(ActionDependency.predecessor_id).where(
-                    ActionDependency.successor_id.in_(mine)
-                )
-            )
-        )
-    )
+    favour_hash_joins(session)
+    mine = list(session.scalars(_scoped_ids(library_id, file_ids)))
+    ids = list({*mine, *with_predecessors(session, mine)})
     targets = session.scalars(select(Action.target_file_id).where(Action.id.in_(ids)).distinct())
     neighbourhood = _neighbourhood(session, library_id, list({*file_ids, *targets}))
     conflicted = conflicted_ids(session, library_id, file_ids=neighbourhood)

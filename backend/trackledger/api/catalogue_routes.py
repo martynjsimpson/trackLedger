@@ -54,6 +54,7 @@ from trackledger.persistence.catalogue import (
 from trackledger.persistence.library import resolve_library
 from trackledger.persistence.planning import (
     Action,
+    ActionType,
     SimulationRun,
     SimulationStatus,
 )
@@ -764,11 +765,13 @@ def _metric_predicate(key: str, columns: Columns) -> Any:
 def projection_counts(session: Session, library_id: uuid.UUID) -> Row[Any]:
     """Every projection figure in one statement: each metric in each view, and the totals.
 
+    Moves are counted only by the ``moves`` totals (ADR-0095).
     Call :func:`favour_hash_joins` first.
     """
     source = projection.judged(library_id, conflicted_ids(session, library_id))
-    every = projection.applies(source, View.ALL_PROPOSED)
-    approved = projection.applies(source, View.APPROVED)
+    move = source.c.type == ActionType.MOVE_FILE.value
+    every = and_(~move, projection.applies(source, View.ALL_PROPOSED))
+    approved = and_(~move, projection.applies(source, View.APPROVED))
     applied = (
         select(
             source.c.action_id,
@@ -806,25 +809,34 @@ def projection_counts(session: Session, library_id: uuid.UUID) -> Row[Any]:
 
     waits = projection.waiting_counts(source)
     stale = source.c.code.is_not(None)
-    wanted = ~source.c.rejected
+    wanted = and_(~move, ~source.c.rejected)
+    held_approval = and_(~move, source.c.approved)
     targets = func.count(func.distinct(source.c.target_file_id))
     totals = (
         select(
             func.count().filter(approved).label("approved_applied"),
             targets.filter(approved).label("approved_files"),
-            func.count().filter(source.c.approved, stale).label("needs_revalidation"),
-            func.count().filter(source.c.approved, ~stale, source.c.conflicting).label("contested"),
+            func.count().filter(held_approval, stale).label("needs_revalidation"),
+            func.count().filter(held_approval, ~stale, source.c.conflicting).label("contested"),
             func.count().filter(approved, waits.c.count.is_not(None)).label("waiting"),
             func.count().filter(every).label("all_applied"),
             targets.filter(every).label("all_files"),
             func.count().filter(wanted, stale).label("out_of_date"),
             func.count().filter(wanted, ~stale, source.c.conflicting).label("conflicting"),
-            func.count().filter(source.c.rejected).label("rejected"),
-            func.count()
-            .filter(source.c.approved, source.c.conflicting)
-            .label("approved_conflicting"),
+            func.count().filter(~move, source.c.rejected).label("rejected"),
+            func.count().filter(held_approval, source.c.conflicting).label("approved_conflicting"),
             *(
-                func.count().filter(stage_of(source, waits) == stage.value).label(stage.value)
+                func.count()
+                .filter(~move, stage_of(source, waits) == stage.value)
+                .label(stage.value)
+                for stage in Stage
+            ),
+            func.count().filter(move).label("moves"),
+            func.count().filter(move, ~source.c.rejected, stale).label("moves_out_of_date"),
+            *(
+                func.count()
+                .filter(move, stage_of(source, waits) == stage.value)
+                .label(f"moves_{stage.value}")
                 for stage in Stage
             ),
         )
@@ -902,7 +914,8 @@ def project_file(file_id: uuid.UUID, session: SessionDep, _owner: OwnerDep) -> d
         select(source, Action.target_file_id, waits.c.count.label("waiting"))
         .join(Action, Action.id == source.c.action_id)
         .outerjoin(waits, waits.c.action_id == source.c.action_id)
-        .where(source.c.target_file_id == file.id)
+        # The view compares what files hold, so moves are not part of it (ADR-0095).
+        .where(source.c.target_file_id == file.id, source.c.type != ActionType.MOVE_FILE.value)
         .order_by(source.c.type, source.c.facet, source.c.action_id)
     ).all()
 

@@ -11,31 +11,26 @@ from typing import Annotated, Any, Final, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict
-from sqlalchemy import func, or_, select
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from trackledger.api.admission import admission_lock, busy_operations, pending_job
 from trackledger.api.deps import OwnerDep, SessionDep
-from trackledger.api.planning_routes import current_library, scan_changes
+from trackledger.api.planning_routes import current_library
+from trackledger.jobs import queue
 from trackledger.logging import get_logger
-from trackledger.persistence.analysis import (
-    AnalysisRun,
-    DeclinedValue,
-    InheritanceSuggestion,
-    PairDecision,
-    ReviewDecision,
-)
 from trackledger.persistence.catalogue import Library
+from trackledger.persistence.models import JobKind
 from trackledger.persistence.planning import (
-    ActionDecision,
     PathPreview,
     PathPreviewClash,
     PathPreviewItem,
     PathStatus,
     PolicyKind,
-    SimulationRun,
 )
-from trackledger.planning import naming, previews
+from trackledger.planning import moves, naming, previews
+from trackledger.planning.conflicts import favour_hash_joins
 from trackledger.planning.policies import TemplateChangedError, current_policies, save_template
 from trackledger.planning.rules import default_template, template_rules
 
@@ -44,15 +39,6 @@ __all__ = ["naming_router"]
 _logger = get_logger(__name__)
 
 naming_router = APIRouter(tags=["naming"])
-
-_CHANGES: Final = {
-    "scan": "A scan has changed the library since.",
-    "analysis": "Duplicates have been analysed again since.",
-    "reviews": "You have made decisions about duplicates since.",
-    "approvals": "You have made decisions about proposals since.",
-    "simulation": "A simulation has run since.",
-    "reserved_places": "The quarantine folder or the excluded folders have changed since.",
-}
 
 _Page = Annotated[int, Query(ge=1)]
 
@@ -184,45 +170,6 @@ def put_template(
     return _template_body(session, library)
 
 
-def _changed_since(
-    session: Session, library: Library, preview: PathPreview
-) -> list[dict[str, str]]:
-    library_id, since = library.id, preview.created_at
-
-    def any_row(*conditions: Any) -> bool:
-        return bool(session.scalar(select(select(1).where(*conditions).exists())))
-
-    changed = {
-        "scan": any_row(*scan_changes(library_id, since)),
-        "analysis": any_row(AnalysisRun.library_id == library_id, AnalysisRun.finished_at > since),
-        "reviews": any_row(
-            ReviewDecision.library_id == library_id,
-            or_(ReviewDecision.decided_at > since, ReviewDecision.revoked_at > since),
-        )
-        or any_row(
-            PairDecision.library_id == library_id,
-            or_(PairDecision.decided_at > since, PairDecision.revoked_at > since),
-        )
-        or any_row(
-            InheritanceSuggestion.library_id == library_id,
-            InheritanceSuggestion.decided_at > since,
-        )
-        or any_row(
-            DeclinedValue.library_id == library_id,
-            or_(DeclinedValue.decided_at > since, DeclinedValue.revoked_at > since),
-        ),
-        "approvals": any_row(
-            ActionDecision.library_id == library_id,
-            or_(ActionDecision.decided_at > since, ActionDecision.revoked_at > since),
-        ),
-        "simulation": any_row(
-            SimulationRun.library_id == library_id, SimulationRun.finished_at > since
-        ),
-        "reserved_places": preview.basis["reserved_places"] != previews.reserved_places(library),
-    }
-    return [{"code": code, "message": _CHANGES[code]} for code, now in changed.items() if now]
-
-
 def _preview_body(session: Session, library: Library, preview: PathPreview) -> dict[str, Any]:
     counts, basis = preview.counts, preview.basis
     return {
@@ -244,7 +191,7 @@ def _preview_body(session: Session, library: Library, preview: PathPreview) -> d
                 "approvals_not_counted",
             )
         },
-        "changed_since": _changed_since(session, library, preview),
+        "changed_since": previews.changed_since(session, library, preview),
     }
 
 
@@ -321,12 +268,7 @@ def preview_files(
     if state is not None:
         conditions.append(PathPreviewItem.status == state.value)
     if search:
-        conditions.append(
-            or_(
-                PathPreviewItem.current_path.icontains(search, autoescape=True),
-                PathPreviewItem.projected_path.icontains(search, autoescape=True),
-            )
-        )
+        conditions.append(previews.search_condition(search))
     rows, paging = _page_of(session, PathPreviewItem, conditions, page, page_size)
     return {
         "files": [
@@ -343,12 +285,118 @@ def preview_files(
     }
 
 
+_LEFT_SHOWN: Final = 50
+
+
+class PlanRequest(BaseModel):
+    """What the owner was shown, so that planning acts on exactly that."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    search: str = Field(default="", max_length=256)
+    expected_count: int = Field(ge=0)
+    expected_left: int = Field(ge=0)
+
+
+def _plan_problems(session: Session, library: Library, preview: PathPreview) -> list[str]:
+    """Why planning would be refused now, before anything is counted."""
+    found = []
+    if pending_job(session, library.id, JobKind.MOVE_PLANNING.value):
+        found.append("already_planning")
+    if busy_operations(session, library.id):
+        found.append("library_busy")
+    return found + moves.problems(session, library, preview)
+
+
+@naming_router.get("/naming/previews/{preview_id}/plan")
+def check_plan(
+    preview_id: uuid.UUID,
+    session: SessionDep,
+    _owner: OwnerDep,
+    search: Annotated[str, Query(max_length=256)] = "",
+) -> dict[str, Any]:
+    """What planning the matched tracks would do. Writes nothing."""
+    library, preview = _preview(session, preview_id)
+    favour_hash_joins(session)
+    found = _plan_problems(session, library, preview)
+    planned = moves.work_out(session, library.id, preview, search or None)
+    if not planned.moves:
+        found.append("nothing_to_plan")
+    return {
+        "preview_id": str(preview.id),
+        "search": search,
+        "matched": planned.matched,
+        "moves": len(planned.moves),
+        "already_planned": planned.already_planned,
+        "will_end": len(planned.ending),
+        "approvals_ending": sum(ending.approved for ending in planned.ending),
+        "left": {
+            "total": len(planned.left),
+            "reasons": planned.left_reasons(),
+            "files": [
+                {
+                    "file_id": str(item.file_id),
+                    "current_path": item.current_path,
+                    "projected_path": item.projected_path,
+                    "code": why.code,
+                    "message": moves.LEFT_MEANING[why.code],
+                    "in_the_way": why.in_the_way,
+                }
+                for item, why in planned.left[:_LEFT_SHOWN]
+            ],
+        },
+        "problems": [{"code": code, "message": moves.REFUSAL_MEANING[code]} for code in found],
+    }
+
+
+@naming_router.post(
+    "/naming/previews/{preview_id}/plan",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=None,
+)
+def start_planning(
+    preview_id: uuid.UUID,
+    body: PlanRequest,
+    request: Request,
+    session: SessionDep,
+    _owner: OwnerDep,
+) -> dict[str, Any] | JSONResponse:
+    """Queue the planning of exactly the moves the owner was shown. Approves nothing."""
+    library, preview = _preview(session, preview_id)
+    favour_hash_joins(session)
+    # Held until commit, so that two requests cannot both see no job waiting.
+    admission_lock(session, library.id)
+    found = _plan_problems(session, library, preview)
+    if not found:
+        planned = moves.work_out(session, library.id, preview, body.search or None)
+        if (len(planned.moves), len(planned.left)) != (body.expected_count, body.expected_left):
+            found = ["count_changed"]
+        elif not planned.moves:
+            found = ["nothing_to_plan"]
+    if found:
+        session.rollback()
+        return _refused(
+            request, status.HTTP_409_CONFLICT, found[0], moves.REFUSAL_MEANING[found[0]]
+        )
+    job = queue.enqueue(
+        session,
+        kind=JobKind.MOVE_PLANNING.value,
+        pool="analysis",
+        payload={"library_id": str(library.id), "preview_id": str(preview.id), **body.model_dump()},
+        max_attempts=1,
+    )
+    job_id = job.id
+    session.commit()
+    _logger.info("move_planning_enqueued", job_id=str(job_id), moves=body.expected_count)
+    return {"job_id": str(job_id), "state": "queued"}
+
+
 @naming_router.get("/naming/previews/{preview_id}/clashes")
 def preview_clashes(
     preview_id: uuid.UUID,
     session: SessionDep,
     _owner: OwnerDep,
-    kind: Literal["same_destination", "occupied", "folder_spelling", "file_and_folder"]
+    kind: Literal["same_destination", "occupied", "folder_spelling", "file_and_folder", "swap"]
     | None = None,
     page: _Page = 1,
     page_size: Annotated[int, Query(ge=1, le=50)] = 20,
