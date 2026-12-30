@@ -215,7 +215,6 @@ BACKEND_SERVICES = ("migrate", "api", "analysis", "metadata", "media")
 #: Documented settings that deliberately reach no backend container.
 NOT_PASSED = {
     "TRACKLEDGER_VERSION": "Compose consumes it for the image tag",
-    "TRACKLEDGER_ANALYSIS_CONCURRENCY": "owner's decision pending (REQ-044)",
 }
 
 #: Settings a file fixes rather than taking from the owner.

@@ -260,13 +260,6 @@ class Settings(BaseSettings):
         default="keyfinder-cli", validation_alias="TRACKLEDGER_KEYFINDER_PATH"
     )
 
-    #: How many CPU/IO-heavy analysis tasks may run at once. One by default,
-    #: which is a deliberate choice rather than an oversight: the owner's NAS
-    #: serves other things. It applies to subprocess mechanisms, where threads
-    #: genuinely parallelise; payload extraction is Python-bound and sequential.
-    analysis_concurrency: int = Field(
-        default=1, ge=1, le=8, validation_alias="TRACKLEDGER_ANALYSIS_CONCURRENCY"
-    )
     #: A malformed or hostile file must not occupy a worker indefinitely.
     analysis_subprocess_timeout_seconds: float = Field(
         default=120.0,
@@ -658,7 +651,6 @@ class Settings(BaseSettings):
                 "ffmpeg_path": self.ffmpeg_path,
                 "fpcalc_path": self.fpcalc_path,
                 "keyfinder_path": self.keyfinder_path,
-                "concurrency": self.analysis_concurrency,
                 "subprocess_timeout_seconds": self.analysis_subprocess_timeout_seconds,
                 "batch_size": self.analysis_batch_size,
                 "max_block_size": self.analysis_max_block_size,
