@@ -2,7 +2,7 @@
 
 Version: 0.6.2
 Branch: release/trackledger-0.6.2
-Status: in-progress
+Status: ready-for-release
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -66,7 +66,7 @@ Point out signs of poor audio: files that may be clipped, and where the high sou
 
 ### WORK-078 — Point out signs of poor audio, without scoring it
 Source: REQ-010
-Type: feature | Priority: medium | Status: ready
+Type: feature | Priority: medium | Status: done
 Full criteria in backlog.yml.
 
 ## Decisions
