@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import case, func, or_, select, text, union
+from sqlalchemy import case, func, select, text, union
 
 from trackledger.analysis.declines import active_declines, audio_of, same
 from trackledger.analysis.inheritance import ARTWORK_FIELD
@@ -241,7 +241,7 @@ class InheritanceDecisionRequest(BaseModel):
 class RevokeDeclinedRequest(BaseModel):
     """Take back declined values."""
 
-    ids: list[uuid.UUID] = Field(min_length=1, max_length=100)
+    ids: list[uuid.UUID] = Field(min_length=1, max_length=1000)
 
 
 # ---------------------------------------------------------------------------
@@ -826,7 +826,7 @@ def get_group(
                 "proposed_value": row.proposed_value,
                 "proposed_asset_sha256": row.proposed_asset_sha256,
                 "conflict": row.conflict,
-                "conflicting_values": list(row.conflicting_values),
+                "conflicting_values": _offered(row, covered),
                 "rationale": (
                     row.rationale
                     if applies[row.id] or intents[row.id] == InheritanceIntent.PROPOSED.value
@@ -1316,6 +1316,18 @@ def _is_covered(suggestion: InheritanceSuggestion, covered: set[tuple[str, str]]
     return value is not None and (suggestion.field, same(suggestion.field, value)) in covered
 
 
+def _offered(
+    suggestion: InheritanceSuggestion, covered: set[tuple[str, str]]
+) -> list[dict[str, Any]]:
+    """The competing values, without the declined ones. The keeper's own always shows."""
+    return [
+        entry
+        for entry in suggestion.conflicting_values
+        if entry["sources"] == ["(the keeper)"]
+        or (suggestion.field, same(suggestion.field, entry["value"])) not in covered
+    ]
+
+
 def _declined_payload(declines: list[DeclinedValue]) -> list[dict[str, Any]]:
     """One entry per value, newest first."""
     found: dict[tuple[str, str], dict[str, Any]] = {}
@@ -1361,18 +1373,24 @@ def _decline(session: Session, suggestion: InheritanceSuggestion) -> None:
                 decided_at=utc_now(),
             )
         )
-    for row in session.scalars(
-        select(InheritanceSuggestion).where(
-            InheritanceSuggestion.library_id == suggestion.library_id,
-            InheritanceSuggestion.field == suggestion.field,
-            InheritanceSuggestion.intent == InheritanceIntent.ACCEPTED.value,
-            or_(
-                InheritanceSuggestion.target_revision_id.in_(revisions),
-                InheritanceSuggestion.source_revision_id.in_(revisions),
-            ),
+    accepted = [
+        row
+        for row in session.scalars(
+            select(InheritanceSuggestion).where(
+                InheritanceSuggestion.library_id == suggestion.library_id,
+                InheritanceSuggestion.field == suggestion.field,
+                InheritanceSuggestion.intent == InheritanceIntent.ACCEPTED.value,
+            )
         )
-    ):
-        if _is_covered(row, {wanted}):
+        if _is_covered(row, {wanted})
+    ]
+    # Wherever it was accepted: any copy holding this audio is covered.
+    heard = audio_of(
+        session, {r for row in accepted for r in (row.target_revision_id, row.source_revision_id)}
+    )
+    for row in accepted:
+        keys = heard.get(row.target_revision_id, set()) | heard.get(row.source_revision_id, set())
+        if audio & keys:
             row.intent = InheritanceIntent.PROPOSED.value
             row.decided_at = None
 

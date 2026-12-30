@@ -23,10 +23,12 @@ often.
 - Bumping the evaluator version: ends every approval in the library, when a set with no decline concludes the same.
 
 **Consequences:** Declining or taking back asks for a new simulation before anything in that set can be approved. That
-simulation withdraws a proposal resting on the declined value and ends its approval; other approvals stay. A value
+simulation withdraws a proposal resting on the declined value and ends its approval; other approvals stay. Declining a
+value that had been accepted also withdraws the acceptance, which is part of the fingerprint, so approvals in that set
+end as they always have when an accepted value is changed. A value
 taken back is proposed again undecided, or still rejected if it had been rejected. Old declined suggestions remain as
-part of the fingerprint only and must never be read as answers. If every file involved was moved outside TrackLedger
-since the decline, taking it back does not block approvals before the next simulation.
+part of the fingerprint only and must never be read as answers. What must be simulated
+again is found by audio, as the decline is, so it includes a confirmed pair that shares audio with a declined copy.
 
 **Verification:** Run on 2026-12-29 through the present evaluator: for three copies, adding one declined suggestion
 removed the genre proposal and also changed the identity of both removals, so no proposal kept its approval.

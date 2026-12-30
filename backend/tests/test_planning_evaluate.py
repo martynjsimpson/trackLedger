@@ -416,6 +416,30 @@ class TestMetadata:
 
         assert changes(result, "genre") == []
 
+    def test_a_declined_image_is_not_taken_from_an_accepted_suggestion(self, rules: Rules) -> None:
+        keeper, donor = best(), member("b.mp3", art=(cover("a" * 64),))
+        accepted = Suggestion(
+            *ids(keeper)[0], *ids(donor)[0], "artwork", None, "a" * 64, "accepted"
+        )
+        declined = {donor.candidate.revision_id: frozenset({("artwork", "a" * 64)})}
+
+        result = evaluate_unit(
+            unit(keeper, donor, suggestions=(accepted,), declined=declined), rules
+        )
+
+        assert changes(result, "artwork") == []
+
+    def test_a_declined_value_no_longer_keeps_its_copy(self, rules: Rules) -> None:
+        keeper = member("a.m4a", artist="A", title="T", album="L", comment="c", genre="g")
+        donor = member("b.mp3", artist="A", title="T", track_number="A1")
+        declined = {donor.candidate.revision_id: frozenset({("track_number", "A1")})}
+
+        held_back = evaluate_unit(unit(keeper, donor), rules)
+        result = evaluate_unit(unit(keeper, donor, declined=declined), rules)
+
+        assert fid(donor) not in quarantined(held_back)
+        assert quarantined(result) == {fid(donor): fid(keeper)}
+
     def test_a_declined_year_leaves_the_other_release_fields_proposed(self, rules: Rules) -> None:
         keeper = member("a.mp3", artist="A", title="T", comment="c", bpm="1", genre="g")
         donor = member("b.mp3", album="L", year="1999")

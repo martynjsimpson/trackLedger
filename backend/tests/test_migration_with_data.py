@@ -23,6 +23,7 @@ from sqlalchemy.orm import sessionmaker
 
 from tests.planning_catalogue import pair_of_copies
 from tests.test_batches import approve_everything
+from tests.test_declined_values import IMAGE, art, hears
 from tests.test_planning_tidying import (
     accepted,
     chosen_album,
@@ -31,6 +32,7 @@ from tests.test_planning_tidying import (
     tidying,
     typed,
 )
+from trackledger.analysis.declines import declined_for
 from trackledger.analysis.reservations import acquire, release
 from trackledger.catalogue.scanner import Scanner
 from trackledger.config import load_settings
@@ -512,8 +514,24 @@ class TestUpgradeFrom056:
         kept = catalogue.file("a/keeper.mp3", artist="A", title="T", album="L", comment="c")
         donor = catalogue.file("a/copy.mp3", artist="A", title="T", genre="House", bpm="1")
         key = catalogue.group(kept, donor)
+        hears(catalogue, donor, "song")
+        art(catalogue, donor)
         declined_at = datetime(2026, 1, 2, tzinfo=UTC)
         with catalogue.factory.begin() as session:
+            session.add(
+                InheritanceSuggestion(
+                    library_id=catalogue.library_id,
+                    group_key=key,
+                    target_file_id=kept[0],
+                    target_revision_id=kept[1],
+                    source_file_id=donor[0],
+                    source_revision_id=donor[1],
+                    field="artwork",
+                    proposed_asset_sha256=IMAGE,
+                    intent="declined",
+                    decided_at=declined_at,
+                )
+            )
             for field, value, intent, at in (
                 ("genre", " House ", "declined", declined_at),
                 # Accepted again later, so not copied.
@@ -537,16 +555,15 @@ class TestUpgradeFrom056:
                     )
                 )
             # 0.5.6 did not propose what had been declined.
-            session.add(
-                DeclinedValue(
-                    library_id=catalogue.library_id,
-                    field="genre",
-                    value="House",
-                    audio=[
-                        f"bytes:sha256:{session.get_one(FileRevision, donor[1]).sha256}",
-                    ],
+            for field, value in (("genre", "House"), ("artwork", IMAGE)):
+                session.add(
+                    DeclinedValue(
+                        library_id=catalogue.library_id,
+                        field=field,
+                        value=value,
+                        audio=["payload:mp3:song"],
+                    )
                 )
-            )
         catalogue.run()
         approve_everything(catalogue)
         approved = counted(catalogue)
@@ -556,13 +573,17 @@ class TestUpgradeFrom056:
         alembic_command.upgrade(config, "head")
 
         with catalogue.factory() as session:
-            (row,) = session.scalars(select(DeclinedValue)).all()
-            assert (row.field, row.value, row.decided_at) == ("genre", "House", declined_at)
+            rows = {r.field: r for r in session.scalars(select(DeclinedValue))}
+            assert {r.field: r.value for r in rows.values()} == {"genre": "House", "artwork": IMAGE}
+            row = rows["genre"]
+            assert row.decided_at == declined_at
             assert (row.target_file_id, row.source_file_id) == (kept[0], donor[0])
-            digests = set(
-                session.scalars(select(FileRevision.sha256).where(FileRevision.file_id == donor[0]))
-            )
-        assert {f"bytes:sha256:{digest}" for digest in digests} <= set(row.audio)
+        # The same reach as a new decline: a later copy of the audio is covered.
+        later = hears(catalogue, catalogue.file("b/later.mp3"), "song")
+        with catalogue.factory() as session:
+            assert declined_for(session, catalogue.library_id, [later[1]]) == {
+                later[1]: frozenset({("genre", "House"), ("artwork", IMAGE)})
+            }
         assert counted(catalogue) == approved
         catalogue.run()
         assert counted(catalogue) == approved

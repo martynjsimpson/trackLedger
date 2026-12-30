@@ -942,7 +942,7 @@ class DeclinedValue(Base):
     value: Mapped[str] = mapped_column(Text, nullable=False)
     #: Equality keys of the two copies, in the form of a group key.
     audio: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False)
-    #: For noticing a change; what the decline covers is ``audio``.
+    #: Where it was declined from. What the decline covers is ``audio``.
     target_file_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("file.id", ondelete="SET NULL"), nullable=True
     )

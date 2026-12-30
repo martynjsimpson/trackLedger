@@ -202,10 +202,15 @@ def _suggest_field(
         # The keeper has a value. It is never replaced — "do not overwrite
         # observed metadata" — but a disagreement is worth showing, because the
         # owner may know which is right and this release cannot.
-        differing = [entry for entry in competing if entry["value"] != keeper_value]
+        differing = [
+            entry
+            for entry in competing
+            if same(field_name, str(entry["value"])) != same(field_name, keeper_value)
+        ]
         if not differing:
             return None
-        best_value, sources = sorted(values.items())[0]
+        best_value = str(differing[0]["value"])
+        sources = values[best_value]
         return _Suggestion(
             field=field_name,
             source_file_id=sources[0].file_id,

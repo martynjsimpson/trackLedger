@@ -15,10 +15,11 @@ from sqlalchemy import select
 
 from tests.test_batches import approve_everything
 from tests.test_metadata_answers import standing
-from tests.test_planning_decisions import signed_in
+from tests.test_planning_decisions import decide, signed_in
 from tests.test_planning_tidying import counted
 from trackledger.analysis.declines import declined_for
 from trackledger.analysis.inheritance import suggest_inheritance
+from trackledger.analysis.review import pair_group_key
 from trackledger.persistence.analysis import (
     DeclinedValue,
     DuplicateGroup,
@@ -27,9 +28,11 @@ from trackledger.persistence.analysis import (
     InheritanceSuggestion,
     KeeperOutcome,
     KeeperRecommendation,
+    PairDecision,
 )
 from trackledger.persistence.catalogue import Asset, FileArtwork, FileRevision, FileTags
-from trackledger.persistence.planning import Action
+from trackledger.persistence.planning import Action, ActionDependency, Verdict
+from trackledger.planning import decisions
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -324,6 +327,51 @@ def test_a_decline_keeps_other_approvals_and_taking_it_back_asks_again(
     assert genre not in counted(catalogue)
 
 
+def test_after_a_take_back_the_removal_waits_for_the_value(
+    catalogue: Catalogue, client: TestClient
+) -> None:
+    kept = keeper(catalogue)
+    house = track(catalogue, "house.mp3", genre="House")
+    key = catalogue.group(kept, house)
+    answer(client, suggestions(catalogue, kept, key)["genre"], "declined")
+    catalogue.run()
+    approve_everything(catalogue)
+
+    take_back(client, key)
+
+    assert "decisions" in client.get("/api/v1/actions/summary").json()["inputs_changed"]
+    assert list(standing(catalogue).values()) == ["decision_changed"]
+
+    catalogue.run()
+
+    refused = client.post("/api/v1/batches").json()
+    assert refused["code"] == "nothing_ready"
+    assert [r["code"] for r in refused["left_out"]["reasons"]] == ["waiting"]
+
+
+def test_an_old_decline_taken_back_is_not_an_answer_any_more(
+    catalogue: Catalogue, client: TestClient
+) -> None:
+    kept = keeper(catalogue)
+    house = track(catalogue, "house.mp3", genre="House")
+    key = catalogue.group(kept, house)
+    old = suggestions(catalogue, kept, key)["genre"]
+    # As 0.5.6 left it, with the carried decline since revoked.
+    with catalogue.factory.begin() as session:
+        session.get_one(InheritanceSuggestion, old.id).intent = "declined"
+
+    assert [(i["field"], i["intent"]) for i in detail(client, key)["inheritance"]] == [
+        ("genre", "proposed")
+    ]
+
+    bare = track(catalogue, "bare.mp3")
+    wider = catalogue.group(kept, house, bare)
+    with catalogue.factory.begin() as session:
+        session.get_one(InheritanceSuggestion, old.id).group_key = wider
+
+    assert suggestions(catalogue, bare, wider)["genre"].intent == "proposed"
+
+
 @pytest.mark.parametrize("field", ["genre", "artwork"])
 def test_the_later_of_accepting_and_declining_wins(
     catalogue: Catalogue, client: TestClient, field: str
@@ -346,3 +394,144 @@ def test_the_later_of_accepting_and_declining_wins(
     assert field not in facets(catalogue)
     with catalogue.factory() as session:
         assert session.get_one(InheritanceSuggestion, suggestion.id).intent == "proposed"
+
+
+def confirm_pair(catalogue: Catalogue, one: Copy, two: Copy) -> str:
+    first, second = sorted((one, two), key=lambda copy: str(copy[1]))
+    with catalogue.factory.begin() as session:
+        session.add(
+            PairDecision(
+                library_id=catalogue.library_id,
+                file_a_id=first[0],
+                revision_a_id=first[1],
+                file_b_id=second[0],
+                revision_b_id=second[1],
+                verdict="equivalent",
+                automatic=False,
+            )
+        )
+    return pair_group_key(one[1], two[1])
+
+
+def pair_beside_a_group(catalogue: Catalogue) -> tuple[Copy, Copy, str, str]:
+    """A group of one audio, and another recording confirmed the same as one of them."""
+    kept = keeper(catalogue)
+    donor = track(catalogue, "a.mp3", genre="House")
+    shared = track(catalogue, "y.mp3", genre="House")
+    key = catalogue.group(kept, donor, shared)
+    other = track(catalogue, "x.mp3", "remix", album="L", comment="c", bpm="1")
+    return kept, other, key, confirm_pair(catalogue, other, shared)
+
+
+def on_paths(catalogue: Catalogue) -> dict[tuple[str, str], uuid.UUID]:
+    """``{(target path, counterpart path): id}`` of the current proposals."""
+    with catalogue.factory() as session:
+        return {
+            (a.evidence["target"]["path"], a.evidence["counterpart"]["path"]): a.id
+            for a in session.scalars(select(Action).where(Action.status == "proposed"))
+        }
+
+
+def test_a_decline_blocks_every_set_holding_its_audio_and_no_other(
+    catalogue: Catalogue, client: TestClient
+) -> None:
+    kept, _other, key, _pair = pair_beside_a_group(catalogue)
+    apart = track(catalogue, "apart.mp3", "elsewhere", album="L")
+    catalogue.group(apart, track(catalogue, "apart-copy.mp3", "elsewhere"))
+    suggestion = suggestions(catalogue, kept, key)["genre"]
+    catalogue.run()
+    ids = on_paths(catalogue)
+    # Neither file of the decline is in this pair, only the audio of one of them.
+    tag, unrelated = ids["x.mp3", "y.mp3"], ids["apart-copy.mp3", "apart.mp3"]
+    for action_id in (tag, unrelated):
+        decide(catalogue, action_id, Verdict.APPROVED)
+
+    answer(client, suggestion, "declined")
+
+    assert standing(catalogue) == {tag: "decision_changed", unrelated: None}
+    assert client.post("/api/v1/batches").json()["operation_count"] == 1
+
+
+def test_taking_back_blocks_a_pair_holding_the_audio_and_its_removal_then_waits(
+    catalogue: Catalogue, client: TestClient
+) -> None:
+    kept, _other, key, _pair = pair_beside_a_group(catalogue)
+    answer(client, suggestions(catalogue, kept, key)["genre"], "declined")
+    catalogue.run()
+    ids = on_paths(catalogue)
+    removal = ids["y.mp3", "x.mp3"]
+    with catalogue.factory.begin() as session:
+        decisions.decide(
+            session,
+            catalogue.library_id,
+            removal,
+            Verdict.APPROVED,
+            reject_competing=[ids["y.mp3", "keeper.mp3"]],
+        )
+
+    take_back(client, key)
+
+    assert standing(catalogue)[removal] == "decision_changed"
+    catalogue.run()
+    with catalogue.factory() as session:
+        needs = set(
+            session.scalars(
+                select(ActionDependency.predecessor_id).where(
+                    ActionDependency.successor_id == removal
+                )
+            )
+        )
+    assert on_paths(catalogue)["x.mp3", "y.mp3"] in needs
+
+
+def test_an_acceptance_made_on_the_pair_is_withdrawn_and_stays_withdrawn(
+    catalogue: Catalogue, client: TestClient
+) -> None:
+    kept, other, key, pair = pair_beside_a_group(catalogue)
+    on_pair = suggestions(catalogue, other, pair)["genre"]
+    answer(client, on_pair, "accepted")
+
+    answer(client, suggestions(catalogue, kept, key)["genre"], "declined")
+    take_back(client, key)
+
+    assert [i["intent"] for i in detail(client, pair)["inheritance"]] == ["proposed"]
+
+
+def test_a_keepers_own_value_is_never_offered_and_declined_ones_are_not_listed(
+    catalogue: Catalogue, client: TestClient
+) -> None:
+    kept = track(catalogue, "keeper.mp3", album="L", comment="c", bpm="1", genre="Acid")
+    copies = [
+        track(catalogue, f"{genre}.mp3", genre=genre) for genre in ("Acid", "House", "Techno")
+    ]
+    key = catalogue.group(kept, *copies)
+    first = suggestions(catalogue, kept, key)["genre"]
+    assert first.proposed_value == "House"
+
+    answer(client, first, "declined")
+    second = suggestions(catalogue, kept, key)["genre"]
+    answer(client, second, "declined")
+
+    assert second.proposed_value == "Techno"
+    assert detail(client, key)["inheritance"] == []
+    # Declined after the list was computed: shown without the declined value.
+    take_back(client, key)
+    offered = suggestions(catalogue, kept, key)["genre"]
+    with catalogue.factory.begin() as session:
+        session.add(
+            DeclinedValue(
+                library_id=catalogue.library_id,
+                field="genre",
+                value="Techno",
+                audio=["payload:mp3:song"],
+            )
+        )
+    (row,) = detail(client, key)["inheritance"]
+    assert row["id"] == str(offered.id)
+    assert [v["value"] for v in row["conflicting_values"]] == ["Acid", "House"]
+
+
+def test_one_take_back_covers_a_long_list(client: TestClient) -> None:
+    ids = [str(uuid.uuid4()) for _ in range(1000)]
+    # Unknown, not refused for its length.
+    assert client.post(f"{API}/declined/revoke", json={"ids": ids}).status_code == 404
