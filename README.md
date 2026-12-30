@@ -333,7 +333,15 @@ could not read.
 
 ### The Overview
 
-Issue-driven: each count is a link that opens the catalogue filtered to exactly those files, using the same
+**Clean-up, step by step** lists the clean-up in order: scan, remove duplicates, identify tracks, tidy albums,
+artist names and problems, covers, tempo and key, name and folder, approve proposals, confirm the batch. Each step
+says whether it is done, has something left, is working, or is waiting, and what for. **Continue** opens the next
+one. It is a guide, not a lock: every page and step stays open whatever it says.
+
+MusicBrainz, AcoustID, covers, and tempo and key can be skipped and brought back. That is remembered with your
+library, and skipping changes no answer, proposal or setting. The menu follows the same order.
+
+Below that, the page is issue-driven: each count is a link that opens the catalogue filtered to exactly those files, using the same
 definition the count came from. Counts distinguish four things:
 
 | Shown                 | Means                                           |
@@ -445,8 +453,15 @@ Keeper, also keep, or not wanted — recorded against the exact version of the f
 changes afterwards, the decision is flagged for another look rather than silently applied or silently
 dropped. Withdrawn decisions are kept, not erased.
 
-TrackLedger will **refuse** any set of decisions that would leave a group with no copy, including a group
-you are not currently looking at, and tells you which one. A file is often in several groups at once.
+A file is often in several groups at once, because one group can hold copies that are the same byte for byte and
+a wider one copies with the same audio. TrackLedger looks at them together:
+
+- **A copy you keep covers every copy proven to have the same audio.** Accepting the wider group is enough; a
+  smaller group inside it is then marked as settled. A pair you confirmed by ear does not count as proof.
+- **Your newest answer replaces earlier ones** about the same files in those groups. The earlier ones stay in the
+  history. A bulk accept never replaces an answer you gave by hand: it skips that group and names the file.
+- **It refuses anything that would leave no playable copy,** names the files, and says which to keep. That includes
+  withdrawing a Keep another group relies on.
 
 #### Metadata the keeper is missing
 
