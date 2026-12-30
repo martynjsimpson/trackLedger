@@ -642,33 +642,6 @@ items:
   # 0.6 Enrichment (REQ-010), refined at 0.5.5 closeout.
   # -------------------------------------------------------------------------
 
-  - id: WORK-078
-    source_request: REQ-010
-    source_release: null
-    title: Point out signs of poor audio, without scoring it
-    type: feature
-    capability: Audio analysis
-    status: ready
-    priority: medium
-    confidence: medium
-    summary: >-
-      Measures how much of the frequency range a file really uses, whether it clips, and where the high
-      sound of a lossless file stops. Hints for a person, never a verdict.
-    acceptance:
-      - Each analysed file can show its bandwidth, its clipping, and for lossless files where the high sound stops, each with the measurement behind it, the method and its version.
-      - Every hint is worded as a sign to check, not a fact. There is no combined score and no comparison of bitrate between codecs.
-      - No file is said to come from a lossy source. Narrowed during 0.6.2, because no rule tried kept from accusing genuine files. REQ-049 holds the rest.
-      - Quiet, short, mono, old or naturally dull recordings are not called suspect on bandwidth alone. When the evidence does not settle it, the answer is unknown.
-      - Not analysed, unavailable, failed and nothing found are shown as four different things, with coverage, on the Overview and in the catalogue filter.
-      - The hints do not change which copy is recommended as the keeper. They are shown beside the copies in duplicate review.
-      - It runs as a cancellable, resumable job with bounded time, memory and concurrency, and measures again only when the audio or the method changes.
-      - Generated samples prove each hint appears when it should and stays away when it should not. It works on a read-only mount and changes no music file. make verify passes.
-    remaining: Whole item; nothing built.
-    dependencies: []
-    suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
-    evidence: docs/PRD.md §5.4 AUD-02, §5.1 CAT-08; docs/adr/0015, 0016
-    done_in: []
-
   # -------------------------------------------------------------------------
   # Found by 0.5.6
   # -------------------------------------------------------------------------
@@ -693,7 +666,7 @@ items:
       - Up to 500 tagged tracks have been compared on the NAS, and the agreement and the time per track are written in ADR-0101 and ADR-0102.
       - It is judged against at least 85% of tempos the same, half or double, and at least 45% of keys exact.
       - It is decided whether to add a preferred tempo range, and whether the limits for a clear value change.
-    remaining: Whole item. Needs 0.6.1 running on the NAS.
+    remaining: Whole item. Needs 0.6.1 or later running on the NAS.
     dependencies: [WORK-079]
     suggested_agents: [principal-architect]
     evidence: docs/spikes/WORK-017.md R8, R9

@@ -1,8 +1,7 @@
 # Active Release
 
-Version: 0.6.2
-Branch: release/trackledger-0.6.2
-Status: ready-for-release
+Version: TBD
+Status: none
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -57,48 +56,3 @@ Section skeleton for a proposed release:
   source_release set, and a note-only finding goes to the durable record — then removes
   the block. Write each entry with enough detail to act on without this session.
 -->
-
-## Release goal
-
-Point out signs of poor audio: files that may be clipped, and where the high sound of a lossless file stops. Signs to check, never a score.
-
-## Selected work items
-
-### WORK-078 — Point out signs of poor audio, without scoring it
-Source: REQ-010
-Type: feature | Priority: medium | Status: done
-Full criteria in backlog.yml.
-
-## Decisions
-
-- No file is said to come from a lossy source. The audit showed the planned sign accused genuine mixes, and no other rule tried was safe. WORK-078's criteria were narrowed to match, and REQ-049 holds the question.
-- Nothing that recommends, chooses or proposes reads these.
-- They use the 0.6.1 job, table and page.
-
-## Decisions needed
-
-None.
-
-## Out of scope
-
-- Any score, ranking or comparison of bitrates.
-- Sorting or filtering by bandwidth.
-- Saying that a file was made from an MP3 or AAC (REQ-049).
-
-## Required agents
-
-- principal-architect - design, ADR-0107 and 0108
-- backend-developer - measuring, counts and API
-- frontend-developer - the Audio tab, Overview, catalogue filter and duplicate review
-- test-engineer - tests, and an audit against the criteria
-
-## Verification bar
-
-- Every criterion holds on the container stack with generated audio.
-- The suggested keeper and every proposal are the same with and without readings, shown by a test.
-- Approvals made on 0.6.1 survive the upgrade.
-- Used in a browser at desktop and phone width; make verify passes and source files are unchanged.
-
-## Blockers
-
-None.
