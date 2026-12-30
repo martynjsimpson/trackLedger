@@ -2,7 +2,7 @@
 
 Version: 0.6.0
 Branch: release/trackledger-0.6.0
-Status: in-progress
+Status: ready-for-release
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -66,17 +66,17 @@ Start 0.6 with cover art. The owner can find front covers for releases they have
 
 ### WORK-077 — Find cover art for a chosen release, and decide what to keep
 Source: REQ-010
-Type: feature | Priority: high | Status: ready
+Type: feature | Priority: high | Status: done
 Full criteria in backlog.yml.
 
 ### WORK-081 — Serve an embedded picture only as a picture
 Source: v0.5.8
-Type: security | Priority: high | Status: ready
+Type: security | Priority: high | Status: done
 Full criteria in backlog.yml.
 
 ### WORK-082 — Keep the Albums view quick when most tracks have a chosen album
 Source: v0.5.8
-Type: improvement | Priority: medium | Status: ready
+Type: improvement | Priority: medium | Status: done
 Full criteria in backlog.yml.
 
 ## Decisions
