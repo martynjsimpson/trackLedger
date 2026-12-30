@@ -128,7 +128,7 @@ export function SettingsPage() {
         </Text>
         <Group gap="xs">
           {[
-            'Artwork retrieval, BPM and key (0.6)',
+            'BPM and key (0.6)',
             'Writing to, moving and renaming files (0.7)',
           ].map((item) => (
             <Badge key={item} variant="default" size="sm">
