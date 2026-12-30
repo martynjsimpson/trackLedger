@@ -197,17 +197,6 @@ Reviewed: 3 - last 0.5.5, unchanged; waiting on the question in the Summary.
 
 ## Refined requests
 
-### REQ-046
-Request ID: REQ-046
-Title: Saying no to a tag value should apply to every copy that offers it
-Type: improvement
-Status: in-active-release
-Priority: medium
-Summary: When you decline a suggested value, such as the genre "House" from one copy, TrackLedger remembers it for that copy only. If a different copy offers "House" for the same file, or the first copy changes, you are asked again and a simulation may propose it again. Declining a value should cover that value for that track, whichever copy offers it. A different value may still be suggested.
-Notes: Found while fixing WORK-052 in 0.4.1. The decline is matched on target and source revision in backend/trackledger/analysis/inheritance.py and planning/evaluate.py. A rejected proposal behaves differently: it stays rejected only while its evidence is unchanged (ADR-0033). Decided by the owner on 2026-12-29: the decline covers the value from any copy, accepting that a better copy offering the same value later stays hidden.
-Work items: WORK-076
-Source: 0.4.1 release finding
-
 ### REQ-040
 Request ID: REQ-040
 Title: Waveform generation sometimes fails, and nobody knows why
