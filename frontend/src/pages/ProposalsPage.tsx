@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Alert, Badge, Button, Card, Checkbox, Group, Loader, NativeSelect, Pagination, Progress,
   Stack, Table, Text, Title, UnstyledButton,
@@ -479,10 +479,14 @@ function Review({
     });
     setPage(1);
   };
-  const showOnly = (attention: Attention) => {
-    change({ ...UNFILTERED, attention });
+  const listTop = useRef<HTMLDivElement>(null);
+  /** For the buttons above the list: they are a screen or more away from what they change. */
+  const show = (next: Partial<Filters>) => {
+    change({ ...UNFILTERED, ...next });
     setGroupBy('');
+    listTop.current?.scrollIntoView?.({ block: 'start' });
   };
+  const showOnly = (attention: Attention) => show({ attention });
   const filtered = JSON.stringify(filters) !== JSON.stringify(UNFILTERED);
 
   const list = useQuery({
@@ -534,11 +538,8 @@ function Review({
 
   const lapsed = summary.needs_revalidation;
   const lapsedMoves = summary.moves.lapsed;
-  const showMoves = () => {
-    // Any status, so that the list matches the number of planned moves beside the button.
-    change({ ...UNFILTERED, type: 'move_file', status: 'any' });
-    setGroupBy('');
-  };
+  // Any status, so that the list matches the number of planned moves beside the button.
+  const showMoves = () => show({ type: 'move_file', status: 'any' });
   const showLapsed = (
     <Button size="compact-sm" variant="default" onClick={() => showOnly('needs_revalidation')}>
       Show which need revalidation
@@ -638,10 +639,7 @@ function Review({
             summary={summary}
             onOpenNaming={onOpenNaming}
             onShowMoves={showMoves}
-            onShowConflicts={() => {
-              change({ ...UNFILTERED, conflict: 'true' });
-              setGroupBy('');
-            }}
+            onShowConflicts={() => show({ conflict: 'true' })}
           />
           <WhatWouldChange onOpenCatalogue={onOpenCatalogue} />
         </>
@@ -649,7 +647,7 @@ function Review({
         <Moves moves={summary.moves} onShowMoves={showMoves} />
       )}
 
-      <Group gap="sm" align="flex-end">
+      <Group gap="sm" align="flex-end" ref={listTop} style={{ scrollMarginTop: 72 }}>
         <NativeSelect
           label="Status"
           value={filters.status}
