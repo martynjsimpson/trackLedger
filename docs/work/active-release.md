@@ -133,6 +133,10 @@ None.
 - **A bulk accept asks the database several questions per group.** bulk_acceptable and _group_row in the duplicates code
   already did, and 0.6.3 adds one or two more. Accepting up to 20,000 groups in one request makes many thousands of
   queries. Not timed on a real library. Reading them together would fix it. Looks like specified work.
+- **The Duplicates page does not show the results of a check when it finishes.** The page keeps its old figures and empty
+  list until it is reopened or reloaded. DuplicatesPage.tsx watches the running job but reloads nothing when it ends. Seen
+  in a browser during 0.6.3; the code is unchanged since 0.6.2. It matters more now that Continue leads there. Looks like
+  specified work for frontend-developer.
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
