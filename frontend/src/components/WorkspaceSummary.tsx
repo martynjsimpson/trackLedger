@@ -12,7 +12,9 @@ import {
  * page or starts work: every figure and suggestion only opens a list.
  */
 
-const WORKSPACE_JOBS = ['library_scan', 'duplicate_analysis', 'policy_simulation'];
+const WORKSPACE_JOBS = [
+  'library_scan', 'duplicate_analysis', 'policy_simulation', 'move_planning',
+];
 
 const UNMEASURED: Record<Exclude<WorkspaceMeasure['state'], 'ok'>, string> = {
   not_analysed: 'Not checked yet',

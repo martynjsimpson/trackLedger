@@ -120,6 +120,7 @@ describe('inside the application', () => {
   const simulated = {
     by_type: {}, by_status: { proposed: 2, stale: 0 },
     by_decision: { undecided: 2, approved: 0, rejected: 0 }, contested: 0, conflicts: {},
+    moves: { proposed: 0, undecided: 0, approved: 0, rejected: 0, lapsed: 0, approval_ended: 0 },
     conflicting_proposals: 0, files_affected: 2, inputs_changed: [],
     last_run: { id: 'r', status: 'completed', counters: {}, held: [], finished_at: null },
   };

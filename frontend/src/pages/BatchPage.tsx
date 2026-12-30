@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Alert, Button, Card, Group, List, Loader, Stack, Text, Title } from '@mantine/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, wasRefused, type BatchReadiness } from '../api';
@@ -12,6 +13,7 @@ export function BatchPage({
 }) {
   const readiness = useQuery({ queryKey: ['batch', 'readiness'], queryFn: api.batchReadiness });
   const data = readiness.data;
+  useRefreshAfterPlanning();
 
   return (
     <Stack gap="lg">
@@ -52,6 +54,28 @@ export function BatchPage({
   );
 }
 
+/** Planning can end approvals, so what is ready is read again when it moves on. */
+function useRefreshAfterPlanning() {
+  const client = useQueryClient();
+  const jobs = useQuery({
+    queryKey: ['jobs'],
+    queryFn: api.jobs,
+    refetchInterval: 5000,
+    select: (data) =>
+      data.jobs
+        .filter((job) => job.kind === 'move_planning')
+        .map((job) => `${job.job_id}:${job.state}`)
+        .join(),
+  });
+  const seen = useRef(jobs.data);
+  useEffect(() => {
+    if (seen.current !== undefined && seen.current !== jobs.data) {
+      void client.invalidateQueries({ queryKey: ['batch'] });
+    }
+    seen.current = jobs.data;
+  }, [jobs.data, client]);
+}
+
 function Assemble({
   readiness,
   onOpenProposals,
@@ -80,7 +104,8 @@ function Assemble({
   );
 
   if (empty) {
-    const unsimulated = summary.data?.last_run === null;
+    // Moves are planned without a simulation, so they count as something to approve.
+    const unsimulated = summary.data?.last_run === null && summary.data.moves.proposed === 0;
     return (
       <Card withBorder radius="md" padding="lg">
         <Stack gap="sm" align="flex-start">
@@ -185,6 +210,11 @@ function Assemble({
           ) : (
             <UnknownOutcome error={assemble.error} onChecked={assemble.reset} />
           ))}
+        {assemble.isPending && (
+          <Text size="sm" role="status">
+            Putting the batch together. This can take a minute for a large library.
+          </Text>
+        )}
         <Button
           loading={assemble.isPending}
           disabled={!canAssemble || assemble.isError}

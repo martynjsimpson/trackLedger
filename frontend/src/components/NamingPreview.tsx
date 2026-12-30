@@ -9,6 +9,7 @@ import { ApiError, api, type PathClash, type PathPreview, type PathStatus } from
 import { FileDetailDrawer } from './FileDetailDrawer';
 import { PathTable, WRAP } from './NamingPaths';
 import { STATUS_WORDS } from './namingText';
+import { PlanMoves } from './PlanMoves';
 
 const DIFFERS: Record<PathClash['differs_by'], string> = {
   nothing: '',
@@ -20,6 +21,7 @@ const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString(
 
 export function NamingPreview({
   preview,
+  savedVersion,
   earlierPattern,
   onPreviewAgain,
   cannotPreview,
@@ -29,6 +31,7 @@ export function NamingPreview({
   onOpenMetadata,
 }: {
   preview: PathPreview;
+  savedVersion: number;
   /** The template being edited is not the one this preview used. */
   earlierPattern: boolean;
   onPreviewAgain: () => void;
@@ -107,7 +110,13 @@ export function NamingPreview({
         onOpenFile={setOpen}
         onOpenDuplicates={onOpenDuplicates}
       />
-      <Files key={`files-${preview.id}`} preview={preview} onOpenFile={setOpen} />
+      <Files
+        key={`files-${preview.id}`}
+        preview={preview}
+        onOpenFile={setOpen}
+        savedVersion={savedVersion}
+        onOpenProposals={onOpenProposals}
+      />
       <FileDetailDrawer fileId={open} onClose={() => setOpen(null)} onOpenMetadata={onOpenMetadata} />
     </Stack>
   );
@@ -218,7 +227,17 @@ function Clashes({
   );
 }
 
-function Files({ preview, onOpenFile }: { preview: PathPreview; onOpenFile: (id: string) => void }) {
+function Files({
+  preview,
+  onOpenFile,
+  savedVersion,
+  onOpenProposals,
+}: {
+  preview: PathPreview;
+  onOpenFile: (id: string) => void;
+  savedVersion: number;
+  onOpenProposals: () => void;
+}) {
   const [status, setStatus] = useState('');
   const [search, setSearch] = useState('');
   const [term] = useDebouncedValue(search, 250);
@@ -292,6 +311,12 @@ function Files({ preview, onOpenFile }: { preview: PathPreview; onOpenFile: (id:
           )}
         </Group>
       )}
+      <PlanMoves
+        previewId={preview.id}
+        search={search}
+        savedVersion={savedVersion}
+        onOpenProposals={onOpenProposals}
+      />
     </Stack>
   );
 }

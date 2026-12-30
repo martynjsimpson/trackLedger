@@ -40,6 +40,7 @@ describe('the projected catalogue', () => {
 
 const summary = {
   by_type: {}, by_status: { proposed: 1, stale: 0 }, by_decision: { undecided: 0, approved: 1, rejected: 0 },
+  moves: { proposed: 0, undecided: 0, approved: 0, rejected: 0, lapsed: 0, approval_ended: 0 },
   contested: 0, conflicts: {}, conflicting_proposals: 0, files_affected: 1, inputs_changed: [],
   needs_revalidation: 1, approval_ended: 0, waiting: 0,
   last_run: {

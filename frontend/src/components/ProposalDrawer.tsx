@@ -12,6 +12,12 @@ import {
 
 type Act = 'revoke' | { verdict: Verdict; competing?: string[] };
 
+/** Why a move cannot go ahead where planning it again, not simulating, is the way on. */
+const MOVE_CODES = [
+  'move_file_changed', 'template_changed', 'tags_changed', 'may_be_removed', 'places_changed',
+  'destination_taken',
+];
+
 /** One proposal: why it was made, what it touches, what competes with it, and the decision. */
 export function ProposalDrawer({
   id,
@@ -19,12 +25,14 @@ export function ProposalDrawer({
   onClose,
   onChanged,
   onSimulate,
+  onOpenNaming,
 }: {
   id: string | null;
   onOpen: (id: string) => void;
   onClose: () => void;
   onChanged: () => void;
   onSimulate: () => void;
+  onOpenNaming?: () => void;
 }) {
   return (
     <Drawer
@@ -35,7 +43,14 @@ export function ProposalDrawer({
       title={<Text fw={600}>Review proposal</Text>}
     >
       {id !== null && (
-        <Body key={id} id={id} onOpen={onOpen} onChanged={onChanged} onSimulate={onSimulate} />
+        <Body
+          key={id}
+          id={id}
+          onOpen={onOpen}
+          onChanged={onChanged}
+          onSimulate={onSimulate}
+          onOpenNaming={onOpenNaming}
+        />
       )}
     </Drawer>
   );
@@ -46,11 +61,13 @@ function Body({
   onOpen,
   onChanged,
   onSimulate,
+  onOpenNaming,
 }: {
   id: string;
   onOpen: (id: string) => void;
   onChanged: () => void;
   onSimulate: () => void;
+  onOpenNaming?: () => void;
 }) {
   const client = useQueryClient();
   const detail = useQuery({ queryKey: ['proposal', id], queryFn: () => api.proposal(id) });
@@ -103,6 +120,12 @@ function Body({
       !(row.decision === 'approved' && row.applies),
   );
   const waiting = verdict === 'approved' && data.waiting_count > 0;
+  const move = data.type === 'move_file';
+  const toNaming = move && data.blocked !== null && MOVE_CODES.includes(data.blocked) && (
+    <Button size="compact-sm" onClick={onOpenNaming}>
+      Go to Naming
+    </Button>
+  );
 
   // A typed value or an accepted match comes from no other file.
   const oneFile = data.counterpart.file_id === data.target.file_id;
@@ -129,7 +152,7 @@ function Body({
 
       {data.status === 'stale' && (
         <Alert color="yellow" title="Out of date">
-          A later simulation no longer proposes this.
+          {move ? 'This move is no longer planned.' : 'A later simulation no longer proposes this.'}
         </Alert>
       )}
       {data.contested && (
@@ -141,14 +164,26 @@ function Body({
         <Alert color="yellow" title="Needs revalidation">
           <Stack gap="xs" align="flex-start">
             <Text size="sm">{data.blocked_message}</Text>
-            <Text size="sm">
-              Your approval is kept, but it is left out of the approved view. Simulate again: if the
-              same change is still proposed the approval counts again. If not, it ends and you
-              decide on the new proposal.
-            </Text>
-            <Button size="compact-sm" onClick={onSimulate}>
-              Simulate again
-            </Button>
+            {move ? (
+              <>
+                <Text size="sm">
+                  Your approval is kept. Preview and plan again: it counts again if the move is the
+                  same.
+                </Text>
+                {toNaming}
+              </>
+            ) : (
+              <>
+                <Text size="sm">
+                  Your approval is kept, but it is left out of the approved view. Simulate again: if
+                  the same change is still proposed the approval counts again. If not, it ends and
+                  you decide on the new proposal.
+                </Text>
+                <Button size="compact-sm" onClick={onSimulate}>
+                  Simulate again
+                </Button>
+              </>
+            )}
           </Stack>
         </Alert>
       )}
@@ -158,7 +193,8 @@ function Body({
             <Text size="sm">
               This approval waits on {data.waiting_count} other{' '}
               {data.waiting_count === 1 ? 'decision' : 'decisions'}.
-              {!data.needs_revalidation &&
+              {!move &&
+                !data.needs_revalidation &&
                 !data.contested &&
                 ' It is still included in the approved view.'}
             </Text>
@@ -179,7 +215,8 @@ function Body({
         <Alert color="yellow" title="Cannot be approved as it stands">
           <Stack gap="xs" align="flex-start">
             <Text size="sm">{data.blocked_message}</Text>
-            {['rules_changed', 'source_changed', 'copies_changed', 'decision_changed'].includes(
+            {toNaming}
+            {!move && ['rules_changed', 'source_changed', 'copies_changed', 'decision_changed'].includes(
               data.blocked,
             ) && (
               <Button size="compact-sm" onClick={onSimulate}>
