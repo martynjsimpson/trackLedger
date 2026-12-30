@@ -2,7 +2,7 @@
 
 Version: 0.5.7
 Branch: release/trackledger-0.5.7
-Status: in-progress
+Status: ready-for-release
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -66,22 +66,22 @@ Make a "no" last. Once the owner declines a value for a track, no copy may offer
 
 ### WORK-076 — Saying no to a tag value covers every copy that offers it
 Source: REQ-046
-Type: feature | Priority: medium | Status: ready
+Type: feature | Priority: medium | Status: done
 Full criteria in backlog.yml.
 
 ### WORK-080 — Correct statements that no longer match the product
 Source: v0.5.6
-Type: docs | Priority: medium | Status: ready
+Type: docs | Priority: medium | Status: done
 Overview, API notes and README. Full criteria in backlog.yml.
 
 ### WORK-043 — Correct ADR-0028's false claim that the catalogue table already scrolls horizontally
 Source: v0.3.11
-Type: docs | Priority: medium | Status: ready
+Type: docs | Priority: medium | Status: done
 Full criteria in backlog.yml.
 
 ### WORK-059 — Correct three small untruths in the development tooling
 Source: v0.4.3
-Type: maintenance | Priority: low | Status: ready
+Type: maintenance | Priority: low | Status: done
 Full criteria in backlog.yml.
 
 ## Decisions
