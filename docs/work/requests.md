@@ -64,7 +64,7 @@ Notes: The planned rule accused 73 of 250 genuine generated sounds made to test 
 Work items: none yet
 Source: WORK-078, 0.6.2 audit
 Parked since: 0.6.2
-Reviewed: 0 - last 0.6.2, raised during the release.
+Reviewed: 1 - last 0.6.2, unchanged; waiting on the question in the Summary.
 
 ### REQ-047
 Request ID: REQ-047
@@ -78,7 +78,7 @@ Work items: none yet
 Source: 0.4.0 pull request, CI
 Parked since: 0.4.1
 Blocked on: Pillow publishing a fixed version. The owner accepted this one advisory by name on 2026-12-28; once a fix ships, upgrade and remove the exception from ci.yml.
-Reviewed: 2 - last 0.5.5, Pillow 13.0.0 is still the newest release.
+Reviewed: 3 - last 0.6.2, Pillow 13.0.0 is still the newest release.
 
 ### REQ-038
 Request ID: REQ-038
@@ -91,7 +91,7 @@ Notes: Raised by product-manager during the 0.3.10 planning session, from eviden
 Work items: none yet
 Source: product-manager, during the 0.3.10 planning session, from docs/TECHNICAL_ARCHITECTURE.md §11 and the 0.3.10 release verification record
 Parked since: 0.3.10
-Reviewed: 4 - last 0.5.5, unchanged; waiting on the question in the Summary.
+Reviewed: 5 - last 0.6.2, five or more reviews with no answer. Do it, reject it, or name what would bring it back.
 
 ---
 
@@ -106,7 +106,7 @@ Notes: Mechanism, for whoever picks it up. backend/tests resets the public schem
 Work items: none yet
 Source: docs/work/active-release.md 0.3.5 deferred item "Integration tests share one development database and cannot be run concurrently"
 Parked since: 0.3.9
-Reviewed: 5 - last 0.5.5, five or more reviews with no answer. Do it, reject it, or name what would bring it back.
+Reviewed: 6 - last 0.6.2, five or more reviews with no answer. Do it, reject it, or name what would bring it back.
 
 ### REQ-035
 Request ID: REQ-035
@@ -119,7 +119,7 @@ Notes: Established by reading the roster in docs/work/project.yml rather than in
 Work items: none yet
 Source: product-manager, during the 0.3.9 planning session
 Parked since: 0.3.9
-Reviewed: 5 - last 0.5.5, five or more reviews with no answer. Do it, reject it, or name what would bring it back.
+Reviewed: 6 - last 0.6.2, five or more reviews with no answer. Do it, reject it, or name what would bring it back.
 
 ### REQ-036
 Request ID: REQ-036
@@ -132,7 +132,7 @@ Notes: Raised by the 0.3.5 release coordinator while reconciling the work files,
 Work items: none yet
 Source: docs/work/active-release.md, release coordinator's reconciliation note of 5 December 2026
 Parked since: 0.3.9
-Reviewed: 5 - last 0.5.5, five or more reviews with no answer. Do it, reject it, or name what would bring it back.
+Reviewed: 6 - last 0.6.2, five or more reviews with no answer. Do it, reject it, or name what would bring it back.
 
 ### REQ-041
 Request ID: REQ-041
@@ -145,7 +145,7 @@ Notes: Raised by the 0.3.11 release coordinator at closeout, having found it whi
 Work items: none yet
 Source: docs/work/active-release.md 0.3.11 deferred item on the `(Released)` marker
 Parked since: 0.3.11
-Reviewed: 3 - last 0.5.5, unchanged; waiting on the question in the Summary.
+Reviewed: 4 - last 0.6.2, unchanged; waiting on the question in the Summary.
 
 ---
 
@@ -160,7 +160,7 @@ Notes: Found by the 0.3.11 release coordinator while writing the version bump, a
 Work items: none yet
 Source: docs/work/active-release.md 0.3.11 deferred item on frontend/package-lock.json
 Parked since: 0.3.11
-Reviewed: 3 - last 0.5.5, unchanged; waiting on the question in the Summary.
+Reviewed: 4 - last 0.6.2, unchanged; waiting on the question in the Summary.
 
 ---
 
@@ -175,22 +175,7 @@ Notes: Verified rather than reported — the 0.3.11 release coordinator confirme
 Work items: none yet
 Source: docs/work/active-release.md 0.3.11 deferred item on CheckState.DEGRADED
 Parked since: 0.3.11
-Reviewed: 3 - last 0.5.5, unchanged; waiting on the question in the Summary.
-
----
-
-### REQ-044
-Request ID: REQ-044
-Title: An operator can set the analysis concurrency limit and nothing happens
-Type: improvement
-Status: needs-refinement
-Priority: medium
-Summary: There is a documented setting for how many analysis jobs run at once. An operator can set it, the application accepts it without complaint, and no code reads it — so the value has no effect. That is worse than the setting not existing, because it invites someone to tune it and then to reason about behaviour from a number that does nothing. Two ways to resolve it, and they are genuinely different pieces of work: implement the limit so the setting means what it says, or remove both halves so nothing promises a control the product does not have. The one thing not to do is leave a documented knob that does nothing. Which would you like, and if it should be implemented, is bounding analysis concurrency actually wanted behaviour on the target hardware?
-Notes: `TRACKLEDGER_ANALYSIS_CONCURRENCY` exists in backend/trackledger/config.py and is described in .env.example; nothing in the trackledger package consults it. Found during 0.3.11. Two owners either way: backend-developer for the setting itself, devops-engineer for the .env.example entry, so whichever answer is chosen the work spans an ownership boundary and needs both named. Routed here rather than refined on a recommendation because the choice is about ambition rather than mechanism — implementing a concurrency bound is real work with a real design question behind it (what the bound interacts with, and whether it belongs with ADR-0019's one-library-operation-at-a-time rule), while removing it is a few minutes. Worth weighing alongside WORK-025, the spike on analysis throughput and resource cost on the real 50,000-file library: if that spike is going to be run, it is likely to produce the evidence that says whether a concurrency bound is wanted and what its default should be, which would make answering this question cheaper and better-informed afterwards. That is a sequencing observation, not a dependency — removing the dead setting needs no spike.
-Work items: none yet
-Source: docs/work/active-release.md 0.3.11 deferred item on TRACKLEDGER_ANALYSIS_CONCURRENCY
-Parked since: 0.3.11
-Reviewed: 3 - last 0.5.5, unchanged; waiting on the question in the Summary.
+Reviewed: 4 - last 0.6.2, unchanged; waiting on the question in the Summary.
 
 ---
 
@@ -205,11 +190,72 @@ Notes: Raised by product-manager at 0.3.11 closeout, grouping three entries from
 Work items: none yet
 Source: docs/work/active-release.md 0.3.11 deferred items on the badge measurement, the vacuous route-guard test, the macOS-only test, and the release coordinator's closing note
 Parked since: 0.3.11
-Reviewed: 3 - last 0.5.5, unchanged; waiting on the question in the Summary.
+Reviewed: 4 - last 0.6.2, unchanged; waiting on the question in the Summary.
+
+### REQ-051
+
+Request ID: REQ-051
+Title: Enter API keys on the Settings page instead of in Portainer
+Type: improvement
+Status: needs-refinement
+Priority: medium
+Summary: A feature that needs an API key can only be set up by adding environment variables to the Portainer stack and redeploying. Today that is AcoustID, with TRACKLEDGER_ACOUSTID_APP_KEY and TRACKLEDGER_ACOUSTID_USER_KEY. The owner went looking for where to add them after installing 0.6.2. They want any API key entered on the Settings page, beside the toggle for its feature (REQ-050), rather than held in environment variables. Keys typed into the page would be stored in the TrackLedger database, and so in every backup of it. Is that acceptable, if the page never shows a saved key again and only lets you replace or remove it?
+Notes: This changes the owner's decision of 2026-12-29, recorded in REQ-048, that both AcoustID keys come from environment settings. The keys are secrets, so where they are kept and who can read them back needs deciding. ADR-0089 turned this down for that reason, so it needs a new decision by principal-architect once the owner has answered. It builds on the switches in WORK-085.
+Work items: none yet
+Source: human request (direct)
+Parked since: 0.6.2
+Reviewed: 1 - last 0.6.2, waiting on the question in the Summary.
 
 ---
 
 ## Refined requests
+
+### REQ-044
+Request ID: REQ-044
+Title: An operator can set the analysis concurrency limit and nothing happens
+Type: improvement
+Status: in-active-release
+Priority: medium
+Summary: There is a documented setting for how many analysis jobs run at once. An operator can set it, the application accepts it without complaint, and no code reads it — so the value has no effect. That is worse than the setting not existing, because it invites someone to tune it and then to reason about behaviour from a number that does nothing. Two ways to resolve it, and they are genuinely different pieces of work: implement the limit so the setting means what it says, or remove both halves so nothing promises a control the product does not have. The one thing not to do is leave a documented knob that does nothing. Which would you like, and if it should be implemented, is bounding analysis concurrency actually wanted behaviour on the target hardware?
+Notes: `TRACKLEDGER_ANALYSIS_CONCURRENCY` exists in backend/trackledger/config.py and is described in .env.example; nothing in the trackledger package consults it. Found during 0.3.11. Two owners either way: backend-developer for the setting itself, devops-engineer for the .env.example entry, so whichever answer is chosen the work spans an ownership boundary and needs both named. Routed here rather than refined on a recommendation because the choice is about ambition rather than mechanism — implementing a concurrency bound is real work with a real design question behind it (what the bound interacts with, and whether it belongs with ADR-0019's one-library-operation-at-a-time rule), while removing it is a few minutes. Worth weighing alongside WORK-025, the spike on analysis throughput and resource cost on the real 50,000-file library: if that spike is going to be run, it is likely to produce the evidence that says whether a concurrency bound is wanted and what its default should be, which would make answering this question cheaper and better-informed afterwards. That is a sequencing observation, not a dependency — removing the dead setting needs no spike. Refined after 0.6.2 as removal, under the owner's request to include small tech debt in the next release; approving that scope confirms the choice. Compose does not pass the setting to any container either.
+Work items: WORK-089
+Source: docs/work/active-release.md 0.3.11 deferred item on TRACKLEDGER_ANALYSIS_CONCURRENCY
+
+### REQ-050
+
+Request ID: REQ-050
+Title: Turn features on and off from the Settings page
+Type: improvement
+Status: in-active-release
+Priority: medium
+Summary: The switches for optional features are scattered where each feature lives. MusicBrainz and AcoustID, for example, are turned on and off by buttons on the Metadata page, while the Settings page only shows information and has nothing to change. The owner wants all settings of this kind, such as enabling and disabling AcoustID, moved to the Settings page and shown as toggles, so there is one place to see what is on and change it.
+Notes: Refined after 0.6.2. "All settings of this kind" is read as the four on/off controls that exist today: MusicBrainz, AcoustID, the Cover Art Archive and Credit tidying. What each service is sent stays beside its switch, as ADR-0055 requires.
+Work items: WORK-085
+Source: human request (direct)
+
+### REQ-052
+
+Request ID: REQ-052
+Title: Duplicate groups cannot be accepted, even with the suggested keeper
+Type: bug
+Status: in-active-release
+Priority: high
+Summary: On the owner's library, running 0.6.2, about 287 duplicate groups are waiting for review and none can be accepted. Each one fails with "Nothing was changed. This would leave a group with no copy to keep, so nothing was changed. Choose a keeper in the group(s) listed, or retain one of these copies instead." It happens with the suggested keeper selected and the other copies marked Not wanted, which is what TrackLedger itself proposes. Expected: accepting a group with a keeper chosen works, or the page makes clear what to change and lets it be done there.
+Notes: Example from the owner's screenshot. An "Identical audio" group of 10 copies of Aloe Blacc - I Need a Dollar (payload:mp3-frames:v1:mp3:ab8d7839c35589d72c7659a4adf584a2aa68f46f16efc5986f1af6d30286cd19), with "AAAA CLEAN/Aloe Blacc/So Fresh_ The Hits of Spring 2011/09 Aloe Blacc - I Need a Dollar.mp3" as the suggested keeper. The refusal names a different, byte-identical group, bytes:sha256:9b985ac921350064b12db7c39e68f35d2f82691baa096dfc59691fe0f53b16d4, "every valid copy in this group would be marked unwanted". The error shows only that code, not which files are in it. Cause confirmed on the owner's library on 2026-12-30 with read-only queries. Two of the 10 copies, "(4)" and "(5)", are exact duplicates of each other (9b985ac9) and not of the keeper (d826ef22), so they also form a smaller group of their own. Marking both Not wanted leaves that smaller group with no copy, and the check refuses, although the keeper has the same audio. All 287 waiting groups are Identical audio groups with a suggested keeper, and all 287 are blocked this way; none has another cause. The check is in apply_decisions in backend/trackledger/analysis/review.py and has not changed since before 0.5.5. Workaround: mark one copy from the smaller group Also keep, which keeps an extra file. Refined after 0.6.2: the planning rules already treat these overlapping groups as one set (ADR-0031), and the review check does not. Relaxing the check alone may not be enough, because a copy kept in the smaller group earlier would still be held back from removal, so WORK-084 covers both.
+Work items: WORK-084
+Source: human request (direct), with a screenshot
+
+### REQ-053
+
+Request ID: REQ-053
+Title: Guide me through cleaning up my library, stage by stage
+Type: improvement
+Status: in-active-release
+Priority: high
+Summary: The owner, coming to the app fresh after it was built, is lost. The left menu offers many pages with no sign of what order to use them in, and nothing leads from one stage to the next. They want a journey that guides them through the stages while still being able to jump to any feature at any time. Agreed with the owner: (1) the Overview shows the stages in order, each saying whether it is done, how much is left or what it is waiting for, with one clear button to continue; (2) the left menu follows the same order, in groups such as Library, Clean up, Approve and System; (3) each page says what it is for, what it needs first and where to go next; (4) optional stages, such as covers or tempo and key, can be skipped so they do not look like unfinished work. Later stages are not locked until earlier ones are done.
+Notes: The order suggested to the owner was scan, remove duplicates, identify tracks (MusicBrainz, then AcoustID), tidy albums, artist names and problems, optional covers and tempo and key, name and folder, then approve proposals and confirm the batch. The Overview already has "What to do next" (ADR-0047, PRD PLAN-07), but its rules in backend/trackledger/planning/workspace.py never suggest looking tracks up, AcoustID, albums, covers or starting on naming, although ADR-0047 says later releases would add their stages. PLAN-07 also says there is no mandatory wizard. One real dependency to explain: AcoustID needs the duplicate check to have run, but not the keepers to have been chosen. Refined after 0.6.2. MusicBrainz and AcoustID can be skipped as well as covers and tempo and key, because they contact outside services and TrackLedger must be complete without them. Groups with a suggested keeper do not keep the duplicates stage open. Showing the stages is not the mandatory wizard PLAN-07 rules out, because nothing is locked.
+Work items: WORK-086, WORK-087, WORK-088
+Source: human request (direct)
 
 ### REQ-040
 Request ID: REQ-040
@@ -223,7 +269,7 @@ Work items: none yet
 Source: human request (direct)
 Blocked on: the owner supplying the text of a failed waveform job. WORK-050 shipped in 0.4.4, so Jobs now offers that text to copy.
 Parked since: 0.3.11
-Reviewed: 2 - last 0.5.5, still waiting for the text of a failed waveform job, which Jobs has offered to copy since 0.4.4.
+Reviewed: 3 - last 0.6.2, still waiting for the text of a failed waveform job.
 Notes (refinement, 0.3.11 closeout): Classified bug / medium as captured and moved from inbox to blocked rather than refined, because the blocker is real and named: nothing can be specified about an intermittent failure whose cause is unrecorded. WORK-050 is the dependency and is `ready`, so this unblocks itself as soon as that ships and the owner pastes one failed job's details. Deliberately not refined into a speculative work item - the request says so in terms, and guessing at an intermittent failure is how the wrong thing gets fixed. Being `blocked` rather than `deferred` is the correct distinction here and means this is re-checked every planning session, which is what should happen: the moment WORK-050 ships, this becomes actionable.
 
 ---
@@ -241,7 +287,7 @@ Work items: WORK-023
 Source: docs/PRD.md §5.1 CAT-09
 Done in: v0.3.10
 Parked since: 0.3.1
-Reviewed: 5 - last 0.5.5, five or more reviews with no answer. Do it, reject it, or name what would bring it back.
+Reviewed: 6 - last 0.6.2, five or more reviews with no answer. Do it, reject it, or name what would bring it back.
 
 ### REQ-026
 
@@ -293,7 +339,7 @@ Work items: none yet
 Source: docs/PRD.md §5.6 EXEC-02..EXEC-13
 Blocked on: WORK-019 — the NAS write, rename and capacity spike. Its findings determine whether the filesystem guarantees EXEC-02 through EXEC-13 assume actually hold on the target hardware, and which requirements change if they do not.
 Parked since: 0.3.1
-Reviewed: 5 - last 0.5.5, five or more reviews with no answer. Do it, reject it, or name what would bring it back.
+Reviewed: 6 - last 0.6.2, five or more reviews with no answer. Do it, reject it, or name what would bring it back.
 
 ### REQ-012
 

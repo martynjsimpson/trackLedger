@@ -1,7 +1,114 @@
 # Active Release
 
 Version: TBD
-Status: none
+Status: approved
+
+## Release goal
+
+Make the clean-up something the owner can follow from start to finish: duplicate groups can be accepted, the
+Overview shows the stages in order and leads to the next one, the menu follows the same order, and on/off
+settings are in one place. WORK-084 stands alone and goes first. WORK-086 comes before WORK-087 and WORK-088,
+which use what it returns. WORK-085 goes before WORK-087 and WORK-088, because they link to its switches and
+change the same pages. The three clean-up items can go in at any point.
+
+## Selected work items
+
+Full acceptance criteria are in `backlog.yml`.
+
+### WORK-084 — Accept a duplicate group when the copies it removes have the same audio as the copy it keeps
+Source: REQ-052
+Type: bug | Priority: high | Status: ready
+The review check looks at each overlapping group alone, so it refuses removals the wider group makes safe. Bring
+it into line with ADR-0031, and make sure a copy kept earlier in a smaller group is not then held back from removal.
+
+### WORK-085 — Put every on/off setting on the Settings page as a switch
+Source: REQ-050
+Type: improvement | Priority: medium | Status: ready
+Moves MusicBrainz, AcoustID, the Cover Art Archive and Credit tidying to Settings, with the text about what each
+service is sent. The routes already exist, so frontend work only is expected.
+
+### WORK-086 — Work out the clean-up stages, their state and the next one
+Source: REQ-053
+Type: feature | Priority: high | Status: ready
+The backend returns the ordered stages, what is left in each and the one next step, from one definition. Some
+stages can be skipped, and that choice is remembered.
+
+### WORK-087 — Show the clean-up stages in order on the Overview, with one button to continue
+Source: REQ-053
+Type: feature | Priority: high | Status: ready
+Replaces the "What to do next" card. Needs WORK-086.
+
+### WORK-088 — Group the menu in clean-up order, and say on each page what it is for and what comes next
+Source: REQ-053
+Type: improvement | Priority: high | Status: ready
+Menu groups are Library, Clean up, Approve and System, with a short introduction on each page. Needs WORK-086.
+
+### WORK-089 — Remove the analysis concurrency setting that does nothing
+Source: REQ-044
+Type: chore | Priority: low | Status: ready
+Removes the setting from the configuration, `.env.example` and the test exception for it.
+
+### WORK-045 — Move the shared API test fixtures into conftest.py and drop the F811 suppression
+Source: v0.3.11
+Type: refactor | Priority: low | Status: ready
+A move only. No test changes its meaning.
+
+### WORK-046 — Delete the dead pk_uuid_column helper
+Source: v0.3.11
+Type: chore | Priority: low | Status: ready
+A deletion only. No migration may result.
+
+## Decisions
+
+- The stages guide and never lock. Every page and action stays available whatever a stage says (PLAN-07).
+- The order is scan, remove duplicates, identify tracks, tidy albums, artist names and problems, covers and tempo
+  and key, name and folder, approve proposals, confirm the batch.
+- MusicBrainz, AcoustID, covers, and tempo and key can be skipped. No other stage can.
+- A skipped stage is remembered with the library, not in one browser.
+- Groups with a suggested keeper do not keep the duplicates stage open.
+- The backend works out the stages and the next step. The frontend only shows them.
+- Byte, payload and decoded groups count as identical audio when checking for a surviving copy. A pair the owner
+  confirmed does not.
+- Accepting the wider group by hand replaces an earlier Keep in a smaller group. A bulk accept never replaces a
+  Keep the owner chose by hand.
+- Credit tidying moves to Settings with the three online services.
+- The analysis concurrency setting is removed, not built.
+
+## Decisions needed
+
+- How an earlier decision in a smaller group gives way to the wider one — principal-architect, before WORK-084 starts.
+- Where skipped stages are stored, and the change to ADR-0047 — principal-architect, before WORK-086 starts.
+
+## Out of scope
+
+- Entering API keys on the Settings page (REQ-051). AcoustID's switch still depends on keys set in Portainer.
+- Carrying out any change to files. The last stage ends at a confirmed batch.
+
+## Required agents
+
+- principal-architect — the two decisions above, any schema change, and the ADR updates.
+- backend-developer — WORK-084, WORK-086, WORK-089, WORK-046.
+- frontend-developer — WORK-085, WORK-087, WORK-088, and the refusal message in WORK-084.
+- test-engineer — tests for WORK-084 to WORK-088, the exception in WORK-089, and WORK-045.
+- devops-engineer — `.env.example` in WORK-089.
+
+## Verification bar
+
+- All items: every acceptance criterion is met, and `make verify` passes and was run.
+- WORK-084: tests are required for the refused shape (shown failing first), the smaller group accepted earlier and
+  then simulated, the second-step removal of the surviving copy, and the confirmed pair. After deployment the owner
+  accepts one of the 287 groups, simulates, and sees the removals proposed.
+- WORK-085: tests are required for the switch states. Checked in a browser that what is sent can be read before
+  turning a service on.
+- WORK-086: the order and states are tested without a database, and that nothing is locked is tested through the
+  API. Load time with 50,000 files is measured before and after.
+- WORK-087 and WORK-088: tests are required as listed in the backlog. Checked in a browser at the sizes given there,
+  following the stages from the first to the last.
+- WORK-089, WORK-045, WORK-046: no new tests. The searches they ask for are recorded.
+
+## Blockers
+
+None.
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
