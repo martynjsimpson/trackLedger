@@ -199,6 +199,7 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
                 initialIssue={(filters as CatalogueTarget).issue}
                 initialView={(filters as CatalogueTarget).view}
                 initialState={(filters as CatalogueTarget).state}
+                initialQuality={(filters as CatalogueTarget).quality}
                 onOpenMetadata={openMetadata}
               />
             )}

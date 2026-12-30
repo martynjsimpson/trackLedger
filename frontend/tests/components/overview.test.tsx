@@ -4,7 +4,7 @@
 // to keep "measured zero" apart from "not looked at yet" (CAT-08): rendering
 // `count ?? 0` would lose it silently, so each state is asserted by what the owner
 // would read.
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Metric } from '../../src/api';
@@ -94,6 +94,24 @@ describe('starting a scan', () => {
 
     expect(await screen.findByText('Could not start the scan')).toBeTruthy();
     await waitFor(() => expect(screen.getByText('A scan is already running.')).toBeTruthy());
+  });
+
+  it('opens the catalogue from a sign to check, where one was found', async () => {
+    const counts = {
+      sign: 2, none: 0, unknown: 0, failed: 0, unavailable: 0, not_checked: 0, total: 2,
+    };
+    mockFetch({
+      [`${API}/catalogue/overview`]: () => json({ library, last_scan: null, metrics: [] }),
+      [`${API}/jobs`]: () => json({ total: 0, jobs: [] }),
+      [`${API}/audio/summary`]: () =>
+        json({ job: null, quality: { available: true, clipping: counts, transcode: counts } }),
+    });
+    const open = vi.fn();
+    renderWithProviders(<OverviewPage onOpenFilter={() => undefined} onOpen={open} />);
+
+    const card = within(await screen.findByRole('group', { name: 'May be clipped' }));
+    fireEvent.click(card.getByRole('button', { name: /View these files/ }));
+    expect(open).toHaveBeenCalledWith({ page: 'catalogue', filters: { quality: 'clipping:sign' } });
   });
 
   it('offers no scan when no library exists, and says what to check', async () => {

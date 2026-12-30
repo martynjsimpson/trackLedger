@@ -52,6 +52,20 @@ a decision — do it, reject it, or park it against a named trigger.
 
 ## Inbox / needs refinement
 
+### REQ-049
+
+Request ID: REQ-049
+Title: Say when a lossless file was probably made from an MP3
+Type: feature
+Status: needs-refinement
+Priority: low
+Summary: 0.6.2 shows where the high sound of a lossless file stops, but does not say the file came from an MP3 or AAC, because every rule tried also accused some genuine recordings and mixes. Is the measurement enough, or should a harder method be investigated, knowing it may still find nothing safe? A simpler step is a catalogue filter for files whose sound stops early, without saying why.
+Notes: The planned rule accused 73 of 250 genuine generated sounds made to test it; the best replacement accused 2 and found 21 of 171 files made from MP3 at 128 to 192 kbps. The remaining idea is finding the encoder's own frame pattern, one method for each format. See ADR-0107. Known converted and genuine files from the owner's own library would settle more than generated sound.
+Work items: none yet
+Source: WORK-078, 0.6.2 audit
+Parked since: 0.6.2
+Reviewed: 0 - last 0.6.2, raised during the release.
+
 ### REQ-047
 Request ID: REQ-047
 Title: The security check blocks publishing over a flaw that has no fix yet

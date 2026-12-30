@@ -107,7 +107,11 @@ jobs:
           # having tested none of the persistence layer.
           TRACKLEDGER_REQUIRE_TEST_DATABASE: "1"
           TRACKLEDGER_LOG_LEVEL: WARNING
-        run: uv run pytest -v --cov --cov-report=term --junitxml="$RUNNER_TEMP/pytest-junit.xml"
+        # The whole suite, in four parts at once, each with its own database. In one piece it had
+        # grown to 29 of this job's 30 minutes.
+        run: |
+          mkdir -p "$RUNNER_TEMP/tests"
+          uv run python ../scripts/test-backend-in-parts.py "$RUNNER_TEMP/tests" 4
 
       - name: No test was skipped for want of the database
         working-directory: backend
@@ -122,14 +126,18 @@ jobs:
         # unrelated to the database (platform or privilege), and a gate that
         # fails on those gets disabled.
         run: |
-          uv run python - "$RUNNER_TEMP/pytest-junit.xml" <<'PY'
+          uv run python - "$RUNNER_TEMP"/tests/part[0-3].xml <<'PY'
           import sys
           import xml.etree.ElementTree as ET
 
           needles = ("TRACKLEDGER_TEST_DATABASE_URL", "test database")
           bad = []
           total = 0
-          for case in ET.parse(sys.argv[1]).getroot().iter("testcase"):
+          cases = [list(ET.parse(report).getroot().iter("testcase")) for report in sys.argv[1:]]
+          if len(cases) != 4 or not all(cases):
+              print("::error::A part of the test suite left no report.")
+              sys.exit(1)
+          for case in (case for part in cases for case in part):
               total += 1
               for skipped in case.findall("skipped"):
                   text = (skipped.get("message") or "") + (skipped.text or "")

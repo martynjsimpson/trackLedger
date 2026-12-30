@@ -6,6 +6,8 @@ import {
 } from '@mantine/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api, type DeclinedValue, type Disposition, type GroupMember } from '../api';
+import { QualityShort } from './Quality';
+import { SIGNS_DO_NOT_CHOOSE } from './qualityText';
 
 /**
  * One review group, with its members compared side by side.
@@ -199,6 +201,11 @@ function GroupBody({ groupKey }: { groupKey: string }) {
 
           <Stack gap="xs">
             <Title order={5}>Compare the copies</Title>
+            {data.members.some((member) => member.quality) && (
+              <Text size="xs" c="dimmed">
+                {SIGNS_DO_NOT_CHOOSE}
+              </Text>
+            )}
             <ScrollArea>
               <MemberTable
                 members={data.members}
@@ -415,6 +422,14 @@ function MemberTable({
                     </Badge>
                   )}
                 </Group>
+                {member.quality && (
+                  <Stack gap={0} miw={160} role="group" aria-label="Signs to check">
+                    <Text fz="xs" fw={600}>
+                      Signs to check
+                    </Text>
+                    <QualityShort quality={member.quality} />
+                  </Stack>
+                )}
               </Stack>
             </Table.Td>
             <Table.Td>

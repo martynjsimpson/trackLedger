@@ -19,7 +19,10 @@ class AudioAnalysis(Base):
 
     __tablename__ = "audio_analysis"
     __table_args__ = (
-        CheckConstraint("measure IN ('key', 'tempo')", name="measure_is_known"),
+        CheckConstraint(
+            "measure IN ('bandwidth', 'clipping', 'key', 'tempo', 'transcode')",
+            name="measure_is_known",
+        ),
         CheckConstraint(
             "status IN ('failed', 'measured', 'unavailable', 'unknown')", name="status_is_known"
         ),

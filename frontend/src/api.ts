@@ -153,6 +153,8 @@ export interface CatalogueFile {
 }
 
 export interface FileDetail extends CatalogueFile {
+  /** Null for a file that is not readable audio. */
+  quality?: Quality | null;
   normalised_path: string;
   first_seen_at: string;
   raw_frames: { id: string; key: string; value?: string; kind?: string }[];
@@ -735,9 +737,59 @@ export interface Readings {
   key: Reading | null;
 }
 
-export type MeasureWhat = 'missing' | 'tagged';
+export type MeasureWhat = 'missing' | 'tagged' | 'quality' | 'all';
+
+// -- signs of poor audio (0.6.2) ----------------------------------------------
+
+export type SignState = 'sign' | 'none' | 'unknown' | 'failed' | 'unavailable' | 'not_checked';
+
+export interface QualityReading {
+  /** A measured bandwidth has no sign to give, and says `reading`. */
+  state: SignState | 'reading';
+  /** Hz for bandwidth and where the high sound stops, a number of flat peaks for clipping. */
+  value: string | null;
+  /** Empty where nothing was measured. */
+  detail: {
+    drop?: number;
+    gaps?: number;
+    stops_at?: number;
+    peak?: number;
+    flat_peaks?: number;
+    from?: number;
+    seconds?: number;
+  };
+  reason: string | null;
+  reason_text: string | null;
+  algorithm: string | null;
+  version: string | null;
+  measured_at: string | null;
+}
+
+export interface Quality {
+  bandwidth: QualityReading;
+  clipping: QualityReading;
+  /** Null for a lossy file, which has no such reading. */
+  transcode: QualityReading | null;
+}
+
+export type SignName = 'clipping' | 'transcode';
+
+/** In files. */
+export type SignCounts = Record<SignState, number> & { total: number };
+
+/** A lossy source is never said to be found, so it has nothing to count as a sign. */
+export type HighSoundCounts = Omit<SignCounts, 'sign'>;
 
 export interface AudioSummary {
+  quality: {
+    available: boolean;
+    detail: string | null;
+    /** Files still to be checked. */
+    to_check: number;
+    seconds: number | null;
+    clipping: SignCounts;
+    transcode: HighSoundCounts;
+  };
   programs: Record<'tempo' | 'key', { available: boolean; detail: string | null }>;
   /** Tracks; one can be counted twice, once for tempo and once for key. */
   counts: Record<MeasureState, number>;
@@ -1041,6 +1093,8 @@ export interface CatalogueFilter {
   format?: string;
   /** Codec family: mp3, flac, aac or alac. Allowlisted server-side. */
   codec?: string;
+  /** A sign and how it stands, such as `clipping:sign`. */
+  quality?: string;
   /** Omitted means observed. */
   view?: CatalogueView;
   sort?: string;
@@ -1123,6 +1177,8 @@ export interface MemberEvidence {
 }
 
 export interface GroupMember {
+  /** Null for a file that is not readable audio. */
+  quality?: Quality | null;
   playable: boolean;
   file_id: string;
   revision_id: string;
@@ -1209,6 +1265,8 @@ export interface GroupDetail {
 }
 
 export interface PairSide {
+  /** Null for a file that is not readable audio. */
+  quality?: Quality | null;
   playable: boolean;
   codec: string | null;
   bitrate_mode: string | null;
@@ -2168,7 +2226,7 @@ export const api = {
   selection: (
     filter: Pick<
       CatalogueFilter,
-      'search' | 'state' | 'issue' | 'artist' | 'album' | 'format' | 'codec' | 'view'
+      'search' | 'state' | 'issue' | 'artist' | 'album' | 'format' | 'codec' | 'quality' | 'view'
     >,
   ) =>
     request<{ count: number; truncated: boolean; file_ids: string[] }>('/catalogue/selection', {
