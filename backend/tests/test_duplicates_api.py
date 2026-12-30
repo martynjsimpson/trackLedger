@@ -30,198 +30,21 @@ from trackledger.analysis.inheritance import suggest_inheritance
 from trackledger.persistence.analysis import (
     BlockKind,
     DuplicateEdge,
-    DuplicateGroup,
     DuplicateGroupMember,
-    EdgeClassification,
     EvidenceBlock,
-    EvidenceMechanism,
-    GroupRelation,
-    InheritanceSuggestion,
-    KeeperOutcome,
-    KeeperRecommendation,
     ReviewDecision,
 )
 from trackledger.persistence.catalogue import (
     File,
-    FileKind,
     FileRevision,
-    FileState,
     FileTags,
-    Library,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-
     from sqlalchemy.engine import Engine
 
-    from trackledger.config import Settings
 
 pytestmark = pytest.mark.integration
-
-PASSWORD = "api-review-password"
-
-
-@pytest.fixture
-def api_settings(test_database_url: str) -> Settings:
-    from trackledger.config import load_settings
-
-    return load_settings(
-        _env_file=None,
-        DATABASE_URL=test_database_url,
-        TRACKLEDGER_OWNER_USERNAME="owner",
-        TRACKLEDGER_OWNER_PASSWORD=PASSWORD,
-        TRACKLEDGER_ALLOW_INSECURE_COOKIES="true",
-    )
-
-
-@pytest.fixture
-def seeded(migrated_engine: Engine, api_settings: Settings) -> dict[str, Any]:
-    """A catalogue with one equality group, one candidate pair and suggestions."""
-    from sqlalchemy.orm import Session
-
-    with Session(migrated_engine) as session, session.begin():
-        library = Library(name="API", root_path="/music")
-        session.add(library)
-        session.flush()
-
-        built: dict[str, Any] = {}
-        for name, path, tags in (
-            ("keeper", "Album/keeper.mp3", {"artist": "A", "title": "T", "album": "Album"}),
-            ("copy", "Elsewhere/copy.mp3", {"artist": "A", "title": "T"}),
-            ("other", "Other/other.mp3", {"artist": "B", "title": "U"}),
-        ):
-            record = File(
-                library_id=library.id,
-                relative_path=path,
-                normalised_path=path.casefold(),
-                state=FileState.PRESENT.value,
-                kind=FileKind.AUDIO_SUPPORTED.value,
-            )
-            session.add(record)
-            session.flush()
-            revision = FileRevision(
-                file_id=record.id,
-                size_bytes=4_000_000,
-                mtime_ns=1,
-                sha256=uuid.uuid4().hex * 2,
-                parse_status="ok",
-                container="mp3",
-                audio_codec="mp3",
-                bitrate_bps=320_000,
-                bitrate_source="frame_header",
-                sample_rate_hz=44_100,
-                channels=2,
-                duration_seconds=210.0,
-                observer_version="0.2.0",
-            )
-            session.add(revision)
-            session.flush()
-            record.current_revision_id = revision.id
-            session.add(
-                FileTags(
-                    revision_id=revision.id,
-                    has_tags=True,
-                    **tags,
-                    artist_normalised=(tags.get("artist") or "").casefold() or None,
-                    title_normalised=(tags.get("title") or "").casefold() or None,
-                    album_normalised=(tags.get("album") or "").casefold() or None,
-                )
-            )
-            session.flush()
-            built[name] = (record, revision)
-
-        group_key = "bytes:sha256:" + "a" * 64
-        group = DuplicateGroup(
-            library_id=library.id,
-            group_key=group_key,
-            relation=GroupRelation.BYTES.value,
-            relation_version="v1",
-            comparison_domain="sha256",
-            shared_value="a" * 64,
-            member_count=2,
-            total_bytes=8_000_000,
-        )
-        session.add(group)
-        session.flush()
-        for name in ("keeper", "copy"):
-            record, revision = built[name]
-            session.add(
-                DuplicateGroupMember(group_id=group.id, file_id=record.id, revision_id=revision.id)
-            )
-        session.add(
-            KeeperRecommendation(
-                library_id=library.id,
-                group_key=group_key,
-                outcome=KeeperOutcome.RECOMMENDED.value,
-                recommended_file_id=built["keeper"][0].id,
-                reason_code="metadata_completeness",
-                explanation={"summary": "Better tagged, identical audio."},
-            )
-        )
-        session.add(
-            InheritanceSuggestion(
-                library_id=library.id,
-                group_key=group_key,
-                target_file_id=built["keeper"][0].id,
-                target_revision_id=built["keeper"][1].id,
-                source_file_id=built["copy"][0].id,
-                source_revision_id=built["copy"][1].id,
-                field="genre",
-                proposed_value="Electronic",
-                rationale="The keeper has no genre.",
-            )
-        )
-
-        first, second = sorted(
-            (built["keeper"][1], built["other"][1]), key=lambda revision: str(revision.id)
-        )
-        session.add(
-            DuplicateEdge(
-                library_id=library.id,
-                revision_a_id=first.id,
-                revision_b_id=second.id,
-                file_a_id=first.file_id,
-                file_b_id=second.file_id,
-                method=EvidenceMechanism.FINGERPRINT.value,
-                method_version="v1",
-                config_hash="deadbeef",
-                classification=EdgeClassification.PROBABLE_RECORDING.value,
-                score=0.93,
-                evidence={
-                    "coverage": 0.95,
-                    "offset": 0,
-                    "thresholds": {"fingerprint_match": 0.85},
-                },
-            )
-        )
-        session.flush()
-        library_id = library.id
-        # Identifiers captured inside the transaction. Reading them from the
-        # ORM objects afterwards raises DetachedInstanceError, because the
-        # session that loaded them has closed.
-        identifiers = {name: (record.id, revision.id) for name, (record, revision) in built.items()}
-
-    return {
-        "library_id": library_id,
-        "group_key": group_key,
-        "files": identifiers,
-        "engine": migrated_engine,
-        "settings": api_settings,
-    }
-
-
-@pytest.fixture
-def client(seeded: dict[str, Any]) -> Iterator[TestClient]:
-    from trackledger.api.app import create_app
-
-    app = create_app(seeded["settings"], engine=seeded["engine"])
-    with TestClient(app) as test_client:
-        response = test_client.post(
-            "/api/v1/auth/login", json={"username": "owner", "password": PASSWORD}
-        )
-        assert response.status_code == 200
-        yield test_client
 
 
 class TestAuthentication:

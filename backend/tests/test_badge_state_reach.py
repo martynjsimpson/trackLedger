@@ -26,13 +26,9 @@ enum and in the aggregate), so no stack state, seeded or otherwise, can make
 the API say it. The frontend renders it from a payload the test supplies; see
 ``frontend/tests/components/badge-states.test.tsx``.
 
-The seeding builds on ``test_duplicates_api``'s catalogue rather than a second
-copy of it.
+The seeding builds on the ``seeded`` catalogue rather than a second copy of it.
 """
 
-# Fixtures imported from test_duplicates_api are used by parameter name, which ruff reads as
-# redefinition. That is how pytest wants them shared short of a conftest change.
-# ruff: noqa: F811
 from __future__ import annotations
 
 import uuid
@@ -43,7 +39,6 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from tests.test_duplicates_api import api_settings, client, seeded  # noqa: F401
 from trackledger.jobs.recording_review import make_review_handler
 from trackledger.persistence.analysis import DuplicateEdge, RecordingMeasurement
 from trackledger.persistence.catalogue import File, FileRevision
