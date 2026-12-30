@@ -2,19 +2,23 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import http.client
 import io
+import socket
 import struct
 import threading
+import time
 import uuid
 import zlib
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from PIL import Image
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 
 from tests.stub_musicbrainz import Answer, serve
 from tests.test_metadata_answers import approve_all, proposals, rescanned, standing
@@ -23,7 +27,7 @@ from tests.test_planning_decisions import signed_in
 from trackledger import config
 from trackledger.catalogue.artwork import ArtworkStore
 from trackledger.catalogue.readers.base import ArtworkObservation
-from trackledger.enrichment import answers
+from trackledger.enrichment import answers, cover_lookup
 from trackledger.jobs.worker import Worker
 from trackledger.persistence.catalogue import Asset, File, FileArtwork, FileRevision, FileTags
 from trackledger.persistence.enrichment import MetadataDecision, ReleaseCover
@@ -31,6 +35,7 @@ from trackledger.persistence.models import Job
 from trackledger.persistence.planning import Action
 from trackledger.providers import coverart
 from trackledger.providers import gate as gating
+from trackledger.providers import http as transport
 from trackledger.providers.contract import Outcome
 from trackledger.providers.coverart import CoverArtArchive, CoverReply
 
@@ -152,6 +157,7 @@ def test_the_chain_is_followed_and_the_bytes_kept_as_received(stub: Stub) -> Non
         "https://archive.org./mbid-{r}/x",
         "https://example.com\\@archive.org/mbid-{r}/x",
         "file:///etc/passwd",
+        "ftp://archive.org/mbid-{r}/x",
         "https://[/mbid-{r}/x",
     ],
 )
@@ -275,7 +281,11 @@ def ok(response: Any, status: int = 200) -> dict[str, Any]:
 
 
 def chosen(
-    library: Catalogue, file_id: uuid.UUID, release: str = RELEASE, title: str = "L"
+    library: Catalogue,
+    file_id: uuid.UUID,
+    release: str = RELEASE,
+    title: str = "L",
+    recording_id: uuid.UUID = RECORDING,
 ) -> None:
     """The owner has accepted a match and chosen ``release`` for it."""
     recording = {"title": "T", "artist_credit": [], "url": "https://example.test/r"}
@@ -294,13 +304,13 @@ def chosen(
         file = session.get_one(File, file_id)
         about = (session, library.library_id, file_id, file.current_revision_id)
         answers._record(
-            *about, "match", provider="musicbrainz", recording_id=RECORDING, snapshot=match
+            *about, "match", provider="musicbrainz", recording_id=recording_id, snapshot=match
         )
         answers._record(
             *about,
             "album",
             provider="musicbrainz",
-            recording_id=RECORDING,
+            recording_id=recording_id,
             release_id=uuid.UUID(release),
             snapshot=described,
         )
@@ -699,3 +709,373 @@ def test_one_image_stored_by_many_at_once_is_one_asset(library: Catalogue) -> No
     assert not list(library.settings.assets_dir.rglob("*.partial"))
     with library.factory() as session:
         assert len(session.scalars(select(Asset)).all()) == 1
+
+
+# -- guards found unproven at the release audit ------------------------------
+
+
+def test_a_body_that_states_no_length_is_still_bounded(stub: Stub) -> None:
+    data = b"x" * (coverart.MAX_BYTES + 1)
+    chunked = f"{len(data):x}\r\n".encode() + data + b"\r\n0\r\n\r\n"
+    stub.answer = archive({RELEASE: Answer(200, chunked, {"Transfer-Encoding": "chunked"})})
+
+    reply = ask(stub)
+
+    assert (reply.outcome, reply.detail) == (Outcome.PERMANENT, "too_large")
+
+
+def test_headers_sent_a_byte_at_a_time_cannot_outlast_the_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ours, theirs = socket.socketpair()
+    ours.settimeout(5)
+    stopped = threading.Event()
+
+    def drip() -> None:
+        theirs.recv(65536)
+        # Each byte restarts the socket timeout, so only the deadline can end this.
+        with contextlib.suppress(OSError):
+            for byte in b"HTTP/1.1 200 x\r\nX: " + b"x" * 40:
+                theirs.sendall(bytes([byte]))
+                if stopped.wait(0.1):
+                    break
+        theirs.close()
+
+    class Dripped(http.client.HTTPConnection):
+        def connect(self) -> None:
+            self.sock = ours
+
+    connection = Dripped("drip.invalid")
+    connection.connect()
+    server = threading.Thread(target=drip, daemon=True)
+    server.start()
+    monkeypatch.setattr(coverart, "DEADLINE", 0.4)
+    client = CoverArtArchive("9")
+    began = time.monotonic()
+    try:
+        reply = client.send(connection, client.front_request(RELEASE))
+    finally:
+        stopped.set()
+        connection.close()
+        server.join(5)
+
+    assert reply.outcome is Outcome.TRANSIENT
+    assert time.monotonic() - began < 3
+
+
+def test_the_archive_is_reached_over_tls_on_port_443(monkeypatch: pytest.MonkeyPatch) -> None:
+    made: list[tuple[str, int, type]] = []
+    monkeypatch.setattr(transport, "connect", lambda *given: made.append(given))
+
+    CoverArtArchive("9").connect()
+
+    assert made == [("coverartarchive.org", 443, http.client.HTTPSConnection)]
+
+
+@pytest.mark.integration
+def test_a_found_cover_is_not_lost_to_a_later_failure(library: Catalogue, stub: Stub) -> None:
+    store = ArtworkStore(library.settings.assets_dir)
+    stub.answer = archive()
+    release = uuid.UUID(RELEASE)
+    with library.factory.begin() as session:
+        cover_lookup._save(session, store, release, ask(stub), library.settings)
+        # What a second worker would write after failing for the same release.
+        cover_lookup._save(session, store, release, None, library.settings)
+        held = session.scalars(select(ReleaseCover)).one()
+        session.refresh(held)
+
+        assert (held.outcome, held.reason) == ("found", None)
+
+
+@pytest.mark.integration
+def test_a_release_no_longer_wanted_or_already_held_is_not_asked_about(
+    library: Catalogue, client: TestClient, stub: Stub
+) -> None:
+    first, moved, held = sorted(str(uuid.uuid4()) for _ in range(3))
+    add(library, "0.mp3", first)
+    changed = add(library, "1.mp3", moved)
+    add(library, "2.mp3", held)
+    turn(client, True)
+    good = archive()
+
+    def meanwhile(request: Request) -> Answer:
+        given = good(request)
+        if host_of(request).startswith("ia800"):
+            chosen(library, changed, str(uuid.uuid4()))
+            with library.factory.begin() as session:
+                session.add(
+                    ReleaseCover(
+                        provider="coverartarchive",
+                        release_id=uuid.UUID(held),
+                        outcome="not_found",
+                        expires_at=datetime.now(UTC) + timedelta(days=1),
+                    )
+                )
+        return given
+
+    stub.answer = meanwhile
+
+    assert find(library, client, stub).state == "succeeded"
+    assert len(stub.requests) == 3
+
+
+@pytest.mark.integration
+def test_use_names_the_release_and_image_that_were_shown(
+    library: Catalogue, client: TestClient, stub: Stub
+) -> None:
+    file_id = add(library, "a.mp3")
+    turn(client, True)
+    stub.answer = archive()
+    find(library, client, stub)
+    now = ok(client.get(f"{API}/files/{file_id}"))
+    body = {
+        "answer": "cover",
+        "choice": "use",
+        "revision_id": now["revision_id"],
+        "release_id": RELEASE,
+        "asset_sha256": now["cover"]["found"]["asset_sha256"],
+    }
+    url = f"{API}/files/{file_id}/answers"
+
+    other_release = ok(client.post(url, json=body | {"release_id": str(uuid.uuid4())}), 409)
+    other_image = ok(client.post(url, json=body | {"asset_sha256": "0" * 64}), 409)
+
+    assert (other_release["code"], other_image["code"]) == ("release_changed", "cover_changed")
+
+
+@pytest.mark.integration
+def test_confirming_skips_what_gained_a_picture_a_copy_or_another_release(
+    library: Catalogue, client: TestClient, stub: Stub
+) -> None:
+    pictured = add(library, "pictured.mp3")
+    moved = add(library, "moved.mp3")
+    offered = add(library, "offered.mp3", album="L", year="1999")
+    spare = add(library, "spare.mp3", None)
+    turn(client, True)
+    stub.answer = archive()
+    find(library, client, stub)
+    made = ok(client.post(f"{API}/accept-previews", json={"kind": "cover"}), 201)
+    assert made["eligible"] == 3
+
+    embed(library, pictured, picture((1, 1, 1)))
+    # The new release has a cover too, so the track is ready again, for another one.
+    chosen(library, moved, str(uuid.uuid4()))
+    find(library, client, stub, scope="file", file_id=str(moved))
+    with library.factory() as session:
+        revisions = [session.get_one(File, f).current_revision_id for f in (offered, spare)]
+    library.group(*zip((offered, spare), revisions, strict=True))
+    embed(library, spare, picture((2, 2, 2)))
+    library.run()
+    done = ok(
+        client.post(f"{API}/accept-previews/{made['id']}/confirm", json={"expected_count": 3})
+    )
+
+    assert done["applied"] == 0
+    assert sorted(s["code"] for s in done["skips"]) == [
+        "copy_offers_cover",
+        "cover_appeared",
+        "cover_changed",
+    ]
+
+
+@pytest.mark.integration
+def test_a_cover_answer_ends_a_copys_approval_before_anything_is_simulated(
+    library: Catalogue, client: TestClient
+) -> None:
+    keeper = add(library, "keeper.mp3", album="L", year="1999")
+    spare = add(library, "copy.mp3", None)
+    with library.factory() as session:
+        revisions = [session.get_one(File, f).current_revision_id for f in (keeper, spare)]
+    library.group(*zip((keeper, spare), revisions, strict=True))
+    embed(library, spare, picture((1, 2, 3)))
+    library.run()
+    approve_all(library)
+    copied = proposals(library)[(keeper, "artwork")]
+    assert standing(library)[copied] is None
+
+    say(client, keeper, "keep")
+
+    assert standing(library)[copied] == "decision_changed"
+    assert "decisions" in client.get("/api/v1/actions/summary").json()["inputs_changed"]
+
+
+@pytest.mark.integration
+def test_keep_holds_after_the_file_changes(library: Catalogue, client: TestClient) -> None:
+    keeper = add(library, "keeper.mp3", album="L", year="1999")
+    say(client, keeper, "keep")
+    rescanned(library, keeper)
+    with library.factory.begin() as session:
+        revision = session.get_one(File, keeper).current_revision_id
+        # As the scanner would have it, so that this stays the copy worth keeping.
+        session.execute(
+            update(FileRevision)
+            .where(FileRevision.id == revision)
+            .values(
+                container="mp3",
+                audio_codec="mp3",
+                bitrate_bps=320_000,
+                bitrate_source="frame_header",
+            )
+        )
+    spare = add(library, "copy.mp3", None)
+    with library.factory() as session:
+        revisions = [session.get_one(File, f).current_revision_id for f in (keeper, spare)]
+    library.group(*zip((keeper, spare), revisions, strict=True))
+    embed(library, spare, picture((1, 2, 3)))
+
+    library.run()
+    assert artwork(library) == {}
+    ok(client.post(f"{API}/files/{keeper}/answers/{cover_answer(library, keeper)}/undo"))
+    library.run()
+    assert list(artwork(library)) == [keeper]
+
+
+def cover_answer(library: Catalogue, file_id: uuid.UUID) -> uuid.UUID:
+    with library.factory() as session:
+        found = session.scalars(
+            select(MetadataDecision.id).where(
+                MetadataDecision.file_id == file_id,
+                MetadataDecision.kind == "cover",
+                MetadataDecision.revoked_at.is_(None),
+            )
+        ).one()
+    return uuid.UUID(str(found))
+
+
+@pytest.mark.integration
+def test_a_use_given_for_an_older_file_proposes_nothing(
+    library: Catalogue, client: TestClient, stub: Stub
+) -> None:
+    file_id = add(library, "a.mp3")
+    turn(client, True)
+    stub.answer = archive()
+    find(library, client, stub)
+    say(client, file_id, "use")
+
+    rescanned(library, file_id)
+    chosen(library, file_id)
+    library.run()
+
+    assert artwork(library) == {}
+
+
+@pytest.mark.integration
+def test_a_copy_to_be_removed_gets_no_cover_and_is_not_listed(
+    library: Catalogue, client: TestClient, stub: Stub
+) -> None:
+    keeper = add(library, "keeper.mp3", None, album="L", year="1999")
+    spare = add(library, "spare.mp3")
+    turn(client, True)
+    stub.answer = archive()
+    find(library, client, stub)
+    say(client, spare, "use")
+    with library.factory() as session:
+        revisions = [session.get_one(File, f).current_revision_id for f in (keeper, spare)]
+    library.group(*zip((keeper, spare), revisions, strict=True))
+
+    library.run()
+
+    assert (spare, "artwork") not in proposals(library)
+    assert states(client) == {}
+    assert cover(client, spare)["state"] is None
+
+
+@pytest.mark.integration
+def test_a_picture_that_could_not_be_stored_allows_only_keeping(
+    library: Catalogue, client: TestClient
+) -> None:
+    file_id = add(library, "a.mp3")
+    with library.factory.begin() as session:
+        revision = session.get_one(File, file_id).current_revision_id
+        session.get_one(FileTags, revision).raw_frames = [{"kind": "picture"}]
+
+    assert cover(client, file_id)["can"] == {"use": False, "keep": True, "remove": False}
+    assert say(client, file_id, "remove", 409)["code"] == "cover_unclear"
+
+
+# -- fixes after the release audit -------------------------------------------
+
+
+@pytest.mark.integration
+def test_a_thumbnail_that_failed_once_is_made_on_the_next_search(
+    library: Catalogue, client: TestClient, stub: Stub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file_id = add(library, "a.mp3")
+    turn(client, True)
+    stub.answer = archive()
+    with monkeypatch.context() as broken:
+        broken.setattr(ArtworkStore, "_make_thumbnail", lambda *_: (None, None, None, "no room"))
+        find(library, client, stub)
+    assert states(client) == {"failed": 1}
+
+    find(library, client, stub, scope="state", state="failed")
+
+    assert states(client) == {"ready": 1}
+    assert cover(client, file_id)["found"]["width"] == 40
+
+
+@pytest.mark.integration
+def test_releases_that_failed_are_asked_about_last(
+    library: Catalogue, client: TestClient, stub: Stub
+) -> None:
+    releases = sorted(str(uuid.uuid4()) for _ in range(4))
+    for number, release in enumerate(releases):
+        add(library, f"{number}.mp3", release)
+    turn(client, True)
+    good = archive()
+    stub.answer = lambda r: (
+        Answer(500) if any(release in r.target for release in releases[:3]) else good(r)
+    )
+    job = find(library, client, stub)
+    assert states(client) == {"failed": 3, "to_find": 1}
+
+    with library.factory.begin() as session:
+        session.execute(text("UPDATE provider_throttle SET next_request_at = now()"))
+        session.execute(text("UPDATE job SET not_before = now()"))
+    work(library, stub, str(job.id))
+
+    assert states(client) == {"failed": 3, "ready": 1}
+
+
+@pytest.mark.parametrize("scans", [1, coverart.MAX_SCANS + 1])
+def test_a_jpeg_with_too_many_scans_is_not_decoded(scans: int) -> None:
+    made = io.BytesIO()
+    Image.effect_noise((64, 64), 40).convert("RGB").save(made, "JPEG", progressive=True)
+    data = made.getvalue()
+    assert isinstance(coverart.read_image(data), CoverReply)
+    # The last scan again and again, which a decoder accepts and works through.
+    scan = data[data.rindex(b"\xff\xda") : -2]
+
+    reply = coverart.read_image(data[:-2] + scan * scans + data[-2:])
+
+    assert isinstance(reply, CoverReply) == (scans == 1)
+
+
+@pytest.mark.integration
+def test_an_answer_says_why_it_no_longer_counts(
+    library: Catalogue, client: TestClient, stub: Stub
+) -> None:
+    file_id = add(library, "a.mp3")
+    turn(client, True)
+    stub.answer = archive()
+    find(library, client, stub)
+    say(client, file_id, "use")
+    answer = cover(client, file_id)["answer"]
+    assert answer["why"] is None
+
+    def still_right() -> Any:
+        revision = ok(client.get(f"{API}/files/{file_id}"))["revision_id"]
+        url = f"{API}/files/{file_id}/answers/{answer['id']}/still-right"
+        return client.post(url, json={"revision_id": revision})
+
+    rescanned(library, file_id)
+    assert cover(client, file_id)["answer"]["why"] == "file_changed"
+    chosen(library, file_id, str(uuid.uuid4()))
+    assert cover(client, file_id)["answer"]["why"] == "release_changed"
+    assert ok(still_right(), 409)["code"] == "release_changed"
+    # The same release for another recording is a change as well.
+    chosen(library, file_id, recording_id=uuid.UUID(int=8))
+    assert cover(client, file_id)["answer"]["why"] == "release_changed"
+    assert ok(still_right(), 409)["code"] == "release_changed"
+    chosen(library, file_id)
+    assert ok(still_right())["cover"]["answer"]["why"] is None

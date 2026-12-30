@@ -34,6 +34,8 @@ __all__ = [
 HOST: Final = "coverartarchive.org"
 MAX_BYTES: Final = 5_000_000
 MAX_PIXELS: Final = 4_000_000
+#: A progressive JPEG has about ten scans. Decoding thousands has no useful bound.
+MAX_SCANS: Final = 100
 MAX_REDIRECTS: Final = 5
 #: Seconds for every request of one release together.
 DEADLINE: Final = 30.0
@@ -180,6 +182,9 @@ def read_image(data: bytes) -> Reply:
     """A whole, bounded JPEG or PNG, whatever the response called it."""
     from PIL import Image
 
+    # Only in a JPEG is FF DA always a marker; compressed PNG data holds it by chance.
+    if data.startswith(b"\xff\xd8") and data.count(b"\xff\xda") > MAX_SCANS:
+        return _failed("not_an_image")
     try:
         with warnings.catch_warnings():
             # The limit that matters here is checked below.

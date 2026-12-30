@@ -6,7 +6,7 @@ import hashlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import and_, delete, false, func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from trackledger.catalogue.artwork import ArtworkStore
@@ -205,7 +205,9 @@ def _search_reason(exc: Exception) -> str:
 def _queued(session: Session, library_id: UUID, run_id: UUID) -> dict[UUID, list[UUID]]:
     """The queued files by their chosen release, dropping those with none now.
 
-    Worked out once for the run: it reads the whole library.
+    Worked out once for the run: it reads the whole library. Releases that failed
+    last time come last, so that a few which always fail cannot keep a Retry from
+    the rest.
     """
     favour_hash_joins(session)
     states = cover_states(library_id)
@@ -213,8 +215,19 @@ def _queued(session: Session, library_id: UUID, run_id: UUID) -> dict[UUID, list
     rows = session.execute(
         select(item.file_id, states.c.release_id)
         .outerjoin(states, states.c.file_id == item.file_id)
+        .outerjoin(
+            ReleaseCover,
+            and_(
+                ReleaseCover.provider == COVER_PROVIDER,
+                ReleaseCover.release_id == states.c.release_id,
+            ),
+        )
         .where(item.library_id == library_id, item.run_id == run_id)
-        .order_by(states.c.release_id, item.file_id)
+        .order_by(
+            func.coalesce(ReleaseCover.outcome == "failed", false()),
+            states.c.release_id,
+            item.file_id,
+        )
     ).all()
     wanted: dict[UUID, list[UUID]] = {}
     gone = []

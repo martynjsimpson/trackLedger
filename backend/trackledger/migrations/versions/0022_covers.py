@@ -84,6 +84,14 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # The release before reads any other question as a recording lookup, so a
+    # queued or retried cover job would send artists and titles to MusicBrainz.
+    cover_jobs = "job WHERE kind = 'metadata_lookup' AND payload->>'question' = 'cover'"
+    op.execute(
+        "DELETE FROM metadata_lookup_item WHERE run_id::text IN "  # noqa: S608
+        f"(SELECT payload->>'run_id' FROM {cover_jobs})"
+    )
+    op.execute(f"DELETE FROM {cover_jobs}")  # noqa: S608
     # As in 0021: deleting decisions one by one against this key takes minutes.
     op.drop_constraint(op.f(_DECISION_KEY), "batch_action", type_="foreignkey")
     op.execute(

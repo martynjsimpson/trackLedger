@@ -473,6 +473,11 @@ def still_right(
         if decision.asset_sha256 is None:
             remove_cover(session, library_id, file_id, revision_id)
         else:
+            # ``use_cover`` checks the release and image; the same release chosen
+            # for another recording is a change too.
+            match = _effective(session, library_id, file_id, "match")
+            if match is None or match.recording_id != decision.recording_id:
+                raise _release_changed()
             use_cover(
                 session,
                 library_id,
@@ -514,6 +519,12 @@ def _front(session: Session, revision_id: UUID) -> str:
     return front_of(pictures, readable=readable)[0]
 
 
+def _release_changed() -> AnswerRefusedError:
+    return AnswerRefusedError(
+        "release_changed", "The chosen release has changed. Look at it again."
+    )
+
+
 def _unclear() -> AnswerRefusedError:
     return AnswerRefusedError(
         "cover_unclear",
@@ -541,9 +552,7 @@ def use_cover(
         or not album.revision_id == match.revision_id == revision_id
         or album.recording_id != match.recording_id
     ):
-        raise AnswerRefusedError(
-            "release_changed", "The chosen release has changed. Look at it again."
-        )
+        raise _release_changed()
     if _front(session, revision_id) == "unclear":
         raise _unclear()
     held = session.get(ReleaseCover, (COVER_PROVIDER, release_id), populate_existing=True)

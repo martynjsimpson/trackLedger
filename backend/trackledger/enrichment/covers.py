@@ -325,6 +325,28 @@ def _unexpired(session: Session, held: ReleaseCover) -> bool:
     return held.outcome == "not_found" and bool(now and held.expires_at and held.expires_at > now)
 
 
+def _why(
+    session: Session, choice: str, answer: Any, match: Any, album: Any, revision_id: UUID
+) -> str | None:
+    """Why a cover answer no longer counts. A changed release outweighs a changed file."""
+    if choice == "keep":
+        return None
+    if choice == "use":
+        # The release is compared whatever revision it was chosen for, so that a
+        # file change alone is not reported as a change of release.
+        chosen = (None, None) if album is None else (album.release_id, album.recording_id)
+        if (
+            chosen != (answer.release_id, answer.recording_id)
+            or match is None
+            or match.recording_id != answer.recording_id
+        ):
+            return "release_changed"
+        held = session.get(ReleaseCover, (COVER_PROVIDER, answer.release_id))
+        if held is None or held.asset_sha256 != answer.asset_sha256:
+            return "release_changed"
+    return None if answer.revision_id == revision_id else "file_changed"
+
+
 def file_cover(session: Session, library_id: UUID, file_id: UUID) -> dict[str, Any] | None:
     """One file's cover: what it holds, what was found and what was answered."""
     favour_hash_joins(session)
@@ -382,19 +404,8 @@ def file_cover(session: Session, library_id: UUID, file_id: UUID) -> dict[str, A
     described = None
     if answer is not None:
         choice = "keep" if answer.locked else "use" if answer.asset_sha256 else "remove"
-        current = choice == "keep" or (
-            answer.revision_id == revision_id
-            and (
-                choice == "remove"
-                or (
-                    settled
-                    and album is not None
-                    and (answer.release_id, answer.recording_id)
-                    == (album.release_id, album.recording_id)
-                )
-            )
-        )
-        described = {"id": str(answer.id), "choice": choice, "current": current}
+        why = _why(session, choice, answer, match, album, revision_id)
+        described = {"id": str(answer.id), "choice": choice, "current": why is None, "why": why}
     proposal_id = session.scalar(
         select(Action.id)
         .where(

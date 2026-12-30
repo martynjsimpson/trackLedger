@@ -729,9 +729,9 @@ def album_states(library_id: UUID, *, file_ids: list[UUID] | None = None) -> CTE
 
 
 def album_counts(session: Session, library_id: UUID) -> dict[str, int]:
-    # Nested loops over the two sets of answers take seconds on a large library.
+    """Tracks in each album state."""
+    # Nested loops over the two sets of answers take seconds on a large library (ADR-0040).
     favour_hash_joins(session)
-    """Tracks in each album state. Call ``favour_hash_joins`` first (ADR-0040)."""
     source = album_states(library_id)
     grouped = session.execute(select(source.c.state, func.count()).group_by(source.c.state))
     found: dict[str, int] = dict(grouped.all())

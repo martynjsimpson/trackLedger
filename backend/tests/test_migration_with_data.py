@@ -39,6 +39,7 @@ from trackledger.config import load_settings
 from trackledger.enrichment import answers
 from trackledger.enrichment.answers import lock, type_value
 from trackledger.enrichment.results import album_counts
+from trackledger.jobs import queue
 from trackledger.persistence.analysis import (
     DeclinedValue,
     EvidenceMechanism,
@@ -54,8 +55,13 @@ from trackledger.persistence.catalogue import (
     Library,
     ScanMode,
 )
-from trackledger.persistence.enrichment import MetadataDecision, ReleaseCover
+from trackledger.persistence.enrichment import (
+    MetadataDecision,
+    MetadataLookupItem,
+    ReleaseCover,
+)
 from trackledger.persistence.library import ensure_library
+from trackledger.persistence.models import Job
 from trackledger.persistence.planning import (
     Action,
     ActionDecision,
@@ -635,6 +641,18 @@ class TestDowngradeFromCovers:
             )
             answers.type_value(session, *about, "genre", "House")
             answers.use_cover(session, *about, release, IMAGE)
+            runs = {}
+            for question in ("cover", "recording"):
+                runs[question] = uuid.uuid4()
+                payload = {"run_id": str(runs[question]), "question": question}
+                queue.enqueue(session, kind="metadata_lookup", pool="metadata", payload=payload)
+                session.add(
+                    MetadataLookupItem(
+                        run_id=runs[question],
+                        file_id=file_id,
+                        library_id=catalogue.library_id,
+                    )
+                )
         catalogue.run()
         approve_everything(catalogue)
         with catalogue.factory.begin() as session:
@@ -650,3 +668,6 @@ class TestDowngradeFromCovers:
             kinds = session.scalars(select(MetadataDecision.kind)).all()
             assert sorted(kinds) == ["album", "field", "match"]
             assert len(session.scalars(select(ActionDecision)).all()) == 1
+            # A queued cover job would run as a recording lookup on the release before.
+            assert [j.payload["question"] for j in session.scalars(select(Job))] == ["recording"]
+            assert session.scalars(select(MetadataLookupItem.run_id)).all() == [runs["recording"]]
