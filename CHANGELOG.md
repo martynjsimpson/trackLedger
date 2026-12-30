@@ -15,6 +15,37 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+## 0.6.2 — Signs of poor audio
+
+TrackLedger can now look for signs that a file does not sound as good as it should. They are signs to check, not
+facts, and nothing here changes a file. This completes the 0.6 phase.
+
+### Check before upgrading
+
+- **Back up the database first.** 0.6.1 will not start on it afterwards. Your answers, approvals, proposals and
+  batch are kept.
+
+### Added
+
+- **Signs of poor audio** on the Audio tab. It starts only when you ask, and can run together with tempo and key.
+- **Clipping:** files with peaks that look cut off.
+- **Where the high sound stops,** for lossless files.
+- **Bandwidth:** the highest sound found in each file.
+- **Signs to check** on the Overview, a catalogue filter for each result, and the same signs beside the copies in
+  duplicate review.
+
+### Fixed
+
+- File details no longer scroll sideways on a phone.
+
+### Good to know
+
+- **TrackLedger does not say that a file was made from an MP3.** An early stop is typical of one, but some genuine
+  recordings and mixes look the same. In tests, every rule we tried accused some of them.
+- Clipping signs can be wrong or missed. This was tested only on generated sound.
+- They never change which copy is suggested, and there is no quality score.
+- Checking 50,000 files may take 1 to 2 days on a NAS. That is an estimate.
+
 ## 0.6.1 — Tempo and key, measured on your NAS
 
 TrackLedger can now work out the BPM and musical key of tracks that have none, and offer them for you to approve.
