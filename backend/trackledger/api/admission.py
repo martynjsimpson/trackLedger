@@ -41,16 +41,22 @@ _OPERATION_OF: dict[str, str] = {
 
 
 def pending_job(session: Session, library_id: UUID, kind: str, *conditions: Any) -> Job | None:
-    """The job of ``kind`` that is queued or running with a worker still alive."""
+    """The job of ``kind`` that is queued or running with a worker still alive.
+
+    A measuring job counts whatever its lease: it holds no reservation to tell a
+    second one apart, and maintenance requeues or ends an expired one.
+    """
     # A queued job holds no reservation yet. An expired lease does not count:
     # its worker is gone, and maintenance will release the job.
+    if kind != JobKind.AUDIO_MEASUREMENT.value:
+        alive = or_(Job.lease_expires_at.is_(None), Job.lease_expires_at >= func.now())
+        conditions = (alive, *conditions)
     return session.scalar(
         select(Job)
         .where(
             Job.kind == kind,
             Job.payload["library_id"].as_string() == str(library_id),
             Job.state.not_in([state.value for state in JobState.terminal()]),
-            or_(Job.lease_expires_at.is_(None), Job.lease_expires_at >= func.now()),
             *conditions,
         )
         .limit(1)

@@ -307,7 +307,9 @@ class AnalysisEngine:
         self._should_stop = should_stop or (lambda: False)
         self._next_checkpoint = 0.0
         self._on_progress = on_progress
-        self._capabilities = capability_report(settings.ffmpeg_path, settings.fpcalc_path)
+        self._capabilities = capability_report(
+            settings.ffmpeg_path, settings.fpcalc_path, settings.keyfinder_path
+        )
         self._fingerprints: OrderedDict[UUID, tuple[int, ...]] = OrderedDict()
         #: The reservation this run holds, so progress reporting can renew its
         #: lease alongside the job's. A reservation that expired under a

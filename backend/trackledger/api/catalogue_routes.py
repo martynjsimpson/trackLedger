@@ -138,6 +138,8 @@ class Columns:
     album_normalised: Any
     no_tags: Any
     no_artwork: Any
+    bpm: Any
+    musical_key: Any
 
 
 OBSERVED = Columns(
@@ -150,6 +152,8 @@ OBSERVED = Columns(
     album_normalised=FileTags.album_normalised,
     no_tags=FileTags.has_tags.is_(False),
     no_artwork=~select(FileArtwork.id).where(FileArtwork.revision_id == FileRevision.id).exists(),
+    bpm=FileTags.bpm,
+    musical_key=FileTags.musical_key,
 )
 
 
@@ -178,6 +182,8 @@ def _projected(changed: Any, *, normalised: bool) -> Columns:
             changed.c.artwork_removed.is_(True),
             and_(OBSERVED.no_artwork, changed.c.artwork.is_(None)),
         ),
+        bpm=effective("bpm", FileTags.bpm),
+        musical_key=effective("musical_key", FileTags.musical_key),
     )
 
 
@@ -216,6 +222,13 @@ def _issue_filters(columns: Columns) -> dict[str, Any]:
         "low_bitrate": _audio_only(and_(IS_MP3, FileRevision.bitrate_bps < 192_000)),
         # Embedded artwork only: what the file carries, for all three formats.
         "no_artwork": _audio_only(columns.no_artwork),
+        # Blank as measuring means it: a tag of spaces holds nothing.
+        "missing_bpm_key": _audio_only(
+            or_(
+                func.coalesce(func.btrim(columns.bpm), "") == "",
+                func.coalesce(func.btrim(columns.musical_key), "") == "",
+            )
+        ),
         # Not issues: destinations. The Overview links here so these files have
         # somewhere to live other than everyone else's totals.
         "unsupported": IS_NOT_AUDIO,
@@ -751,6 +764,7 @@ _METRICS = (
     ("missing_album", "Missing album"),
     ("no_tags", "No tags at all"),
     ("no_artwork", "No embedded artwork"),
+    ("missing_bpm_key", "Missing BPM or key"),
 )
 
 
@@ -1180,6 +1194,11 @@ def overview(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
             "No embedded artwork",
             "Measured across MP3, FLAC and M4A.",
         ),
+        (
+            "missing_bpm_key",
+            "Missing BPM or key",
+            "Read from your tags. TrackLedger can measure them on the Metadata page.",
+        ),
     ):
         measured(key, label, ISSUE_FILTERS[key], detail=detail)
 
@@ -1189,22 +1208,6 @@ def overview(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
     # run these read `not_analysed` with no count — never zero, which would
     # claim the library has no duplicates when nothing has looked.
     metrics.extend(_duplicate_metrics(session))
-
-    # Stages that do not exist in this release. Reported as unavailable rather
-    # than zero, so the page never implies the library is clean when it has
-    # simply not been examined.
-    # `missing_artwork` is deliberately absent: embedded artwork coverage is
-    # measured above, for every supported format, because this release genuinely
-    # reads it.
-    for key, label, release in (("missing_bpm_key", "Missing BPM or key", "0.6"),):
-        metrics.append(
-            MetricState(
-                key=key,
-                label=label,
-                state="unavailable",
-                detail=f"Arrives in release {release}.",
-            )
-        )
 
     return {
         "view": View.OBSERVED.value,

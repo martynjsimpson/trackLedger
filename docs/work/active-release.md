@@ -1,7 +1,7 @@
 # Active Release
 
-Version: 0.6.0
-Branch: release/trackledger-0.6.0
+Version: 0.6.1
+Branch: release/trackledger-0.6.1
 Status: ready-for-release
 
 <!--
@@ -60,31 +60,21 @@ Section skeleton for a proposed release:
 
 ## Release goal
 
-Start 0.6 with cover art. The owner can find front covers for releases they have chosen, see where each came from, and use, keep or remove one as an ordinary proposal.
+Fill in missing BPM and musical key. TrackLedger measures both on the NAS, says how sure it is, and offers them as proposals for blank fields.
 
 ## Selected work items
 
-### WORK-077 — Find cover art for a chosen release, and decide what to keep
+### WORK-079 — Work out BPM and key from the audio
 Source: REQ-010
 Type: feature | Priority: high | Status: done
 Full criteria in backlog.yml.
 
-### WORK-081 — Serve an embedded picture only as a picture
-Source: v0.5.8
-Type: security | Priority: high | Status: done
-Full criteria in backlog.yml.
-
-### WORK-082 — Keep the Albums view quick when most tracks have a chosen album
-Source: v0.5.8
-Type: improvement | Priority: medium | Status: done
-Full criteria in backlog.yml.
-
 ## Decisions
 
-- A cover is looked for only by the exact release chosen for a track. No other edition and no release group.
-- The 500-pixel image is used exactly as received.
-- An existing cover is replaced one track at a time only. Adding many covers takes only tracks that have no picture.
-- Version 0.6.0: the first release of the 0.6 milestone.
+- Key comes from libKeyFinder, built into the image from checked source. Tempo is our own code.
+- The job holds no library reservation, because a full run can take days. It gives way to other work after each track.
+- Only clear values can be approved in bulk. Camelot is shown beside a key by default. No tempo is rounded for M4A.
+- The simulation limit rises from 100,000 to 250,000 proposals, so that an untagged library of 50,000 tracks still publishes.
 
 ## Decisions needed
 
@@ -92,25 +82,24 @@ None.
 
 ## Out of scope
 
-- Covers for tracks with no chosen release.
-- Writing any cover to a file (0.7).
-- BPM, key and quality hints.
+- A preferred tempo range (decided after WORK-083).
+- Quality hints (WORK-078).
+- Writing any value to a file (0.7).
 
 ## Required agents
 
-- principal-architect - design, ADR-0096 to 0100
-- backend-developer - the provider, lookup, answers, proposals and API
-- frontend-developer - the switch, the Covers view and the track drawer
-- devops-engineer - the Compose header comment
+- principal-architect - design, ADR-0101 to 0106
+- backend-developer - measuring, the job, planning and API
+- devops-engineer - the image, the release gate, NOTICE and settings
+- frontend-developer - the Audio tab, the track drawer and notation
 - test-engineer - tests, and an audit against the criteria
 
 ## Verification bar
 
-- WORK-077: every criterion holds against a stand-in archive over HTTPS, including redirects elsewhere, a missing cover, a bad image and an outage.
-- WORK-081 and WORK-082: shown by a test and by a measurement.
-- Approvals made on 0.5.8 survive the upgrade.
-- Used in a browser on the container stack; make verify passes and source files are unchanged.
+- Every criterion holds on the container stack with generated audio, including the key program in the built image.
+- Approvals made on 0.6.0 survive the upgrade.
+- Used in a browser at desktop and phone width; make verify passes and source files are unchanged.
 
 ## Blockers
 
-None.
+None. Accuracy on real music can only be checked by the owner (WORK-083).

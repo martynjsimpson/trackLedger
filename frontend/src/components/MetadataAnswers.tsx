@@ -47,7 +47,8 @@ export function useAnswering(data: MetadataDetail): Answering {
         [
           'metadata-file', 'metadata-files', 'metadata-summary', 'album-summary', 'albums',
           'cover-summary', 'covers', 'proposals', 'proposal-groups', 'proposal-summary', 'proposal',
-          'file-projection', 'metadata-problems', 'metadata-problem-summary', ...REVIEW_KEYS,
+          'file-projection', 'metadata-problems', 'metadata-problem-summary', 'audio-summary', 'audio-tracks',
+          ...REVIEW_KEYS,
         ].map((key) => client.invalidateQueries({ queryKey: [key] })),
       ),
   });

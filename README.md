@@ -20,7 +20,7 @@ change plan.
 > It works out which files are the same audio, suggests which copy to keep, and turns your decisions into a
 > plan you can review and approve. From 0.5 it can also ask MusicBrainz what a track is, if you turn that on,
 > and, with your own AcoustID keys, identify a track with poor tags by how it sounds. From 0.6 it can find front covers for the releases you have
-> chosen.
+> chosen, and measure the tempo and key of tracks that have none.
 >
 > **Three formats are read natively:** MP3, FLAC, and M4A containing either AAC or ALAC. Each is read
 > through its own metadata vocabulary — ID3 frames, Vorbis comments, MP4 atoms — and nothing is converted.
@@ -35,7 +35,7 @@ change plan.
 > copy "not wanted" records what you want — it moves nothing, changes nothing and deletes nothing. No release
 > ever permanently deletes music.
 >
-> **Not implemented yet:** BPM and key analysis (later in 0.6), and any ability to modify files (0.7). See [Roadmap](#roadmap).
+> **Not implemented yet:** hints about audio quality (0.6.2), and any ability to modify files (0.7). See [Roadmap](#roadmap).
 >
 > **Authentication is single-owner**, from credentials you set in the deployment's environment. There is no
 > registration and no password recovery. Deploy on a trusted private network or behind an authenticating
@@ -168,7 +168,7 @@ The PostgreSQL directory needs no `chown`: the database image manages its own ow
 | -------------------- | ----------------------------------------------- |
 | Name                 | `trackledger`                                   |
 | Repository URL       | `https://github.com/martynjsimpson/trackLedger` |
-| Repository reference | `refs/tags/v0.6.0`                              |
+| Repository reference | `refs/tags/v0.6.1`                              |
 | Compose path         | `docker-compose.yml`                            |
 | Automatic updates    | **Disabled**                                    |
 
@@ -180,7 +180,7 @@ In the stack's **Environment variables** section. Copy-and-paste-ready — adjus
 
 ```
 GHCR_OWNER=martynjsimpson
-TRACKLEDGER_VERSION=0.6.0
+TRACKLEDGER_VERSION=0.6.1
 BIND_ADDRESS=192.168.1.10
 WEB_PORT=8080
 MUSIC_PATH=/volume1/music
@@ -203,7 +203,7 @@ PGID=100
 | `TRACKLEDGER_OWNER_PASSWORD`            | Your login password. Over plain HTTP, also see the upgrade notes                |
 | `PUID` / `PGID`                         | The values from `id -u` and `id -g` in step 1                                   |
 
-`TRACKLEDGER_VERSION` must match the Git tag without the `v`. Tag `v0.6.0` → `TRACKLEDGER_VERSION=0.6.0`.
+`TRACKLEDGER_VERSION` must match the Git tag without the `v`. Tag `v0.6.1` → `TRACKLEDGER_VERSION=0.6.1`.
 
 Then **Deploy the stack**.
 
@@ -244,7 +244,7 @@ Every setting comes from the environment, so one image serves development, CI an
 | Variable                     | Purpose                                                                     | Example                                |
 | ---------------------------- | --------------------------------------------------------------------------- | -------------------------------------- |
 | `GHCR_OWNER`                 | Registry namespace holding the published images                             | `martynjsimpson`                       |
-| `TRACKLEDGER_VERSION`        | Image tag to deploy, without the leading `v`                                | `0.6.0`                                |
+| `TRACKLEDGER_VERSION`        | Image tag to deploy, without the leading `v`                                | `0.6.1`                                |
 | `BIND_ADDRESS`               | Host address the web interface binds to. No default, deliberately           | `192.168.1.10`                         |
 | `MUSIC_PATH`                 | Absolute host path to your music. **Mounted read-only**                     | `/volume1/music`                       |
 | `DB_DATA_PATH`               | Absolute host path for PostgreSQL data                                      | `/volume1/docker/trackledger/postgres` |
@@ -541,6 +541,20 @@ use and which other spellings to change; a simulation then proposes it, also for
 are told apart by their MusicBrainz identity, so two with the same name stay apart. A track without a match is
 included only if you tick its spelling.
 
+### Tempo and key
+
+TrackLedger can work out the BPM and musical key of tracks that have none, by measuring the sound on your NAS.
+Nothing is sent anywhere. Start it from the **Audio** tab on **Metadata**.
+
+- **A large library can take days.** You can stop and carry on later. Scans and other work always go first.
+- **It only fills blanks.** A value in your tags, one you typed, or one from a copy always comes first.
+- **"Clear" or "To check".** Clear values can be approved many at once. Values to check are approved one at a
+  time, because the tempo could be half or double, or the key a related one. The track shows the alternatives.
+- **Run "Compare with my tags" first.** It measures up to 500 tracks you have already tagged and shows how often it
+  agrees. It changes and proposes nothing.
+
+Keys are written as `Am` or `F#`. Camelot or Open Key is only shown beside them.
+
 ### Many tracks at once
 
 The **Matches** tab groups tracks by what they need from you. **Accept these matches** shows the exact number and a
@@ -624,7 +638,7 @@ responses.
 3. Tag and push:
 
 ```bash
-git tag v0.6.0 && git push origin v0.6.0
+git tag v0.6.1 && git push origin v0.6.1
 ```
 
 The release workflow then runs, in this order:
@@ -723,8 +737,8 @@ automatically** — that is deliberate.
 1. Read the release notes for anything about migrations or breaking changes.
 2. **Back up the database** (see below). Migrations are forward-only.
 3. In Portainer, edit the stack:
-   - Change the **Repository reference** to the new tag, e.g. `refs/tags/v0.6.0`.
-   - Change `TRACKLEDGER_VERSION` to match, e.g. `0.6.0`.
+   - Change the **Repository reference** to the new tag, e.g. `refs/tags/v0.6.1`.
+   - Change `TRACKLEDGER_VERSION` to match, e.g. `0.6.1`.
    - Both must change together. The status page warns if the images end up mismatched.
 4. Tick **Re-pull image** and redeploy.
 5. Verify the status page is green and the version shown is the one you deployed.
@@ -859,7 +873,7 @@ Releases are independently deployable.
 | 0.3.11    | Verification and one fix for simultaneous scans; otherwise no user-facing change                                                                              | ✅ Released                                               |
 | 0.4       | Planning: policy simulation, action queue, projection, approvals                                                                                              | ✅ Released                                               |
 | 0.5       | Metadata: provider adapters, candidates, per-field decisions                                                                                                  | ✅ Released                                               |
-| 0.6       | Enrichment: artwork, BPM and key analysis, quality hints                                                                                                      | In progress: covers in 0.6.0                              |
+| 0.6       | Enrichment: artwork, BPM and key analysis, quality hints                                                                                                      | Covers, BPM and key done; quality hints next              |
 | 0.7       | Execution: backup, quarantine, tag writes, moves, recovery, rollback                                                                                          | Not started                                               |
 | 0.8       | Maintenance: scheduled ingestion, exports, optional AI                                                                                                        | Not started                                               |
 
@@ -895,16 +909,18 @@ definition of done. Security issues: [`SECURITY.md`](SECURITY.md).
 
 [Apache-2.0](LICENSE). See [`NOTICE`](NOTICE).
 
-From release 0.3 the **backend image contains two programs TrackLedger runs as separate processes**:
-FFmpeg (Debian's build, effectively GPL-3.0-or-later) for decoding audio, and Chromaprint (Expat/MIT) for
-acoustic fingerprinting. TrackLedger does not link against either — it passes file paths as arguments and
-reads their output — so its own code remains Apache-2.0 and the image is an aggregate of independent
+From release 0.3 the **backend image contains programs TrackLedger runs as separate processes**:
+FFmpeg (Debian's build, effectively GPL-3.0-or-later) for decoding audio, Chromaprint (Expat/MIT) for acoustic
+fingerprinting and, from release 0.6.1, keyfinder-cli 1.2.0 with libKeyFinder 2.2.6 (GPL-3.0-or-later) for musical
+key. TrackLedger does not link against any of them — it passes arguments and data and reads their output — so its own code remains Apache-2.0 and the image is an aggregate of independent
 programs. `NOTICE` records the exact versions, their terms and where their source is obtained, and each
-release carries an SBOM listing every installed package.
+release carries an SBOM listing every installed package. keyfinder-cli and libKeyFinder are compiled by us from
+unmodified source; that source and their licences are in the image under `/usr/share/doc/`.
 
-Both are **optional at runtime**: remove them from `backend/Dockerfile` and TrackLedger still runs, with
-decoded-audio comparison and acoustic fingerprinting reported as unavailable. See
-[ADR-0016](docs/adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md).
+All are **optional at runtime**: remove them from `backend/Dockerfile` and TrackLedger still runs, with
+decoded-audio comparison and acoustic fingerprinting reported as unavailable, and key not measured. See
+[ADR-0016](docs/adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md) and
+[ADR-0101](docs/adr/0101-key-comes-from-libkeyfinder-built-by-us-and-run-as-a-separate-program.md).
 
 Metadata, artwork and other content retrieved from third-party providers is **not** covered by this licence
 and remains subject to each provider's own terms.

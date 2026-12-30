@@ -7,6 +7,7 @@ import {
 } from '../api';
 import { Albums } from '../components/Albums';
 import { Artists } from '../components/Artists';
+import { Audio } from '../components/Audio';
 import { Covers } from '../components/Covers';
 import { type MatchFilters, Matches, STARTING_FILTERS } from '../components/Matches';
 import { MetadataTrackDrawer } from '../components/MetadataTrackDrawer';
@@ -333,6 +334,7 @@ function Sections({
           {looked && <Tabs.Tab value="albums">Albums</Tabs.Tab>}
           {looked && <Tabs.Tab value="covers">Covers</Tabs.Tab>}
           {looked && <Tabs.Tab value="artists">Artists</Tabs.Tab>}
+          <Tabs.Tab value="audio">Audio</Tabs.Tab>
           <Tabs.Tab value="problems">Problems</Tabs.Tab>
           {looked && <Tabs.Tab value="rules">Rules</Tabs.Tab>}
         </Tabs.List>
@@ -365,6 +367,9 @@ function Sections({
             onOpen={onOpen}
             onOpenProposals={onOpenProposals && (() => onOpenProposals())}
           />
+        </Tabs.Panel>
+        <Tabs.Panel value="audio">
+          <Audio onOpen={onOpen} />
         </Tabs.Panel>
         <Tabs.Panel value="problems">
           <Problems

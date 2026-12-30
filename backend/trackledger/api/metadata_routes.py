@@ -54,6 +54,7 @@ from trackledger.enrichment.results import AlbumState, Group, State
 from trackledger.enrichment.sound import stored_fingerprints
 from trackledger.jobs import queue
 from trackledger.logging import get_logger
+from trackledger.measurement.states import measured_of
 from trackledger.media.resolution import playable
 from trackledger.persistence.catalogue import Asset, File, FileRevision, FileState, FileTags
 from trackledger.persistence.enrichment import (
@@ -353,7 +354,7 @@ class AcceptConfirmRequest(_Body):
     expected_count: Annotated[int, Field(ge=0)]
 
 
-def _refused(
+def refused(
     request: Request, code: str, message: str, status_code: int = status.HTTP_409_CONFLICT
 ) -> JSONResponse:
     return JSONResponse(
@@ -492,7 +493,7 @@ def set_consent(
     if provider not in (_PROVIDER, _SOUND, COVER_PROVIDER):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such provider.")
     if provider == _SOUND and body.enabled and settings.acoustid_missing:
-        return _refused(request, "sound_not_set_up", "Identifying by sound is not set up.")
+        return refused(request, "sound_not_set_up", "Identifying by sound is not set up.")
     consent = session.get(ProviderConsent, provider, with_for_update=True)
     if consent is None:
         session.add(ProviderConsent(provider=provider, enabled=body.enabled))
@@ -705,12 +706,12 @@ def start_lookup(
     library = current_library(session)
     refusal = lookup_refusal(session, library.id, body.question)
     if refusal is not None:
-        return _refused(request, *refusal)
+        return refused(request, *refusal)
     if body.question == "cover":
         chosen = _chosen_covers(session, library, body)
         # Tracks whose release is already answered for would give a run nothing to do.
         if not session.scalar(select(exists().where(~chosen.c.held))):
-            return _refused(request, "nothing_to_look_up", "There are no covers to look for.")
+            return refused(request, "nothing_to_look_up", "There are no covers to look for.")
     else:
         chosen, _skipped = _chosen(session, library, body)
     run_id = uuid.uuid4()
@@ -726,7 +727,7 @@ def start_lookup(
     )
     files = session.scalar(select(func.count()).where(MetadataLookupItem.run_id == run_id)) or 0
     if not files:
-        return _refused(request, "nothing_to_look_up", "There are no tracks to look up.")
+        return refused(request, "nothing_to_look_up", "There are no tracks to look up.")
     payload: dict[str, Any] = {
         "library_id": str(library.id),
         "run_id": str(run_id),
@@ -793,7 +794,7 @@ def _shown(
     return found
 
 
-def _file_rows(
+def file_rows(
     session: Session,
     library: Library,
     ids: list[uuid.UUID],
@@ -848,7 +849,7 @@ def _file_rows(
     return rows
 
 
-def _terms(search: str | None) -> list[str]:
+def search_terms(search: str | None) -> list[str]:
     try:
         return split_search_terms(search or "")
     except ValueError as exc:
@@ -870,10 +871,10 @@ def _in_state(
         .join(source, source.c.file_id == File.id)
         .where(source.c.state == state.value)
     )
-    return _searched(query, terms) if terms else query
+    return searched(query, terms) if terms else query
 
 
-def _searched(query: Any, terms: list[str]) -> Any:
+def searched(query: Any, terms: list[str]) -> Any:
     """``query`` over files, narrowed to those matching every term."""
     query = query.outerjoin(FileTags, FileTags.revision_id == File.current_revision_id)
     fields = (
@@ -898,7 +899,7 @@ def list_files(
     page_size: Annotated[int, Query(ge=1, le=_MAX_PAGE_SIZE)] = 50,
 ) -> dict[str, Any]:
     library = resolve_library(session)
-    terms = _terms(search)
+    terms = search_terms(search)
     total, ids, rows = 0, [], []
     if library is not None:
         favour_hash_joins(session)
@@ -918,7 +919,7 @@ def list_files(
             ).all()
         )
         favour_hash_joins(session, on=False)
-        rows = _file_rows(
+        rows = file_rows(
             session,
             library,
             ids,
@@ -993,8 +994,8 @@ def _reviewed(session: Session, library_id: uuid.UUID, source: Any, filters: _Fi
                 File.id.in_(_album_accepted(library_id, filters.accepted_by)),
             )
         )
-    terms = _terms(filters.search)
-    return _searched(query, terms) if terms else query
+    terms = search_terms(filters.search)
+    return searched(query, terms) if terms else query
 
 
 def _acceptable(source: Any, filters: _Filters) -> Any:
@@ -1085,7 +1086,7 @@ def review_files(
             )
         }
         favour_hash_joins(session, on=False)
-        files = _file_rows(
+        files = file_rows(
             session,
             library,
             ids,
@@ -1117,7 +1118,7 @@ def review_recordings(
 ) -> dict[str, Any]:
     """Recordings matched to two or more tracks, the most first."""
     library = resolve_library(session)
-    terms = _terms(search)
+    terms = search_terms(search)
     total, listed = 0, []
     if library is not None:
         favour_hash_joins(session)
@@ -1127,7 +1128,7 @@ def review_recordings(
             source.c.state.in_((State.MATCHED.value, State.ACCEPTED.value)),
         )
         if terms:
-            query = _searched(query.join(File, File.id == source.c.file_id), terms)
+            query = searched(query.join(File, File.id == source.c.file_id), terms)
         members = query.subquery()
         grouped = (
             select(
@@ -1263,7 +1264,7 @@ def list_albums(
     page_size: Annotated[int, Query(ge=1, le=_MAX_PAGE_SIZE)] = 50,
 ) -> dict[str, Any]:
     library = resolve_library(session)
-    terms = _terms(search)
+    terms = search_terms(search)
     total, files = 0, []
     if library is not None:
         favour_hash_joins(session)
@@ -1425,7 +1426,7 @@ def list_covers(
     page_size: Annotated[int, Query(ge=1, le=_MAX_PAGE_SIZE)] = 50,
 ) -> dict[str, Any]:
     library = resolve_library(session)
-    terms = _terms(search)
+    terms = search_terms(search)
     total, files = 0, []
     if library is not None:
         favour_hash_joins(session)
@@ -1610,7 +1611,7 @@ def _file_detail(session: Session, library: Library, file_id: uuid.UUID) -> dict
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such file.")
     state, reason = found
     favour_hash_joins(session, on=False)
-    (file,) = _file_rows(session, library, [file_id], {file_id: (state, reason)})
+    (file,) = file_rows(session, library, [file_id], {file_id: (state, reason)})
     result = session.get(MetadataResult, file_id)
     candidates = session.scalars(
         select(MetadataCandidate)
@@ -1620,6 +1621,7 @@ def _file_detail(session: Session, library: Library, file_id: uuid.UUID) -> dict
     problems = _file_problems(session, library.id, file_id)
     tags = projection.projected_tags(session, library.id, file_id, projection.View.OBSERVED)
     revision_id = None if file["revision_id"] is None else uuid.UUID(file["revision_id"])
+    measured = measured_of(session, revision_id)
     active, history = _answers(session, library.id, file_id, revision_id)
     rejected = {row["recording_id"] for row in active["rejected"]}
     search = _search(session, library.id, file_id, revision_id)
@@ -1658,6 +1660,7 @@ def _file_detail(session: Session, library: Library, file_id: uuid.UUID) -> dict
         "album": _album(session, library.id, file_id, revision_id, tags),
         "cover": file_cover(session, library.id, file_id),
         "problems": problems,
+        "measured": measured,
         "search": None
         if search is None
         else search
@@ -1755,12 +1758,12 @@ def search_by_hand(
     library = current_library(session)
     manual.admission_lock(session, library.id)
     if not is_enabled(session, _PROVIDER):
-        return _refused(request, "provider_off", "MusicBrainz is turned off.")
+        return refused(request, "provider_off", "MusicBrainz is turned off.")
     if body.sound:
         if settings.acoustid_missing:
-            return _refused(request, "sound_not_set_up", "Identifying by sound is not set up.")
+            return refused(request, "sound_not_set_up", "Identifying by sound is not set up.")
         if not is_enabled(session, _SOUND):
-            return _refused(request, "sound_off", "AcoustID is turned off.")
+            return refused(request, "sound_off", "AcoustID is turned off.")
     answering = _answering(session, library.id)
     try:
         manual.request(
@@ -1821,7 +1824,7 @@ def _answered(
 
 def _refusal(request: Request, exc: answers.AnswerRefusedError) -> JSONResponse:
     code = status.HTTP_422_UNPROCESSABLE_CONTENT if exc.invalid else status.HTTP_409_CONFLICT
-    return _refused(request, exc.code, exc.message, code)
+    return refused(request, exc.code, exc.message, code)
 
 
 @metadata_router.post("/metadata/files/{file_id}/answers", response_model=None)
@@ -1923,16 +1926,16 @@ def create_accept_preview(
             files = select(File.id).where(
                 File.id.in_(_album_accepted(library.id, body.accepted_by))
             )
-            if terms := _terms(body.search):
-                files = _searched(files, terms)
+            if terms := search_terms(body.search):
+                files = searched(files, terms)
         else:
-            files = _in_state(library.id, AlbumState.CLEAR, _terms(body.search))
+            files = _in_state(library.id, AlbumState.CLEAR, search_terms(body.search))
         preview, left_out = answers.create_album_preview(
             session, library.id, files=files, filters=filters
         )
         respelled = {"artist": 0, "title": 0}
     elif body.kind == "cover":
-        files = _in_state(library.id, CoverState.READY, _terms(body.search))
+        files = _in_state(library.id, CoverState.READY, search_terms(body.search))
         preview, left_out = answers.create_cover_preview(
             session, library.id, files=files, filters=filters
         )
@@ -2192,9 +2195,9 @@ def accept_preview_sample(
     """A few of each kind to check, always the same ones for one preview."""
     preview = _accept_preview(session, preview_id)
     if preview.kind == "album":
-        return _refused(request, "no_sample", "An album preview has no sample.")
+        return refused(request, "no_sample", "An album preview has no sample.")
     if preview.kind == "cover":
-        return _refused(request, "no_sample", "A cover preview has no sample.")
+        return refused(request, "no_sample", "A cover preview has no sample.")
     item = MetadataAcceptPreviewItem
 
     def respells(name: str) -> Any:
@@ -2306,7 +2309,7 @@ def _ruled(
     except rules.RuleRefusedError as exc:
         session.rollback()
         code = status.HTTP_422_UNPROCESSABLE_CONTENT if exc.invalid else status.HTTP_409_CONFLICT
-        return _refused(request, exc.code, exc.message, code)
+        return refused(request, exc.code, exc.message, code)
     session.commit()
     return content
 
@@ -2587,7 +2590,7 @@ def list_problems(
     page_size: Annotated[int, Query(ge=1, le=_MAX_PAGE_SIZE)] = 50,
 ) -> dict[str, Any]:
     library = resolve_library(session)
-    terms = _terms(search)
+    terms = search_terms(search)
     run = None if library is None else _last_run(session, library.id)
     total, files = 0, []
     if library is not None and run is not None:
@@ -2607,7 +2610,7 @@ def list_problems(
         listed = wanted(problem.file_id).distinct().subquery()
         matching = select(File.id).join(listed, listed.c.file_id == File.id)
         if terms:
-            matching = _searched(matching, terms)
+            matching = searched(matching, terms)
         total = session.scalar(select(func.count()).select_from(matching.subquery())) or 0
         ids = list(
             session.scalars(
@@ -2705,7 +2708,7 @@ def put_credit_format(
         )
     except TemplateChangedError:
         session.rollback()
-        return _refused(
+        return refused(
             request,
             "credit_format_changed",
             "This setting has changed since you opened it. Load it again.",

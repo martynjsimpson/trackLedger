@@ -106,8 +106,8 @@ def judged(
 ) -> CTE:
     """Every current proposal in scope with what decides whether it applies.
 
-    ``(action_id, type, facet, target_file_id, changes, code, conflicting,
-    approved, rejected)``.
+    ``(action_id, type, facet, target_file_id, changes, evidence_class, code,
+    conflicting, approved, rejected)``.
     """
     checked = validity(library_id, action_ids)
     active = aliased(ActionDecision)
@@ -118,6 +118,7 @@ def judged(
             Action.facet,
             Action.target_file_id,
             Action.changes,
+            Action.evidence_class,
             checked.c.code,
             is_one_of(Action.id, conflicted).label("conflicting"),
             func.coalesce(active.verdict == Verdict.APPROVED.value, False).label("approved"),

@@ -33,6 +33,8 @@ from trackledger.persistence.models import (
 #: deliberate act recorded in the release plan, not something noticed later.
 EXPECTED_TABLES = {
     "file_peaks",
+    # release 0.6.1: tempo and key measured from the audio
+    "audio_analysis",
     # release 0.1 — deployment proof
     "deployment_marker",
     "worker_heartbeat",
@@ -149,7 +151,8 @@ class TestReleaseScope:
     def test_defines_only_the_expected_job_kinds(self) -> None:
         """0.2 adds library_scan, 0.3 duplicate_analysis. Beyond these is later work.
 
-        0.5 adds metadata_lookup, and 0.5.8 move_planning, which writes proposals only.
+        0.5 adds metadata_lookup, 0.5.8 move_planning, which writes proposals only, and 0.6.1
+        audio_measurement, which reads files.
         No ``execute_batch``: that is 0.7, and a job
         kind is the most visible way it would arrive early.
         """
@@ -161,6 +164,7 @@ class TestReleaseScope:
             "policy_simulation",
             "metadata_lookup",
             "move_planning",
+            "audio_measurement",
         }
 
     def test_no_column_references_music_file_mutation(self) -> None:

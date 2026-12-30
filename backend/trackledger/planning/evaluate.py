@@ -9,7 +9,7 @@ each other; only a settlement set does.
 from __future__ import annotations
 
 import itertools
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, Final
 from uuid import UUID, uuid5
@@ -1164,6 +1164,20 @@ def copy_sets(unit: Unit) -> list[list[UUID]]:
         for group in _settlement_sets(unit)
         if group.pair_class is None
     ]
+
+
+def held_by_copies(unit: Unit, names: Collection[str]) -> dict[UUID, set[str]]:
+    """``{file_id: fields}`` that some live file in one of its sets has a value for.
+
+    Whether or not the value is offered: it may be held back.
+    """
+    held: dict[UUID, set[str]] = {}
+    for group in _settlement_sets(unit):
+        live = [m for m in group.members if m.is_up_to_date]
+        have = {name for name in names if any(_value(m, name) for m in live)}
+        for member in group.members:
+            held.setdefault(member.candidate.file_id, set()).update(have)
+    return held
 
 
 def evaluate_unit(unit: Unit, rules: Rules) -> UnitResult:

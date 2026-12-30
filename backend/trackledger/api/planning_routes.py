@@ -14,12 +14,13 @@ from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import and_, case, func, literal, or_, select, text
 from sqlalchemy.orm import aliased
 
-from trackledger.api.admission import refuse_if_busy
+from trackledger.api.admission import pending_job, refuse_if_busy
 from trackledger.api.deps import OwnerDep, SessionDep
 from trackledger.api.job_table import shown_error
 from trackledger.enrichment.effective import effective_answers
 from trackledger.jobs import queue
 from trackledger.logging import get_logger
+from trackledger.measurement.states import FIELDS
 from trackledger.persistence.analysis import (
     AnalysisRun,
     DeclinedValue,
@@ -30,6 +31,7 @@ from trackledger.persistence.analysis import (
 from trackledger.persistence.catalogue import File, FileState, FileTags
 from trackledger.persistence.enrichment import MetadataDecision, MetadataRule
 from trackledger.persistence.library import resolve_library
+from trackledger.persistence.measurement import AudioAnalysis
 from trackledger.persistence.models import Job, JobKind, JobState
 from trackledger.persistence.planning import (
     Action,
@@ -75,6 +77,7 @@ from trackledger.planning.validity import BLOCKED_MEANING, PROPOSES, Blocked, va
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from datetime import datetime
 
     from sqlalchemy.orm import Session
 
@@ -666,6 +669,8 @@ _EVIDENCE_LABEL = {
     EvidenceClass.CREDIT_FORMAT.value: "Tidied credit",
     EvidenceClass.ARTIST_MAPPING.value: "Artist name you chose",
     EvidenceClass.PATH_TEMPLATE.value: "Your naming template",
+    EvidenceClass.MEASURED.value: "Measured from the audio",
+    EvidenceClass.MEASURED_CHECK.value: "Measured, to check",
 }
 _STATUS_LABEL = {
     "undecided": "Undecided",
@@ -796,6 +801,44 @@ def group_actions(
     return {"group_by": group_by, "groups": groups}
 
 
+def _newly_measured(session: Session, library_id: uuid.UUID, since: datetime) -> bool:
+    """Whether measuring has finished with something a simulation would now propose
+    or withdraw.
+    """
+    if pending_job(session, library_id, JobKind.AUDIO_MEASUREMENT.value):
+        return False
+    blank = or_(
+        *(
+            and_(
+                AudioAnalysis.measure == measure,
+                func.coalesce(func.btrim(getattr(FileTags, name)), "") == "",
+            )
+            for measure, name in FIELDS.items()
+        )
+    )
+    proposed = select(1).where(
+        Action.library_id == library_id,
+        Action.target_revision_id == AudioAnalysis.revision_id,
+        Action.status == ActionStatus.PROPOSED.value,
+        Action.evidence_class.in_(
+            (EvidenceClass.MEASURED.value, EvidenceClass.MEASURED_CHECK.value)
+        ),
+    )
+    query = (
+        select(AudioAnalysis.revision_id)
+        .join(File, File.current_revision_id == AudioAnalysis.revision_id)
+        .outerjoin(FileTags, FileTags.revision_id == AudioAnalysis.revision_id)
+        .where(
+            AudioAnalysis.library_id == library_id,
+            AudioAnalysis.measured_at > since,
+            File.state == FileState.PRESENT.value,
+            blank,
+            or_(AudioAnalysis.status == "measured", proposed.exists()),
+        )
+    )
+    return bool(session.scalar(select(query.exists())))
+
+
 def inputs_changed(session: Session, library_id: uuid.UUID, run: SimulationRun) -> list[str]:
     """What has moved since ``run`` started, so its proposals may be behind."""
     since = run.started_at
@@ -850,6 +893,8 @@ def inputs_changed(session: Session, library_id: uuid.UUID, run: SimulationRun) 
         )
     ):
         changed.append("decisions")
+    if _newly_measured(session, library_id, since):
+        changed.append("measurements")
     if run.evaluator_version != EVALUATOR_VERSION:
         changed.append("evaluator")
     # No simulation reads the naming rules, so a new version of them changes nothing.

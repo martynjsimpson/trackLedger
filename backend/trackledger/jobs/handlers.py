@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "HANDLERS",
+    "GaveWay",
     "JobAborted",
     "JobContext",
     "JobFailed",
@@ -45,6 +46,13 @@ class JobAborted(Exception):  # noqa: N818 - not an error condition; a control s
 
     Used for co-operative cancellation and for a lost lease. Not a failure: the
     worker finalises the job's state rather than recording an error.
+    """
+
+
+class GaveWay(Exception):  # noqa: N818 - a control signal
+    """Raised by a handler that stopped so that waiting work can run first.
+
+    The job goes back to the queue without spending an attempt (ADR-0105).
     """
 
 
@@ -88,6 +96,10 @@ class JobContext(Protocol):
 
     def should_stop(self) -> bool:
         """Whether the handler should stop at the next safe boundary."""
+        ...
+
+    def others_waiting(self) -> bool:
+        """Whether another kind of job is due and waiting for this worker's pool."""
         ...
 
 

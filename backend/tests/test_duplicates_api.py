@@ -773,6 +773,7 @@ class TestAnalysisStatus:
         assert {program["name"] for program in body["capabilities"]["programs"]} == {
             "ffmpeg",
             "fpcalc",
+            "keyfinder-cli",
         }
 
     def test_the_payload_algorithms_are_published(self, client: TestClient) -> None:

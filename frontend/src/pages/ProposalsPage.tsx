@@ -54,6 +54,7 @@ type Attention = ProposalStage | 'needs_revalidation' | 'approval_ended' | 'wait
 
 const ATTENTION_LABEL: Record<Attention, string> = {
   ready_to_approve: 'Ready to approve together',
+  to_check: 'Measured values to check',
   needs_choice: 'Contradicting each other',
   approved_ready: 'Approved and ready',
   held_up: 'Cannot go ahead yet',
@@ -65,6 +66,7 @@ const ATTENTION_LABEL: Record<Attention, string> = {
 /** The status each of these is listed under. A held-up proposal can carry any decision. */
 const ATTENTION_STATUS: Record<Attention, Status> = {
   ready_to_approve: 'undecided',
+  to_check: 'undecided',
   needs_choice: 'undecided',
   approved_ready: 'approved',
   held_up: 'any',
@@ -129,6 +131,7 @@ const CHANGED_WORDS: Record<string, string> = {
   decisions: 'you made or withdrew decisions or answers',
   policy: 'the rules changed',
   evaluator: 'an upgrade changed how proposals are worked out',
+  measurements: 'tempo or key was measured',
 };
 
 const options = (labels: Record<string, string>, all: string) => [
@@ -161,11 +164,13 @@ export function ProposalsPage({
   onOpenCatalogue,
   onOpenBatch,
   onOpenNaming,
+  onOpenMetadata,
   initialFilters = {},
 }: {
   onOpenCatalogue?: (target: CatalogueTarget) => void;
   onOpenBatch?: () => void;
   onOpenNaming?: () => void;
+  onOpenMetadata?: (fileId: string) => void;
   initialFilters?: WorkspaceTarget['filters'];
 }) {
   const client = useQueryClient();
@@ -288,6 +293,7 @@ export function ProposalsPage({
           onChanged={refresh}
           onOpenCatalogue={onOpenCatalogue}
           onOpenNaming={onOpenNaming}
+          onOpenMetadata={onOpenMetadata}
           initialFilters={initialFilters}
           inputsChanged={running ? [] : data.inputs_changed}
           starting={start.isPending}
@@ -447,6 +453,7 @@ function Review({
   onChanged,
   onOpenCatalogue,
   onOpenNaming,
+  onOpenMetadata,
   initialFilters,
   inputsChanged,
   starting,
@@ -457,6 +464,7 @@ function Review({
   onChanged: () => void;
   onOpenCatalogue?: (target: CatalogueTarget) => void;
   onOpenNaming?: () => void;
+  onOpenMetadata?: (fileId: string) => void;
   initialFilters: WorkspaceTarget['filters'];
   /** What has changed since the simulation; empty while another is running. */
   inputsChanged: string[];
@@ -891,6 +899,7 @@ function Review({
           onSimulate();
         }}
         onOpenNaming={onOpenNaming}
+        onOpenMetadata={onOpenMetadata}
       />
     </>
   );

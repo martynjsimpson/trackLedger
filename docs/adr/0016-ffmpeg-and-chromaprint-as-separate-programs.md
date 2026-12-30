@@ -1,6 +1,6 @@
 # 0016. FFmpeg and Chromaprint arrive in 0.3 as separate programs, and are optional at runtime
 
-**Status:** Accepted
+**Status:** Accepted — extended by [0101](0101-key-comes-from-libkeyfinder-built-by-us-and-run-as-a-separate-program.md)
 **Date:** 2026-12-01
 **Deviates from specification:** No — this is the decision [ADR-0009](0009-no-ffmpeg-in-release-0-2.md)
 deferred to "the release that first needs it", and the licence review `PRD.md` §7 and

@@ -20,6 +20,7 @@ from trackledger.persistence.analysis import (
 )
 from trackledger.persistence.base import utc_now
 from trackledger.persistence.catalogue import File, FileRevision, ScanRun
+from trackledger.persistence.measurement import AudioAnalysis
 from trackledger.persistence.models import Job
 from trackledger.persistence.planning import Action, ActionDecision, Policy, Verdict
 
@@ -31,7 +32,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.integration
 
 API = "/api/v1"
-STAGES = ("ready_to_approve", "needs_choice", "approved_ready", "held_up")
+STAGES = ("ready_to_approve", "to_check", "needs_choice", "approved_ready", "held_up")
 
 
 def read(client: TestClient, path: str, **params: Any) -> dict[str, Any]:
@@ -137,6 +138,21 @@ def mixed_library(catalogue: Catalogue) -> None:
     """Undecided, approved, rejected, contradicting, waiting and lapsed proposals."""
     copies = {folder: pair_of_copies(catalogue, folder)[1] for folder in "abcde"}
     catalogue.retag(copies["d"], genre="House")  # d's removal waits for this tag edit
+    revision = catalogue.file("untimed.mp3")[1]
+    with catalogue.factory.begin() as session:
+        session.add(
+            AudioAnalysis(
+                revision_id=revision,
+                measure="tempo",
+                library_id=catalogue.library_id,
+                status="measured",
+                level="check",
+                value="87.50",
+                algorithm="tl-tempo",
+                version="1",
+                detail={},
+            )
+        )
     genre_choice(catalogue)
     with catalogue.factory() as session:
         # By target: d's keeper is offered "House" too, so genre_choice's answer may be either.

@@ -208,6 +208,7 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
                 onOpenCatalogue={openCatalogue}
                 onOpenBatch={() => open('batch')}
                 onOpenNaming={() => open('naming')}
+                onOpenMetadata={openMetadata}
                 initialFilters={filters}
               />
             )}

@@ -56,6 +56,7 @@ MUTATING_ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/actions/decisions/previews"): "stores a frozen selection in the database",
     ("POST", "/actions/decisions/previews/{preview_id}/confirm"): "database rows",
     ("POST", "/naming/check"): "read-only computation",
+    ("POST", "/audio/measurements"): "enqueues a measuring job; the worker reads audio only",
     ("PUT", "/naming/template"): "appends a rule-set version; database only",
     ("PUT", "/metadata/credit-format"): "appends a rule-set version; database only",
     ("POST", "/naming/previews"): "stores projected paths in the database; renames nothing",

@@ -43,6 +43,10 @@ _ROWS = """
                 when j.kind='metadata_lookup' and event.job_id is not null then format('Matched %s, Ambiguous %s, Unmatched %s',
                 event.detail->>'matched',event.detail->>'ambiguous',event.detail->>'unmatched')
                 || case when event.detail->>'failed' <> '0' then format(', Failed %s',event.detail->>'failed') else '' end
+                when j.kind='audio_measurement' and event.job_id is not null then format(
+                'Clear %s · To check %s · Could not tell %s',
+                event.detail->>'clear',event.detail->>'check',event.detail->>'unknown')
+                || case when event.detail->>'failed' <> '0' then format(' · Failed %s',event.detail->>'failed') else '' end
                 when j.kind='recording_review' and event.job_id is not null then format('Checked %s pairs', event.detail->>'checked')
                 when j.kind='peak_envelope' and event.detail->>'status'='superseded' then 'Superseded'
                 when p.status='ok' or (j.kind='peak_envelope' and event.detail->>'status'='ok') then 'Waveform recorded'
@@ -51,7 +55,7 @@ _ROWS = """
               'file_id',j.payload->>'file_id','revision_id',j.payload->>'revision_id',
               'path',coalesce(j.payload->>'relative_path',f.relative_path),
               'current_path',j.payload->>'relative_path' is null) end AS subject,
-           j.id is not null AS controllable, s.files_seen
+           j.id is not null AS controllable, s.files_seen, j.payload->>'what' AS what
     FROM job j
     FULL JOIN (SELECT DISTINCT ON (coalesce(job_id,id)) * FROM scan_run
                ORDER BY coalesce(job_id,id), started_at DESC,id DESC) s ON s.job_id=j.id
@@ -71,6 +75,7 @@ _TASKS = {
     "move_planning": ("Plan moves", "the previewed tracks"),
     "metadata_lookup": ("Metadata lookup", "the chosen tracks"),
     "recording_review": ("Recording review", "candidate pairs"),
+    "audio_measurement": ("Measure tempo and key", "tracks with no BPM or key"),
     "accept_keepers": ("Accept suggested keepers", "the previewed duplicate groups"),
     "peak_envelope": ("Waveform", "one file"),
     "synthetic_noop": ("Test job", "no files"),
@@ -99,12 +104,15 @@ def describe_failure(
     path: str | None = None,
     mode: str | None = None,
     files_read: int | None = None,
+    what: str | None = None,
 ) -> dict[str, Any]:
     """What the owner is shown, and copies, for a failed job.
 
     ``error`` must already have been through :func:`public_error`.
     """
     name, working_on = _TASKS.get(kind, (kind, "not recorded"))
+    if what == "tagged":
+        working_on = "tracks that have a BPM or key, compared with your tags"
     working_on = path or (f"{working_on} ({mode} run)" if mode else working_on)
     reached = stage
     # An analysis's stage line carries its own counts.
@@ -179,6 +187,7 @@ def activity(
     for row in rows.mappings():
         job = dict(row)
         files_read = job.pop("files_seen")
+        what = job.pop("what")
         if job["error"]:
             job["error"] = public_error(job["error"], root)
         job["failure"] = None
@@ -195,6 +204,7 @@ def activity(
                 path=subject.get("path"),
                 mode=job["mode"],
                 files_read=files_read,
+                what=what,
             )
             job["result"] = f"Failed: {job['failure']['error']}"
         jobs.append(job)

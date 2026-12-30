@@ -4,6 +4,7 @@ import {
   type ProposalDecision,
 } from '../api';
 import { CoverImage } from './CoverImage';
+import { KeyBeside } from './keyText';
 
 /** Plain words for the proposal values the API sends as identifiers. */
 
@@ -25,18 +26,22 @@ export const EVIDENCE_LABEL: Record<EvidenceClass, string> = {
   credit_format: 'Tidied credit',
   artist_mapping: 'Artist name you chose',
   path_template: 'Your naming template',
+  measured: 'Measured from the audio',
+  measured_check: 'Measured, to check',
 };
 
 export const CONFIDENCE_LABEL: Record<Confidence, string> = {
   proven: 'Identical audio',
   confirmed: 'Confirmed by you',
   rule_accepted: 'Accepted by your rules',
+  measured: 'Measured from the audio',
 };
 
 export const CONFIDENCE_CLASSES: Record<Confidence, EvidenceClass[]> = {
   proven: ['bytes', 'payload', 'decoded'],
   confirmed: ['owner_confirmed', 'metadata_match', 'owner_typed', 'artist_mapping'],
   rule_accepted: ['rule_accepted', 'credit_format', 'path_template'],
+  measured: ['measured', 'measured_check'],
 };
 
 const REVOKE_REASON: Record<string, string> = {
@@ -94,6 +99,7 @@ export function ChangeSummary({
           <Text key={change.field} size="xs" style={{ overflowWrap: 'anywhere' }}>
             {fieldLabel(change.field)}: {change.before ?? <i>empty</i>} →{' '}
             <b>{change.after ?? 'empty'}</b>
+            {change.field === 'musical_key' && change.after && <KeyBeside value={change.after} />}
             {writtenAs?.[change.field] && (
               <Text span size="xs" c="dimmed">
                 . Will be written as {writtenAs[change.field]}

@@ -255,6 +255,10 @@ class Settings(BaseSettings):
     #: See ADR-0016.
     ffmpeg_path: str = Field(default="ffmpeg", validation_alias="TRACKLEDGER_FFMPEG_PATH")
     fpcalc_path: str = Field(default="fpcalc", validation_alias="TRACKLEDGER_FPCALC_PATH")
+    #: Works out musical key, and is optional in the same way (ADR-0101).
+    keyfinder_path: str = Field(
+        default="keyfinder-cli", validation_alias="TRACKLEDGER_KEYFINDER_PATH"
+    )
 
     #: How many CPU/IO-heavy analysis tasks may run at once. One by default,
     #: which is a deliberate choice rather than an oversight: the owner's NAS
@@ -365,7 +369,7 @@ class Settings(BaseSettings):
     )
     #: A run producing more proposals than this fails and publishes nothing.
     simulation_max_proposals: int = Field(
-        default=100_000,
+        default=250_000,
         ge=1,
         le=1_000_000,
         validation_alias="TRACKLEDGER_SIMULATION_MAX_PROPOSALS",
@@ -653,6 +657,7 @@ class Settings(BaseSettings):
             "analysis": {
                 "ffmpeg_path": self.ffmpeg_path,
                 "fpcalc_path": self.fpcalc_path,
+                "keyfinder_path": self.keyfinder_path,
                 "concurrency": self.analysis_concurrency,
                 "subprocess_timeout_seconds": self.analysis_subprocess_timeout_seconds,
                 "batch_size": self.analysis_batch_size,

@@ -29,9 +29,10 @@ import re
 import shutil
 import subprocess
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from functools import lru_cache
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from trackledger.logging import get_logger
@@ -70,6 +71,8 @@ class Capability(StrEnum):
     DECODE_AUDIO = "decode_audio"
     #: Chromaprint fingerprint generation.
     FINGERPRINT = "fingerprint"
+    #: Musical key, from ``keyfinder-cli`` (ADR-0101).
+    MEASURE_KEY = "measure_key"
 
 
 class ProgramStatus(StrEnum):
@@ -137,6 +140,7 @@ class CapabilityReport:
 
     ffmpeg: ExternalProgram
     fpcalc: ExternalProgram
+    keyfinder: ExternalProgram
 
     def available(self, capability: Capability) -> bool:
         return self.program_for(capability).is_available
@@ -144,6 +148,8 @@ class CapabilityReport:
     def program_for(self, capability: Capability) -> ExternalProgram:
         if capability is Capability.DECODE_AUDIO:
             return self.ffmpeg
+        if capability is Capability.MEASURE_KEY:
+            return self.keyfinder
         return self.fpcalc
 
     def reason_unavailable(self, capability: Capability) -> str:
@@ -155,6 +161,11 @@ class CapabilityReport:
         program = self.program_for(capability)
         if program.is_available:  # pragma: no cover - callers check first
             return ""
+        if capability is Capability.MEASURE_KEY:
+            lost = (
+                "is not installed" if program.status is ProgramStatus.MISSING else "cannot be run"
+            )
+            return f"keyfinder-cli {lost}, so key cannot be measured. Tempo is unaffected."
         what = (
             "decoded-audio comparison"
             if capability is Capability.DECODE_AUDIO
@@ -178,7 +189,7 @@ class CapabilityReport:
 
     def as_dict(self) -> dict[str, object]:
         return {
-            "programs": [self.ffmpeg.as_dict(), self.fpcalc.as_dict()],
+            "programs": [p.as_dict() for p in (self.ffmpeg, self.fpcalc, self.keyfinder)],
             "capabilities": {
                 capability.value: {
                     "available": self.available(capability),
@@ -303,11 +314,29 @@ def probe_program(name: str, configured_path: str, version_argument: str) -> Ext
     )
 
 
+#: Written by the image build: the program has no option that prints its version.
+_KEYFINDER_VERSION = Path("/usr/share/doc/keyfinder-cli/VERSION")
+
+
+def _probe_keyfinder(configured_path: str) -> ExternalProgram:
+    program = probe_program("keyfinder-cli", configured_path, "-h")
+    if not program.is_available:
+        return program
+    try:
+        version = _KEYFINDER_VERSION.read_text(encoding="utf-8").strip()[:128] or None
+    except (OSError, UnicodeDecodeError):
+        version = None
+    return replace(program, version=version)
+
+
 @lru_cache(maxsize=8)
-def _cached_report(ffmpeg_path: str, fpcalc_path: str) -> tuple[CapabilityReport, float]:
+def _cached_report(
+    ffmpeg_path: str, fpcalc_path: str, keyfinder_path: str
+) -> tuple[CapabilityReport, float]:
     report = CapabilityReport(
         ffmpeg=probe_program("ffmpeg", ffmpeg_path, "-version"),
         fpcalc=probe_program("fpcalc", fpcalc_path, "-version"),
+        keyfinder=_probe_keyfinder(keyfinder_path),
     )
     _logger.info(
         "analysis_capabilities",
@@ -315,17 +344,22 @@ def _cached_report(ffmpeg_path: str, fpcalc_path: str) -> tuple[CapabilityReport
         ffmpeg_version=report.ffmpeg.version,
         fpcalc=report.fpcalc.status.value,
         fpcalc_version=report.fpcalc.version,
+        keyfinder=report.keyfinder.status.value,
     )
-    unusable = any(p.status is ProgramStatus.UNUSABLE for p in (report.ffmpeg, report.fpcalc))
+    unusable = any(
+        p.status is ProgramStatus.UNUSABLE for p in (report.ffmpeg, report.fpcalc, report.keyfinder)
+    )
     return report, time.monotonic() + _PROBE_RETRY_SECONDS if unusable else float("inf")
 
 
-def capability_report(ffmpeg_path: str, fpcalc_path: str) -> CapabilityReport:
-    """Probe both programs, cached per process and per configured path."""
-    report, expires = _cached_report(ffmpeg_path, fpcalc_path)
+def capability_report(
+    ffmpeg_path: str, fpcalc_path: str, keyfinder_path: str = "keyfinder-cli"
+) -> CapabilityReport:
+    """Probe the programs, cached per process and per configured path."""
+    report, expires = _cached_report(ffmpeg_path, fpcalc_path, keyfinder_path)
     if time.monotonic() >= expires:
         _cached_report.cache_clear()
-        report, _ = _cached_report(ffmpeg_path, fpcalc_path)
+        report, _ = _cached_report(ffmpeg_path, fpcalc_path, keyfinder_path)
     return report
 
 

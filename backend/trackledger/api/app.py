@@ -27,9 +27,15 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from trackledger.__about__ import __version__
-from trackledger.api.admission import LIBRARY_OPERATIONS, refuse_if_busy
+from trackledger.api.admission import (
+    LIBRARY_OPERATIONS,
+    admission_lock,
+    pending_job,
+    refuse_if_busy,
+)
 from trackledger.api.analysis_routes import analysis_router
 from trackledger.api.artist_routes import artist_router
+from trackledger.api.audio_routes import ALREADY_MEASURING, audio_router
 from trackledger.api.auth import (
     SESSION_COOKIE,
     AuthenticationError,
@@ -173,6 +179,7 @@ def create_app(settings: Settings, *, engine: Engine | None = None) -> FastAPI:
     app.include_router(job_table_router, prefix=API_PREFIX)
     app.include_router(metadata_router, prefix=API_PREFIX)
     app.include_router(artist_router, prefix=API_PREFIX)
+    app.include_router(audio_router, prefix=API_PREFIX)
     return app
 
 
@@ -331,6 +338,7 @@ def _failure_of(job: Job, error: str | None, path: str | None) -> dict[str, Any]
         total=job.progress_total,
         path=path,
         mode=job.payload.get("mode"),
+        what=job.payload.get("what"),
     )
 
 
@@ -589,6 +597,13 @@ def _install_routes(
         # second waits for the first to commit, then sees its queued replacement.
         if job.kind in LIBRARY_OPERATIONS:
             refuse_if_busy(session, uuid.UUID(job.payload["library_id"]), job.kind)
+
+        # Measuring reserves nothing, so it is not a library operation above.
+        if job.kind == JobKind.AUDIO_MEASUREMENT:
+            library_id = uuid.UUID(job.payload["library_id"])
+            admission_lock(session, library_id)
+            if pending_job(session, library_id, job.kind):
+                raise HTTPException(status.HTTP_409_CONFLICT, detail=ALREADY_MEASURING)
 
         if job.kind == JobKind.METADATA_LOOKUP:
             library_id = uuid.UUID(job.payload["library_id"])

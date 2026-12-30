@@ -46,6 +46,44 @@ COPY README.md ./
 RUN uv sync --locked --no-dev --no-editable
 
 # ---------------------------------------------------------------------------
+# keyfinder-cli: musical key. Not in Debian, so compiled here from unmodified,
+# checksummed source, which is also shipped in the image. See
+# docs/adr/0101-key-comes-from-libkeyfinder-built-by-us-and-run-as-a-separate-program.md
+# ---------------------------------------------------------------------------
+FROM python:3.13-slim-trixie AS keyfinder
+
+ADD --checksum=sha256:98be5db0e1bebf5891d61f53740d77927a88568ae34b7949ccbbf1663443bd6a \
+    https://github.com/mixxxdj/libkeyfinder/archive/a409c7447e9f440a12627ff4a540a43e41b48a55.tar.gz \
+    /src/libkeyfinder-2.2.6.tar.gz
+ADD --checksum=sha256:8c8085b7628d410ce486860c9f57020a2ec3c21b18ba52c3aa1c719129cbae2a \
+    https://github.com/evanpurkhiser/keyfinder-cli/archive/3546595255ce7f4b80d52cb7a5e4e9cc342705a5.tar.gz \
+    /src/keyfinder-cli-1.2.0.tar.gz
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        cmake g++ make pkg-config \
+        libfftw3-dev libavcodec-dev libavformat-dev libavutil-dev libswresample-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN set -eu; \
+    mkdir -p /build/libkeyfinder /build/keyfinder-cli; \
+    tar -xzf /src/libkeyfinder-2.2.6.tar.gz -C /build/libkeyfinder --strip-components=1; \
+    tar -xzf /src/keyfinder-cli-1.2.0.tar.gz -C /build/keyfinder-cli --strip-components=1; \
+    cmake -S /build/libkeyfinder -B /build/lib -DCMAKE_BUILD_TYPE=Release \
+        -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF -DCMAKE_INSTALL_PREFIX=/build/prefix; \
+    cmake --build /build/lib --parallel 2 --target install; \
+    cmake -S /build/keyfinder-cli -B /build/cli -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_PREFIX_PATH=/build/prefix; \
+    cmake --build /build/cli --parallel 2; \
+    install -D -s -m 0755 /build/cli/keyfinder-cli /out/usr/local/bin/keyfinder-cli; \
+    install -D -m 0644 /build/keyfinder-cli/LICENSE /src/keyfinder-cli-1.2.0.tar.gz \
+        -t /out/usr/share/doc/keyfinder-cli; \
+    install -D -m 0644 /build/libkeyfinder/LICENSE /src/libkeyfinder-2.2.6.tar.gz \
+        -t /out/usr/share/doc/libkeyfinder; \
+    echo "1.2.0 (libKeyFinder 2.2.6)" > /out/usr/share/doc/keyfinder-cli/VERSION; \
+    /out/usr/local/bin/keyfinder-cli -h
+
+# ---------------------------------------------------------------------------
 # Runtime
 # ---------------------------------------------------------------------------
 FROM python:3.13-slim-trixie AS runtime
@@ -87,6 +125,9 @@ RUN apt-get update \
         ffmpeg \
         libchromaprint-tools \
     && rm -rf /var/lib/apt/lists/*
+
+# Links the FFmpeg and FFTW libraries installed above; nothing more is needed.
+COPY --from=keyfinder /out/ /
 
 WORKDIR /app
 COPY --from=builder --chown=root:root /app/.venv /app/.venv

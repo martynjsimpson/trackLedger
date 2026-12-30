@@ -705,7 +705,82 @@ export interface CoverPreviewPage {
   }[];
 }
 
+// -- measured from the audio (0.6.1) ------------------------------------------
+
+export type MeasureState =
+  | 'not_measured' | 'clear' | 'check' | 'unknown' | 'failed' | 'unavailable';
+
+export interface Reading {
+  state: MeasureState;
+  /** Standard notation for a key, never Camelot or Open Key. */
+  value: string | null;
+  level: 'clear' | 'check' | null;
+  /** Tempo only. */
+  half?: string | null;
+  double?: string | null;
+  /** Key only. */
+  related?: string | null;
+  reason: string | null;
+  reason_text: string | null;
+  /** The part measured: where it starts and how long it is, in seconds. */
+  from: number | null;
+  seconds: number | null;
+  algorithm: string | null;
+  version: string | null;
+  program: string | null;
+}
+
+export interface Readings {
+  tempo: Reading | null;
+  key: Reading | null;
+}
+
+export type MeasureWhat = 'missing' | 'tagged';
+
+export interface AudioSummary {
+  programs: Record<'tempo' | 'key', { available: boolean; detail: string | null }>;
+  /** Tracks; one can be counted twice, once for tempo and once for key. */
+  counts: Record<MeasureState, number>;
+  to_measure: number;
+  /** Null until enough tracks have been timed. */
+  seconds: number | null;
+  job: {
+    job_id: string;
+    state: string;
+    what: MeasureWhat;
+    current: number | null;
+    total: number | null;
+    stage: string | null;
+  } | null;
+  tagged: {
+    tracks: number;
+    compared: number;
+    tempo: { same: number; half_or_double: number; different: number; unknown: number };
+    key: { same: number; related: number; different: number; unknown: number };
+  };
+}
+
+export interface AudioTrack extends Readings {
+  file_id: string;
+  revision_id: string;
+  relative_path: string;
+  artist: string | null;
+  title: string | null;
+  /** The tags, shown where that field was not measured. */
+  bpm: string | null;
+  musical_key: string | null;
+}
+
+export interface AudioTrackPage {
+  total: number;
+  page: number;
+  pages: number;
+  files: AudioTrack[];
+}
+
 export interface MetadataDetail {
+  /** Null or absent when the track has no readings. */
+  measured?: Readings | null;
   revision_id: string | null;
   answers: MetadataAnswers;
   file: MetadataFile;
@@ -1445,8 +1520,9 @@ const artistPath = ({ provider, artist_id }: ArtistRef) =>
 
 export type ActionType = 'quarantine_file' | 'set_tag_fields' | 'set_artwork' | 'move_file';
 export type EvidenceClass = 'bytes' | 'payload' | 'decoded' | 'owner_confirmed' | 'rule_accepted'
-  | 'metadata_match' | 'owner_typed' | 'credit_format' | 'artist_mapping' | 'path_template';
-export type Confidence = 'proven' | 'confirmed' | 'rule_accepted';
+  | 'metadata_match' | 'owner_typed' | 'credit_format' | 'artist_mapping' | 'path_template'
+  | 'measured' | 'measured_check';
+export type Confidence = 'proven' | 'confirmed' | 'rule_accepted' | 'measured';
 export type Verdict = 'approved' | 'rejected';
 export type BulkVerb = 'approve' | 'reject' | 'revoke';
 export type ProposalGroupBy = 'type' | 'evidence_class' | 'confidence' | 'status' | 'facet';
@@ -1584,7 +1660,8 @@ export interface ProposalDetail extends Proposal {
 }
 
 /** Where a current proposal has got to. Each is at exactly one of these, or rejected. */
-export type ProposalStage = 'ready_to_approve' | 'needs_choice' | 'approved_ready' | 'held_up';
+export type ProposalStage = 'ready_to_approve' | 'needs_choice' | 'approved_ready' | 'held_up'
+  | 'to_check';
 
 export interface ProposalFilter {
   [key: string]: string | number | boolean | undefined;
@@ -1897,6 +1974,18 @@ function query(filter: Record<string, unknown>): string {
 }
 
 export const api = {
+  audioSummary: () => request<AudioSummary>('/audio/summary'),
+  audioTracks: (filter: {
+    state: MeasureState | '';
+    search: string;
+    page: number;
+    page_size: number;
+  }) => request<AudioTrackPage>(`/audio/tracks${query(filter)}`),
+  measureAudio: (body: { what: MeasureWhat; retry_failed?: boolean }) =>
+    request<{ job_id: string }>('/audio/measurements', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   metadataSummary: () => request<MetadataSummary>('/metadata/summary'),
   setMetadataProvider: (key: string, enabled: boolean) =>
     request<MetadataProvider>(`/metadata/providers/${key}`, {

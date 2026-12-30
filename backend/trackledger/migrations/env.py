@@ -38,6 +38,7 @@ from trackledger.persistence.base import Base, UtcDateTime
 # autogenerate and `alembic check` would compare against an empty schema and
 # cheerfully report that everything is in order.
 import trackledger.persistence.catalogue  # registers models
+import trackledger.persistence.measurement  # registers models
 import trackledger.persistence.models  # registers models
 import trackledger.persistence.planning  # noqa: F401  # registers models
 

@@ -248,18 +248,20 @@ export function OverviewPage({
       )}
       {distribution.data && <Distributions data={distribution.data} />}
 
-      <Stack gap="xs">
-        <Text size="sm" fw={600} c="dimmed" tt="uppercase">
-          Later releases
-        </Text>
-        <SimpleGrid cols={{ base: 2, sm: 3, lg: 4 }} spacing="md">
-          {data.metrics
-            .filter((m) => m.state === 'unavailable')
-            .map((m) => (
-              <MetricCard key={m.key} metric={m} />
-            ))}
-        </SimpleGrid>
-      </Stack>
+      {data.metrics.some((m) => m.state === 'unavailable') && (
+        <Stack gap="xs">
+          <Text size="sm" fw={600} c="dimmed" tt="uppercase">
+            Later releases
+          </Text>
+          <SimpleGrid cols={{ base: 2, sm: 3, lg: 4 }} spacing="md">
+            {data.metrics
+              .filter((m) => m.state === 'unavailable')
+              .map((m) => (
+                <MetricCard key={m.key} metric={m} />
+              ))}
+          </SimpleGrid>
+        </Stack>
+      )}
     </Stack>
   );
 }

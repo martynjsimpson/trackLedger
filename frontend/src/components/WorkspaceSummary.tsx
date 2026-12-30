@@ -14,6 +14,7 @@ import {
 
 const WORKSPACE_JOBS = [
   'library_scan', 'duplicate_analysis', 'policy_simulation', 'move_planning',
+  'audio_measurement',
 ];
 
 const UNMEASURED: Record<Exclude<WorkspaceMeasure['state'], 'ok'>, string> = {

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import and_, case, null, or_, select
 
+from trackledger.persistence.planning import EvidenceClass
 from trackledger.planning.conflicts import conflicted_ids, favour_hash_joins
 from trackledger.planning.projection import judged, waiting_counts
 
@@ -28,6 +29,8 @@ class Stage(StrEnum):
     NEEDS_CHOICE = "needs_choice"
     APPROVED_READY = "approved_ready"
     HELD_UP = "held_up"
+    #: A measured value that is approved one at a time (ADR-0106).
+    TO_CHECK = "to_check"
 
 
 def stage_of(source: CTE, waits: Subquery) -> Any:
@@ -44,6 +47,7 @@ def stage_of(source: CTE, waits: Subquery) -> Any:
         ),
         (source.c.approved, Stage.APPROVED_READY.value),
         (source.c.conflicting, Stage.NEEDS_CHOICE.value),
+        (source.c.evidence_class == EvidenceClass.MEASURED_CHECK.value, Stage.TO_CHECK.value),
         else_=Stage.READY_TO_APPROVE.value,
     )
 

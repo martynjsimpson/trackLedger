@@ -303,6 +303,12 @@ jobs:
           SMOKE_PASSWORD: devpassword
         run: ./scripts/smoke-test.sh http://127.0.0.1:8080
 
+      - name: Check the key program
+        run: |
+          set -euo pipefail
+          key=$(docker compose -f compose.dev.yaml exec -T analysis sh < scripts/key-check.sh)
+          test "$key" = "Am" || { echo "::error::Expected Am, got '${key}'"; exit 1; }
+
       - name: Verify persistence across restart and recreation
         env:
           SMOKE_USERNAME: owner
