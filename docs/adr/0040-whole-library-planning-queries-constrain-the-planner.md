@@ -1,6 +1,6 @@
 # 0040. Queries over every proposal turn off nested loops and JIT for their own transaction
 
-**Status:** Accepted
+**Status:** Accepted — extended by [0093](0093-what-is-in-a-moves-way-is-worked-out-when-read.md), which ends the exception for short lists
 **Date:** 2026-12-27
 **Deviates from specification:** No
 

@@ -1,7 +1,7 @@
 # 0029. A proposal's identity is derived from what it proposes and what it rests on, and its content never changes
 
 **Status:** Accepted — extended by [0060](0060-an-answer-makes-its-own-proposal-and-disturbs-no-other.md),
-[0092](0092-a-decline-removes-proposals-and-changes-no-other.md)
+[0092](0092-a-decline-removes-proposals-and-changes-no-other.md), [0094](0094-a-planned-move-is-identified-by-its-file-and-its-two-paths.md)
 **Date:** 2026-12-27
 **Deviates from specification:** No — implements `TECHNICAL_ARCHITECTURE.md` §8's "use stable keys from
 canonical parameters and revision to avoid duplicates" and `PRD.md` PLAN-03
