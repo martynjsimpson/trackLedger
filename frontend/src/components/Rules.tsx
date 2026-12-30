@@ -17,14 +17,14 @@ export function Rules({
 }: {
   onShowTracks: (rule: Rule) => void;
   onOpenArtists: () => void;
-  onOpenTidying: () => void;
+  onOpenTidying?: () => void;
   onOpenNaming?: () => void;
 }) {
   const [editing, setEditing] = useState<RuleStart | null>(null);
   const { data, error } = useQuery({ queryKey: ['metadata-rules'], queryFn: api.rules });
   const elsewhere = [
     { label: 'Artist names', open: onOpenArtists },
-    { label: 'Credit tidying', open: onOpenTidying },
+    ...(onOpenTidying ? [{ label: 'Credit tidying on Settings', open: onOpenTidying }] : []),
     ...(onOpenNaming ? [{ label: 'Naming', open: onOpenNaming }] : []),
   ];
 

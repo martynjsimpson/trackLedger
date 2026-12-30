@@ -9,6 +9,7 @@ import { ApiError, api } from './api';
 import { LoginPage } from './pages/LoginPage';
 import type { WorkspaceTarget } from './api';
 import type { CatalogueTarget } from './pages/CataloguePage';
+import type { SettingsSection } from './pages/SettingsPage';
 import type { NamingDraft } from './components/namingText';
 import { PageBoundary } from './components/PageBoundary';
 import { DockedPlayer, PLAYER_FOOTER_HEIGHT } from './components/DockedPlayer';
@@ -46,7 +47,7 @@ const PAGES: { key: Page; label: string; description: string }[] = [
   { key: 'naming', label: 'Naming', description: 'Preview how files would be named' },
   { key: 'metadata', label: 'Metadata', description: 'Find out what your tracks are' },
   { key: 'jobs', label: 'Jobs', description: 'Background work and scan history' },
-  { key: 'settings', label: 'Settings', description: 'Library and system status' },
+  { key: 'settings', label: 'Settings', description: 'Turn things on or off, and system status' },
 ];
 
 /**
@@ -117,6 +118,8 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
 
   const openCatalogue = (chosen: CatalogueTarget) => open('catalogue', { ...chosen });
   const openMetadata = (fileId: string) => open('metadata', { file: fileId });
+
+  const openSettings = (section: SettingsSection) => open('settings', { section });
 
   const openIssue = (issue: string) => {
     // The Overview's duplicate tiles are not catalogue filters — they are a
@@ -236,10 +239,16 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
                 onOpenProposals={(proposal) => open('proposals', proposal ? { proposal } : {})}
                 onOpenCatalogue={openCatalogue}
                 onOpenNaming={() => open('naming')}
+                onOpenSettings={openSettings}
               />
             )}
             {page === 'jobs' && <JobsPage />}
-            {page === 'settings' && <SettingsPage />}
+            {page === 'settings' && (
+              <SettingsPage
+                section={filters.section as SettingsSection | undefined}
+                onOpenProposals={() => open('proposals')}
+              />
+            )}
           </Suspense>
         </PageBoundary>
       </AppShell.Main>

@@ -1,20 +1,35 @@
 import { Alert, Badge, Card, Code, Group, Loader, Stack, Table, Text, Title } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
+import { useCallback } from 'react';
 import { api, webVersion, type MusicMountDetail } from '../api';
+import { CreditTidying } from '../components/CreditTidying';
+import { useMetadataSummary } from '../components/metadataText';
+import { OnlineServices } from '../components/OnlineServices';
 import { StateBadge } from '../components/StateBadge';
 
+/** A part of the page that another page can link to. */
+export type SettingsSection = 'online-services' | 'credit-tidying';
+
 /**
- * Settings and system status.
- *
- * Read-only in release 0.2: configuration comes from the deployment's
- * environment, so showing an editable form here would be a lie. What it does
- * show is the live connectivity report, which is where an operator looks when
- * something is wrong.
+ * Settings and system status: the on/off choices stored by the application, then
+ * what comes from the deployment, which is shown and cannot be edited here.
  */
-export function SettingsPage() {
+export function SettingsPage({
+  section,
+  onOpenProposals,
+}: {
+  section?: SettingsSection;
+  onOpenProposals?: () => void;
+}) {
   const status = useQuery({ queryKey: ['system-status'], queryFn: api.systemStatus, refetchInterval: 10000 });
   const overview = useQuery({ queryKey: ['overview'], queryFn: api.overview });
   const backend = useQuery({ queryKey: ['backend-version'], queryFn: api.backendVersion, staleTime: 60_000 });
+
+  const services = useMetadataSummary();
+  // Stable, so the page is not pulled back here each time it refreshes.
+  const scrollHere = useCallback((element: HTMLElement | null) => {
+    element?.scrollIntoView?.({ block: 'start' });
+  }, []);
 
   const mismatch =
     backend.data != null && webVersion.version !== 'dev' && backend.data.version !== webVersion.version;
@@ -36,6 +51,30 @@ export function SettingsPage() {
           the same release. Set <Code>TRACKLEDGER_VERSION</Code> to one value and redeploy.
         </Alert>
       )}
+
+      {services.error && (
+        // Said once: the status card below already shows a failure both requests share.
+        <Alert color="red" title="Could not load the online services">
+          {services.error.message !== status.error?.message && services.error.message}
+        </Alert>
+      )}
+      {services.isPending && <Loader aria-label="Loading online services" />}
+      {services.data && (
+        <Stack
+          gap="xs"
+          ref={section === 'online-services' ? scrollHere : undefined}
+          style={{ scrollMarginTop: 72 }}
+        >
+          <Title order={3}>Online services</Title>
+          <OnlineServices summary={services.data} />
+        </Stack>
+      )}
+
+      <CreditTidying
+        cardRef={section === 'credit-tidying' ? scrollHere : undefined}
+        onOpenProposals={onOpenProposals}
+        shownError={status.error?.message}
+      />
 
       <Card withBorder radius="md" padding="md">
         <Text fw={600} mb="sm">
@@ -70,9 +109,9 @@ export function SettingsPage() {
           </Text>
         )}
         <Text size="xs" c="dimmed" mt="sm">
-          Configuration comes from the deployment&apos;s environment variables, so there is nothing
-          to edit here. The quarantine subtree is reserved and never catalogued, even if files are
-          placed in it by hand.
+          These values come from your deployment settings and cannot be changed here. The
+          quarantine subtree is reserved and never catalogued, even if files are placed in it by
+          hand.
         </Text>
       </Card>
 

@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Card, Group, Loader, Progress, Stack, Text, Tabs, Title } from '@mantine/core';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  api, type ArtistRef, type CoverProvider, type MetadataState, type MetadataSummary, type RuleRef,
-  type SoundProvider,
+  api, type ArtistRef, type MetadataState, type MetadataSummary, type RuleRef,
 } from '../api';
 import { Albums } from '../components/Albums';
 import { Artists } from '../components/Artists';
@@ -11,10 +10,12 @@ import { Audio } from '../components/Audio';
 import { Covers } from '../components/Covers';
 import { type MatchFilters, Matches, STARTING_FILTERS } from '../components/Matches';
 import { MetadataTrackDrawer } from '../components/MetadataTrackDrawer';
+import { CoverRefused, SoundRefused } from '../components/OnlineServices';
 import { Problems } from '../components/Problems';
 import { REVIEW_KEYS, STATE_LABEL, useMetadataSummary } from '../components/metadataText';
 import { Rules } from '../components/Rules';
 import type { CatalogueTarget } from './CataloguePage';
+import type { SettingsSection } from './SettingsPage';
 
 /** What MusicBrainz said about the tracks, and the owner's answers. Nothing here changes a file. */
 
@@ -25,11 +26,13 @@ export function MetadataPage({
   onOpenProposals,
   onOpenCatalogue,
   onOpenNaming,
+  onOpenSettings,
 }: {
   initialFile?: string | null;
   onOpenProposals?: (proposalId?: string) => void;
   onOpenCatalogue?: (target: CatalogueTarget) => void;
   onOpenNaming?: () => void;
+  onOpenSettings?: (section: SettingsSection) => void;
 }) {
   const client = useQueryClient();
   const summary = useMetadataSummary();
@@ -42,12 +45,6 @@ export function MetadataPage({
     setArtist(chosen);
     setPicked('artists');
   };
-  const enable = useMutation({
-    mutationFn: ({ key, enabled }: { key: string; enabled: boolean }) =>
-      api.setMetadataProvider(key, enabled),
-    onSuccess: () => client.invalidateQueries({ queryKey: ['metadata-summary'] }),
-  });
-
   // The lists and the open track follow the counts and a lookup's progress.
   const data = summary.data;
   const changed = data && JSON.stringify([data.counts, data.lookup?.job_id, data.lookup?.done]);
@@ -73,9 +70,6 @@ export function MetadataPage({
 
   const enabled = data?.provider.enabled ?? false;
   const hasResults = !!data && STATES.some((key) => key !== 'not_looked_up' && data.counts[key] > 0);
-  const setEnabled = (value: boolean) => {
-    if (data) enable.mutate({ key: data.provider.key, enabled: value });
-  };
 
   return (
     <Stack gap="md">
@@ -85,54 +79,9 @@ export function MetadataPage({
           {summary.error.message}
         </Alert>
       )}
-      {enable.error && <Alert color="red">{enable.error.message}</Alert>}
       {summary.isPending && <Loader />}
 
-      {data && !enabled && (
-        <Card withBorder radius="md" padding="md">
-          <Stack gap="xs" align="flex-start">
-            <Title order={4}>Look tracks up on MusicBrainz</Title>
-            <Text size="sm">
-              MusicBrainz is a free, open music encyclopaedia. If you turn this on, TrackLedger asks
-              it about the tracks you choose.
-            </Text>
-            <Text size="sm">
-              <b>Sent to musicbrainz.org:</b> artist, title and approximate duration, or the
-              MusicBrainz ID or ISRC already in the file; and TrackLedger&apos;s name, version and
-              project address. MusicBrainz also sees your internet address.
-            </Text>
-            <Text size="sm">
-              <b>Never sent:</b> your audio, file names, folders, or anything about you.
-            </Text>
-            <Text size="sm">
-              Nothing is sent until you start a lookup. You can turn this off at any time.
-            </Text>
-            <Button
-              loading={enable.isPending && enable.variables.key === data.provider.key}
-              onClick={() => setEnabled(true)}
-            >
-              Turn on MusicBrainz
-            </Button>
-          </Stack>
-        </Card>
-      )}
-
-      {data && (
-        <SoundCard
-          sound={data.sound}
-          musicBrainzOn={enabled}
-          busy={enable.isPending && enable.variables.key === data.sound.key}
-          onSet={(value) => enable.mutate({ key: data.sound.key, enabled: value })}
-        />
-      )}
-
-      {data && (
-        <CoverCard
-          covers={data.covers}
-          busy={enable.isPending && enable.variables.key === data.covers.key}
-          onSet={(value) => enable.mutate({ key: data.covers.key, enabled: value })}
-        />
-      )}
+      {data && <Services summary={data} onOpenSettings={onOpenSettings} />}
 
       {data?.lookup && <Running lookup={data.lookup} />}
 
@@ -149,23 +98,10 @@ export function MetadataPage({
           onOpenProposals={onOpenProposals}
           onOpenCatalogue={onOpenCatalogue}
           onOpenNaming={onOpenNaming}
+          onOpenTidying={onOpenSettings && (() => onOpenSettings('credit-tidying'))}
         />
       )}
 
-      {enabled && (
-        <Group gap="xs">
-          <Button
-            variant="default"
-            loading={enable.isPending && enable.variables.key === data?.provider.key}
-            onClick={() => setEnabled(false)}
-          >
-            Turn off MusicBrainz
-          </Button>
-          <Text size="sm" c="dimmed">
-            What was found is kept.
-          </Text>
-        </Group>
-      )}
       <MetadataTrackDrawer
         fileId={open}
         onClose={() => setOpen(null)}
@@ -176,115 +112,45 @@ export function MetadataPage({
   );
 }
 
-const REFUSED = {
-  application_key: 'application key',
-  user_key: 'user key',
-  access: 'request',
-};
-
-function SoundCard({
-  sound,
-  musicBrainzOn,
-  busy,
-  onSet,
+/** What is refused, and what is off or not set up. The switches are on Settings. */
+function Services({
+  summary,
+  onOpenSettings,
 }: {
-  sound: SoundProvider;
-  musicBrainzOn: boolean;
-  busy: boolean;
-  onSet: (enabled: boolean) => void;
+  summary: MetadataSummary;
+  onOpenSettings?: (section: SettingsSection) => void;
 }) {
+  const { provider, sound, covers } = summary;
+  const off = [
+    { name: 'MusicBrainz', state: provider.enabled ? null : 'off' },
+    { name: 'AcoustID', state: !sound.configured ? 'not set up' : sound.enabled ? null : 'off' },
+    { name: 'Cover Art Archive', state: covers.enabled ? null : 'off' },
+  ];
   return (
-    <Card
-      withBorder
-      radius="md"
-      padding="md"
-      role="group"
-      aria-label="Identify tracks by how they sound"
-    >
-      <Stack gap="xs" align="flex-start">
-        <Title order={4}>Identify tracks by how they sound</Title>
-        {!sound.configured ? (
-          <Text size="sm">
-            Identifying by sound is not set up. It needs two free keys from AcoustID, added to your
-            deployment settings: {sound.missing.join(' and ')}. Everything else works without it.
-          </Text>
-        ) : (
-          <>
-            {sound.refused && (
-              <Alert color="red">
-                AcoustID refused the {REFUSED[sound.refused.because]} on{' '}
-                {new Date(sound.refused.at).toLocaleString()}. Check the setting, redeploy, then
-                look the tracks up again. MusicBrainz lookups still work.
-              </Alert>
-            )}
-            {sound.enabled ? (
-              <>
-                {!musicBrainzOn && <Text size="sm">Used only while MusicBrainz is on.</Text>}
-                <Button variant="default" loading={busy} onClick={() => onSet(false)}>
-                  Turn off AcoustID
+    <>
+      <SoundRefused sound={sound} />
+      <CoverRefused covers={covers} />
+      {off.map(
+        ({ name, state }) =>
+          state && (
+            <Group key={name} gap="xs" role="group" aria-label={name}>
+              <Text size="sm">
+                {name} is {state}.
+              </Text>
+              {onOpenSettings && (
+                <Button
+                  size="compact-sm"
+                  variant="light"
+                  aria-label={`Open Settings for ${name}`}
+                  onClick={() => onOpenSettings('online-services')}
+                >
+                  Open Settings
                 </Button>
-              </>
-            ) : (
-              <>
-                <Text size="sm">
-                  Used only when MusicBrainz cannot settle a track, or when you ask.
-                </Text>
-                <Text size="sm">
-                  <b>Sent to acoustid.org:</b> a fingerprint of the sound, the track&apos;s length
-                  and your two keys.
-                </Text>
-                <Text size="sm">
-                  <b>Never sent:</b> your audio, tags, file names or folders.
-                </Text>
-                <Text size="sm">Lookups are tied to your AcoustID account.</Text>
-                <Button loading={busy} onClick={() => onSet(true)}>
-                  Turn on AcoustID
-                </Button>
-              </>
-            )}
-          </>
-        )}
-      </Stack>
-    </Card>
-  );
-}
-
-function CoverCard({
-  covers,
-  busy,
-  onSet,
-}: {
-  covers: CoverProvider;
-  busy: boolean;
-  onSet: (enabled: boolean) => void;
-}) {
-  return (
-    <Card withBorder radius="md" padding="md" role="group" aria-label="Cover Art Archive">
-      <Stack gap="xs" align="flex-start">
-        <Title order={4}>Cover Art Archive</Title>
-        {covers.refused && (
-          <Alert color="red">
-            The Cover Art Archive refused the request on{' '}
-            {new Date(covers.refused.at).toLocaleString()}. Look the covers up again later.
-          </Alert>
-        )}
-        <Text size="sm">
-          Finds front covers for releases you have chosen. Off until you turn it on. It sends the
-          release&apos;s MusicBrainz ID and TrackLedger&apos;s name, version and project address. The
-          archive also sees your internet address. Nothing about your files is sent.{' '}
-          <b>Covers remain the copyright of their owners.</b> They are stored on your NAS only.
-        </Text>
-        {covers.enabled ? (
-          <Button variant="default" loading={busy} onClick={() => onSet(false)}>
-            Turn off Cover Art Archive
-          </Button>
-        ) : (
-          <Button loading={busy} onClick={() => onSet(true)}>
-            Turn on Cover Art Archive
-          </Button>
-        )}
-      </Stack>
-    </Card>
+              )}
+            </Group>
+          ),
+      )}
+    </>
   );
 }
 
@@ -300,6 +166,7 @@ function Sections({
   onOpenProposals,
   onOpenCatalogue,
   onOpenNaming,
+  onOpenTidying,
 }: {
   summary: MetadataSummary;
   /** There are lookups to show, or one can be started. */
@@ -314,6 +181,7 @@ function Sections({
   onOpenProposals?: (proposalId?: string) => void;
   onOpenCatalogue?: (target: CatalogueTarget) => void;
   onOpenNaming?: () => void;
+  onOpenTidying?: () => void;
 }) {
   // Held here because the rules link to the tracks one of them accepted.
   const [filters, setFilters] = useState<MatchFilters>(STARTING_FILTERS);
@@ -377,6 +245,7 @@ function Sections({
             onOpenArtist={onOpenArtist}
             onOpenProposals={onOpenProposals && (() => onOpenProposals())}
             onOpenCatalogue={onOpenCatalogue}
+            onOpenTidying={onOpenTidying}
           />
         </Tabs.Panel>
         <Tabs.Panel value="rules">
@@ -391,7 +260,7 @@ function Sections({
               }
             }}
             onOpenArtists={() => onPick('artists')}
-            onOpenTidying={() => onPick('problems')}
+            onOpenTidying={onOpenTidying}
             onOpenNaming={onOpenNaming}
           />
         </Tabs.Panel>

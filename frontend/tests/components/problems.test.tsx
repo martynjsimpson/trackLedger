@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
-// Tag problems and credit tidying on the Metadata page: each count opens the list it
-// counted, and switching off says what stops counting before it does (ADR-0070, 0075).
+// Tag problems on the Metadata page: each count opens the list it counted (ADR-0070,
+// 0075).
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 
@@ -134,32 +134,6 @@ it('says when the problems are older than a change', async () => {
   mount(problems({ behind: true }));
 
   expect(await screen.findByText(/As of the simulation on .*Something has\s+changed since/)).toBeTruthy();
-});
-
-it('says how many approvals stop counting before switching tidying off', async () => {
-  const format: CreditFormat = { mode: 'feat_in_title', version: 4, approvals_resting: 3 };
-  const url = `${API}/metadata/credit-format`;
-  const net = mount(problems(), format, {
-    [url]: ({ method }) =>
-      method === 'PUT'
-        ? json({ code: 'credit_format_changed', message: 'This setting has changed.' }, 409)
-        : json(format),
-  });
-  const puts = () => net.requests.filter((r) => r.method === 'PUT').map((r) => r.body);
-  const toggle = () => screen.findByRole<HTMLInputElement>('switch', { name: /featured artists/ });
-
-  fireEvent.click(await toggle());
-  expect(screen.getByText('3 approvals of these changes will stop counting.')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-  expect(puts()).toEqual([]);
-
-  fireEvent.click(await toggle());
-  await click('Turn off');
-
-  expect(await screen.findByText('This setting has changed.')).toBeTruthy();
-  expect(puts()).toEqual(['{"mode":"keep","expected_version":4}']);
-  expect((await toggle()).checked).toBe(true);
-  expect(screen.queryByText('Simulate to update the proposals.')).toBeNull();
 });
 
 it("shows a track's problems, naming no field for an unclear credit", async () => {
