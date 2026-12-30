@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+import pytest
 
 from tests.quality_synth import (
     RATE,
@@ -129,3 +130,43 @@ def test_clipping_is_flat_peaks_and_not_merely_loud_sound(tmp_path: Path) -> Non
     loud = quantised(np.clip(m * 1.5, -1, 1))
     _lossy, back = through("libmp3lame", "192k", loud, RATE, tmp_path)
     assert _said(_read(back, lossless=False)["clipping"]) in ("hidden_by_codec", "sign")
+
+
+def _broken_up(
+    seconds: float, break_frames: int, notch: bool = False, stop: int = 16000, rate: int = RATE
+) -> Any:
+    """Noise stopping at ``stop``, with a passage of ``break_frames`` windows where only a
+    tone and the top 2.5 kHz play."""
+    n = int(rate * seconds)
+    random = np.random.default_rng(3)
+    full = noise(random, n) * 0.1
+    if notch:
+        # Louder above the hole, so that the stop at 16 kHz is still the sharpest drop.
+        full = shape(
+            full, rate, lambda f: np.where((f > 13000) & (f < 14500), -100, 12 * (f >= 14500))
+        )
+    top = shape(noise(random, n), rate, lambda f: np.where(f < stop - 2500, -100, 0)) * 0.05
+    top += (np.sin(2 * np.pi * 330 * np.arange(n) / rate) * 0.3)[:, None]
+    full[: break_frames * 4096] = top[: break_frames * 4096]
+    return quantised(steep(full, rate, stop))
+
+
+@pytest.mark.parametrize(("seconds", "frames"), [(12, 4), (90, 7)], ids=["under 6", "under 1%"])
+def test_too_few_windows_with_gaps_are_not_a_sign(seconds: int, frames: int) -> None:
+    assert _said(_read(_broken_up(seconds, frames))["transcode"]) == "stops_sharply"
+
+
+def test_a_band_that_is_always_empty_is_not_a_gap() -> None:
+    assert _said(_read(_broken_up(30, 0, notch=True))["transcode"]) == "stops_sharply"
+
+
+def test_a_stop_at_the_top_and_a_shallow_one_are_not_questioned() -> None:
+    assert _said(_read(_broken_up(30, 40, stop=21600, rate=48000), 48000)["transcode"]) == "none"
+    soft = noise(np.random.default_rng(5), RATE * 20) * 0.1
+    assert _said(_read(quantised(steep(soft, RATE, 16000, depth=20)))["transcode"]) == "fades"
+
+
+def test_flat_peaks_below_half_of_full_scale_are_not_called_clipping() -> None:
+    tone = np.sin(2 * np.pi * 220 * np.arange(RATE * 12) / RATE)[:, None]
+    quiet = np.clip(tone * 0.45, -0.3, 0.3)
+    assert _said(_read(quantised(quiet))["clipping"]) == "none"

@@ -37,6 +37,7 @@ from trackledger.persistence.analysis import (
 )
 from trackledger.persistence.catalogue import File, FileRevision
 from trackledger.persistence.measurement import AudioAnalysis
+from trackledger.persistence.models import Job, JobKind
 from trackledger.persistence.planning import SimulationRun
 from trackledger.persistence.schema import alembic_config
 
@@ -384,3 +385,26 @@ def test_no_reading_changes_the_suggested_copy_the_simulation_or_a_proposal(
     assert seen() == before
     with catalogue.factory() as session:
         assert session.scalar(select(func.count()).select_from(AudioAnalysis)) == 6
+
+
+def test_a_file_that_has_gone_is_in_no_count_or_list(audio: Audio) -> None:
+    save(audio.music / "kept.flac", _noise(12))
+    save(audio.music / "gone.flac", _noise(12, seed=2))
+    audio.scan()
+    audio.measure("quality")
+    (audio.music / "gone.flac").unlink()
+    audio.scan()
+    found = _check_counts(audio)
+    assert found["clipping"]["total"] == found["transcode"]["total"] == 1
+
+
+def test_downgrading_drops_a_waiting_check(audio: Audio) -> None:
+    save(audio.music / "a.flac", _noise(12))
+    audio.scan()
+    audio.start("quality")
+    config = alembic_config(audio.catalogue.settings.sqlalchemy_url.get_secret_value())
+    alembic_command.downgrade(config, "0023")
+    with audio.catalogue.factory() as session:
+        kind = JobKind.AUDIO_MEASUREMENT.value
+        assert session.scalar(select(func.count()).select_from(Job).where(Job.kind == kind)) == 0
+    alembic_command.upgrade(config, "head")
