@@ -1,8 +1,7 @@
 # Active Release
 
-Version: 0.6.0
-Branch: release/trackledger-0.6.0
-Status: ready-for-release
+Version: none
+Status: in-progress
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -60,56 +59,27 @@ Section skeleton for a proposed release:
 
 ## Release goal
 
-Start 0.6 with cover art. The owner can find front covers for releases they have chosen, see where each came from, and use, keep or remove one as an ordinary proposal.
+Find out which tools can measure tempo and musical key, and whether their licences allow the way TrackLedger is published. Investigation only: no version and no code.
 
 ## Selected work items
 
-### WORK-077 — Find cover art for a chosen release, and decide what to keep
-Source: REQ-010
-Type: feature | Priority: high | Status: done
-Full criteria in backlog.yml.
-
-### WORK-081 — Serve an embedded picture only as a picture
-Source: v0.5.8
-Type: security | Priority: high | Status: done
-Full criteria in backlog.yml.
-
-### WORK-082 — Keep the Albums view quick when most tracks have a chosen album
-Source: v0.5.8
-Type: improvement | Priority: medium | Status: done
+### WORK-017 — Spike: local BPM and key library licensing and packaging
+Source: REQ-014
+Type: spike | Priority: medium | Status: ready
+Output: docs/spikes/WORK-017.md
 Full criteria in backlog.yml.
 
 ## Decisions
 
-- A cover is looked for only by the exact release chosen for a track. No other edition and no release group.
-- The 500-pixel image is used exactly as received.
-- An existing cover is replaced one track at a time only. Adding many covers takes only tracks that have no picture.
-- Version 0.6.0: the first release of the 0.6 milestone.
+- Delivered on the 0.6.1 branch, because it ships nothing by itself.
 
 ## Decisions needed
 
 None.
 
-## Out of scope
-
-- Covers for tracks with no chosen release.
-- Writing any cover to a file (0.7).
-- BPM, key and quality hints.
-
 ## Required agents
 
-- principal-architect - design, ADR-0096 to 0100
-- backend-developer - the provider, lookup, answers, proposals and API
-- frontend-developer - the switch, the Covers view and the track drawer
-- devops-engineer - the Compose header comment
-- test-engineer - tests, and an audit against the criteria
-
-## Verification bar
-
-- WORK-077: every criterion holds against a stand-in archive over HTTPS, including redirects elsewhere, a missing cover, a bad image and an outage.
-- WORK-081 and WORK-082: shown by a test and by a measurement.
-- Approvals made on 0.5.8 survive the upgrade.
-- Used in a browser on the container stack; make verify passes and source files are unchanged.
+- principal-architect - the investigation
 
 ## Blockers
 
