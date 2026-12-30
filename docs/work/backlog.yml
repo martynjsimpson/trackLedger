@@ -887,3 +887,221 @@ items:
     suggested_agents: [backend-developer, devops-engineer, test-engineer]
     evidence: docs/work/requests.md REQ-044; backend/trackledger/config.py; .env.example; backend/tests/test_compose_safety.py
     done_in: []
+
+  # -------------------------------------------------------------------------
+  # From the owner's answers of 2026-12-30 to long-parked requests. Not part
+  # of 0.6.3.
+  # -------------------------------------------------------------------------
+
+  - id: WORK-090
+    source_request: REQ-034
+    source_release: null
+    title: Stop a second test run with a clear message instead of corrupting the first
+    type: improvement
+    capability: Test harness
+    status: ready
+    priority: medium
+    confidence: high
+    summary: "backend/tests resets the public schema (_reset_schema in conftest.py), so two runs against one database break each other with unrelated errors. The owner chose the cheapest fix: the second run stops and says why. A database for each run was considered and not chosen."
+    acceptance:
+      - "A second run that would use a test database already in use by another run stops before it resets anything, with a message saying another test run is using that database."
+      - "The first run is unaffected and finishes normally. Checked by running two at once, and the result recorded."
+      - "A run that crashed or was killed does not block the next one, and nothing has to be cleaned up by hand."
+      - "Runs against different databases do not block each other. Runs that need no database are not blocked."
+      - "CI behaves as before."
+      - "make verify passes and was run."
+    remaining: "Whole item; nothing built."
+    dependencies: []
+    suggested_agents: [test-engineer]
+    evidence: "docs/work/requests.md REQ-034; backend/tests/conftest.py _reset_schema"
+    done_in: []
+
+  - id: WORK-091
+    source_request: REQ-038
+    source_release: null
+    title: Add automated browser tests, starting with the guided journey
+    type: improvement
+    capability: Test harness
+    status: ready
+    priority: medium
+    confidence: medium
+    summary: "TECHNICAL_ARCHITECTURE.md section 11 specifies a Playwright journey that was never built, so layout and whole-journey behaviour is checked by hand each release. Build the layer, beginning with the stages shipped by WORK-086 to WORK-088. Carrying out changes to files is not part of it, because the product cannot do that yet."
+    acceptance:
+      - "principal-architect approves the new dependency and where it runs before it is added, as CONTRIBUTING.md requires."
+      - "One browser test signs in, scans a synthetic library, follows the stages on the Overview, and gets as far as an approved proposal. It writes nothing to the library."
+      - "One browser test checks layout that jsdom cannot: status badges are not cut off and the menu can be used, at 375 and 1280 pixels wide."
+      - "The tests run in CI and with one documented make command, use only fixtures from this repository, and contact no outside service."
+      - "A failure leaves a screenshot or trace that can be opened from the CI run."
+      - "The time added to CI is recorded."
+      - "TECHNICAL_ARCHITECTURE.md section 11 says which part of the journey is now built."
+      - "make verify passes and was run."
+    remaining: "Whole item; nothing built."
+    dependencies: [WORK-086, WORK-087, WORK-088]
+    suggested_agents: [principal-architect, test-engineer, devops-engineer]
+    evidence: "docs/work/requests.md REQ-038; docs/TECHNICAL_ARCHITECTURE.md section 11"
+    done_in: []
+
+  - id: WORK-092
+    source_request: REQ-041
+    source_release: null
+    title: Remove "(Released)" from the changelog headings
+    type: chore
+    capability: Documentation
+    status: ready
+    priority: low
+    confidence: high
+    summary: "Five headings, 0.3.5 to 0.3.9, carry the marker and no later one does. The git tag is the record of what shipped."
+    acceptance:
+      - "No heading in CHANGELOG.md contains (Released)."
+      - "Nothing else in those five entries changes."
+      - "No rule about the marker is added anywhere."
+      - "make verify passes and was run."
+    remaining: "Whole item; nothing built. No agent owns CHANGELOG.md, so the release coordinator may make this edit."
+    dependencies: []
+    suggested_agents: [principal-architect]
+    evidence: "docs/work/requests.md REQ-041; CHANGELOG.md"
+    done_in: []
+
+  - id: WORK-093
+    source_request: REQ-042
+    source_release: null
+    title: Keep the version in package-lock.json in step with the release
+    type: maintenance
+    capability: Release
+    status: blocked
+    priority: low
+    confidence: high
+    summary: "frontend/package-lock.json records the version twice and has said 0.3.9 since 0.3.10 shipped. Bring it into the set of files kept in step with VERSION."
+    acceptance:
+      - "Both version fields in frontend/package-lock.json match VERSION. They are changed with npm, not by hand, and no dependency version changes."
+      - "The version check in .github/workflows/release.yml also compares the lockfile and fails if it disagrees."
+      - "CONTRIBUTING.md lists the lockfile wherever it lists the files that carry the version."
+      - "make verify passes and was run."
+    remaining: "Whole item; nothing built."
+    dependencies: []
+    suggested_agents: [frontend-developer, devops-engineer, principal-architect]
+    evidence: "docs/work/requests.md REQ-042; frontend/package-lock.json; .github/workflows/release.yml"
+    done_in: []
+    blocked_on: "The owner adding frontend/package-lock.json to version.mirrors with /work-init --repair. Without it, the stricter check would refuse the next release."
+    parked_since: v0.6.2
+    reviewed: 0
+
+  - id: WORK-094
+    source_request: REQ-043
+    source_release: null
+    title: Remove the "Degraded" status that nothing can report
+    type: chore
+    capability: System status
+    status: ready
+    priority: low
+    confidence: high
+    summary: "The status page defines a degraded state that no check ever returns. Remove it until there is a real case for it."
+    acceptance:
+      - "The degraded state is gone from backend/trackledger/api/status.py, the CheckState type in frontend/src/api.ts and StateBadge.tsx."
+      - "The status page still says which part has failed or is unknown, and failed still outranks unknown, which outranks OK."
+      - "Text that promises a degraded state, including the docstring in status.py, says what the page really does."
+      - "Tests that only covered the degraded state are removed and reported. Tests that used it as one example among several keep their other cases."
+      - "make verify passes and was run."
+    remaining: "Whole item; nothing built."
+    dependencies: []
+    suggested_agents: [backend-developer, frontend-developer, test-engineer]
+    evidence: "docs/work/requests.md REQ-043; backend/trackledger/api/status.py; frontend/src/components/StateBadge.tsx"
+    done_in: []
+
+  - id: WORK-095
+    source_request: REQ-045
+    source_release: null
+    title: Require tests for bug fixes and safety rules to be shown failing first
+    type: docs
+    capability: Test harness
+    status: ready
+    priority: medium
+    confidence: high
+    summary: "Three tests passed for a long time while unable to see the failure they were named for. The owner chose a rule for the cases that matter most, not for every test."
+    acceptance:
+      - "CONTRIBUTING.md, under What earns a test, says that a test for a bug fix or a safety rule must be shown to fail without the change, and that this is recorded in the release's verification."
+      - "It says what counts as a safety rule here: protecting the last copy, never writing to the library, keeping secrets out of output, and who may approve or confirm."
+      - "It says plainly that other tests do not need this."
+      - "The definition of done points to the rule."
+      - "make verify passes and was run."
+    remaining: "Whole item; nothing built."
+    dependencies: []
+    suggested_agents: [principal-architect]
+    evidence: "docs/work/requests.md REQ-045; CONTRIBUTING.md"
+    done_in: []
+
+  - id: WORK-096
+    source_request: REQ-049
+    source_release: null
+    title: Filter the catalogue for lossless files whose high sound stops early
+    type: feature
+    capability: Catalogue
+    status: ready
+    priority: low
+    confidence: medium
+    summary: "0.6.2 measures where the high sound of a lossless file stops, but the catalogue can filter only on whether that check found something. Let the owner list files where it stops below a chosen frequency. It reports a measurement and never a cause (ADR-0107)."
+    acceptance:
+      - "The catalogue can be filtered to lossless files whose measured high sound stops below a frequency chosen from a short fixed list. The list is chosen from what the measurement can tell apart, and the choice is recorded."
+      - "The filter combines with the others, and its count matches the list, including when a selection covers every page."
+      - "Files not yet checked, or that could not be measured, are not listed as stopping early, and the page says that only checked files are included."
+      - "Nothing in the filter or its results says or suggests that a file came from an MP3 or other lossy source."
+      - "The filter does not affect which copy is suggested as the keeper (ADR-0108)."
+      - "A test covers the boundary frequency and the not-checked case."
+      - "make verify passes and was run."
+    remaining: "Whole item; nothing built."
+    dependencies: []
+    suggested_agents: [backend-developer, frontend-developer, test-engineer]
+    evidence: "docs/work/requests.md REQ-049; ADR-0107; ADR-0108; frontend/src/components/qualityText.ts"
+    done_in: []
+
+  - id: WORK-097
+    source_request: REQ-051
+    source_release: null
+    title: Store provider API keys that the owner enters, without ever giving them back
+    type: feature
+    capability: Settings
+    status: ready
+    priority: medium
+    confidence: medium
+    summary: "Both AcoustID keys come from environment settings today (ADR-0089). The owner now wants them entered on the Settings page and accepts that they will be in the database and its backups. This is the backend half."
+    acceptance:
+      - "A new ADR replaces ADR-0089 before implementation. It records the owner's decision of 2026-12-30, how the keys are protected in the database, and which database roles can read or write them."
+      - "Only a signed-in owner's request can save, replace or remove a key. The metadata worker can read the keys it needs and cannot change them. Services that do not need them cannot read them."
+      - "No response, log, error, job record or export contains a saved key, whole or in part. The API says only whether each key is set and when it changed. A test covers this and is shown to fail first."
+      - "Saving, replacing or removing a key takes effect at the next lookup, without a restart or redeployment."
+      - "With either key missing, AcoustID counts as not set up and cannot be turned on. Removing a key while it is on stops further requests to AcoustID."
+      - "A deployment that already has both keys in its environment still works after upgrading, without entering them again. Afterwards there is one source for the keys, not two that can disagree."
+      - "The environment settings are removed from .env.example and docker-compose.yml, or clearly marked as used only for that first upgrade."
+      - "The upgrade notes say that database backups now contain the keys."
+      - "Any migration runs up, down and up again with no drift."
+      - "make verify passes and was run."
+    remaining: "Whole item; nothing built."
+    dependencies: []
+    suggested_agents: [principal-architect, backend-developer, devops-engineer, test-engineer]
+    evidence: "docs/work/requests.md REQ-051; ADR-0055; ADR-0089; backend/trackledger/config.py; backend/trackledger/jobs/worker.py; backend/trackledger/persistence/roles.py"
+    done_in: []
+
+  - id: WORK-098
+    source_request: REQ-051
+    source_release: null
+    title: Enter, replace and remove API keys on the Settings page
+    type: feature
+    capability: Settings
+    status: ready
+    priority: medium
+    confidence: high
+    summary: "The Settings half of REQ-051. Both AcoustID keys are entered beside AcoustID's switch from WORK-085."
+    acceptance:
+      - "Settings has a field for each AcoustID key beside its switch, with a link to where each key is obtained."
+      - "A saved key is never shown again. The page says it is set and when, and offers Replace and Remove. Remove asks first."
+      - "Once both keys are saved, AcoustID can be turned on straight away, without a redeployment."
+      - "If AcoustID refuses a key, the page says which one and offers to replace it. No message anywhere still tells the owner to change a deployment setting for it."
+      - "The page says the keys are kept in TrackLedger's database and its backups."
+      - "The browser is not invited to save the key as a password, and the key is cleared from the form after saving."
+      - "Tests cover saving, replacing, removing and a refused key."
+      - "make verify passes and was run."
+    remaining: "Whole item; nothing built."
+    dependencies: [WORK-085, WORK-097]
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: "docs/work/requests.md REQ-051; frontend/src/pages/SettingsPage.tsx"
+    done_in: []
