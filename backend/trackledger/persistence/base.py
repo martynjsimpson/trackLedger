@@ -24,7 +24,7 @@ from typing import Any
 
 from sqlalchemy import DateTime, MetaData, text
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import DeclarativeBase, mapped_column
+from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy.types import TypeDecorator
 
 __all__ = [
@@ -122,16 +122,3 @@ class Base(DeclarativeBase):
         keys = [column.key for column in mapper.primary_key if column.key is not None]
         identity = ", ".join(f"{key}={getattr(self, key, None)!r}" for key in keys)
         return f"<{self.__class__.__name__} {identity}>"
-
-
-def pk_uuid_column() -> Any:
-    """Primary key column factory for UUID identities.
-
-    UUIDs rather than sequences, per ``TECHNICAL_ARCHITECTURE.md`` §4: identities
-    must be stable and generated without a round trip to the database.
-    """
-    from uuid import uuid4
-
-    from sqlalchemy import Uuid
-
-    return mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
