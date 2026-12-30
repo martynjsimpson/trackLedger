@@ -407,9 +407,9 @@ function PoorAudio({
     <Stack gap="md" component="section" aria-label="Signs of poor audio">
       <Title order={3}>Signs of poor audio</Title>
       <Text size="sm">
-        TrackLedger can look for sound that has been cut off, and for lossless files that may have
-        been made from an MP3 or AAC. These are signs to check, not facts. They never change which
-        copy is suggested.
+        TrackLedger can look for sound that has been cut off, and show where the high sound stops
+        in lossless files. These are signs to check, not facts. They never change which copy is
+        suggested.
       </Text>
       {!quality.available && <Alert color="yellow">{quality.detail}</Alert>}
       {start.error && <Alert color="red">{start.error.message}</Alert>}

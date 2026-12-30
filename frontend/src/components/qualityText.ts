@@ -13,9 +13,29 @@ export const SIGN_STATE_LABEL: Record<Exclude<SignState, 'sign'>, string> = {
   not_checked: 'Not checked',
 };
 
-export const SIGNS: { key: SignName; title: string; group: string }[] = [
-  { key: 'transcode', title: 'May be made from a lossy file', group: 'Lossy source' },
-  { key: 'clipping', title: 'May be clipped', group: 'Clipping' },
+export const SIGNS: {
+  key: SignName;
+  title: string;
+  group: string;
+  /** How a filter option begins. */
+  prefix: string;
+  /** What a sign is called, for a reading that can give one. */
+  sign: string | null;
+}[] = [
+  {
+    key: 'transcode',
+    title: 'Where the high sound stops',
+    group: 'Where the high sound stops',
+    prefix: 'High sound',
+    sign: null,
+  },
+  {
+    key: 'clipping',
+    title: 'May be clipped',
+    group: 'Clipping',
+    prefix: 'Clipping',
+    sign: 'May be clipped',
+  },
 ];
 
 /** Nothing is stored as unavailable, so a filter for it would always be empty. */
@@ -27,10 +47,10 @@ export const SIGN_FILTER_OPTIONS = [
   ...SIGNS.map((sign) => ({
     group: sign.group,
     items: [
-      { value: `${sign.key}:sign`, label: sign.title },
+      ...(sign.sign ? [{ value: `${sign.key}:sign`, label: sign.sign }] : []),
       ...FILTERED.map(([state, label]) => ({
         value: `${sign.key}:${state}`,
-        label: `${sign.group}: ${label.toLowerCase()}`,
+        label: `${sign.prefix}: ${label.toLowerCase()}`,
       })),
     ],
   })),
@@ -76,6 +96,12 @@ function couldNotTell(reading: QualityReading): string {
       return `Could not tell. The sound stops sharply${
         stopsAt === undefined ? '' : ` at about ${kilohertz(stopsAt)} kHz`
       }. A lossy source does this, and so do some masters and old recordings.`;
+    case 'stops_with_gaps':
+      return `Could not tell. The sound stops sharply${
+        stopsAt === undefined ? '' : ` at about ${kilohertz(stopsAt)} kHz`
+      }, with gaps below it. MP3 and AAC do this, and so does music with thin passages or mixed sources.`;
+    case 'made_of_steps':
+      return 'Could not tell. The sound has flat steps of its own, as some electronic music does.';
     case 'fades':
       return 'Could not tell. There is too little high sound to judge by.';
     case 'too_quiet':
@@ -103,11 +129,9 @@ function full(name: Name, reading: QualityReading): string {
       ? `May be clipped: ${Number(reading.value).toLocaleString()} peaks are cut off flat. Some music is made this way on purpose.`
       : 'No sign of clipping.';
   }
-  return reading.state === 'sign'
-    ? `May have been made from a lossy file. The sound stops sharply${
-        reading.value === null ? '' : ` at about ${kilohertz(reading.value)} kHz`
-      }, with short gaps below it, as MP3 and AAC leave.`
-    : 'No sign of a lossy source. A good MP3 or AAC source can look the same.';
+  return reading.state === 'none'
+    ? 'The sound reaches the top. A good MP3 or AAC source can look the same.'
+    : couldNotTell(reading);
 }
 
 function short(name: Name, reading: QualityReading): string {
@@ -119,12 +143,11 @@ function short(name: Name, reading: QualityReading): string {
       ? ''
       : `Up to ${kilohertz(reading.value)} kHz`;
   }
-  const clipping = name === 'clipping';
-  if (reading.state === 'sign') return clipping ? 'May be clipped' : 'May be made from a lossy file';
-  if (reading.state === 'unknown') {
-    return clipping ? 'Clipping: could not tell' : 'Lossy source: could not tell';
+  if (name === 'transcode') {
+    return reading.state === 'none' ? 'High sound: nothing found' : 'High sound: could not tell';
   }
-  return clipping ? 'No sign of clipping' : 'No sign of a lossy source';
+  if (reading.state === 'sign') return 'May be clipped';
+  return reading.state === 'unknown' ? 'Clipping: could not tell' : 'No sign of clipping';
 }
 
 const present = (quality: Quality) =>
@@ -154,7 +177,8 @@ export function signLines(
         ? { ...reading, state: 'unavailable' }
         : reading,
     );
-    if (said) lines.set(said, lines.get(said) === true || reading.state === 'sign');
+    const found = name === 'clipping' && reading.state === 'sign';
+    if (said) lines.set(said, lines.get(said) === true || found);
   }
   return [...lines].map(([text, sign]) => ({ words: text, sign }));
 }

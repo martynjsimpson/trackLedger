@@ -746,7 +746,7 @@ export type SignState = 'sign' | 'none' | 'unknown' | 'failed' | 'unavailable' |
 export interface QualityReading {
   /** A measured bandwidth has no sign to give, and says `reading`. */
   state: SignState | 'reading';
-  /** Hz for bandwidth and a lossy source, a number of flat peaks for clipping. */
+  /** Hz for bandwidth and where the high sound stops, a number of flat peaks for clipping. */
   value: string | null;
   /** Empty where nothing was measured. */
   detail: {
@@ -777,6 +777,9 @@ export type SignName = 'clipping' | 'transcode';
 /** In files. */
 export type SignCounts = Record<SignState, number> & { total: number };
 
+/** A lossy source is never said to be found, so it has nothing to count as a sign. */
+export type HighSoundCounts = Omit<SignCounts, 'sign'>;
+
 export interface AudioSummary {
   quality: {
     available: boolean;
@@ -785,7 +788,7 @@ export interface AudioSummary {
     to_check: number;
     seconds: number | null;
     clipping: SignCounts;
-    transcode: SignCounts;
+    transcode: HighSoundCounts;
   };
   programs: Record<'tempo' | 'key', { available: boolean; detail: string | null }>;
   /** Tracks; one can be counted twice, once for tempo and once for key. */

@@ -44,7 +44,11 @@ export function SignCards({
   );
 }
 
-const LINES = Object.keys(SIGN_STATE_LABEL) as Exclude<SignState, 'sign'>[];
+type Line = Exclude<SignState, 'sign'>;
+
+const LINES = Object.keys(SIGN_STATE_LABEL) as Line[];
+// With no sign to lead with, what could not be told comes first.
+const HIGH_SOUND_LINES: Line[] = ['unknown', 'none', 'failed', 'not_checked'];
 
 function SignCard({
   name,
@@ -58,12 +62,13 @@ function SignCard({
   onOpen: (quality: string) => void;
 }) {
   const counts = quality[name];
-  const done = counts.sign + counts.none + counts.unknown;
+  const signs = name === 'clipping' ? quality.clipping.sign : null;
+  const done = (signs ?? 0) + counts.none + counts.unknown;
   // A check that failed was still made, so it is coverage to report.
   const tried = done + counts.failed + counts.unavailable > 0;
   const noLossless = name === 'transcode' && counts.total === 0 && quality.clipping.total > 0;
   const shown = tried
-    ? LINES.filter((state) => counts[state] > 0 || (state === 'none' && done > 0))
+    ? (signs === null ? HIGH_SOUND_LINES : LINES).filter((state) => counts[state] > 0 || (state === 'none' && done > 0))
     : [];
   return (
     <Card withBorder radius="md" padding="md" role="group" aria-label={title}>
@@ -74,16 +79,17 @@ function SignCard({
         {tried ? (
           <>
             {/* With no file checked, a zero would read as nothing found. */}
-            {counts.sign > 0 ? (
+            {signs !== null && signs > 0 ? (
               <UnstyledButton onClick={() => onOpen(`${name}:sign`)}>
                 <Text fz={32} fw={700} lh={1}>
-                  {counts.sign.toLocaleString()}
+                  {signs.toLocaleString()}
                 </Text>
                 <Text size="xs" c="indigo">
                   View these files →
                 </Text>
               </UnstyledButton>
             ) : (
+              signs !== null &&
               done > 0 && (
                 <Text fz={32} fw={700} lh={1}>
                   0

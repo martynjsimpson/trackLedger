@@ -40,6 +40,12 @@ it('says each state differently, and nothing about a lossy source for a lossy fi
   expect(said('unknown', { reason: 'stops_sharply', detail: { stops_at: 16800 } })).toEqual([
     'Could not tell. The sound stops sharply at about 16.8 kHz. A lossy source does this, and so do some masters and old recordings.',
   ]);
+  expect(said('unknown', { reason: 'stops_with_gaps', detail: { stops_at: 16800 } })).toEqual([
+    'Could not tell. The sound stops sharply at about 16.8 kHz, with gaps below it. MP3 and AAC do this, and so does music with thin passages or mixed sources.',
+  ]);
+  expect(said('unknown', { reason: 'made_of_steps' })).toEqual([
+    'Could not tell. The sound has flat steps of its own, as some electronic music does.',
+  ]);
   expect(
     signLines(
       { bandwidth: reading({}), clipping: reading({ state: 'sign', value: '12' }), transcode: null },
@@ -70,7 +76,7 @@ it('opens the files a figure counts, and gives no figure before anything is chec
         quality: {
           available: true,
           detail: null,
-          transcode: counts({ not_checked: 4, total: 4 }),
+          transcode: { none: 3, unknown: 1, failed: 0, unavailable: 0, not_checked: 0, total: 4 },
           clipping: counts({ sign: 2, unknown: 1, not_checked: 3, total: 6 }),
         },
       }),
@@ -78,15 +84,31 @@ it('opens the files a figure counts, and gives no figure before anything is chec
   const open = vi.fn();
   renderWithProviders(<SignsToCheck onOpen={open} />);
 
-  const lossy = within(await screen.findByRole('group', { name: 'May be made from a lossy file' }));
-  expect(lossy.getByText('Not checked yet')).toBeTruthy();
-  expect(lossy.queryByText(/0/)).toBeNull();
+  // A lossy source is never said to be found, so this card has no figure of signs.
+  const high = within(await screen.findByRole('group', { name: 'Where the high sound stops' }));
+  expect(high.getByText('Checked 4 of 4 lossless files')).toBeTruthy();
+  expect(high.queryByRole('button', { name: /View these files/ })).toBeNull();
+  expect(high.queryByText('0')).toBeNull();
+  fireEvent.click(high.getByRole('button', { name: 'Nothing found: 3' }));
 
   const clipped = within(screen.getByRole('group', { name: 'May be clipped' }));
   expect(clipped.getByText('Checked 3 of 6 files')).toBeTruthy();
   fireEvent.click(clipped.getByRole('button', { name: /View these files/ }));
   fireEvent.click(clipped.getByRole('button', { name: 'Could not tell: 1' }));
-  expect(open.mock.calls).toEqual([['clipping:sign'], ['clipping:unknown']]);
+  expect(open.mock.calls).toEqual([['transcode:none'], ['clipping:sign'], ['clipping:unknown']]);
+});
+
+it('gives no figure before anything is checked', async () => {
+  const unchecked = counts({ not_checked: 4, total: 4 });
+  mockFetch({
+    [`${API}/audio/summary`]: () =>
+      json({ job: null, quality: { available: true, clipping: unchecked, transcode: unchecked } }),
+  });
+  renderWithProviders(<SignsToCheck onOpen={() => undefined} />);
+
+  const clipped = within(await screen.findByRole('group', { name: 'May be clipped' }));
+  expect(clipped.getByText('Not checked yet')).toBeTruthy();
+  expect(clipped.queryByText(/0/)).toBeNull();
 });
 
 it('shows the signs beside copies, and that they choose nothing', async () => {
