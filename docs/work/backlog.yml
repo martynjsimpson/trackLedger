@@ -116,42 +116,6 @@ items:
   # /work-spike.
   # -------------------------------------------------------------------------
 
-  - id: WORK-019
-    source_request: REQ-016
-    source_release: null
-    title: Spike - NAS write, rename and capacity guarantees for the 0.7 execution path
-    type: spike
-    capability: Execution
-    status: ready
-    priority: medium
-    confidence: medium
-    summary: >-
-      Release 0.7 is the first to write to the music library, and its safety requirements assume
-      filesystem behaviour never tested on the target hardware. ADR-0005 and ADR-0007 settled
-      read-only mount verification and access-mode detection; the write path raises separate
-      questions on a Synology NAS over a Docker bind mount - whether same-filesystem renames are
-      genuinely atomic, how the share behaves when PUID and PGID own the files but the share has
-      its own permission model, what an interrupted move leaves behind, whether extended
-      attributes and timestamps survive, how a full volume reports itself, and whether free-space
-      figures are trustworthy enough for the conservative estimates EXEC-13 requires. Also
-      establish the backup capacity a realistic batch needs, given tag writes go via temporary
-      copies and rollback retains backups. The deliverable answers whether the NAS supports the
-      guarantees EXEC-02 through EXEC-13 depend on, and which requirements must change if not.
-    acceptance:
-      - docs/spikes/WORK-019.md exists with populated ## Findings and ## Recommendations sections.
-      - Every test is run against a disposable test share, never the owner's real library. The document states which share was used and confirms the real library was not written to - CONTRIBUTING.md forbids testing write permissions against a real library without exception.
-      - Findings answer, with the method used and the observed result - same-filesystem rename atomicity; behaviour when PUID/PGID ownership and the Synology share permission model disagree; what an interrupted move leaves on disk; whether extended attributes and timestamps survive a move and a copy; how a full volume reports itself to the container; and whether reported free space is accurate enough for a conservative pre-flight estimate.
-      - Findings quantify the backup and temporary-copy capacity a realistic batch requires, separating same-filesystem renames (which EXEC-13 says must not be charged the full file size) from tag rewrites and cross-filesystem copies.
-      - Findings state the Synology DSM version, filesystem type and Docker bind-mount configuration they were measured against, so a later change invalidates them visibly.
-      - Recommendations are numbered R1, R2, ... and state for each of EXEC-02 through EXEC-13 that depends on a filesystem guarantee whether the guarantee holds, and where it does not, what the requirement must become.
-      - Recommendations say what this contributes to the separate explicit owner go/no-go that the 0.7 milestone requires after backup, restore and fault-injection tests.
-      - No code ships and no version is bumped.
-    remaining: Whole investigation. Needs a disposable test share provisioned on the NAS first.
-    dependencies: []
-    suggested_agents: [principal-architect, devops-engineer]
-    evidence: docs/PRD.md §9, §5.6 EXEC-02..EXEC-13; docs/TECHNICAL_ARCHITECTURE.md §12, §13; CONTRIBUTING.md Safety rules
-    done_in: []
-
   - id: WORK-020
     source_request: REQ-017
     source_release: null
@@ -623,7 +587,6 @@ items:
   # -------------------------------------------------------------------------
   # Found by 0.4.2
   # -------------------------------------------------------------------------
-
 
   # -------------------------------------------------------------------------
   # Found by 0.4.3

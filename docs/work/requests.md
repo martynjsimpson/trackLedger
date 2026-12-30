@@ -52,6 +52,18 @@ a decision — do it, reject it, or park it against a named trigger.
 
 ## Inbox / needs refinement
 
+### REQ-011
+
+Request ID: REQ-011
+Title: Carry out an approved plan against the real library, reversibly
+Type: feature
+Status: needs-refinement
+Priority: high
+Summary: This is the first and only release where TrackLedger writes to the music library, and the requirements are overwhelmingly about refusing to do so unsafely. Execute only approved actions, in explicit batches, after a preflight of source revisions, dependencies, destination paths, permissions, disk capacity and backup availability, revalidating immediately before each operation so that a stale operation is blocked rather than silently adjusted. Write tags and artwork on temporary copies, preserving unmodified frames and verifying both the intended change and an unchanged audio payload; block writes outright where a format's round trip is unsupported or lossy. Quarantine unwanted files by moving them into a reserved subdirectory inside the mounted library root, default `_quarantine`, configurable in Settings without an additional host mount or redeployment, preserving original relative paths and an exportable recovery manifest, supporting reviewed restoration with collision checks, and never removing the last approved keeper. There must be no permanent deletion UI, API, scheduled expiry, purge or bypass in any release. Moves and renames are no-clobber; cross-filesystem operations require a verified copy before a recoverable source removal, and old-to-new path mappings are exported without rewriting external playlists or DJ databases. An execution journal records before and after state, timestamps, outcome, verification and backup references, recovers interrupted operations, retries safely, pauses on ambiguous filesystem state, and makes individual failures and partial batch success explicit. Rollback runs as a new reviewed plan that verifies current state and backup availability and reports when rollback is impossible; atomicity across database and filesystem is never claimed.
+Notes: PRD priorities P0 throughout. Target release 0.7 Execution per PRD §8 — the one milestone requiring an explicit separate owner go/no-go after backup, restore and fault-injection tests, per TECHNICAL_ARCHITECTURE §12. Covers EXEC-02 through EXEC-13. Four 0.7-specific safety requirements deserve to survive refinement as distinct work: EXEC-09 Settings must show detected library read access, executor mount mode as read-only, read-write or unknown, effective write-access status, worker availability and the application execution lock, distinguishing a writable mount from effective filesystem permissions and never inferring executor access from the read-only API mount, with diagnostics that modify nothing and an application that never remounts the library; EXEC-10 an independent persistent execution lock enabled by default, which only explicit owner action unlocks, where a writable mount never auto-unlocks and unlocking never starts a batch; EXEC-11 enforcement in the backend and execution worker rather than the UI, rechecking before accepting a batch and immediately before every mutation including rollback and restore, blocking on unknown or insufficient access, stopping safely if access changes mid-batch, and letting the user return to a read-only deployment without losing the catalogue or the approved plan; EXEC-13 capacity as a safety requirement, conservatively estimating peak additional space per affected filesystem including temporary outputs and backup copies, explicitly not charging same-filesystem renames the full file size, rechecking before and during execution and preserving recoverable files and journal state on disk-full. EXEC-08 requires committed metadata be portable and independently readable: losing the database must not lose the musical meaning of committed tags. Not refined into work items this session, and this is the clearest case of the three: WORK-019 asks directly whether the NAS supports the move, rename and capacity guarantees EXEC-02 through EXEC-13 depend on, "and if not, which requirements have to change?". Writing acceptance criteria now would mean writing criteria that spike is commissioned to invalidate. Unblocked by the owner on 2026-12-30: no NAS investigation (REQ-016, WORK-019). Refine after 0.6.3 with these as acceptance criteria, each covered by automated tests on disposable fixtures: a journal written before each change, and recovery after a crash at any step; tag writes to a verified temporary copy that is then swapped in; free space checked before and during a batch, and a safe stop when a write fails; permission to write checked before starting; and, where a rename is refused because the paths are on different volumes, a verified copy before the original is moved to quarantine. The first real batch is small, about 10 files, and the owner is told to have a backup of the music first. The owner's separate go-ahead before any version can write to the library still stands (TECHNICAL_ARCHITECTURE §12).
+Work items: none yet
+Source: docs/PRD.md §5.6 EXEC-02..EXEC-13
+
 ### REQ-047
 Request ID: REQ-047
 Title: The security check blocks publishing over a flaw that has no fix yet
@@ -276,21 +288,6 @@ Work items: WORK-017, WORK-077, WORK-078, WORK-079, WORK-083
 Source: docs/PRD.md §5.4 ART-01, ART-02, AUD-01, AUD-02
 Done in: v0.6.0, v0.6.1, v0.6.2
 
-### REQ-011
-
-Request ID: REQ-011
-Title: Carry out an approved plan against the real library, reversibly
-Type: feature
-Status: blocked
-Priority: high
-Summary: This is the first and only release where TrackLedger writes to the music library, and the requirements are overwhelmingly about refusing to do so unsafely. Execute only approved actions, in explicit batches, after a preflight of source revisions, dependencies, destination paths, permissions, disk capacity and backup availability, revalidating immediately before each operation so that a stale operation is blocked rather than silently adjusted. Write tags and artwork on temporary copies, preserving unmodified frames and verifying both the intended change and an unchanged audio payload; block writes outright where a format's round trip is unsupported or lossy. Quarantine unwanted files by moving them into a reserved subdirectory inside the mounted library root, default `_quarantine`, configurable in Settings without an additional host mount or redeployment, preserving original relative paths and an exportable recovery manifest, supporting reviewed restoration with collision checks, and never removing the last approved keeper. There must be no permanent deletion UI, API, scheduled expiry, purge or bypass in any release. Moves and renames are no-clobber; cross-filesystem operations require a verified copy before a recoverable source removal, and old-to-new path mappings are exported without rewriting external playlists or DJ databases. An execution journal records before and after state, timestamps, outcome, verification and backup references, recovers interrupted operations, retries safely, pauses on ambiguous filesystem state, and makes individual failures and partial batch success explicit. Rollback runs as a new reviewed plan that verifies current state and backup availability and reports when rollback is impossible; atomicity across database and filesystem is never claimed.
-Notes: PRD priorities P0 throughout. Target release 0.7 Execution per PRD §8 — the one milestone requiring an explicit separate owner go/no-go after backup, restore and fault-injection tests, per TECHNICAL_ARCHITECTURE §12. Covers EXEC-02 through EXEC-13. Four 0.7-specific safety requirements deserve to survive refinement as distinct work: EXEC-09 Settings must show detected library read access, executor mount mode as read-only, read-write or unknown, effective write-access status, worker availability and the application execution lock, distinguishing a writable mount from effective filesystem permissions and never inferring executor access from the read-only API mount, with diagnostics that modify nothing and an application that never remounts the library; EXEC-10 an independent persistent execution lock enabled by default, which only explicit owner action unlocks, where a writable mount never auto-unlocks and unlocking never starts a batch; EXEC-11 enforcement in the backend and execution worker rather than the UI, rechecking before accepting a batch and immediately before every mutation including rollback and restore, blocking on unknown or insufficient access, stopping safely if access changes mid-batch, and letting the user return to a read-only deployment without losing the catalogue or the approved plan; EXEC-13 capacity as a safety requirement, conservatively estimating peak additional space per affected filesystem including temporary outputs and backup copies, explicitly not charging same-filesystem renames the full file size, rechecking before and during execution and preserving recoverable files and journal state on disk-full. EXEC-08 requires committed metadata be portable and independently readable: losing the database must not lose the musical meaning of committed tags. Not refined into work items this session, and this is the clearest case of the three: WORK-019 asks directly whether the NAS supports the move, rename and capacity guarantees EXEC-02 through EXEC-13 depend on, "and if not, which requirements have to change?". Writing acceptance criteria now would mean writing criteria that spike is commissioned to invalidate.
-Work items: none yet
-Source: docs/PRD.md §5.6 EXEC-02..EXEC-13
-Blocked on: WORK-019 — the NAS write, rename and capacity spike. Its findings determine whether the filesystem guarantees EXEC-02 through EXEC-13 assume actually hold on the target hardware, and which requirements change if they do not.
-Parked since: 0.3.1
-Reviewed: 6 - last 0.6.2, asked on 2026-12-30; the owner wants to keep it open and will come back to it.
-
 ### REQ-012
 
 Request ID: REQ-012
@@ -302,18 +299,6 @@ Summary: Partially built. The durable job system shipped in 0.1 and 0.2 and cove
 Notes: PRD priority P0 for JOB-01..03, which are built; the remaining JOB-04 and JOB-05 are both P1, hence medium. Target release 0.8 Maintenance per PRD §8, gated on "stable recurring analysis; no unapproved changes". Evidence for the built half: `backend/trackledger/jobs/queue.py` and `jobs/worker.py` (one worker per pool, heartbeat so the API can report liveness), the `Job` contract in `frontend/src/api.ts` with state, attempts, progress and error, `cancelJob` and `retryJob`, and `backend/tests/test_jobs_integration.py`. Refined this session although 0.8 is distant, because neither half depends on an open question and both build on a job system that already exists — the items will not change shape while they wait. WORK-015 must respect the exclusive library reservation of ADR-0019, so a scheduled scan cannot collide with an owner-initiated one.
 Work items: WORK-015, WORK-016
 Source: docs/PRD.md §5.7 JOB-01..JOB-05
-
-### REQ-016
-
-Request ID: REQ-016
-Title: Will writes to the NAS library actually behave as 0.7 assumes?
-Type: spike
-Status: refined
-Priority: medium
-Summary: Release 0.7 is the first to write to the music library, and its safety requirements assume filesystem behaviour that has never been tested on the target hardware. ADR-0005 and ADR-0007 settled read-only mount verification and access-mode detection, but the write path raises separate questions on a Synology NAS over a Docker bind mount: whether same-filesystem renames are genuinely atomic, how the share behaves when PUID and PGID own the files but the share has its own permission model, what happens to an interrupted move, whether extended attributes and timestamps survive, how a full volume reports itself, and whether free-space figures are trustworthy enough for the conservative capacity estimates EXEC-13 requires. Also establish what backup capacity a realistic batch needs, given that tag writes go via temporary copies and rollback keeps backup copies. Does the NAS filesystem support the move, rename and capacity guarantees EXEC-02 through EXEC-13 depend on, and if not, which requirements have to change?
-Notes: Blocks REQ-011. Must be run against a disposable test share, never the owner's real library — CONTRIBUTING.md's safety rules forbid testing write permissions against a real library without exception, and this is exactly the investigation most tempted to breach that. The 0.7 milestone already requires a separate explicit owner go/no-go after backup and fault-injection tests (TECHNICAL_ARCHITECTURE §12), so this spike's findings feed that gate. Needs a disposable test share provisioned on the NAS before it can start, which is the one prerequisite the owner has to supply.
-Work items: WORK-019
-Source: docs/PRD.md §9 and docs/TECHNICAL_ARCHITECTURE.md §13
 
 ### REQ-017
 
@@ -378,6 +363,18 @@ Source: docs/archive/PROGRESS.md §8 K10
 ---
 
 ## Deferred / rejected
+
+### REQ-016
+
+Request ID: REQ-016
+Title: Will writes to the NAS library actually behave as 0.7 assumes?
+Type: spike
+Status: rejected
+Priority: medium
+Summary: Release 0.7 is the first to write to the music library, and its safety requirements assume filesystem behaviour that has never been tested on the target hardware. ADR-0005 and ADR-0007 settled read-only mount verification and access-mode detection, but the write path raises separate questions on a Synology NAS over a Docker bind mount: whether same-filesystem renames are genuinely atomic, how the share behaves when PUID and PGID own the files but the share has its own permission model, what happens to an interrupted move, whether extended attributes and timestamps survive, how a full volume reports itself, and whether free-space figures are trustworthy enough for the conservative capacity estimates EXEC-13 requires. Also establish what backup capacity a realistic batch needs, given that tag writes go via temporary copies and rollback keeps backup copies. Does the NAS filesystem support the move, rename and capacity guarantees EXEC-02 through EXEC-13 depend on, and if not, which requirements have to change?
+Notes: Blocks REQ-011. Must be run against a disposable test share, never the owner's real library — CONTRIBUTING.md's safety rules forbid testing write permissions against a real library without exception, and this is exactly the investigation most tempted to breach that. The 0.7 milestone already requires a separate explicit owner go/no-go after backup and fault-injection tests (TECHNICAL_ARCHITECTURE §12), so this spike's findings feed that gate. Needs a disposable test share provisioned on the NAS before it can start, which is the one prerequisite the owner has to supply. Rejected by the owner on 2026-12-30. The containers run on the NAS that holds the library, so there is no network share between them, and free space is already known. The remaining concerns are met by defensive code and automated tests in REQ-011, not by an investigation the owner has to run by hand. WORK-019 was removed from backlog.yml for this reason; its ID is not to be reused.
+Work items: WORK-019
+Source: docs/PRD.md §9 and docs/TECHNICAL_ARCHITECTURE.md §13
 
 ### REQ-040
 Request ID: REQ-040
