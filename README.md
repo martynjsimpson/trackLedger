@@ -13,13 +13,14 @@ change plan.
 
 ---
 
-> ## Release 0.5 finds out what your tracks are
+> ## Release 0.6 adds to what your tracks have
 >
 > TrackLedger **reads** your library: it scans it, records every file with its native tags, technical
 > properties and embedded artwork, and gives you a searchable catalogue with an issue-driven overview.
 > It works out which files are the same audio, suggests which copy to keep, and turns your decisions into a
 > plan you can review and approve. From 0.5 it can also ask MusicBrainz what a track is, if you turn that on,
-> and, with your own AcoustID keys, identify a track with poor tags by how it sounds.
+> and, with your own AcoustID keys, identify a track with poor tags by how it sounds. From 0.6 it can find front covers for the releases you have
+> chosen.
 >
 > **Three formats are read natively:** MP3, FLAC, and M4A containing either AAC or ALAC. Each is read
 > through its own metadata vocabulary — ID3 frames, Vorbis comments, MP4 atoms — and nothing is converted.
@@ -34,7 +35,7 @@ change plan.
 > copy "not wanted" records what you want — it moves nothing, changes nothing and deletes nothing. No release
 > ever permanently deletes music.
 >
-> **Not implemented yet:** artwork retrieval and BPM/key analysis (0.6), and any ability to modify files (0.7). See [Roadmap](#roadmap).
+> **Not implemented yet:** BPM and key analysis (later in 0.6), and any ability to modify files (0.7). See [Roadmap](#roadmap).
 >
 > **Authentication is single-owner**, from credentials you set in the deployment's environment. There is no
 > registration and no password recovery. Deploy on a trusted private network or behind an authenticating
@@ -509,6 +510,20 @@ If AcoustID refuses a key, the **Metadata** page shows a red notice saying what 
 affected tracks say they were not identified by sound. Check the setting, redeploy, then look the tracks up
 again. MusicBrainz lookups still work, and so does everything else: nothing depends on AcoustID.
 
+### Front covers
+
+TrackLedger can ask the [Cover Art Archive](https://coverartarchive.org/) for the front cover of a release you have
+chosen. Turn it on from the **Metadata** page; it needs no key. It is asked only for that exact release, never
+another edition, and only the release's MusicBrainz ID is sent. A track with no chosen release gets no cover, so
+choose its album first.
+
+The **Covers** tab shows what was found. **Add these covers** takes only tracks that have no picture at all. To
+replace, keep or remove a cover a file already has, open the track. Each choice becomes a proposal for you to
+approve.
+
+Covers remain the copyright of their owners. They are stored on your NAS only.
+[`docs/PROVIDERS.md`](docs/PROVIDERS.md#cover-art-archive) has the details.
+
 ### Problems in the tags you have
 
 A simulation also checks your tags, without asking anyone. The **Problems** tab on **Metadata** lists stand-in
@@ -844,7 +859,7 @@ Releases are independently deployable.
 | 0.3.11    | Verification and one fix for simultaneous scans; otherwise no user-facing change                                                                              | ✅ Released                                               |
 | 0.4       | Planning: policy simulation, action queue, projection, approvals                                                                                              | ✅ Released                                               |
 | 0.5       | Metadata: provider adapters, candidates, per-field decisions                                                                                                  | ✅ Released                                               |
-| 0.6       | Enrichment: artwork, BPM and key analysis, quality hints                                                                                                      | Not started                                               |
+| 0.6       | Enrichment: artwork, BPM and key analysis, quality hints                                                                                                      | In progress: covers in 0.6.0                              |
 | 0.7       | Execution: backup, quarantine, tag writes, moves, recovery, rollback                                                                                          | Not started                                               |
 | 0.8       | Maintenance: scheduled ingestion, exports, optional AI                                                                                                        | Not started                                               |
 

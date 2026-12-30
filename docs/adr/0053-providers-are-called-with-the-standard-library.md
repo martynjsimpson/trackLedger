@@ -1,6 +1,6 @@
 # 0053. Metadata providers are called with the standard library's HTTP client
 
-**Status:** Accepted
+**Status:** Accepted — amended by [0098](0098-a-cover-request-follows-redirects-only-inside-the-archive.md) for the Cover Art Archive
 **Date:** 2026-12-28
 **Deviates from specification:** No
 

@@ -1,6 +1,6 @@
 # 0056. A provider's answer is cached by request and expires; a file's result is kept separately and does not
 
-**Status:** Accepted
+**Status:** Accepted — extended by [0099](0099-a-covers-outcome-is-kept-once-per-release.md)
 **Date:** 2026-12-28
 **Deviates from specification:** Yes — §4 of the baseline gave each candidate an expiry
 

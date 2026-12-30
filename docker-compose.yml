@@ -24,7 +24,7 @@
 # the library.
 #
 # The stack reads the library and writes only to its own database and assets
-# volume. It contacts nobody unless the owner turns on MusicBrainz lookups in the
+# volume. It contacts nobody unless the owner turns on a provider in the
 # application; docs/PROVIDERS.md lists what those send.
 
 name: trackledger
