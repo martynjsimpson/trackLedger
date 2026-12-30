@@ -466,7 +466,7 @@ def _apply_filters(
 
     if quality:
         measure, _, reading = quality.partition(":")
-        if measure not in states.FILTERED_QUALITY or reading not in states.QUALITY_STATES:
+        if measure not in states.FILTERED_QUALITY or reading not in states.quality_states(measure):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"Unknown audio sign filter '{quality}'.",

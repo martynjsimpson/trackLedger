@@ -47,12 +47,14 @@ __all__ = [
     "REASON_TEXT",
     "STATES",
     "current_method",
+    "current_quality",
     "has_quality",
     "key_of",
     "measured_of",
     "quality_counts",
     "quality_of",
     "quality_readings",
+    "quality_states",
     "readings",
     "shown",
     "to_do",
@@ -84,6 +86,9 @@ REASON_TEXT: Final = {
     "too_quiet": "Too quiet or too short.",
     "low_rate": "The sample rate is too low.",
     "hidden_by_codec": "MP3 and AAC smooth over clipping that was in the original.",
+    "stops_with_gaps": "The sound stops sharply, with gaps below it. MP3 and AAC do this, and so "
+    "does music with thin passages or mixed sources.",
+    "made_of_steps": "The sound has flat steps of its own, as some electronic music does.",
 }
 
 
@@ -98,6 +103,20 @@ def current_method(row: Any, methods: dict[str, tuple[str, str]] = METHODS) -> A
             for measure, (algorithm, version) in methods.items()
         )
     )
+
+
+def quality_states(measure: str) -> tuple[str, ...]:
+    """What a reading of poor audio can stand at. Nothing is a sign of a lossy source."""
+    return tuple(s for s in QUALITY_STATES if (measure, s) != ("transcode", "sign"))
+
+
+def current_quality(row: Any) -> Any:
+    """:func:`current_method` for poor audio.
+
+    A build before release stored a sign of a lossy source: such a row is checked again.
+    """
+    accused = and_(row.measure == "transcode", row.level.is_not_distinct_from("sign"))
+    return and_(current_method(row, quality.METHODS), not_(accused))
 
 
 def _to_be_removed(library_id: UUID) -> Any:
@@ -179,10 +198,7 @@ def _tag_parts(library_id: UUID, *, tagged: bool) -> list[Any]:
 
 def _quality_state(row: Any) -> Any:
     return case(
-        (
-            or_(row.revision_id.is_(None), not_(current_method(row, quality.METHODS))),
-            "not_checked",
-        ),
+        (or_(row.revision_id.is_(None), not_(current_quality(row))), "not_checked"),
         (row.status == "measured", row.level),
         else_=row.status,
     )
@@ -205,7 +221,7 @@ def has_quality(measure: str, state: str) -> Any:
     row = aliased(AudioAnalysis)
     held = and_(row.revision_id == FileRevision.id, row.measure == measure)
     if state == "not_checked":
-        found = ~exists().where(held, current_method(row, quality.METHODS)).correlate(FileRevision)
+        found = ~exists().where(held, current_quality(row)).correlate(FileRevision)
     else:
         found = exists().where(held, _quality_state(row) == state).correlate(FileRevision)
     return and_(_checkable(measure), found)
@@ -217,7 +233,7 @@ def quality_counts(session: Session, library_id: UUID) -> dict[str, dict[str, in
     for measure in FILTERED_QUALITY:
         row = aliased(AudioAnalysis)
         state = _quality_state(row)
-        found = dict.fromkeys(QUALITY_STATES, 0)
+        found = dict.fromkeys(quality_states(measure), 0)
         found.update(
             session.execute(
                 select(state, func.count())
@@ -354,7 +370,10 @@ def measured_of(session: Session, revision_id: UUID | None) -> dict[str, Any] | 
 
 def _shown_quality(row: AudioAnalysis | None, measure: str) -> dict[str, Any]:
     """One reading as the API returns it; an older method's reads as not checked."""
-    if row is not None and (row.algorithm, row.version) != quality.METHODS[measure]:
+    if row is not None and (
+        (row.algorithm, row.version) != quality.METHODS[measure]
+        or (measure, row.level) == ("transcode", "sign")
+    ):
         row = None
     if row is None:
         empty = dict.fromkeys(

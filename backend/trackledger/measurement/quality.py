@@ -1,4 +1,4 @@
-"""Bandwidth, clipping and signs of a lossy source, from the middle of a file.
+"""Bandwidth, clipping and where the high sound stops, from the middle of a file.
 
 Pure: blocks of float32 ``(frames, channels)`` in, readings out. The method behind
 the figures in ADR-0107. Changing any number here is a new version of the method.
@@ -25,6 +25,8 @@ SHORTEST: Final = 10
 _BINS: Final = 16
 #: The level of 16-bit dither in one band, dB below a full-scale sine.
 _FLOOR: Final = -124.0
+#: A wave using fewer distinct levels than this is made of steps.
+_STEPS_AT_LEAST: Final = 64
 _CLIPPED_AT_LEAST: Final = 10
 #: A lossy file this loud may have had flat peaks that encoding smoothed away.
 _HIDDEN_PEAK: Final = 0.89
@@ -44,6 +46,12 @@ def _window(n: int) -> _Array:
         + 0.14128 * np.cos(4 * np.pi * i / n)
         - 0.01168 * np.cos(6 * np.pi * i / n)
     ).astype("f4")
+
+
+def _spans(mask: _Array) -> tuple[_Array, _Array]:
+    """The starts and ends of the runs of True."""
+    edges = np.flatnonzero(np.diff(np.concatenate([[0], mask.astype(np.int8), [0]])))
+    return edges[::2], edges[1::2]
 
 
 def _runs(mask: _Array, n: int) -> _Array:
@@ -66,6 +74,9 @@ class Listener:
         self._power: list[_Array] = []
         self._peak = np.zeros(channels)
         self._tops = np.zeros(channels, int)
+        #: Flat runs below a channel's highest level, and which levels it uses.
+        self._flats = np.zeros(channels, int)
+        self._levels = np.zeros((channels, 4097), bool)
 
     def feed(self, block: _Array) -> None:
         self.frames += len(block)
@@ -90,27 +101,47 @@ class Listener:
         self._left = block[count * self.size :].copy()
 
     def _clip(self, block: _Array) -> None:
-        """Runs of 4 or more equal samples at a channel's highest level so far."""
+        """Runs of 4 or more equal samples, at a channel's highest level so far and below."""
         for channel in range(self.channels):
-            level = np.abs(block[:, channel])
+            y = block[:, channel]
+            level = np.abs(y)
             highest = float(level.max(initial=0))
-            if highest < self._peak[channel]:
-                continue
+            self._levels[channel][np.minimum(level * 4096, 4096).astype(int)] = True
+            begins, ends = _spans(y[1:] == y[:-1])
+            ends = ends + 1
+            long = (ends - begins >= 4) & (level[begins] > 0) if len(begins) else np.zeros(0, bool)
+            begins, ends = begins[long], ends[long]
             if highest > self._peak[channel]:
+                higher = highest - self._peak[channel] > 0.001
+                self._flats[channel] += self._tops[channel] * higher
                 self._peak[channel] = highest
                 self._tops[channel] = 0
-            above = np.concatenate([[False], block[:, channel] >= highest, [False]])
-            below = np.concatenate([[False], block[:, channel] <= -highest, [False]])
-            for flat in (above, below):
-                edges = np.flatnonzero(flat[1:] != flat[:-1])
-                begins, ends = edges[::2], edges[1::2]
-                long = ends - begins >= 4
-                begins, ends = begins[long], ends[long]
-                before = level[np.maximum(begins - 1, 0)]
-                after = level[np.minimum(ends, len(level) - 1)]
-                # A real corner at one end, not the top of a slow wave.
-                corner = np.maximum(highest - before, highest - after) >= 0.0005
-                self._tops[channel] += int(corner.sum())
+            if not len(begins):
+                continue
+            top = level[begins]
+            drop = np.maximum(
+                np.abs(y[begins] - y[np.maximum(begins - 1, 0)]),
+                np.abs(y[begins] - y[np.minimum(ends, len(y) - 1)]),
+            )
+            # A real corner at one end, not the top of a slow wave.
+            corner = drop >= 0.0005
+            begins, ends, top, drop = begins[corner], ends[corner], top[corner], drop[corner]
+            # The smallest step near by is the file's real resolution there.
+            step = np.empty(len(begins))
+            for i in range(0, len(begins), 4096):
+                near = np.concatenate(
+                    [
+                        begins[i : i + 4096, None] + np.arange(-32, 1),
+                        ends[i : i + 4096, None] + np.arange(-1, 32),
+                    ],
+                    1,
+                )
+                moved = np.abs(np.diff(y[np.clip(near, 0, len(y) - 1)], axis=1))
+                moved[moved == 0] = 9
+                step[i : i + 4096] = moved.min(1)
+            flat = drop >= np.where(step < 9, 4 * step, 0) - 1e-6
+            self._flats[channel] += int((flat & (top < self._peak[channel] - 0.001)).sum())
+            self._tops[channel] += int((flat & (top >= self._peak[channel])).sum())
 
     def result(self) -> dict[str, Any]:
         """``why`` and the figures behind it. ``reach`` is in Hz, ``drop`` in dB."""
@@ -121,10 +152,14 @@ class Listener:
         def band(low: float, high: float) -> Any:
             return (f >= low) & (f < high)
 
-        heard_loud = self._peak >= 0.5
+        loudest = self._peak >= 0.5
+        # Made of steps: few levels, or flat at other heights too.
+        made = (self._levels.sum(1) < _STEPS_AT_LEAST) | (self._flats >= self._tops / 4)
+        tops = int(self._tops[loudest & ~made].sum())
         out: dict[str, Any] = {
             "peak": round(float(self._peak.max()), 4),
-            "tops": int(self._tops[heard_loud].sum()) if heard_loud.any() else 0,
+            "tops": tops,
+            "stepped": bool(tops < _CLIPPED_AT_LEAST <= self._tops[loudest].sum()),
         }
         power = np.concatenate(self._power) if self._power else np.zeros((0, len(f)), "f4")
         levels = 10 * np.log10(power + 1e-20)
@@ -136,7 +171,7 @@ class Listener:
         levels = levels[keep]
         average = 10 * np.log10(power[keep].mean(0) + 1e-20)
         drop = cut = 0.0
-        for c in f[(f >= 9000) & (f <= nyquist - 1000)]:
+        for c in f[(f >= 9000) & (f <= nyquist - 500)]:
             step = np.median(average[band(c - 900, c - 150)]) - np.median(
                 average[band(c + 250, c + 950)]
             )
@@ -151,7 +186,9 @@ class Listener:
             return {**out, "why": "full"}
         if drop < 25:
             top = min(nyquist, 22050)
-            full = drop < 15 and average[band(top - 3500, top - 1500)].min() > _FLOOR + 15
+            # Ordinary converter roll-off at 21 kHz is not sound that fades.
+            near_top = average[band(top - 3500, top - 1500)].min() > _FLOOR + 15
+            full = (drop < 15 or cut >= 21000) and near_top
             return {**out, "why": "full" if full else "fades"}
         floor = np.median(levels[:, band(cut + 300, min(cut + 1500, nyquist - 100))], axis=1)[
             :, None
@@ -169,6 +206,7 @@ class Listener:
             hit |= (low[:, :k] & loud[:, 4 + gap : 4 + gap + k]).any(1)
         active = int(loud_bands.any(1).sum())
         out["gaps"] = round(float(hit.sum() / max(active, 1)), 4)
+        # Gaps are described, never a sign: a narrower passage leaves the same ones.
         out["why"] = "gaps" if out["gaps"] >= 0.01 and hit.sum() >= 6 else "sharp"
         return out
 
@@ -198,6 +236,8 @@ def readings(found: dict[str, Any], *, lossless: bool) -> dict[str, dict[str, An
     clipped = heard | {"peak": peak, "flat_peaks": tops}
     if tops >= _CLIPPED_AT_LEAST:
         clipping = _measured("sign", tops, clipped)
+    elif found["stepped"]:
+        clipping = _unknown("made_of_steps", clipped)
     elif not lossless and peak >= _HIDDEN_PEAK:
         clipping = _unknown("hidden_by_codec", clipped)
     else:
@@ -206,9 +246,10 @@ def readings(found: dict[str, Any], *, lossless: bool) -> dict[str, dict[str, An
     seen = heard | {name: found[name] for name in ("drop", "gaps") if name in found}
     if "reach" in found:
         seen["stops_at"] = found["reach"]
-    if why in ("gaps", "full"):
-        transcode = _measured("sign" if why == "gaps" else "none", found["reach"], seen)
+    if why == "full":
+        transcode = _measured("none", found["reach"], seen)
     else:
-        transcode = _unknown("stops_sharply" if why == "sharp" else why, seen)
+        named = {"gaps": "stops_with_gaps", "sharp": "stops_sharply"}
+        transcode = _unknown(named.get(why, why), seen)
 
     return {"bandwidth": bandwidth, "clipping": clipping, "transcode": transcode}

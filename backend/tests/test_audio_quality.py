@@ -11,6 +11,7 @@ import os
 import shutil
 import stat
 import subprocess
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -67,12 +68,14 @@ def _rows(audio: Audio, *measures: str) -> dict[tuple[str, str], AudioAnalysis]:
 
 
 def _check_counts(audio: Audio) -> dict[str, Any]:
-    """Every figure is the length of the list it opens, and the six make up the total."""
+    """Every figure is the length of the list it opens, and the states make up the total."""
     found: dict[str, Any] = audio.summary()["quality"]
     for measure in states.FILTERED_QUALITY:
         counts = found[measure]
-        assert sum(counts[s] for s in states.QUALITY_STATES) == counts["total"], measure
-        for state in states.QUALITY_STATES:
+        offered = states.quality_states(measure)
+        assert set(counts) == {*offered, "total"}
+        assert sum(counts[s] for s in offered) == counts["total"], measure
+        for state in offered:
             chosen = f"{measure}:{state}"
             listed = get(audio.client, "/catalogue/files", quality=chosen)
             assert listed["total"] == counts[state], chosen
@@ -110,10 +113,13 @@ def test_checking_reads_each_file_once_and_every_count_opens_its_list(
 
     real = measurement._decode
     decoded: list[tuple[bool, bool, bytes]] = []
+    mixed: set[int] = set()
 
     def decode(*args: Any) -> bytes:
         raw = real(*args)
         decoded.append((args[4], args[5] is not None, raw))
+        if args[5] is not None:
+            mixed.add(args[5].listener.channels)
         return raw
 
     monkeypatch.setattr(measurement, "_decode", decode)
@@ -134,14 +140,16 @@ def test_checking_reads_each_file_once_and_every_count_opens_its_list(
     result = audio.measure("all")
     together = {raw for slow, fine, raw in decoded if slow and fine}
     assert together and together <= alone
-    assert result["signs"] == 2 and result["failed"] >= 1
+    # Six channels are mixed to two.
+    assert mixed == {2}
+    assert result["signs"] == 1 and result["failed"] >= 1
     assert get(audio.client, "/job-activity", pane="history")["jobs"][0]["result"] == (
         f"Clear {result['clear']} · To check {result['check']} · "
-        f"Could not tell {result['unknown']} · Signs found 2 · Failed {result['failed']}"
+        f"Could not tell {result['unknown']} · Signs found 1 · Failed {result['failed']}"
     )
 
     rows = _rows(audio)
-    assert rows["made.flac", "transcode"].level == "sign"
+    assert rows["made.flac", "transcode"].reason in ("stops_sharply", "stops_with_gaps")
     assert rows["made.flac", "transcode"].detail.keys() >= {"drop", "gaps", "stops_at", "from"}
     assert rows["loud.flac", "clipping"].level == "sign"
     assert rows["six.flac", "bandwidth"].status == "measured"
@@ -149,10 +157,11 @@ def test_checking_reads_each_file_once_and_every_count_opens_its_list(
     assert rows["broken.flac", "clipping"].status == "failed"
     assert ("lossy.mp3", "transcode") not in rows
     after = _check_counts(audio)
-    assert after["transcode"]["sign"] == 1 and after["clipping"]["failed"] == 1
+    assert after["clipping"]["sign"] == 1 and after["clipping"]["failed"] == 1
     assert after["to_check"] == 0
-    refused = audio.client.get("/api/v1/catalogue/files", params={"quality": "bandwidth:sign"})
-    assert refused.status_code == 422
+    for chosen in ("bandwidth:sign", "transcode:sign"):
+        refused = audio.client.get("/api/v1/catalogue/files", params={"quality": chosen})
+        assert refused.status_code == 422, chosen
 
     # Tempo done: only the checks are made, and the job says only what it did.
     tempo = _rows(audio, "tempo", "key")
@@ -162,7 +171,7 @@ def test_checking_reads_each_file_once_and_every_count_opens_its_list(
     audio.measure("quality")
     assert decoded and not any(slow for slow, _fine, _raw in decoded)
     assert get(audio.client, "/job-activity", pane="history")["jobs"][0]["result"] == (
-        "Signs found 2 · Failed 1"
+        "Signs found 1 · Failed 1"
     )
     assert {k: r.measured_at for k, r in _rows(audio, "tempo", "key").items()} == {
         k: r.measured_at for k, r in tempo.items()
@@ -171,7 +180,7 @@ def test_checking_reads_each_file_once_and_every_count_opens_its_list(
 
     made = audio.file_id("made.flac")
     detail = get(audio.client, f"/catalogue/files/{made}")["quality"]
-    assert detail["transcode"]["state"] == "sign"
+    assert detail["transcode"]["state"] == "unknown"
     assert detail["bandwidth"]["state"] == "reading"
     mp3 = audio.file_id("lossy.mp3")
     assert get(audio.client, f"/catalogue/files/{mp3}")["quality"]["transcode"] is None
@@ -234,6 +243,10 @@ def test_checking_reads_each_file_once_and_every_count_opens_its_list(
             "not_checked"
         )
         assert {k: audio.summary()[k] for k in ("counts", "to_measure")} == tempo_counts
+        # Nothing an older method made is reused for the same audio.
+        decoded.clear()
+        audio.measure("quality")
+        assert len(decoded) >= 4
 
     config = alembic_config(audio.catalogue.settings.sqlalchemy_url.get_secret_value())
     alembic_command.downgrade(config, "0023")
@@ -303,6 +316,7 @@ def test_a_decoder_filling_two_pipes_is_killed_and_both_are_closed(
     # More than a pipe holds on the second one first: reading in turn would never end.
     script = f"head -c 1000000 /dev/zero >&{write_end}; head -c 1000000 /dev/zero; exec sleep 60"
     write_ends = [write_end]
+    started = time.monotonic()
     with pytest.raises(StoppedError if stopped else measurement._FailedError):
         measurement._stream(
             run,
@@ -315,6 +329,7 @@ def test_a_decoder_filling_two_pipes_is_killed_and_both_are_closed(
     os.close(read_end)
     assert not write_ends and children[0].returncode is not None
     assert sum(map(len, got)) == 2_000_000
+    assert time.monotonic() - started < 15, "the child was waited for, not killed"
 
 
 def test_a_track_of_unknown_length_is_refused_past_twenty_minutes_beside_the_checks(
@@ -366,13 +381,17 @@ def test_no_reading_changes_the_suggested_copy_the_simulation_or_a_proposal(
     with catalogue.factory.begin() as session:
         for _file_id, revision_id in (keeper, other):
             for measure, (algorithm, version) in quality.METHODS.items():
+                # Nothing stores a sign of a lossy source.
+                level = None
+                if measured:
+                    level = state if state in states.quality_states(measure) else "none"
                 session.add(
                     AudioAnalysis(
                         revision_id=revision_id,
                         measure=measure,
                         library_id=catalogue.library_id,
                         status="measured" if measured else state,
-                        level=state if measured else None,
+                        level=level,
                         value="16000" if measured else None,
                         reason=None if measured else "x",
                         algorithm=algorithm,
@@ -408,3 +427,45 @@ def test_downgrading_drops_a_waiting_check(audio: Audio) -> None:
         kind = JobKind.AUDIO_MEASUREMENT.value
         assert session.scalar(select(func.count()).select_from(Job).where(Job.kind == kind)) == 0
     alembic_command.upgrade(config, "head")
+
+
+def test_a_failed_reading_is_checked_against_the_music_folder(
+    audio: Audio, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    save(audio.music / "a.flac", _noise(32))
+    audio.scan()
+    real = measurement._stream
+    failed: list[int] = []
+
+    def stream(*args: Any) -> int:
+        failed.append(real(*args))
+        return 1
+
+    monkeypatch.setattr(measurement, "_stream", stream)
+    # The file still resolves: only the check after a failure can tell.
+    monkeypatch.setattr(measurement, "_library_readable", lambda _run: not failed)
+    job_id = audio.start("quality")
+    assert audio.worker()._run_one()
+    assert get(audio.client, f"/jobs/{job_id}")["state"] == "failed"
+    assert audio.rows() == 0
+
+
+@pytest.mark.parametrize("broken", ["feed", "result", "tempo"])
+def test_a_fault_in_one_method_does_not_fail_the_other(
+    audio: Audio, monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    save(audio.music / "a.flac", _noise(32))
+    audio.scan()
+
+    def fault(*_args: Any) -> Any:
+        raise ValueError("fault")
+
+    if broken == "tempo":
+        monkeypatch.setattr(measurement, "_read_tempo", fault)
+    else:
+        monkeypatch.setattr(quality.Listener, broken, fault)
+    audio.measure("all")
+    found = _rows(audio, "tempo", "key", *quality.METHODS)
+    failed = {measure for (_path, measure), row in found.items() if row.status == "failed"}
+    assert len(found) == 5
+    assert failed == ({"tempo", "key"} if broken == "tempo" else set(quality.METHODS))

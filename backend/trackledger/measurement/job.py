@@ -18,7 +18,7 @@ from typing import IO, TYPE_CHECKING, Any, Final, cast
 from uuid import UUID
 
 import numpy as np
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -257,6 +257,8 @@ class _Feed:
         self.frame = 4 * listener.channels
         self.block = self.frame * listener.size * _WINDOWS
         self.held = bytearray()
+        #: The listener raised. The pipe is still emptied, so tempo and key finish.
+        self.broken = False
 
     def __call__(self, chunk: bytes) -> None:
         self.held += chunk
@@ -267,10 +269,14 @@ class _Feed:
         self._give(len(self.held) // self.frame * self.frame)
 
     def _give(self, size: int) -> None:
-        if size:
+        if size and not self.broken:
             block = np.frombuffer(bytes(self.held[:size]), "<f4")
-            self.listener.feed(block.reshape(-1, self.listener.channels))
-            del self.held[:size]
+            try:
+                self.listener.feed(block.reshape(-1, self.listener.channels))
+            except Exception:
+                _logger.exception("quality_check_failed")
+                self.broken = True
+        del self.held[:size]
 
 
 def _decode(
@@ -279,12 +285,12 @@ def _decode(
     start: float,
     unbounded: bool,
     slow: bool,
-    listener: quality.Listener | None,
+    feed: _Feed | None,
 ) -> bytes:
     """Decode the part to measure once, from the one validated descriptor.
 
     With ``slow``, returns the mono 16-bit samples tempo and key are measured from.
-    A ``listener`` is fed float samples at the file's own rate as they arrive.
+    A ``feed`` is given float samples at the file's own rate as they arrive.
     With ``unbounded`` the length is not known, so the same process is also asked for
     a second of audio past the longest length: any at all means the track is too long.
     """
@@ -315,19 +321,19 @@ def _decode(
             fds.append(write_end)
             return read_end, write_end
 
-        past = feed = None
+        past = None
         try:
             if slow:
                 args += [
                     "-map", "0:a:0", "-t", str(_EXCERPT), "-ac", "1", "-ar", str(RATE),
                     "-f", "s16le", "pipe:1",
                 ]  # fmt: skip
-            if listener is not None:
+            if feed is not None:
                 read_end, write_end = pipe()
-                feed = sinks[read_end] = _Feed(listener)
+                sinks[read_end] = feed
                 args += [
-                    "-map", "0:a:0", "-t", str(_EXCERPT), "-ac", str(listener.channels),
-                    "-ar", str(listener.rate), "-f", "f32le", f"pipe:{write_end}",
+                    "-map", "0:a:0", "-t", str(_EXCERPT), "-ac", str(feed.listener.channels),
+                    "-ar", str(feed.listener.rate), "-f", "f32le", f"pipe:{write_end}",
                 ]  # fmt: skip
             if unbounded:
                 # What it writes is far smaller than a pipe holds, so it is read afterwards.
@@ -390,7 +396,10 @@ def _read_key(run: _Run, sound: bytes, own: Key | None) -> dict[str, Any]:
     return {"status": "measured", "level": level, "value": found, "detail": detail}
 
 
-def _heard(listener: quality.Listener, start: float, lossless: bool, wanted: list[str]) -> Readings:
+def _heard(feed: _Feed, start: float, lossless: bool, wanted: list[str]) -> Readings:
+    listener = feed.listener
+    if feed.broken:
+        return _all(wanted, "failed", "not_decoded")
     seconds = listener.frames / listener.rate
     if not listener.frames:
         return _all(wanted, "failed", "not_decoded")
@@ -420,19 +429,31 @@ def _measure(
         return found, False
     duration = audio.duration
     start = max(0.0, (duration - _EXCERPT) / 2) if duration else 0.0
-    listener = (
-        quality.Listener(audio.rate, min(audio.channels or 2, 2)) if fine and audio.rate else None
-    )
+    feed = None
+    if fine and audio.rate:
+        try:
+            feed = _Feed(quality.Listener(audio.rate, min(audio.channels or 2, 2)))
+        except Exception:
+            _logger.exception("quality_check_failed")
+            found |= _all(fine, "failed", "not_decoded")
+            fine = []
+            if not slow:
+                return found, True
     try:
-        raw = _decode(run, source, start, duration is None, bool(slow), listener)
+        raw = _decode(run, source, start, duration is None, bool(slow), feed)
     except _FailedError as exc:
         return found | _all(slow + fine, "failed", str(exc)), True
     except _TooLongError:
         return found | _all(slow + fine, "unknown", "too_long"), True
-    if listener is not None:
-        found |= _heard(listener, start, audio.lossless, fine)
+    # Each kind is guarded on its own: a fault in one method does not fail the other.
+    if feed is not None:
+        try:
+            found |= _heard(feed, start, audio.lossless, fine)
+        except Exception:
+            _logger.exception("quality_check_failed")
+            found |= _all(fine, "failed", "not_decoded")
         # Nothing of it is held while the key program runs.
-        del listener
+        del feed
     if not slow:
         return found, True
     seconds = len(raw) / 2 / RATE
@@ -446,24 +467,30 @@ def _measure(
         reading.setdefault("detail", {}).update(part)
         found[measure] = reading
 
-    samples = np.frombuffer(raw, "<i2").astype("f4") / 32768
-    run.tick()
-    if "tempo" in slow:
-        made("tempo", _read_tempo(samples))
-    if "key" not in slow:
-        return found, True
-    run.tick()
-    own = key(samples)
-    # Nothing but the one copy the key program is given is held while it runs.
-    del samples
-    sound = _wav(raw)
-    del raw
     try:
-        made("key", _read_key(run, sound, own))
-    except _KeyProgramMissingError:
-        found |= _all(["key"], "unavailable", "no_key_program")
-    except _FailedError as exc:
-        made("key", {"status": "failed", "reason": str(exc)})
+        samples = np.frombuffer(raw, "<i2").astype("f4") / 32768
+        run.tick()
+        if "tempo" in slow:
+            made("tempo", _read_tempo(samples))
+        if "key" not in slow:
+            return found, True
+        run.tick()
+        own = key(samples)
+        # Nothing but the one copy the key program is given is held while it runs.
+        del samples
+        sound = _wav(raw)
+        del raw
+        try:
+            made("key", _read_key(run, sound, own))
+        except _KeyProgramMissingError:
+            found |= _all(["key"], "unavailable", "no_key_program")
+        except _FailedError as exc:
+            made("key", {"status": "failed", "reason": str(exc)})
+    except (JobAborted, JobFailed, SQLAlchemyError):
+        raise
+    except Exception:
+        _logger.exception("measurement_failed")
+        found |= _all([m for m in slow if m not in found], "failed", "not_decoded")
     return found, True
 
 
@@ -476,7 +503,7 @@ def _reused(run: _Run, audio_key: str, measures: list[str]) -> Readings:
                 AudioAnalysis.library_id == run.library_id,
                 AudioAnalysis.audio_key == audio_key,
                 AudioAnalysis.measure.in_(measures),
-                states.current_method(AudioAnalysis, METHODS | quality.METHODS),
+                or_(states.current_method(AudioAnalysis), states.current_quality(AudioAnalysis)),
                 AudioAnalysis.status.in_(_FRESH),
             )
             .order_by(AudioAnalysis.measured_at)
@@ -732,7 +759,9 @@ def make_measurement_handler(
                 )
                 result = {name: counts.get(name, 0) for name in ("clear", "check", "unknown")}
             if what in _STAGES:
-                result["signs"] = session.scalar(files(source.c.state == "sign"))
+                result["signs"] = session.scalar(
+                    files(source.c.measure == "clipping", source.c.state == "sign")
+                )
             result["failed"] = session.scalar(files(source.c.state == "failed"))
         return result
 

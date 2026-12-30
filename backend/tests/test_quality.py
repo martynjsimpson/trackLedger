@@ -1,4 +1,4 @@
-"""WORK-078: each sign of poor audio appears when it should and stays away when not.
+"""WORK-078: each reading of poor audio says what it should and no more.
 
 The method alone, on generated sound (ADR-0107). The job is in ``test_audio_quality``.
 """
@@ -40,17 +40,42 @@ def _said(reading: dict[str, Any]) -> str:
     return str(reading.get("level") or reading["reason"])
 
 
-def test_music_made_from_mp3_is_a_sign_and_320_and_aac_are_never_asserted(tmp_path: Path) -> None:
+def test_music_made_from_mp3_is_never_more_than_could_not_tell(tmp_path: Path) -> None:
     for seed, rate, bright in ((1, RATE, 0.1), (3, 48000, 0.2)):
         source = quantised(music(seed, rate, bright))
         for bitrate in ("128k", "192k"):
             _lossy, back = through("libmp3lame", bitrate, source, rate, tmp_path)
-            assert _said(_read(back, rate)["transcode"]) == "sign", (seed, bitrate)
+            said = _said(_read(back, rate)["transcode"])
+            assert said in ("stops_sharply", "stops_with_gaps"), (seed, bitrate)
     source = quantised(music(1))
     _lossy, back = through("libmp3lame", "320k", source, RATE, tmp_path)
     assert _read(back)["transcode"]["status"] == "unknown"
     _lossy, back = through("aac", "256k", source, RATE, tmp_path)
     assert _said(_read(back)["transcode"]) != "sign"
+
+
+def test_nothing_the_method_can_find_is_a_sign_of_a_lossy_source() -> None:
+    found = {"heard": 30.0, "reach": 16000, "drop": 40.0, "gaps": 0.5, "peak": 0.5}
+    for why in ("gaps", "full", "sharp", "fades", "too_quiet", "low_rate"):
+        made = readings(found | {"why": why, "tops": 0, "stepped": False}, lossless=True)
+        assert made["transcode"].get("level") != "sign", why
+
+
+def test_gaps_below_a_sharp_stop_are_described_and_not_accused() -> None:
+    random = np.random.default_rng(50)
+    pink = shape(
+        noise(random, RATE * 30), RATE, lambda f: -10 * np.log10(np.maximum(f, 20) / 20)
+    ) * 0.8  # fmt: skip
+    sound = steep(pink, RATE, 19000)
+    sound[-RATE * 4 :] = steep(pink, RATE, 16000)[-RATE * 4 :]
+    reading = _read(quantised(sound))["transcode"]
+    assert (reading["status"], reading["reason"]) == ("unknown", "stops_with_gaps")
+    assert reading["detail"]["gaps"] > 0
+
+
+def test_a_stop_above_21_khz_is_nothing_found() -> None:
+    sound = steep(noise(np.random.default_rng(6), RATE * 20) * 0.1, RATE, 21300)
+    assert _said(_read(quantised(sound))["transcode"]) == "none"
 
 
 def _genuine() -> Iterator[tuple[str, int, Any]]:
@@ -132,6 +157,27 @@ def test_clipping_is_flat_peaks_and_not_merely_loud_sound(tmp_path: Path) -> Non
     assert _said(_read(back, lossless=False)["clipping"]) in ("hidden_by_codec", "sign")
 
 
+def test_waves_made_of_steps_are_not_called_clipped() -> None:
+    t = np.arange(RATE * 20) / RATE
+
+    def clipping(wave: Any) -> str:
+        # No dither: these waves are exactly as their few levels leave them.
+        return _said(_read(np.stack([wave, wave], 1).astype("f4"))["clipping"])
+
+    square = np.sign(np.sin(2 * np.pi * 220 * t + 0.1)) * 0.9
+    phase = (t * 220) % 1
+    for name, wave in (
+        ("8 bit sine", np.round(np.sin(2 * np.pi * 440 * t) * 0.9 * 127) / 128),
+        ("square with rests", square * ((t * 4) % 1 < 0.5)),
+        ("3-level pulse", np.where(phase < 0.25, 0.8, np.where(phase > 0.75, -0.8, 0))),
+    ):
+        assert clipping(wave) == "none", name
+    steps = square * np.round(15 * np.exp(-(t % 0.5) * 6)) / 15
+    assert clipping(steps) == "made_of_steps"
+    loud = music(1, seconds=20)
+    assert _said(_read(quantised(np.clip(loud / 0.8 * 2.5, -1, 1)))["clipping"]) == "sign"
+
+
 def _broken_up(
     seconds: float, break_frames: int, notch: bool = False, stop: int = 16000, rate: int = RATE
 ) -> Any:
@@ -152,7 +198,7 @@ def _broken_up(
 
 
 @pytest.mark.parametrize(("seconds", "frames"), [(12, 4), (90, 7)], ids=["under 6", "under 1%"])
-def test_too_few_windows_with_gaps_are_not_a_sign(seconds: int, frames: int) -> None:
+def test_too_few_windows_with_gaps_are_not_reported_as_gaps(seconds: int, frames: int) -> None:
     assert _said(_read(_broken_up(seconds, frames))["transcode"]) == "stops_sharply"
 
 
