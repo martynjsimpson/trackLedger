@@ -1,6 +1,6 @@
 # 0046. A workspace count is the total of the list it opens, and a proposal is at exactly one stage
 
-**Status:** Accepted — refined by [0095](0095-moves-are-counted-and-listed-apart.md)
+**Status:** Accepted — refined by [0095](0095-moves-are-counted-and-listed-apart.md), [0106](0106-a-measured-value-to-check-is-approved-one-at-a-time.md)
 **Date:** 2026-12-27
 **Deviates from specification:** No — carries out PLAN-08 and CAT-08
 

@@ -1,6 +1,6 @@
 # 0034. A bulk decision acts on a stored preview, and members that changed are skipped and reported
 
-**Status:** Accepted
+**Status:** Accepted — extended by [0106](0106-a-measured-value-to-check-is-approved-one-at-a-time.md)
 **Date:** 2026-12-27
 **Deviates from specification:** No — implements PLAN-03 and PLAN-08
 
