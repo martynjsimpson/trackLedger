@@ -15,6 +15,36 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+## 0.5.7 — A no covers every copy
+
+When you decline a tag or artwork that another copy offers, TrackLedger now remembers it for the track, not only for
+those two files. Nothing here changes a file.
+
+### Check before upgrading
+
+- **Back up the database first.** 0.5.6 will not start on it afterwards. Your answers, approvals, proposals and
+  batch are kept.
+- **A few approvals may end at the next simulation**: those that would write a value you had already declined from
+  another copy of the same track. If you do want the value, take the decline back on the Duplicates page.
+
+### Changed
+
+- **Declining a value covers every copy of the track.** It is not suggested or proposed again if a copy is
+  retagged or moved, or if another copy becomes the keeper. A different value is still suggested.
+- **Values you declined before upgrading are included.**
+- A MusicBrainz match you accept, or a value you type, still works even if you declined the same value from a copy.
+
+### Added
+
+- **"What you declined"** on a set of duplicates lists those values. **Take back** lets one be suggested again.
+
+### Fixed
+
+- If accepting or declining a suggestion fails, the page now says why.
+- The Overview no longer says that missing tags cannot be looked up, and the README is up to date. Its example
+  settings now include three passwords that a new installation needs to start.
+- The development database and the test database can run at the same time.
+
 ## 0.5.6 — Identify tracks by how they sound
 
 When a track's tags are too poor to search with, TrackLedger can ask AcoustID which recording it sounds like. This
