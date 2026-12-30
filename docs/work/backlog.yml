@@ -116,39 +116,6 @@ items:
   # /work-spike.
   # -------------------------------------------------------------------------
 
-  - id: WORK-017
-    source_request: REQ-014
-    source_release: null
-    title: Spike - local BPM and key library licensing and packaging
-    type: spike
-    capability: Audio analysis
-    status: ready
-    priority: medium
-    confidence: medium
-    summary: >-
-      AUD-01 requires local BPM and musical key analysis for release 0.6, no library has been
-      chosen, and the licensing question is open. ADR-0016 resolved FFmpeg and Chromaprint by
-      invoking them as separate processes, which keeps a dependency's licence from reaching the
-      application; Essentia is AGPL-3.0 and remains unassessed, which would be a material
-      constraint on an Apache-2.0 project publishing container images. Establish which libraries
-      compute tempo and key to a usable standard, under what licence, whether the separate-process
-      pattern applies to each, what that means for the published GHCR images, and the packaging
-      cost on the amd64 Synology target. The deliverable answers which library release 0.6 should
-      use and whether its licence permits TrackLedger's existing distribution model.
-    acceptance:
-      - docs/spikes/WORK-017.md exists with populated ## Findings and ## Recommendations sections.
-      - Findings name each candidate library with its licence, its tempo and key accuracy as reported by its own documentation or published evaluation, and whether it can be invoked as a separate process rather than linked.
-      - Findings state, for each candidate, the consequence for the published GHCR images under Apache-2.0, and whether the ADR-0016 separate-process pattern applies.
-      - Findings record the packaging cost on the amd64 Synology DS1621+ target - image size delta and build complexity - and note any ARM64 consequence.
-      - Recommendations are numbered R1, R2, ... and name one library for release 0.6, or state plainly that none is acceptable and what that means for AUD-01.
-      - Recommendations say whether a new ADR is required and what decision it would record, since a dependency choice with a compatibility reason is an ADR trigger per CONTRIBUTING.md.
-      - No code ships, no version is bumped and no dependency is added by this item.
-    remaining: Whole investigation.
-    dependencies: []
-    suggested_agents: [principal-architect]
-    evidence: docs/PRD.md §9; docs/TECHNICAL_ARCHITECTURE.md §13; docs/adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md
-    done_in: []
-
   - id: WORK-019
     source_request: REQ-016
     source_release: null
@@ -707,22 +674,28 @@ items:
     title: Work out BPM and key from the audio
     type: feature
     capability: Audio analysis
-    status: blocked
-    priority: medium
-    confidence: low
+    status: ready
+    priority: high
+    confidence: medium
     summary: >-
       Measures tempo and musical key locally, for tracks that have no value, and shows how sure the
       result is.
     acceptance:
-      - To be completed from the recommendations of docs/spikes/WORK-017.md.
+      - Measuring starts only when the owner asks. It can be stopped, resumes without repeating finished tracks, and gives way to other work after each track. It covers tracks with no BPM or no key, shows how many first, and an estimated time once 20 have been measured.
+      - At most the middle 6 minutes are used. Under 30 seconds or over 20 minutes is unknown, with the reason. One FFmpeg process opens the file and no other program does. Memory stays under 250 MB for a track, and each program has a time limit.
+      - Each reading shows its value, how sure it is, half and double or the related key, the part measured, and the method with its version. Out-of-date readings are measured again only when the owner asks.
+      - A measured value is proposed only for a blank field. A tag, a typed value, a lock, a copy, a match or a decline comes first, and a disagreement is never called a problem. A value marked to check cannot be approved in bulk.
+      - The tag always holds standard key notation. Camelot or Open Key is only shown beside it. An M4A file is never offered a tempo that is not a whole number.
+      - Not measured, measured, unknown, failed and unavailable are told apart. Without the key program tempo still works, and without FFmpeg the rest of TrackLedger is unaffected.
+      - The Overview figure for missing BPM or key is a real count that opens the matching list.
+      - The owner can compare up to 500 tracks that already have a BPM or key with what is measured. It changes and proposes nothing.
+      - Every published image holds the key program, its source and licences, NOTICE and the README name them, and the release gate checks the key of a generated file in the built image.
+      - It works on a read-only mount and changes no music file. Tests use generated audio only. make verify passes.
     remaining: Whole item; nothing built.
     dependencies: [WORK-017]
-    suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
-    evidence: docs/PRD.md §5.4 AUD-01
+    suggested_agents: [principal-architect, backend-developer, frontend-developer, devops-engineer, test-engineer]
+    evidence: docs/PRD.md §5.4 AUD-01; docs/spikes/WORK-017.md R1 to R8, R10, R11, R12
     done_in: []
-    blocked_on: WORK-017, which must name the library or method.
-    parked_since: v0.5.5
-    reviewed: 0
 
   # -------------------------------------------------------------------------
   # Found by 0.5.6
@@ -732,3 +705,27 @@ items:
   # Found while designing 0.6.0
   # -------------------------------------------------------------------------
 
+  - id: WORK-083
+    source_request: REQ-010
+    source_release: null
+    title: Check measured tempo and key against the owner's own tags
+    type: audit
+    capability: Audio analysis
+    status: blocked
+    priority: high
+    confidence: high
+    summary: >-
+      The methods have been tried only on generated sound. The first real test is comparing them with
+      tracks the owner has already tagged, before many measured values are approved.
+    acceptance:
+      - Up to 500 tagged tracks have been compared on the NAS, and the agreement and the time per track are written in ADR-0101 and ADR-0102.
+      - It is judged against at least 85% of tempos the same, half or double, and at least 45% of keys exact.
+      - It is decided whether to add a preferred tempo range, and whether the limits for a clear value change.
+    remaining: Whole item. Needs 0.6.1 running on the NAS.
+    dependencies: [WORK-079]
+    suggested_agents: [principal-architect]
+    evidence: docs/spikes/WORK-017.md R8, R9
+    done_in: []
+    blocked_on: The owner running "Compare with my tags" on the NAS.
+    parked_since: v0.6.1
+    reviewed: 0

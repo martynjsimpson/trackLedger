@@ -2093,3 +2093,36 @@ items:
     suggested_agents: [backend-developer]
     evidence: Measured on a generated library while designing WORK-077
     done_in: ["v0.6.0"]
+
+  - id: WORK-017
+    source_request: REQ-014
+    source_release: null
+    title: Spike - local BPM and key library licensing and packaging
+    type: spike
+    capability: Audio analysis
+    status: done
+    priority: medium
+    confidence: medium
+    summary: >-
+      AUD-01 requires local BPM and musical key analysis for release 0.6, no library has been
+      chosen, and the licensing question is open. ADR-0016 resolved FFmpeg and Chromaprint by
+      invoking them as separate processes, which keeps a dependency's licence from reaching the
+      application; Essentia is AGPL-3.0 and remains unassessed, which would be a material
+      constraint on an Apache-2.0 project publishing container images. Establish which libraries
+      compute tempo and key to a usable standard, under what licence, whether the separate-process
+      pattern applies to each, what that means for the published GHCR images, and the packaging
+      cost on the amd64 Synology target. The deliverable answers which library release 0.6 should
+      use and whether its licence permits TrackLedger's existing distribution model.
+    acceptance:
+      - docs/spikes/WORK-017.md exists with populated ## Findings and ## Recommendations sections.
+      - Findings name each candidate library with its licence, its tempo and key accuracy as reported by its own documentation or published evaluation, and whether it can be invoked as a separate process rather than linked.
+      - Findings state, for each candidate, the consequence for the published GHCR images under Apache-2.0, and whether the ADR-0016 separate-process pattern applies.
+      - Findings record the packaging cost on the amd64 Synology DS1621+ target - image size delta and build complexity - and note any ARM64 consequence.
+      - Recommendations are numbered R1, R2, ... and name one library for release 0.6, or state plainly that none is acceptable and what that means for AUD-01.
+      - Recommendations say whether a new ADR is required and what decision it would record, since a dependency choice with a compatibility reason is an ADR trigger per CONTRIBUTING.md.
+      - No code ships, no version is bumped and no dependency is added by this item.
+    remaining: None.
+    dependencies: []
+    suggested_agents: [principal-architect]
+    evidence: docs/PRD.md §9; docs/TECHNICAL_ARCHITECTURE.md §13; docs/adr/0016-ffmpeg-and-chromaprint-as-separate-programs.md
+    done_in: ["SPIKE: WORK-017"]

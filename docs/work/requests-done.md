@@ -303,3 +303,16 @@ Notes: PRD priority P0; target release 0.4 per PRD §8, which lists "organisatio
 Work items: WORK-013, WORK-014, WORK-060
 Source: docs/PRD.md §5.6 EXEC-01
 Done in: v0.4.5, v0.5.8
+
+### REQ-014
+
+Request ID: REQ-014
+Title: Can we ship local BPM and key analysis without a licence problem?
+Type: spike
+Status: done
+Priority: medium
+Summary: Local BPM and musical key analysis is required by AUD-01 for release 0.6, but no library has been chosen and the licensing question is open. The PRD records that FFmpeg and Chromaprint licensing is resolved for 0.3 in ADR-0016, and that Essentia specifically remains unassessed — Essentia is AGPL-3.0, which would be a material constraint on an Apache-2.0 project distributing container images. Establish what is actually available: which libraries can compute tempo and key to a usable standard, under what licence, whether they can be invoked as a separate process in the way ADR-0016 established for FFmpeg and Chromaprint rather than linked, what that means for the published GHCR images, and what the packaging cost is on the amd64 NAS target. Which library should release 0.6 use, and does its licence permit the distribution model TrackLedger already has?
+Notes: Blocks REQ-010. The separate-process pattern in ADR-0016 exists precisely because it keeps a dependency's licence from reaching the application, so the first question is whether that pattern applies here too. Expect a new ADR either way — this is a dependency choice with a compatibility reason, which CONTRIBUTING.md names as an ADR trigger.
+Work items: WORK-017
+Source: docs/PRD.md §9 and docs/TECHNICAL_ARCHITECTURE.md §13
+Done in: SPIKE: WORK-017
