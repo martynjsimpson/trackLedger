@@ -88,6 +88,7 @@ from trackledger.persistence.planning import (
     SimulationStatus,
     StaleReason,
     TrackArtist,
+    WorkspaceSkip,
 )
 
 __all__ = [
@@ -157,6 +158,7 @@ __all__ = [
     "StaleReason",
     "TrackArtist",
     "WorkerHeartbeat",
+    "WorkspaceSkip",
     "dispose_engine",
     "ensure_library",
     "get_engine",

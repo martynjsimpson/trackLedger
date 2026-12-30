@@ -60,6 +60,7 @@ __all__ = [
     "StaleReason",
     "TrackArtist",
     "Verdict",
+    "WorkspaceSkip",
 ]
 
 
@@ -593,6 +594,24 @@ class PathPreviewClash(Base):
     place: Mapped[str] = mapped_column(String(4096), nullable=False)
     member_count: Mapped[int] = mapped_column(Integer, nullable=False)
     members: Mapped[list[Any]] = mapped_column(JsonDict, nullable=False)
+
+
+class WorkspaceSkip(Base):
+    """Whether the owner has skipped a clean-up stage. No row means not (ADR-0112)."""
+
+    __tablename__ = "workspace_skip"
+    __table_args__ = (
+        CheckConstraint(
+            "stage IN ('acoustid', 'covers', 'musicbrainz', 'tempo_key')", name="stage_is_known"
+        ),
+    )
+
+    library_id: Mapped[UUID] = mapped_column(
+        ForeignKey("library.id", ondelete="CASCADE"), primary_key=True
+    )
+    stage: Mapped[str] = mapped_column(String(24), primary_key=True)
+    skipped: Mapped[bool] = mapped_column(nullable=False)
+    changed_at: Mapped[datetime] = mapped_column(nullable=False, server_default=utcnow_column())
 
 
 class MetadataProblem(Base):
