@@ -8,6 +8,7 @@ import {
 } from '../api';
 import { filename, formatClock } from '../playback/describe';
 import { AlbumSection } from './AlbumSection';
+import { AudioReadings } from './AudioReadings';
 import { CoverSection } from './CoverSection';
 import { ProblemText } from './ProblemText';
 import { FileControls } from './FileControls';
@@ -210,6 +211,7 @@ function Track({
           />
         )}
       />
+      <AudioReadings data={data} answering={answering} />
       <YourValues data={data} answering={answering} />
       <LookupDialog request={lookup} onClose={() => setLookup(null)} />
     </Stack>

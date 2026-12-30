@@ -164,3 +164,22 @@ export function useCatalogueColumns() {
     reset: () => setColumns(DEFAULT_CATALOGUE_COLUMNS),
   };
 }
+
+// ---------------------------------------------------------------------------
+// key-notation
+// ---------------------------------------------------------------------------
+
+export type KeyNotation = 'camelot' | 'open_key' | 'none';
+
+const KEY_NOTATION_PREFERENCE = definePreference<KeyNotation>(
+  'key-notation',
+  1,
+  'camelot',
+  (payload) =>
+    payload === 'camelot' || payload === 'open_key' || payload === 'none' ? payload : undefined,
+);
+
+/** What is shown beside a key. It never enters a request. */
+export function useKeyNotation() {
+  return usePreference(KEY_NOTATION_PREFERENCE);
+}

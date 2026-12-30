@@ -127,10 +127,7 @@ export function SettingsPage() {
           Not in this release
         </Text>
         <Group gap="xs">
-          {[
-            'BPM and key (0.6)',
-            'Writing to, moving and renaming files (0.7)',
-          ].map((item) => (
+          {['Writing to, moving and renaming files (0.7)'].map((item) => (
             <Badge key={item} variant="default" size="sm">
               {item}
             </Badge>

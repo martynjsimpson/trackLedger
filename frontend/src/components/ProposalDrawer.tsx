@@ -26,6 +26,7 @@ export function ProposalDrawer({
   onChanged,
   onSimulate,
   onOpenNaming,
+  onOpenMetadata,
 }: {
   id: string | null;
   onOpen: (id: string) => void;
@@ -33,6 +34,7 @@ export function ProposalDrawer({
   onChanged: () => void;
   onSimulate: () => void;
   onOpenNaming?: () => void;
+  onOpenMetadata?: (fileId: string) => void;
 }) {
   return (
     <Drawer
@@ -50,6 +52,7 @@ export function ProposalDrawer({
           onChanged={onChanged}
           onSimulate={onSimulate}
           onOpenNaming={onOpenNaming}
+          onOpenMetadata={onOpenMetadata}
         />
       )}
     </Drawer>
@@ -62,12 +65,14 @@ function Body({
   onChanged,
   onSimulate,
   onOpenNaming,
+  onOpenMetadata,
 }: {
   id: string;
   onOpen: (id: string) => void;
   onChanged: () => void;
   onSimulate: () => void;
   onOpenNaming?: () => void;
+  onOpenMetadata?: (fileId: string) => void;
 }) {
   const client = useQueryClient();
   const detail = useQuery({ queryKey: ['proposal', id], queryFn: () => api.proposal(id) });
@@ -369,6 +374,20 @@ function Body({
           {!oneFile &&
             ` Confidence that both hold the same recording: ${CONFIDENCE_LABEL[data.confidence]}.`}
         </Text>
+        {(data.evidence_class === 'measured' || data.evidence_class === 'measured_check') &&
+          onOpenMetadata && (
+            <Group>
+              <Button
+                size="compact-sm"
+                variant="light"
+                onClick={() => onOpenMetadata(data.target.file_id)}
+              >
+                {data.facet === 'musical_key'
+                  ? 'Open the track to choose the related key'
+                  : 'Open the track to choose half or double'}
+              </Button>
+            </Group>
+          )}
         {source && (
           <Text size="sm">
             Source:{' '}

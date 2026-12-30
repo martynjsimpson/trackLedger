@@ -35,6 +35,7 @@ const ISSUE_OPTIONS = [
   { value: 'missing_artist', label: 'Missing artist' },
   { value: 'missing_title', label: 'Missing title' },
   { value: 'missing_album', label: 'Missing album' },
+  { value: 'missing_bpm_key', label: 'Missing BPM or key' },
   { value: 'no_tags', label: 'No tags at all' },
   { value: 'no_artwork', label: 'No embedded artwork' },
   { value: 'unreadable', label: 'Unreadable or malformed' },
