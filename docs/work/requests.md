@@ -253,19 +253,6 @@ Notes: Explicitly a nice-to-have, not urgent and not critical. The System status
 Work items: WORK-031
 Source: human request (direct)
 
-### REQ-008
-
-Request ID: REQ-008
-Title: Preview where every file would end up, before moving anything
-Type: feature
-Status: partially-done
-Priority: high
-Summary: The user needs to see the library they would get before agreeing to it. Provide configurable, deterministic library-wide folder and filename templates, independently selectable, with built-in presets and custom templates. Offer an artist-centric form rendering as `Artist/Artist - Title (feat. Guest) (Version).mp3`, alphabetical artist grouping, and traditional release-centric alternatives; support flat, artist, alphabetical-artist and artist/album folder shapes with configurable filename patterns, numbering, special-character handling and leading-article treatment. Use explicit fallback values where artist or album is unknown rather than inventing them. Show a live sample as the template is edited, and a full-library projected path preview computed from approved metadata, with bulk planning and explicit approval. Preserve the file extension, sanitise names, and detect case and Unicode collisions rather than silently overwriting.
-Notes: PRD priority P0; target release 0.4 per PRD §8, which lists "organisation templates/previews" under Planning while the execution of those moves is 0.7. Split from the rest of PRD §5.6 for that reason — this half is read-only preview work and needs no write access. The execution half is REQ-011. Templates must not be able to target reserved or excluded paths, including the quarantine subtree. Refinement split this into WORK-013 (the engine) and WORK-014 (the editor and preview); WORK-014 depends on WORK-009, since the preview is specified to compute from approved metadata rather than observed tags. v0.4.5 delivered part of this. Remaining: WORK-060 - turning a preview into moves that can be approved. Best after the 0.5 metadata work and before 0.7.
-Work items: WORK-013, WORK-014, WORK-060
-Source: docs/PRD.md §5.6 EXEC-01
-Done in: v0.4.5
-
 ### REQ-010
 
 Request ID: REQ-010

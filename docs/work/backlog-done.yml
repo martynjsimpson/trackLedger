@@ -1991,3 +1991,33 @@ items:
     suggested_agents: [devops-engineer]
     evidence: 0.4.3 release finding
     done_in: ["v0.5.7"]
+
+  - id: WORK-060
+    source_request: REQ-008
+    source_release: null
+    title: Plan and approve moves from a path preview
+    type: feature
+    capability: Organisation
+    status: done
+    priority: medium
+    confidence: medium
+    summary: >-
+      The half of WORK-014 that turns a preview into proposals. Held back from 0.4.5 because moves added
+      naively break existing rules - in a prototype one simulation retired all 50,001 of them, and a
+      third contradicted a removal - and because nothing can move before 0.7 while 0.5 will change the
+      tags paths are built from, so moves approved now would mostly lapse. ADR-0052 records the design.
+      Best taken after the 0.5 metadata work and before 0.7.
+    acceptance:
+      - From a preview, optionally filtered, the owner plans moves for an exact stored count. It is refused if anything it rests on has changed. Planning approves nothing.
+      - Clashing files are named, and planning needs them settled or explicitly left where they are. A plan cannot be approved while an unresolved collision remains, including one that appeared after planning, verified by test.
+      - Approval is a separate explicit action using the existing bulk preview and exact count.
+      - A simulation neither creates nor retires moves. Planning, approving or withdrawing moves changes no tag, artwork or removal approval.
+      - A move stops counting, with its reason, when its tag approvals, its file, the saved template or its destination changes, or while its file may be removed. Planning again with the same result keeps the approval.
+      - In a batch, moves come after tag changes and removals, each waits for whatever empties its destination, and files that would swap places are a clash.
+      - Stage counts show moves separately, so thousands do not swamp other work.
+      - It works on a read-only mount and writes nothing to the library. make verify passes.
+    remaining: None.
+    dependencies: [WORK-013, WORK-014]
+    suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
+    evidence: docs/PRD.md §5.6 EXEC-01; docs/adr/0052
+    done_in: ["v0.5.8"]
