@@ -167,7 +167,7 @@ The PostgreSQL directory needs no `chown`: the database image manages its own ow
 | -------------------- | ----------------------------------------------- |
 | Name                 | `trackledger`                                   |
 | Repository URL       | `https://github.com/martynjsimpson/trackLedger` |
-| Repository reference | `refs/tags/v0.2.5`                              |
+| Repository reference | `refs/tags/v0.5.7`                              |
 | Compose path         | `docker-compose.yml`                            |
 | Automatic updates    | **Disabled**                                    |
 
@@ -179,25 +179,30 @@ In the stack's **Environment variables** section. Copy-and-paste-ready — adjus
 
 ```
 GHCR_OWNER=martynjsimpson
-TRACKLEDGER_VERSION=0.2.5
+TRACKLEDGER_VERSION=0.5.7
 BIND_ADDRESS=192.168.1.10
 WEB_PORT=8080
 MUSIC_PATH=/volume1/music
 DB_DATA_PATH=/volume1/docker/trackledger/postgres
 ASSETS_PATH=/volume1/docker/trackledger/assets
 DB_PASSWORD=change-this-to-something-random
+DB_API_PASSWORD=change-this-to-something-else
+DB_WORKER_PASSWORD=change-this-to-a-third-value
+TRACKLEDGER_OWNER_PASSWORD=choose-your-login-password
 PUID=1029
 PGID=100
 ```
 
-| Change this     | To                                                                              |
-| --------------- | ------------------------------------------------------------------------------- |
-| `BIND_ADDRESS`  | Your NAS's LAN IP. There is no default: exposure is always an explicit decision |
-| `MUSIC_PATH`    | Where your music actually lives                                                 |
-| `DB_PASSWORD`   | A strong random value — `openssl rand -base64 24`                               |
-| `PUID` / `PGID` | The values from `id -u` and `id -g` in step 1                                   |
+| Change this                             | To                                                                              |
+| --------------------------------------- | ------------------------------------------------------------------------------- |
+| `BIND_ADDRESS`                          | Your NAS's LAN IP. There is no default: exposure is always an explicit decision |
+| `MUSIC_PATH`                            | Where your music actually lives                                                 |
+| `DB_PASSWORD`                           | A strong random value — `openssl rand -base64 24`                               |
+| `DB_API_PASSWORD`, `DB_WORKER_PASSWORD` | Two more strong random values, different from each other                        |
+| `TRACKLEDGER_OWNER_PASSWORD`            | Your login password. Over plain HTTP, also see the upgrade notes                |
+| `PUID` / `PGID`                         | The values from `id -u` and `id -g` in step 1                                   |
 
-`TRACKLEDGER_VERSION` must match the Git tag without the `v`. Tag `v0.2.5` → `TRACKLEDGER_VERSION=0.2.5`.
+`TRACKLEDGER_VERSION` must match the Git tag without the `v`. Tag `v0.5.7` → `TRACKLEDGER_VERSION=0.5.7`.
 
 Then **Deploy the stack**.
 
@@ -238,7 +243,7 @@ Every setting comes from the environment, so one image serves development, CI an
 | Variable                     | Purpose                                                                     | Example                                |
 | ---------------------------- | --------------------------------------------------------------------------- | -------------------------------------- |
 | `GHCR_OWNER`                 | Registry namespace holding the published images                             | `martynjsimpson`                       |
-| `TRACKLEDGER_VERSION`        | Image tag to deploy, without the leading `v`                                | `0.2.5`                                |
+| `TRACKLEDGER_VERSION`        | Image tag to deploy, without the leading `v`                                | `0.5.7`                                |
 | `BIND_ADDRESS`               | Host address the web interface binds to. No default, deliberately           | `192.168.1.10`                         |
 | `MUSIC_PATH`                 | Absolute host path to your music. **Mounted read-only**                     | `/volume1/music`                       |
 | `DB_DATA_PATH`               | Absolute host path for PostgreSQL data                                      | `/volume1/docker/trackledger/postgres` |
@@ -604,7 +609,7 @@ responses.
 3. Tag and push:
 
 ```bash
-git tag v0.2.5 && git push origin v0.2.5
+git tag v0.5.7 && git push origin v0.5.7
 ```
 
 The release workflow then runs, in this order:
@@ -703,8 +708,8 @@ automatically** — that is deliberate.
 1. Read the release notes for anything about migrations or breaking changes.
 2. **Back up the database** (see below). Migrations are forward-only.
 3. In Portainer, edit the stack:
-   - Change the **Repository reference** to the new tag, e.g. `refs/tags/v0.1.2`.
-   - Change `TRACKLEDGER_VERSION` to match, e.g. `0.1.2`.
+   - Change the **Repository reference** to the new tag, e.g. `refs/tags/v0.5.7`.
+   - Change `TRACKLEDGER_VERSION` to match, e.g. `0.5.7`.
    - Both must change together. The status page warns if the images end up mismatched.
 4. Tick **Re-pull image** and redeploy.
 5. Verify the status page is green and the version shown is the one you deployed.
@@ -782,7 +787,7 @@ bind-mount paths, so a typo fails the deployment instead of silently giving you 
 
 ### "Music library mount: mounted READ-WRITE"
 
-The volume lost its `:ro` flag. Release 0.1 has no execution capability, so a writable mount is risk with no
+The volume lost its `:ro` flag. This release has no execution capability, so a writable mount is risk with no
 benefit. Restore the stack from the unmodified `docker-compose.yml` and redeploy.
 
 ### "Music library mount: access mode could not be determined"
@@ -829,11 +834,14 @@ Releases are independently deployable.
 | 0.1       | Foundation: production stack, CI/CD, deployment proof                                                                                                         | ✅ Released — deployed and verified on a Synology DS1621+ |
 | 0.2       | Catalogue: auth, read-only scanning, tags, artwork, issue-driven overview, search                                                                             | ✅ Released                                               |
 | **0.2.5** | **Native FLAC and M4A support: native metadata and artwork, container and codec detection, format-aware statistics**                                          | ✅ **Released**                                           |
-| 0.3       | **Duplicate discovery and review:** five kinds of evidence in one review, explainable keepers, durable decisions, metadata inheritance suggestions. No writes | ✅ Released — awaiting NAS acceptance                     |
+| 0.3       | **Duplicate discovery and review:** five kinds of evidence in one review, explainable keepers, durable decisions, metadata inheritance suggestions. No writes | ✅ Released                                               |
 | 0.3.5     | Audition physical copies, queue upcoming tracks and seek through cached waveforms                                                                             | ✅ Released                                               |
 | 0.3.6     | Duplicate analysis lease renewal, FFmpeg probe recovery and accurate coverage counts                                                                          | ✅ Released                                               |
-| 0.3.8     | Release verification reuse, job history, recording rules and resumable keeper acceptance                                                                      | Release candidate                                         |
-| 0.3.7     | Current-file candidates, side-by-side waveforms and clearer keeper review                                                                                     | Released                                                  |
+| 0.3.7     | Current-file candidates, side-by-side waveforms and clearer keeper review                                                                                     | ✅ Released                                               |
+| 0.3.8     | Release verification reuse, job history, recording rules and resumable keeper acceptance                                                                      | ✅ Released                                               |
+| 0.3.9     | Waveforms for a whole page of candidates, and tidier Jobs and Catalogue tables                                                                                | ✅ Released                                               |
+| 0.3.10    | Catalogue search by every word, column sorting and a choice of columns                                                                                        | ✅ Released                                               |
+| 0.3.11    | Verification and one fix for simultaneous scans; otherwise no user-facing change                                                                              | ✅ Released                                               |
 | 0.4       | Planning: policy simulation, action queue, projection, approvals                                                                                              | ✅ Released                                               |
 | 0.5       | Metadata: provider adapters, candidates, per-field decisions                                                                                                  | ✅ Released                                               |
 | 0.6       | Enrichment: artwork, BPM and key analysis, quality hints                                                                                                      | Not started                                               |

@@ -70,6 +70,7 @@ _API_WRITE_GRANTS: dict[str, str] = {
     "review_decision": "INSERT, UPDATE",
     "pair_decision": "INSERT, UPDATE",
     "inheritance_suggestion": "UPDATE",
+    "declined_value": "INSERT, UPDATE (revoked_at, revoke_reason)",
     "keeper_recommendation": "INSERT, UPDATE",
     # Release 0.4.1 — decisions about proposals. ``action`` itself stays
     # read-only here (ADR-0033).
@@ -228,6 +229,12 @@ def ensure_roles(engine: Engine, settings: Settings) -> dict[str, str]:
         if _table_exists(connection, "provider_consent"):
             connection.execute(
                 text(f"REVOKE INSERT, UPDATE, DELETE ON provider_consent FROM {worker_ident}")
+            )
+
+        # Only the owner declines a value or takes it back (ADR-0092).
+        if _table_exists(connection, "declined_value"):
+            connection.execute(
+                text(f"REVOKE INSERT, UPDATE, DELETE ON declined_value FROM {worker_ident}")
             )
 
         # Answers are the owner's alone. The worker keeps DELETE on previews to

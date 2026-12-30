@@ -200,7 +200,7 @@ class TestDevelopmentComposeSafety:
         published = re.search(r"\$\{DEV_DB_PORT:-(\d+)\}", mapping)
         documented = re.search(r"^DEV_DB_PORT=(\d+)$", ENV_EXAMPLE.read_text(), re.MULTILINE)
         disposable = re.search(
-            r"^DEV_DB_PORT\s*\?=\s*(\d+)$", (REPO_ROOT / "Makefile").read_text(), re.MULTILINE
+            r"^TEST_DB_PORT\s*\?=\s*(\d+)$", (REPO_ROOT / "Makefile").read_text(), re.MULTILINE
         )
         assert published and documented and disposable
 

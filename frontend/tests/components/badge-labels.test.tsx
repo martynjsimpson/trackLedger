@@ -217,7 +217,7 @@ describe('the longest badge labels, by name (WORK-036)', () => {
           member('c', { valid: false, parse_status: 'unsupported_format' }),
         ],
         recommendation: { recommended_file_id: 'b', outcome: 'recommended', reason_code: 'x', summary: 's', explanation: {}, computed_at: 'x', path: 'Music/b.flac' },
-        stale_decisions: ['a'], inheritance: [], decision_history: [],
+        stale_decisions: ['a'], inheritance: [], decision_history: [], declined: [],
       }),
     });
     renderPage(<DuplicatesPage />);

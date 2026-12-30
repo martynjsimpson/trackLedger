@@ -97,7 +97,7 @@ describe('a refused decision', () => {
       }, 409),
       [`${API}/duplicates/group`]: () => json({
         group_key: 'bytes:g', relation: 'bytes', meaning: { label: 'Identical files' }, member_count: 2,
-        members: [member('a'), member('b')], recommendation: null, stale_decisions: [], inheritance: [], decision_history: [],
+        members: [member('a'), member('b')], recommendation: null, stale_decisions: [], inheritance: [], decision_history: [], declined: [],
       }),
     });
     renderPage(<DuplicatesPage />);

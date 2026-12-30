@@ -85,8 +85,8 @@ class LoginRequest(BaseModel):
 class SyntheticJobRequest(BaseModel):
     """Parameters for the synthetic job.
 
-    Bounded, because this endpoint is unauthenticated in release 0.1 and an
-    unbounded step count would be a trivial way to occupy a worker indefinitely.
+    Bounded, because an unbounded step count would be a trivial way to occupy a
+    worker indefinitely.
     """
 
     steps: Annotated[int, Field(ge=1, le=20)] = 5
@@ -136,11 +136,10 @@ def create_app(settings: Settings, *, engine: Engine | None = None) -> FastAPI:
     app = FastAPI(
         title="TrackLedger",
         version=__version__,
-        summary="Self-hosted music library reconciliation — release 0.1 (deployment proof)",
+        summary="Self-hosted music library reconciliation",
         description=(
-            "Release 0.1 performs no music processing. It exposes health, "
-            "readiness, system connectivity status, and a synthetic background "
-            "job used to prove the stack works end to end."
+            "Catalogues a music library, finds duplicate copies and proposes "
+            "changes for you to review. No music file is changed."
         ),
         docs_url=f"{API_PREFIX}/docs",
         openapi_url=f"{API_PREFIX}/openapi.json",

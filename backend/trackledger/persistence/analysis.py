@@ -56,6 +56,7 @@ from sqlalchemy import (
     Uuid,
     text,
 )
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from trackledger.persistence.base import Base, JsonDict, utcnow_column
@@ -64,6 +65,8 @@ __all__ = [
     "AnalysisRun",
     "AnalysisStatus",
     "BlockKind",
+    "DeclineRevokeReason",
+    "DeclinedValue",
     "DuplicateEdge",
     "DuplicateGroup",
     "DuplicateGroupMember",
@@ -232,6 +235,11 @@ class InheritanceIntent(StrEnum):
     PROPOSED = "proposed"
     ACCEPTED = "accepted"
     DECLINED = "declined"
+
+
+class DeclineRevokeReason(StrEnum):
+    ACCEPTED = "accepted"
+    OWNER_REVOKED = "owner_revoked"
 
 
 class BlockKind(StrEnum):
@@ -906,6 +914,44 @@ class InheritanceSuggestion(Base):
         ForeignKey("analysis_run.id", ondelete="SET NULL"), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(nullable=False, server_default=utcnow_column())
+
+
+class DeclinedValue(Base):
+    """A value the owner does not want offered for a track again (ADR-0091)."""
+
+    __tablename__ = "declined_value"
+    __table_args__ = (
+        CheckConstraint("btrim(value) <> ''", name="value_is_not_blank"),
+        CheckConstraint("cardinality(audio) > 0", name="audio_is_not_empty"),
+        CheckConstraint(
+            "(revoked_at IS NULL) = (revoke_reason IS NULL)", name="revocation_has_reason"
+        ),
+        _enum_check("revoke_reason", DeclineRevokeReason, "revoke_reason_is_known"),
+        Index(
+            "ix_declined_value_active", "library_id", postgresql_where=text("revoked_at IS NULL")
+        ),
+        {"comment": "Values declined for a track's audio. Never deleted; revoked."},
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    library_id: Mapped[UUID] = mapped_column(
+        ForeignKey("library.id", ondelete="CASCADE"), nullable=False
+    )
+    field: Mapped[str] = mapped_column(String(32), nullable=False)
+    #: The image hash when ``field`` is ``artwork``.
+    value: Mapped[str] = mapped_column(Text, nullable=False)
+    #: Equality keys of the two copies, in the form of a group key.
+    audio: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False)
+    #: Where it was declined from. What the decline covers is ``audio``.
+    target_file_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("file.id", ondelete="SET NULL"), nullable=True
+    )
+    source_file_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("file.id", ondelete="SET NULL"), nullable=True
+    )
+    decided_at: Mapped[datetime] = mapped_column(nullable=False, server_default=utcnow_column())
+    revoked_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    revoke_reason: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
 
 class KeeperBatch(Base):

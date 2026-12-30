@@ -22,6 +22,7 @@ from trackledger.jobs import queue
 from trackledger.logging import get_logger
 from trackledger.persistence.analysis import (
     AnalysisRun,
+    DeclinedValue,
     InheritanceSuggestion,
     PairDecision,
     ReviewDecision,
@@ -827,6 +828,10 @@ def inputs_changed(session: Session, library_id: uuid.UUID, run: SimulationRun) 
         or any_row(
             InheritanceSuggestion.library_id == library_id,
             InheritanceSuggestion.decided_at > since,
+        )
+        or any_row(
+            DeclinedValue.library_id == library_id,
+            or_(DeclinedValue.decided_at > since, DeclinedValue.revoked_at > since),
         )
         or any_row(
             MetadataDecision.library_id == library_id,

@@ -18,6 +18,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import aliased
 
 from trackledger.analysis import reservations
+from trackledger.analysis.declines import declined_for
 from trackledger.analysis.keeper import KeeperCandidate
 from trackledger.analysis.review import lock_review, pair_group_key
 from trackledger.enrichment.effective import effective_answers
@@ -358,6 +359,7 @@ def load_units(
             suggestions[unit_of[suggestion.target_file_id]].append(evaluate.Suggestion(*suggestion))
 
     members = _members(session, sorted(revisions))
+    declined = declined_for(session, library_id, sorted(revisions))
     answers: list[dict[UUID, Answers]] = [{} for _ in units]
     for file_id, answer in load_answers(session, library_id, file_ids).items():
         answers[unit_of[file_id]][file_id] = answer
@@ -377,6 +379,7 @@ def load_units(
             decisions=tuple(decisions[index]),
             suggestions=tuple(suggestions[index]),
             answers=answers[index],
+            declined={r: declined[r] for r in by_unit[index] if r in declined},
         )
         for index in range(len(units))
     ]

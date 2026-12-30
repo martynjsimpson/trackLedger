@@ -41,6 +41,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from trackledger.analysis.declines import declined_for, same
 from trackledger.analysis.review import (
     candidates_for_group,
     recommendation_for,
@@ -121,8 +122,9 @@ def suggest_inheritance(
     """Recompute inheritance suggestions for one group. Returns how many.
 
     Unanswered suggestions that no longer apply are removed. One the owner has
-    accepted or declined is never removed, whether or not it is still produced:
-    recomputing must not quietly un-answer a question they have answered.
+    accepted is never removed, whether or not it is still produced: recomputing
+    must not quietly un-answer a question they have answered. A declined value is
+    not suggested from any copy (ADR-0091).
     """
     recommendation = recommendation_for(session, library_id, group_key)
     if recommendation is None or recommendation.outcome != KeeperOutcome.RECOMMENDED.value:
@@ -144,9 +146,20 @@ def suggest_inheritance(
 
     artwork = _artwork_by_revision(session, [c.revision_id for c in candidates])
 
+    declined: frozenset[tuple[str, str]] = frozenset().union(
+        *declined_for(session, library_id, [c.revision_id for c in candidates]).values()
+    )
+    # Only the other copies' images: a keeper holding the declined one still has artwork.
+    for candidate in others:
+        artwork[candidate.revision_id] = [
+            image
+            for image in artwork.get(candidate.revision_id, [])
+            if (ARTWORK_FIELD, image["sha256"]) not in declined
+        ]
+
     suggestions: list[_Suggestion] = []
     for field_name in SUGGESTIBLE_FIELDS:
-        suggestion = _suggest_field(field_name, keeper, others)
+        suggestion = _suggest_field(field_name, keeper, others, declined)
         if suggestion is not None:
             suggestions.append(suggestion)
 
@@ -165,14 +178,16 @@ def suggest_inheritance(
     )
 
 
-def _suggest_field(field_name: str, keeper: Any, others: list[Any]) -> _Suggestion | None:
+def _suggest_field(
+    field_name: str, keeper: Any, others: list[Any], declined: frozenset[tuple[str, str]]
+) -> _Suggestion | None:
     """Suggest one field, or ``None`` if there is nothing worth suggesting."""
     keeper_value = _clean(keeper.tags.get(field_name))
 
     values: dict[str, list[Any]] = {}
     for candidate in others:
         value = _clean(candidate.tags.get(field_name))
-        if value is not None:
+        if value is not None and (field_name, same(field_name, value)) not in declined:
             values.setdefault(value, []).append(candidate)
 
     if not values:
@@ -187,10 +202,15 @@ def _suggest_field(field_name: str, keeper: Any, others: list[Any]) -> _Suggesti
         # The keeper has a value. It is never replaced — "do not overwrite
         # observed metadata" — but a disagreement is worth showing, because the
         # owner may know which is right and this release cannot.
-        differing = [entry for entry in competing if entry["value"] != keeper_value]
+        differing = [
+            entry
+            for entry in competing
+            if same(field_name, str(entry["value"])) != same(field_name, keeper_value)
+        ]
         if not differing:
             return None
-        best_value, sources = sorted(values.items())[0]
+        best_value = str(differing[0]["value"])
+        sources = values[best_value]
         return _Suggestion(
             field=field_name,
             source_file_id=sources[0].file_id,
@@ -362,11 +382,11 @@ def _store(
         .all()
     )
     stored = {(r.target_revision_id, r.source_revision_id, r.field): r for r in existing}
-    # An answer follows the same value to a new keeper; the latest one wins.
+    # An acceptance follows the same value to a new keeper; the latest one wins.
     answered = {
         (r.field, r.source_revision_id): (r.intent, r.decided_at)
         for r in existing
-        if r.intent != InheritanceIntent.PROPOSED.value
+        if r.intent == InheritanceIntent.ACCEPTED.value
     }
 
     current: list[UUID] = []

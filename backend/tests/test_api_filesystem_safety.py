@@ -69,6 +69,7 @@ MUTATING_ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/duplicates/selection"): "freezes a list of ids in the database",
     ("POST", "/duplicates/bulk/accept-keepers"): "records intent only",
     ("POST", "/duplicates/inheritance/{suggestion_id}"): "records intent only; no tag writer",
+    ("POST", "/duplicates/declined/revoke"): "database rows",
     ("POST", "/duplicates/keeper-batches"): "database rows",
     ("POST", "/duplicates/keeper-batches/{batch_id}"): "database rows",
     ("POST", "/duplicates/recording-rules/preview"): "read-only computation",

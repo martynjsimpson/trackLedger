@@ -266,7 +266,8 @@ Expose one library in the 0.2 UI while retaining the library entity and library-
 | duplicate_group / member | an equality group and its members. Identity is a **derived** key — `relation:domain:value` — never a generated id, so decisions survive regrouping. One group and N members, never N² pairs |
 | keeper_recommendation | per group key: outcome, recommended file, reason code and the full ranking trace it was computed from |
 | review_decision / pair_decision | durable owner intent, scoped to the revision decided against; revoked with a timestamp, never deleted |
-| inheritance_suggestion | target, source, field, proposed value, conflicts, rationale and accept/decline intent |
+| inheritance_suggestion | target, source, field, proposed value, conflicts, rationale and whether the owner accepted it |
+| declined_value | a value the owner refused from any copy of a track: field, value or image hash, and the audio it was refused for. A revocable log. See [ADR-0091](adr/0091-a-declined-value-is-remembered-for-the-audio-not-the-copy.md) |
 | analysis_run | mode, mechanisms, status, coverage, per-outcome counters including caps that fired |
 | library_operation | exclusive reservation per library, fenced by the owning job's lease |
 | policy | one row per version of each rule-set kind (duplicate eligibility, keeper ranking, metadata preference, path naming, credit format): version, rules, content hash, origin. Append-only. Only the path-naming and credit-format kinds are appended by the owner's request; the others only by the migration task. See [ADR-0030](adr/0030-rule-sets-are-append-only-versions.md) |

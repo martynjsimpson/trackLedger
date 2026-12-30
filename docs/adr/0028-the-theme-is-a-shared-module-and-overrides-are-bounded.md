@@ -69,11 +69,19 @@ the list rather than after.
 **The mechanism is to stop the badge being squeezed**, not to let the label wrap: let the root take the width
 its label needs and refuse to shrink it, rather than letting the label be cut to fit. The two criteria
 determine that between them rather than leaving it open. The exact declarations are the implementer's; the
-direction is not. The cost is horizontal rather than vertical, and it is already paid — the catalogue's own
-declared column widths total 525 pixels across six fixed columns before artist, title and album are given
-anything, so the table is wider than a 390-pixel viewport today and already scrolls horizontally there, and
-growing a badge by a few pixels inside a table that already scrolls is not a new failure. The implementer
-measures rather than taking that arithmetic as the verification.
+direction is not. The cost is horizontal rather than vertical: a table grows wider by a few pixels. That
+is acceptable only where the table has somewhere to scroll. The implementer measures rather than reasoning from
+declared column widths.
+
+**Correction, 2026-12-29.** As first written, this record said that cost was "already paid", because the catalogue
+table was wider than a 390-pixel viewport and "already scrolls horizontally there". That was false when written, and
+had been inferred from the declared column widths, not observed. The table sat in a card that clips and had no scroll
+container: measured in 0.3.11, it was 584 pixels wide inside 348, and every column past "Time", the state badge's own
+included, could not be reached. So growing a badge was not free: it pushed more of the table out of reach. WORK-042
+gave the table a scroll container in 0.4.0, and only since then has the cost been what is stated above. The decision
+does not depend on the false premise: a whole label and no taller row leave no other direction than a wider badge.
+What the premise hid was the missing scroll container. It is corrected here rather than superseded because nothing
+decided has changed.
 
 **An exception is a named artefact; a workaround is a local style.** The criteria permit a per-context
 exception with a stated reason and forbid a per-file workaround, and the line is this: a style prop on a
@@ -109,8 +117,7 @@ in REQ-033 and restated in WORK-036's refinement. The harness gap was confirmed 
 entry point passes the theme and the harness passes only a forced colour scheme. The badge count was
 confirmed by counting occurrences in the frontend source — 28 across nine files, matching REQ-033.
 
-**Not verified:** the horizontal-overflow claim rests on the declared column widths above, which is evidence
-from the code rather than a measurement, and the row-height and label-visibility criteria are measured by
-the implementer at the four stated widths with the numbers recorded in the release's verification section.
-Until that is done this record's mechanism is reasoned rather than observed, and it is the measurement that
-settles it.
+**Not verified when written:** that the catalogue table scrolled at 390 pixels, which proved false (see the
+correction above). The row-height and label-visibility criteria are measured by the implementer at the four stated
+widths, with the numbers recorded in the release's verification section. Until that is done this record's mechanism
+is reasoned rather than observed, and it is the measurement that settles it.

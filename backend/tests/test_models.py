@@ -62,6 +62,8 @@ EXPECTED_TABLES = {
     "recording_policy",
     "recording_measurement",
     "inheritance_suggestion",
+    # release 0.5.7 — lasting declines
+    "declined_value",
     # release 0.4 — rules, simulation and proposals
     "policy",
     "simulation_run",

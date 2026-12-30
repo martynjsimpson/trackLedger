@@ -425,6 +425,47 @@ def test_the_worker_cannot_give_or_withdraw_the_owners_answers(
         engine.dispose()
 
 
+def test_only_the_api_role_declines_a_value_and_it_cannot_rewrite_one(
+    catalogue: Catalogue, role_settings: Settings
+) -> None:
+    _ensure_twice(catalogue.engine, role_settings)
+    denied = {
+        ("trackledger_worker", WORKER_PASSWORD): [
+            "UPDATE declined_value SET revoked_at = now()",
+            "DELETE FROM declined_value",
+            "INSERT INTO declined_value (id) VALUES (gen_random_uuid())",
+        ],
+        ("trackledger_api", API_PASSWORD): [
+            "UPDATE declined_value SET value = 'x'",
+            "UPDATE declined_value SET audio = '{x}'",
+            "DELETE FROM declined_value",
+        ],
+    }
+    for (user, password), statements in denied.items():
+        engine = _connect_as(catalogue.engine, user, password)
+        try:
+            with engine.connect() as connection:
+                for statement in statements:
+                    with pytest.raises(ProgrammingError, match="permission denied"):
+                        connection.execute(text(statement))
+                    connection.rollback()
+                if user == "trackledger_api":
+                    connection.execute(
+                        text(
+                            "INSERT INTO declined_value (id, library_id, field, value, audio) "
+                            "SELECT gen_random_uuid(), id, 'genre', 'House', '{x}' FROM library"
+                        )
+                    )
+                    connection.execute(
+                        text(
+                            "UPDATE declined_value SET revoked_at = now(), "
+                            "revoke_reason = 'owner_revoked'"
+                        )
+                    )
+        finally:
+            engine.dispose()
+
+
 def test_only_the_api_role_maps_artists_and_only_the_worker_lists_them(
     catalogue: Catalogue, role_settings: Settings
 ) -> None:

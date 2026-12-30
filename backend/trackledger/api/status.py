@@ -279,13 +279,13 @@ def _check_music_mount(settings: Settings) -> Check:
             detail=detail,
         )
     if probe.access_mode is LibraryAccessMode.READ_WRITE:
-        # Not a crash, but a safety problem: release 0.1 has no execution
+        # Not a crash, but a safety problem: there is no execution
         # capability, so a writable mount is risk with no corresponding benefit.
         return Check(
             name="music_mount",
             state=CheckState.FAILED,
             summary=(
-                "Music directory is mounted READ-WRITE. Release 0.1 requires a "
+                "Music directory is mounted READ-WRITE. TrackLedger needs a "
                 "read-only mount; change the volume to ':ro' and redeploy."
             ),
             detail=detail,

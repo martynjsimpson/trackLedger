@@ -13,19 +13,36 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Final
 
-from sqlalchemy import Integer, String, Uuid, and_, case, cast, func, or_, select, true, union_all
+from sqlalchemy import (
+    Integer,
+    String,
+    Uuid,
+    and_,
+    case,
+    cast,
+    exists,
+    func,
+    or_,
+    select,
+    true,
+    union_all,
+)
 from sqlalchemy.orm import aliased
 
 from trackledger.enrichment.effective import effective_answers
 from trackledger.persistence.analysis import (
+    DeclinedValue,
     DuplicateGroup,
     DuplicateGroupMember,
+    EvidenceMechanism,
+    EvidenceStatus,
+    FileEvidence,
     InheritanceIntent,
     InheritanceSuggestion,
     PairDecision,
     ReviewDecision,
 )
-from trackledger.persistence.catalogue import File, FileRevision, FileState
+from trackledger.persistence.catalogue import File, FileRevision, FileState, ParseStatus
 from trackledger.persistence.enrichment import MetadataDecision, MetadataRuleAnswer
 from trackledger.persistence.planning import (
     Action,
@@ -78,6 +95,74 @@ BLOCKED_MEANING: Final[dict[Blocked, str]] = {
 }
 
 
+def _declined_audio_changes(library_id: UUID) -> Any:
+    """``(file_id, changed_at)``: files whose audio a decline was made or taken back for.
+
+    A decline reaches every set holding its audio, not only the two copies it was
+    made from (ADR-0091).
+    """
+    stamp = func.greatest(DeclinedValue.decided_at, DeclinedValue.revoked_at)
+    # Nothing older than the oldest current proposal's simulation can block one,
+    # and with nothing newer the joins below read nothing.
+    since = (
+        select(func.min(SimulationRun.started_at))
+        .where(
+            SimulationRun.library_id == library_id,
+            exists().where(
+                Action.last_run_id == SimulationRun.id,
+                Action.status == ActionStatus.PROPOSED.value,
+            ),
+        )
+        .scalar_subquery()
+    )
+    each = (
+        select(func.unnest(DeclinedValue.audio).label("key"), stamp.label("changed_at"))
+        .where(DeclinedValue.library_id == library_id, stamp > since)
+        .subquery()
+    )
+    changed = (
+        select(each.c.key, func.max(each.c.changed_at).label("changed_at"))
+        .group_by(each.c.key)
+        .cte()
+        .prefix_with("MATERIALIZED")
+    )
+    # The two forms ``analysis.declines.audio_of`` gives a revision.
+    heard = (
+        select(File.id.label("file_id"), changed.c.changed_at)
+        .select_from(changed)
+        .join(
+            FileEvidence,
+            func.concat(
+                FileEvidence.mechanism,
+                ":",
+                FileEvidence.comparison_domain,
+                ":",
+                FileEvidence.value,
+            )
+            == changed.c.key,
+        )
+        .join(File, File.current_revision_id == FileEvidence.revision_id)
+        .where(
+            FileEvidence.library_id == library_id,
+            FileEvidence.status == EvidenceStatus.OK.value,
+            FileEvidence.mechanism.in_(
+                [EvidenceMechanism.PAYLOAD.value, EvidenceMechanism.DECODED.value]
+            ),
+        )
+    )
+    stored = (
+        select(File.id.label("file_id"), changed.c.changed_at)
+        .select_from(changed)
+        .join(FileRevision, func.concat("bytes:sha256:", FileRevision.sha256) == changed.c.key)
+        .join(File, File.current_revision_id == FileRevision.id)
+        .where(
+            File.library_id == library_id,
+            FileRevision.parse_status != ParseStatus.UNREADABLE.value,
+        )
+    )
+    return union_all(heard, stored).subquery().select()
+
+
 def _decision_changes(library_id: UUID) -> Any:
     """``(file_id, changed_at)``: the latest review intent recorded about each file."""
 
@@ -96,6 +181,7 @@ def _decision_changes(library_id: UUID) -> Any:
         latest(PairDecision, PairDecision.file_b_id),
         latest(InheritanceSuggestion, InheritanceSuggestion.target_file_id, answered),
         latest(InheritanceSuggestion, InheritanceSuggestion.source_file_id, answered),
+        _declined_audio_changes(library_id),
     ).subquery()
     return (
         select(every.c.file_id, func.max(every.c.changed_at).label("changed_at"))

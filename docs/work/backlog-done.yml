@@ -1821,3 +1821,62 @@ items:
     suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
     evidence: docs/PRD.md §5.3 META-05, META-11, META-12
     done_in: ["v0.5.5"]
+
+  - id: WORK-073
+    source_request: REQ-009
+    source_release: null
+    title: Identify tracks by how they sound
+    type: feature
+    capability: Metadata
+    status: done
+    priority: medium
+    confidence: medium
+    summary: >-
+      An AcoustID adapter, for tracks whose tags are too poor to search with. Needs two keys from
+      the owner and stays off without them.
+    acceptance:
+      - Both keys come from deployment settings, are treated as secrets and are sent as headers. Without them the page says identification by sound is not set up and everything else works.
+      - TrackLedger ships no key. The setup guide says how each person registers their own application key and finds their user key.
+      - It is used only after identifiers and text have failed or conflicted, or on request for a track. It has its own switch and says that lookups are tied to the account of the user.
+      - Only a compressed fingerprint and the whole duration are sent. Audio never leaves and submit is never called. Requests stay under three a second.
+      - A refused key is an authentication failure and is never "no match". Tests cover AcoustID errors 14 and 21.
+      - The result supplies recording IDs only, which are then looked up in MusicBrainz and judged like any other candidate. A fingerprint alone never settles a release. It works on a read-only mount and changes no music file. make verify passes, and no automated test contacts a live provider.
+    remaining: None.
+    dependencies: [WORK-065]
+    suggested_agents: [principal-architect, backend-developer, frontend-developer, devops-engineer, test-engineer]
+    evidence: docs/PRD.md §5.3 META-01, META-07; docs/spikes/WORK-018.md R2, R4, R12, R13, R14
+    done_in: ["v0.5.6"]
+
+  - id: WORK-038
+    source_request: null
+    source_release: v0.3.10
+    title: Bring the two bare job-handle storage keys into the namespaced store
+    type: refactor
+    capability: Frontend storage
+    status: done
+    priority: low
+    confidence: high
+    summary: >-
+      ADR-0027 established one namespaced, versioned client-side store and named this as the
+      follow-up falling due in a later release. Two call sites still use bare unnamespaced
+      localStorage keys with no version and no validation on read - recordingReviewJob in
+      components/RecordingRulePanel.tsx and keeperBatch in pages/DuplicatesPage.tsx. They are
+      in-flight job handles rather than preferences, so ADR-0027's preference rules do not govern
+      them and they were correctly left alone in 0.3.10; what they do need is the namespace, since
+      localStorage is per origin and a deployment can serve several TrackLedger stacks from one.
+      The reason this is its own item rather than part of WORK-023 is the upgrade path: renaming a
+      key naively loses the handle, so anyone upgrading with a keeper batch or a recording review
+      in flight finds its progress panel gone. ADR-0027 prescribes the fix and its cost - a dual
+      read, three lines and a test per site.
+    acceptance:
+      - Both keys are stored under the `trackledger:job:<name>` namespace ADR-0027 specifies for an in-flight job handle.
+      - Each site performs a one-release dual read - read the new key, fall back to the old key, write the new, delete the old - so an upgrade with a job in flight keeps tracking it. A test per site proves the old key is still honoured and is removed once migrated.
+      - Each site validates on read and discards a value it cannot use, rather than passing an unusable handle into a request. A test proves a malformed stored value yields the unstarted state rather than a failed request.
+      - The module frontend/src/preferences.ts no longer names these two as known non-conforming call sites, because they conform.
+      - The dual read is marked in the code with the release in which it may be removed, so the next release can delete it rather than inheriting it permanently. Removing it is not part of this item.
+      - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run, and the tests above exist for both sites.
+    remaining: None.
+    dependencies: []
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: docs/work/active-release.md 0.3.10 deferred item "Two ad-hoc localStorage call sites were deliberately left alone"; docs/adr/0027-client-side-user-preferences.md Consequences, "Follow-up, falling due in a later release"; frontend/src/preferences.ts
+    done_in: ["v0.5.6"]

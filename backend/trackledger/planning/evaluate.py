@@ -14,6 +14,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Final
 from uuid import UUID, uuid5
 
+from trackledger.analysis.declines import same
 from trackledger.analysis.keeper import KeeperCandidate, recommend_keeper
 from trackledger.catalogue.text import column_limit
 from trackledger.enrichment.albums import unchanged
@@ -142,6 +143,8 @@ class Unit:
     suggestions: tuple[Suggestion, ...] = ()
     #: Keyed by file id. Deliberately not part of the fingerprint (ADR-0060).
     answers: Mapping[UUID, Answers] = field(default_factory=dict)
+    #: ``(field, same(value))`` by revision id. Not part of the fingerprint (ADR-0092).
+    declined: Mapping[UUID, frozenset[tuple[str, str]]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,7 +241,10 @@ def _order(member: Member) -> tuple[str, str]:
 
 
 def evidence_fingerprint(unit: Unit) -> str:
-    """Every fact the rules consult, and nothing that a rerun would renumber."""
+    """Every fact the rules consult, and nothing that a rerun would renumber.
+
+    Declines are left out so that one disturbs no other proposal (ADR-0092).
+    """
     members = []
     for member in sorted(
         unit.members.values(),
@@ -585,6 +591,7 @@ class _Metadata:
         suggestions: tuple[Suggestion, ...],
         hold: list[str],
         answers: Answers | None,
+        declined: Mapping[UUID, frozenset[tuple[str, str]]],
     ) -> None:
         self.typed: Mapping[str, str] = {} if answers is None else answers.typed
         self.locked: frozenset[str] = frozenset() if answers is None else answers.locked
@@ -604,7 +611,9 @@ class _Metadata:
             if s.target_file_id == keeper.candidate.file_id
             and s.target_revision_id == keeper.candidate.revision_id
         ]
-        self.declined = {(s.field, s.proposed) for s in mine if s.intent == "declined"}
+        self.declined: frozenset[tuple[str, str]] = frozenset().union(
+            *(declined.get(m.candidate.revision_id, frozenset()) for m in group.members)
+        )
         by_revision = {m.candidate.revision_id: m for m in self.donors}
         self.accepted = [
             (s, by_revision[s.source_revision_id])
@@ -612,6 +621,7 @@ class _Metadata:
             if s.intent == "accepted"
             and s.source_revision_id in by_revision
             and s.proposed is not None
+            and not self._declined(s.field, s.proposed)
         ]
         self.truncated: set[tuple[UUID, str]] = set()
         overruled = {
@@ -626,6 +636,9 @@ class _Metadata:
             "kept_by_rule" if name in self.kept else "accepted_suggestion_overruled"
             for name, _value in overruled
         ]
+
+    def _declined(self, name: str, value: str) -> bool:
+        return (name, same(name, value)) in self.declined
 
     def _fits(self, name: str, value: str) -> bool:
         """Whether the kept copy's format can hold the value (ADR-0084)."""
@@ -684,7 +697,7 @@ class _Metadata:
                 or _may_be_truncated(name, value)
                 or name in self.typed
                 or name in self.locked
-                or (name, value) in self.declined
+                or self._declined(name, value)
                 or any(unchanged(name, _value(m, name), value) for m in remaining)
                 or any(
                     field_ == name and new is not None and self._written(name, new) is not None
@@ -699,7 +712,7 @@ class _Metadata:
         return "kept_by_rule" if name in self.kept else "field_locked"
 
     def _usable(self, donor: Member, name: str, value: str) -> bool:
-        if (name, value) in self.declined:
+        if self._declined(name, value):
             return False
         if _may_be_truncated(name, value):
             seen = (donor.candidate.file_id, name)
@@ -919,7 +932,7 @@ class _Metadata:
                 if _contradicts(self.keeper, donor, self.release_fields, self.typed):
                     continue
                 for image in donor.artwork:
-                    if (ARTWORK, image.sha256) not in self.declined:
+                    if not self._declined(ARTWORK, image.sha256):
                         holders.setdefault(image.sha256, []).append(donor)
             if holders:
                 best = min(
@@ -1175,6 +1188,7 @@ def evaluate_unit(unit: Unit, rules: Rules) -> UnitResult:
                     unit.suggestions,
                     hold,
                     unit.answers.get(keeper.candidate.file_id),
+                    unit.declined,
                 )
                 drafts += metadata._writable(metadata.recording() + metadata.release())
                 drafts += metadata.artwork()

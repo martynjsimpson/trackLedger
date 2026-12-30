@@ -36,6 +36,8 @@ from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import case, func, select, text, union
 
+from trackledger.analysis.declines import active_declines, audio_of, same
+from trackledger.analysis.inheritance import ARTWORK_FIELD
 from trackledger.analysis.recording_match import RecordingRules
 from trackledger.analysis.review import (
     DecisionRefusedError,
@@ -59,6 +61,8 @@ from trackledger.jobs.recording_review import pair_rows, rule_for, rule_preview
 from trackledger.logging import get_logger
 from trackledger.media.resolution import playable
 from trackledger.persistence.analysis import (
+    DeclinedValue,
+    DeclineRevokeReason,
     DuplicateEdge,
     DuplicateGroup,
     DuplicateGroupMember,
@@ -232,6 +236,12 @@ class InheritanceDecisionRequest(BaseModel):
     """Accept or decline one suggested transfer."""
 
     intent: Annotated[str, Field(pattern="^(accepted|declined|proposed)$")]
+
+
+class RevokeDeclinedRequest(BaseModel):
+    """Take back declined values."""
+
+    ids: list[uuid.UUID] = Field(min_length=1, max_length=1000)
 
 
 # ---------------------------------------------------------------------------
@@ -738,6 +748,9 @@ def get_group(
         .all()
     )
     revisions = dict(group_members(session, library.id, key))
+    declined = _declines_covering(session, library.id, set(revisions.values()))
+    covered = {(d.field, same(d.field, d.value)) for d in declined}
+    suggestions = [row for row in suggestions if not _is_covered(row, covered)]
     kept_revision = (
         revisions.get(recommendation.recommended_file_id)
         if recommendation is not None
@@ -750,6 +763,14 @@ def get_group(
         and row.source_revision_id in revisions.values()
         for row in suggestions
     }
+    # An old ``declined`` answer that no decline covers has been taken back.
+    intents = {
+        row.id: InheritanceIntent.PROPOSED.value
+        if row.intent == InheritanceIntent.DECLINED.value
+        else row.intent
+        for row in suggestions
+    }
+    suggestions = [row for row in suggestions if applies[row.id] or row.intent == intents[row.id]]
     decisions = (
         session.execute(
             select(ReviewDecision)
@@ -805,21 +826,22 @@ def get_group(
                 "proposed_value": row.proposed_value,
                 "proposed_asset_sha256": row.proposed_asset_sha256,
                 "conflict": row.conflict,
-                "conflicting_values": list(row.conflicting_values),
+                "conflicting_values": _offered(row, covered),
                 "rationale": (
                     row.rationale
-                    if applies[row.id] or row.intent == InheritanceIntent.PROPOSED.value
+                    if applies[row.id] or intents[row.id] == InheritanceIntent.PROPOSED.value
                     else (
                         f"You {row.intent} this, and your answer is kept. It no longer "
                         "matches this group: the recommended keeper or the copy it came "
                         "from has changed."
                     )
                 ),
-                "intent": row.intent,
+                "intent": intents[row.id],
                 "applies": applies[row.id],
             }
             for row in suggestions
         ],
+        "declined": _declined_payload(declined),
         "decision_history": [
             {
                 "id": str(row.id),
@@ -1272,6 +1294,120 @@ def bulk_accept_keepers(
 # ---------------------------------------------------------------------------
 
 
+def _declines_covering(
+    session: Session, library_id: uuid.UUID, revision_ids: set[uuid.UUID]
+) -> list[DeclinedValue]:
+    """Active declines that hold for a set of copies, newest first."""
+    declines = active_declines(session, library_id)
+    if not declines:
+        return []
+    keys: set[str] = set().union(*audio_of(session, revision_ids).values())
+    return [row for row in declines if keys.intersection(row.audio)]
+
+
+def _value_of(suggestion: InheritanceSuggestion) -> str | None:
+    if suggestion.field == ARTWORK_FIELD:
+        return suggestion.proposed_asset_sha256
+    return (suggestion.proposed_value or "").strip() or None
+
+
+def _is_covered(suggestion: InheritanceSuggestion, covered: set[tuple[str, str]]) -> bool:
+    value = _value_of(suggestion)
+    return value is not None and (suggestion.field, same(suggestion.field, value)) in covered
+
+
+def _offered(
+    suggestion: InheritanceSuggestion, covered: set[tuple[str, str]]
+) -> list[dict[str, Any]]:
+    """The competing values, without the declined ones. The keeper's own always shows."""
+    return [
+        entry
+        for entry in suggestion.conflicting_values
+        if entry["sources"] == ["(the keeper)"]
+        or (suggestion.field, same(suggestion.field, entry["value"])) not in covered
+    ]
+
+
+def _declined_payload(declines: list[DeclinedValue]) -> list[dict[str, Any]]:
+    """One entry per value, newest first."""
+    found: dict[tuple[str, str], dict[str, Any]] = {}
+    for row in declines:
+        artwork = row.field == ARTWORK_FIELD
+        entry = found.setdefault(
+            (row.field, same(row.field, row.value)),
+            {
+                "field": row.field,
+                "value": None if artwork else row.value,
+                "asset_sha256": row.value if artwork else None,
+                "ids": [],
+                "declined_at": row.decided_at.isoformat(),
+            },
+        )
+        entry["ids"].append(str(row.id))
+    return list(found.values())
+
+
+def _decline(session: Session, suggestion: InheritanceSuggestion) -> None:
+    """Remember the value for the audio of both copies, and withdraw acceptances of it."""
+    value = _value_of(suggestion)
+    revisions = {suggestion.target_revision_id, suggestion.source_revision_id}
+    audio: set[str] = set().union(*audio_of(session, revisions).values())
+    if value is None or not audio:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This suggestion can no longer be declined. Reload the page.",
+        )
+    wanted = (suggestion.field, same(suggestion.field, value))
+    if not any(
+        (row.field, same(row.field, row.value)) == wanted and audio.intersection(row.audio)
+        for row in active_declines(session, suggestion.library_id)
+    ):
+        session.add(
+            DeclinedValue(
+                library_id=suggestion.library_id,
+                field=suggestion.field,
+                value=value,
+                audio=sorted(audio),
+                target_file_id=suggestion.target_file_id,
+                source_file_id=suggestion.source_file_id,
+                decided_at=utc_now(),
+            )
+        )
+    accepted = [
+        row
+        for row in session.scalars(
+            select(InheritanceSuggestion).where(
+                InheritanceSuggestion.library_id == suggestion.library_id,
+                InheritanceSuggestion.field == suggestion.field,
+                InheritanceSuggestion.intent == InheritanceIntent.ACCEPTED.value,
+            )
+        )
+        if _is_covered(row, {wanted})
+    ]
+    # Wherever it was accepted: any copy holding this audio is covered.
+    heard = audio_of(
+        session, {r for row in accepted for r in (row.target_revision_id, row.source_revision_id)}
+    )
+    for row in accepted:
+        keys = heard.get(row.target_revision_id, set()) | heard.get(row.source_revision_id, set())
+        if audio & keys:
+            row.intent = InheritanceIntent.PROPOSED.value
+            row.decided_at = None
+
+
+def _end_declines(session: Session, suggestion: InheritanceSuggestion) -> None:
+    """Accepting a value ends the declines of it that cover these copies."""
+    revisions = {suggestion.target_revision_id, suggestion.source_revision_id}
+    revisions.update(
+        revision
+        for _file, revision in group_members(session, suggestion.library_id, suggestion.group_key)
+    )
+    for row in _declines_covering(session, suggestion.library_id, revisions):
+        if _is_covered(suggestion, {(row.field, same(row.field, row.value))}):
+            row.revoked_at = utc_now()
+            row.revoke_reason = DeclineRevokeReason.ACCEPTED.value
+
+
 @duplicate_router.post("/duplicates/inheritance/{suggestion_id}")
 def decide_inheritance(
     suggestion_id: uuid.UUID,
@@ -1281,27 +1417,55 @@ def decide_inheritance(
 ) -> dict[str, Any]:
     """Accept or decline one suggested transfer.
 
-    Accepting records intent and **writes nothing**. Release 0.3 has no tag
-    writer; 0.4 turns this into a proposal, and 0.7 must satisfy it before
-    quarantining the copy it came from.
+    Either records what you want and **writes nothing** to any file. An accepted
+    value is proposed by the next simulation. A declined value is not suggested
+    or proposed for this track again, whichever copy has it.
     """
     library = _library(session)
+    lock_review(session, library.id)
     suggestion = session.get(InheritanceSuggestion, suggestion_id)
     if suggestion is None or suggestion.library_id != library.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such suggestion.")
 
     intent = InheritanceIntent(body.intent)
-    suggestion.intent = intent.value
-    suggestion.decided_at = None if intent is InheritanceIntent.PROPOSED else utc_now()
+    if intent is InheritanceIntent.DECLINED:
+        # The suggestion is left alone: an answer on it would change the identity
+        # of every proposal for these copies (ADR-0092).
+        _decline(session, suggestion)
+    else:
+        if intent is InheritanceIntent.ACCEPTED:
+            _end_declines(session, suggestion)
+        suggestion.intent = intent.value
+        suggestion.decided_at = None if intent is InheritanceIntent.PROPOSED else utc_now()
     session.commit()
     return {
         "suggestion_id": str(suggestion_id),
-        "intent": suggestion.intent,
-        "note": (
-            "Recorded as intent. Nothing has been written to any file — release 0.3 "
-            "has no write path at all."
-        ),
+        "intent": intent.value,
+        "note": "Recorded. Nothing has been written to any file.",
     }
+
+
+@duplicate_router.post("/duplicates/declined/revoke")
+def revoke_declined(
+    body: RevokeDeclinedRequest, session: SessionDep, _owner: OwnerDep
+) -> dict[str, int]:
+    """Take back declined values, so they can be suggested again."""
+    library = _library(session)
+    lock_review(session, library.id)
+    wanted = set(body.ids)
+    rows = session.scalars(
+        select(DeclinedValue).where(
+            DeclinedValue.library_id == library.id, DeclinedValue.id.in_(wanted)
+        )
+    ).all()
+    if len(rows) != len(wanted):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such declined value.")
+    active = [row for row in rows if row.revoked_at is None]
+    for row in active:
+        row.revoked_at = utc_now()
+        row.revoke_reason = DeclineRevokeReason.OWNER_REVOKED.value
+    session.commit()
+    return {"revoked": len(active)}
 
 
 @duplicate_router.post("/duplicates/keeper-batches")
