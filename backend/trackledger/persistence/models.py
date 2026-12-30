@@ -104,6 +104,9 @@ class JobKind(StrEnum):
     #: Release 0.5. Asks a metadata provider about chosen files.
     METADATA_LOOKUP = "metadata_lookup"
 
+    #: Release 0.5.8. Writes move proposals from a stored path preview.
+    MOVE_PLANNING = "move_planning"
+
 
 class JobEventKind(StrEnum):
     """Lifecycle events recorded against a job."""

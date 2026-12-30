@@ -21,6 +21,7 @@ const run = (overrides: Record<string, unknown> = {}) => ({
 const summary = {
   by_type: {}, by_status: { proposed: 3, stale: 0 }, by_decision: { undecided: 3, approved: 0, rejected: 0 },
   contested: 0, conflicts: {}, conflicting_proposals: 0, files_affected: 3, last_run: run(), inputs_changed: [],
+  moves: { proposed: 0, undecided: 0, approved: 0, rejected: 0, lapsed: 0, approval_ended: 0 },
 };
 
 const genre = (after: string) => [{ field: 'genre', before: null, after }];

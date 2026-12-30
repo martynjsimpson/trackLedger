@@ -1,6 +1,8 @@
 # 0052. Moves are planned from a stored preview, not by the simulation, and give way to removals
 
-**Status:** Accepted — not built; it governs the work item that plans moves
+**Status:** Accepted — extended by [0093](0093-what-is-in-a-moves-way-is-worked-out-when-read.md),
+[0094](0094-a-planned-move-is-identified-by-its-file-and-its-two-paths.md),
+[0095](0095-moves-are-counted-and-listed-apart.md)
 **Date:** 2026-12-27
 **Deviates from specification:** No — carries out EXEC-01's bulk planning; refines
 [0039](0039-the-simulator-reads-only-observed-state.md)
@@ -33,5 +35,6 @@ change.
 
 **Verification:** On 2026-12-27, with 50,001 moves added beside 100,000 real proposals and today's code: a
 simulation retired all of them, and 33,334 contradicted a removal. Finding moves whose tag approvals had changed,
-or whose file may be removed, took 0.3 s and found exactly the ten that were altered. **Not verified:** planning,
-approving or ordering moves; none of it is built.
+or whose file may be removed, took 0.3 s and found exactly the ten that were altered. On 2026-12-30 a prototype
+planned 45,000 moves in 14 to 16 s, a simulation left all of them and their approvals alone, and a batch put
+each after the removal or move that cleared its place. **Not verified:** the finished implementation.

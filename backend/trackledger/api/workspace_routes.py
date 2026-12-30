@@ -22,7 +22,7 @@ from trackledger.api.catalogue_routes import (
 )
 from trackledger.api.deps import OwnerDep, SessionDep
 from trackledger.api.duplicate_routes import group_query, pair_query
-from trackledger.api.planning_routes import current_library, inputs_changed, scan_changes
+from trackledger.api.planning_routes import current_library, inputs_changed
 from trackledger.persistence.analysis import (
     AnalysisRun,
     AnalysisStatus,
@@ -34,6 +34,7 @@ from trackledger.persistence.models import Job, JobState
 from trackledger.persistence.planning import SimulationRun, SimulationStatus
 from trackledger.planning.batches import open_batch, state_of
 from trackledger.planning.conflicts import favour_hash_joins
+from trackledger.planning.previews import scan_changes
 from trackledger.planning.stages import Stage
 from trackledger.planning.workspace import (
     KEEPERS_TARGET,
@@ -77,8 +78,14 @@ _NOT_ANALYSED: Final = {
 }
 
 _NOT_AVAILABLE: Final = (
-    "This release does not find artwork, measure tempo or key, rename or move files, "
-    "or carry out changes."
+    "This release does not find artwork, measure tempo or key, or carry out changes."
+)
+
+#: ``(state, stage, label)`` for the figures about moves.
+_MOVE_FIGURES: Final = (
+    ("approve", Stage.READY_TO_APPROVE, "Moves you can approve"),
+    ("approved", Stage.APPROVED_READY, "Approved moves"),
+    ("exceptions", Stage.HELD_UP, "Moves that cannot go ahead yet"),
 )
 
 _VERIFIED: Final[dict[str, Any]] = {
@@ -259,6 +266,16 @@ def get_workspace(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
             ),
         ],
     }
+    if totals["moves"]:
+        # A move comes from a path preview, so these wait for no simulation.
+        for state, at, label in _MOVE_FIGURES:
+            reading = {
+                "state": "ok",
+                "count": totals[f"moves_{at.value}"],
+                "detail": None,
+                "opens": asdict(Target("proposals", {"stage": at.value, "type": "move_file"})),
+            }
+            figures[state].append(_figure(f"moves_{at.value}", label, "proposal", reading))
     issues = [
         {
             "key": key,
@@ -300,6 +317,9 @@ def get_workspace(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
             pairs=pairs,
             lapsed=totals["out_of_date"],
             approved_ready=totals[Stage.APPROVED_READY.value],
+            moves_lapsed=totals["moves_out_of_date"],
+            moves_ready=totals[f"moves_{Stage.READY_TO_APPROVE.value}"],
+            moves_approved_ready=totals[f"moves_{Stage.APPROVED_READY.value}"],
             open_batch=None if batch is None else state_of(batch),
             batch_operations=0 if batch is None else batch.operation_count,
         )

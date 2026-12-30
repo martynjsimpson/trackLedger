@@ -22,6 +22,7 @@ from sqlalchemy.orm import sessionmaker
 from tests.planning_catalogue import PASSWORD, pair_of_copies
 from trackledger.api.app import create_app
 from trackledger.config import ConfigurationError
+from trackledger.jobs.worker import Worker
 from trackledger.persistence.planning import DecisionVerb, Verdict
 from trackledger.persistence.roles import ensure_roles
 from trackledger.planning.batches import assemble, prune_discarded
@@ -548,3 +549,53 @@ class TestPasswordRotation:
                 worker.dispose()
         finally:
             ensure_roles(migrated_engine, role_settings)
+
+
+def test_the_worker_plans_moves_and_the_api_may_only_read_them(
+    catalogue: Catalogue, role_settings: Settings
+) -> None:
+    """The API asks and approves; writing a proposal stays with the worker (ADR-0033)."""
+    catalogue.file("a.mp3", title="one")
+    _ensure_twice(catalogue.engine, role_settings)
+    api = _connect_as(catalogue.engine, "trackledger_api", API_PASSWORD)
+    worker = _connect_as(catalogue.engine, "trackledger_worker", WORKER_PASSWORD)
+    app = create_app(catalogue.settings, engine=api)
+    template = default_template() | {
+        "folder": {"preset": "custom", "pattern": ""},
+        "filename": {"preset": "custom", "pattern": "{title}"},
+    }
+    try:
+        with TestClient(app) as client:
+            login = {"username": "owner", "password": PASSWORD}
+            assert client.post("/api/v1/auth/login", json=login).status_code == 200
+            naming = "/api/v1/naming"
+            body = {"template": template}
+            client.put(f"{naming}/template", json=body | {"expected_version": 1})
+            made = client.post(f"{naming}/previews", json=body).json()
+            url = f"{naming}/previews/{made['id']}/plan"
+            assert client.get(url).json()["moves"] == 1
+            queued = client.post(url, json={"expected_count": 1, "expected_left": 0})
+            assert queued.status_code == 202, queued.text
+
+            assert Worker(catalogue.settings, "analysis", engine=worker)._run_one()
+
+            job = client.get(f"/api/v1/jobs/{queued.json()['job_id']}").json()
+            assert job["state"] == "succeeded", job["error"]
+            move = client.get("/api/v1/actions", params={"type": "move_file"}).json()
+            decision = f"/api/v1/actions/{move['actions'][0]['id']}/decision"
+            assert client.post(decision, json={"verdict": "approved"}).status_code == 200
+            assert client.post("/api/v1/batches").status_code == 201
+        with api.connect() as connection:
+            for statement in (
+                "UPDATE action SET status = 'stale'",
+                "DELETE FROM action",
+                "DELETE FROM action_move",
+                "UPDATE action_move SET place_key = 'x'",
+                "INSERT INTO action_move SELECT * FROM action_move",
+            ):
+                with pytest.raises(ProgrammingError, match="permission denied"):
+                    connection.execute(text(statement))
+                connection.rollback()
+    finally:
+        api.dispose()
+        worker.dispose()

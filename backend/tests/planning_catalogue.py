@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select, update
 
+from trackledger.catalogue.traversal import normalise_path
 from trackledger.persistence.analysis import DuplicateGroup, DuplicateGroupMember
 from trackledger.persistence.catalogue import File, FileRevision, FileTags
 from trackledger.persistence.planning import Action
@@ -34,7 +35,7 @@ class Catalogue:
             record = File(
                 library_id=self.library_id,
                 relative_path=path,
-                normalised_path=path,
+                normalised_path=normalise_path(path),
                 state="present",
                 kind="audio_supported",
             )

@@ -31,6 +31,8 @@ _ROWS = """
                 when j.kind='accept_keepers' then j.progress_stage
                 when j.kind='policy_simulation' and event.job_id is not null then format('%s proposals · %s conflicts',
                 event.detail->>'proposals_current',event.detail->>'conflicts')
+                when j.kind='move_planning' and event.job_id is not null then format('%s moves planned · %s left where they are',
+                event.detail->>'planned',event.detail->>'left')
                 when j.kind='metadata_lookup' and event.detail ? 'clear' then format('Clear %s, To review %s, Not found %s',
                 event.detail->>'clear',event.detail->>'review',event.detail->>'unresolved')
                 || case when event.detail->>'failed' <> '0' then format(', Failed %s',event.detail->>'failed') else '' end
@@ -62,6 +64,7 @@ _TASKS = {
     "library_scan": ("Library scan", "the whole library"),
     "duplicate_analysis": ("Duplicate analysis", "the whole library"),
     "policy_simulation": ("Policy simulation", "the whole library"),
+    "move_planning": ("Plan moves", "the previewed tracks"),
     "metadata_lookup": ("Metadata lookup", "the chosen tracks"),
     "recording_review": ("Recording review", "candidate pairs"),
     "accept_keepers": ("Accept suggested keepers", "the previewed duplicate groups"),

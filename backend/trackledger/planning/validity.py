@@ -4,6 +4,9 @@ The one definition: lists, individual approval, bulk preview and bulk
 confirmation use it (ADR-0033, ADR-0034). Joins rather than per-row ``EXISTS``,
 which matters when a confirmation rechecks a whole library.
 
+Every statement built on :func:`validity` must run after ``favour_hash_joins``,
+even for one id: a move is judged against the whole library (ADR-0093).
+
 Known gap: a third copy replaced by another in one analysis, leaving the count
 equal, is not noticed until the next simulation (ADR-0038).
 """
@@ -16,17 +19,22 @@ from typing import TYPE_CHECKING, Any, Final
 from sqlalchemy import (
     Integer,
     String,
+    Text,
     Uuid,
     and_,
+    any_,
+    bindparam,
     case,
     cast,
     exists,
     func,
     or_,
     select,
+    text,
     true,
     union_all,
 )
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import aliased
 
 from trackledger.enrichment.effective import effective_answers
@@ -42,17 +50,28 @@ from trackledger.persistence.analysis import (
     PairDecision,
     ReviewDecision,
 )
-from trackledger.persistence.catalogue import File, FileRevision, FileState, ParseStatus
+from trackledger.persistence.catalogue import (
+    File,
+    FileRevision,
+    FileState,
+    Library,
+    ParseStatus,
+)
 from trackledger.persistence.enrichment import MetadataDecision, MetadataRuleAnswer
 from trackledger.persistence.planning import (
     Action,
+    ActionDecision,
+    ActionDependency,
+    ActionMove,
     ActionPolicy,
     ActionStatus,
     ActionType,
     ArtistMapping,
     EvidenceClass,
     Policy,
+    PolicyKind,
     SimulationRun,
+    Verdict,
 )
 from trackledger.planning.evaluate import EVALUATOR_VERSION
 
@@ -61,7 +80,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.sql.selectable import Subquery
 
-__all__ = ["BLOCKED_MEANING", "PROPOSES", "Blocked", "validity"]
+__all__ = ["BLOCKED_MEANING", "PROPOSES", "Blocked", "reserved_now", "validity"]
 
 
 class Blocked(StrEnum):
@@ -72,6 +91,12 @@ class Blocked(StrEnum):
     RULES_CHANGED = "rules_changed"
     COPIES_CHANGED = "copies_changed"
     DECISION_CHANGED = "decision_changed"
+    MOVE_FILE_CHANGED = "move_file_changed"
+    TEMPLATE_CHANGED = "template_changed"
+    TAGS_CHANGED = "tags_changed"
+    MAY_BE_REMOVED = "may_be_removed"
+    PLACES_CHANGED = "places_changed"
+    DESTINATION_TAKEN = "destination_taken"
     CONFLICTING = "conflicting"
 
 
@@ -88,6 +113,25 @@ BLOCKED_MEANING: Final[dict[Blocked, str]] = {
     Blocked.DECISION_CHANGED: (
         "You have made or withdrawn a decision about one of these files since the last "
         "simulation. Simulate again."
+    ),
+    Blocked.MOVE_FILE_CHANGED: (
+        "This file has changed or gone since the move was planned. Preview and plan again."
+    ),
+    Blocked.TEMPLATE_CHANGED: (
+        "The saved naming template has changed since this was planned. Preview and plan again."
+    ),
+    Blocked.TAGS_CHANGED: (
+        "The approved tag changes for this file have changed since the move was planned. "
+        "Preview and plan again."
+    ),
+    Blocked.MAY_BE_REMOVED: (
+        "This file may be removed. Reject the removal to keep the file, or leave the move."
+    ),
+    Blocked.PLACES_CHANGED: (
+        "The folders TrackLedger leaves alone have changed. Preview and plan again."
+    ),
+    Blocked.DESTINATION_TAKEN: (
+        "Something else has this name, or a name too close to it. Preview and plan again."
     ),
     Blocked.CONFLICTING: (
         "It contradicts another proposal. Reject the other one, or choose this one."
@@ -446,6 +490,265 @@ def _renamed_since(library_id: UUID, scope: list[Any]) -> Any:
     return select(changed.c.action_id).distinct().cte()
 
 
+def not_rejected(action_id: Any) -> Any:
+    return ~exists().where(
+        ActionDecision.action_id == action_id,
+        ActionDecision.revoked_at.is_(None),
+        ActionDecision.verdict == Verdict.REJECTED.value,
+    )
+
+
+def _moves(library_id: UUID, scope: list[Any]) -> Any:
+    """``(action_id, based_at, template, tags, removed, places, taken)`` per move in scope.
+
+    A rejected move holds nothing. Every CTE but ``asked``, ``used`` and ``now``
+    covers the library whatever the scope, since any file can be in the way.
+    """
+    proposed = ActionStatus.PROPOSED.value
+    move, tag = ActionType.MOVE_FILE.value, ActionType.SET_TAG_FIELDS.value
+    removal = ActionType.QUARANTINE_FILE.value
+    here = (File.library_id == library_id, File.state != FileState.MISSING.value)
+
+    asked = (
+        select(Action.id.label("action_id"), Action.target_file_id.label("file_id"))
+        .where(*scope, Action.type == move, Action.status == proposed)
+        .cte()
+        .prefix_with("MATERIALIZED")
+    )
+    # So that a library with no move in scope reads none of what follows.
+    any_move = exists(select(asked.c.action_id))
+    planned = (
+        select(
+            Action.id.label("action_id"),
+            Action.target_file_id.label("file_id"),
+            ActionMove.place_key,
+            ActionMove.folder_keys,
+            ActionMove.folders,
+        )
+        .join(ActionMove, ActionMove.action_id == Action.id)
+        .where(
+            Action.library_id == library_id,
+            Action.type == move,
+            Action.status == proposed,
+            not_rejected(Action.id),
+            any_move,
+        )
+        .cte()
+        .prefix_with("MATERIALIZED")
+    )
+    #: Moves and removals that would take a file from where it is.
+    going = (
+        select(Action.id.label("action_id"), Action.target_file_id.label("file_id"), Action.type)
+        .where(
+            Action.library_id == library_id,
+            Action.type.in_((move, removal)),
+            Action.status == proposed,
+            not_rejected(Action.id),
+            any_move,
+        )
+        .cte()
+        .prefix_with("MATERIALIZED")
+    )
+
+    held = (
+        select(File.id.label("file_id"), File.normalised_path.label("key"))
+        .where(*here, any_move)
+        .cte()
+        .prefix_with("MATERIALIZED")
+    )
+    present = (
+        select(
+            func.regexp_replace(File.relative_path, "/?[^/]*$", "").label("spelling"),
+            func.regexp_replace(File.normalised_path, "/?[^/]*$", "").label("key"),
+            func.bool_or(File.id.not_in(select(going.c.file_id))).label("stays"),
+        )
+        .where(*here, any_move)
+        .group_by(text("1"), text("2"))
+        .cte()
+        .prefix_with("MATERIALIZED")
+    )
+    levels = select(
+        present,
+        func.generate_series(1, func.cardinality(func.string_to_array(present.c.key, "/"))).label(
+            "n"
+        ),
+    ).subquery()
+
+    def upto(column: Any) -> Any:
+        parts = func.string_to_array(column, "/", type_=ARRAY(Text))
+        return func.array_to_string(parts[1 : levels.c.n], "/")
+
+    wanted = (
+        func.unnest(planned.c.folder_keys, planned.c.folders)
+        .table_valued("key", "spelling")
+        .render_derived(name="wanted")
+    )
+    # Every folder in use or that a move would make, under its key.
+    folder = (
+        union_all(
+            select(
+                upto(levels.c.key).label("key"),
+                upto(levels.c.spelling).label("spelling"),
+                levels.c.stays,
+            ),
+            select(wanted.c.key, wanted.c.spelling, true())
+            .select_from(planned)
+            .join(wanted, true()),
+        )
+        .cte()
+        .prefix_with("MATERIALIZED")
+    )
+    two_spellings = (
+        select(folder.c.key)
+        .where(folder.c.stays)
+        .group_by(folder.c.key)
+        .having(func.min(folder.c.spelling) != func.max(folder.c.spelling))
+    )
+    folder_keys = select(folder.c.key)
+    bad = (
+        union_all(
+            two_spellings,
+            select(held.c.key).where(held.c.key.in_(folder_keys)),
+            select(planned.c.place_key).where(planned.c.place_key.in_(folder_keys)),
+        )
+        .cte()
+        .prefix_with("MATERIALIZED")
+    )
+    mine = select(planned.c.action_id, func.unnest(planned.c.folder_keys).label("key")).subquery()
+    # A file in a move's place does not count where the move waits for it to leave.
+    emptied = (
+        select(ActionDependency.successor_id.label("action_id"), going.c.file_id)
+        .join(going, going.c.action_id == ActionDependency.predecessor_id)
+        .subquery()
+    )
+    shared = (
+        select(planned.c.place_key)
+        .group_by(planned.c.place_key)
+        .having(func.count() > 1)
+        .subquery()
+    )
+    taken = union_all(
+        select(planned.c.action_id)
+        .join(
+            held,
+            and_(held.c.key == planned.c.place_key, held.c.file_id != planned.c.file_id),
+        )
+        .outerjoin(
+            emptied,
+            and_(
+                emptied.c.action_id == planned.c.action_id,
+                emptied.c.file_id == held.c.file_id,
+            ),
+        )
+        .where(emptied.c.file_id.is_(None)),
+        select(planned.c.action_id).join(shared, shared.c.place_key == planned.c.place_key),
+        select(planned.c.action_id).join(bad, bad.c.key == planned.c.place_key),
+        select(mine.c.action_id).join(bad, bad.c.key == mine.c.key),
+    ).cte()
+
+    # The tag approvals each path was worked out from, against those there are now.
+    target = aliased(Action)
+    used = (
+        select(ActionDependency.successor_id.label("action_id"), target.id.label("tag_id"))
+        .join(target, target.id == ActionDependency.predecessor_id)
+        .join(asked, asked.c.action_id == ActionDependency.successor_id)
+        .where(target.type == tag)
+        .cte()
+        .prefix_with("MATERIALIZED")
+    )
+    now = (
+        select(asked.c.action_id, target.id.label("tag_id"))
+        .join(target, target.target_file_id == asked.c.file_id)
+        .join(
+            ActionDecision,
+            and_(
+                ActionDecision.action_id == target.id,
+                ActionDecision.revoked_at.is_(None),
+                ActionDecision.verdict == Verdict.APPROVED.value,
+            ),
+        )
+        .where(target.library_id == library_id, target.type == tag, target.status == proposed)
+        .cte()
+        .prefix_with("MATERIALIZED")
+    )
+    differs = (
+        select(func.coalesce(used.c.action_id, now.c.action_id).label("action_id"))
+        .select_from(used)
+        .join(
+            now,
+            and_(now.c.action_id == used.c.action_id, now.c.tag_id == used.c.tag_id),
+            full=True,
+        )
+        .where(or_(used.c.tag_id.is_(None), now.c.tag_id.is_(None)))
+        .distinct()
+        .cte()
+    )
+    newest = (
+        select(func.max(Policy.version))
+        .where(Policy.library_id == library_id, Policy.kind == PolicyKind.PATH_NAMING.value)
+        .scalar_subquery()
+    )
+    old = (
+        select(ActionPolicy.action_id)
+        .join(Policy, Policy.id == ActionPolicy.policy_id)
+        .join(asked, asked.c.action_id == ActionPolicy.action_id)
+        .where(
+            Policy.library_id == library_id,
+            Policy.kind == PolicyKind.PATH_NAMING.value,
+            Policy.version < newest,
+        )
+        .distinct()
+        .cte()
+    )
+    removals = select(going.c.file_id).where(going.c.type == removal).distinct().cte()
+    found = select(taken.c.action_id).distinct().cte()
+    return (
+        select(
+            Action.id.label("action_id"),
+            ActionMove.based_at,
+            old.c.action_id.is_not(None).label("template"),
+            differs.c.action_id.is_not(None).label("tags"),
+            removals.c.file_id.is_not(None).label("removed"),
+            (ActionMove.reserved != reserved_now(library_id)).label("places"),
+            found.c.action_id.is_not(None).label("taken"),
+        )
+        .join(ActionMove, ActionMove.action_id == Action.id)
+        .outerjoin(old, old.c.action_id == Action.id)
+        .outerjoin(differs, differs.c.action_id == Action.id)
+        .outerjoin(removals, removals.c.file_id == Action.target_file_id)
+        .outerjoin(found, found.c.action_id == Action.id)
+        .where(*scope, Action.type == move)
+        .cte()
+    )
+
+
+def reserved_now(library_id: UUID) -> Any:
+    """The library's reserved places, as stored beside a move."""
+    return (
+        select(
+            func.jsonb_build_object(
+                "quarantine",
+                Library.quarantine_path,
+                "previous",
+                Library.previous_quarantine_paths,
+                "exclusions",
+                Library.exclusions,
+            )
+        )
+        .where(Library.id == library_id)
+        .scalar_subquery()
+    )
+
+
+def in_scope(column: Any, action_ids: Any) -> Any:
+    """``column`` among ``action_ids``: one array parameter for a list, however long."""
+    if isinstance(action_ids, (list, set, tuple)):
+        return column == any_(
+            bindparam(None, list(action_ids), type_=ARRAY(Uuid(as_uuid=True)), unique=True)
+        )
+    return column.in_(action_ids)
+
+
 def validity(library_id: UUID, action_ids: Any | None = None) -> Subquery:
     """``(action_id, code)`` for published proposals; ``code`` is NULL when approvable.
 
@@ -454,7 +757,7 @@ def validity(library_id: UUID, action_ids: Any | None = None) -> Subquery:
     """
     scope = [Action.library_id == library_id, Action.status != ActionStatus.DRAFT.value]
     if action_ids is not None:
-        scope.append(Action.id.in_(action_ids))
+        scope.append(in_scope(Action.id, action_ids))
 
     # Every copy a tag or artwork proposal drew from, not only its counterpart.
     source = func.jsonb_each_text(Action.evidence["source_revisions"]).table_valued("key", "value")
@@ -518,9 +821,30 @@ def validity(library_id: UUID, action_ids: Any | None = None) -> Subquery:
     answers = _answer_changes(library_id)
     renamed = _renamed_since(library_id, scope)
     unaccepted = _unaccepted(library_id, scope)
+    moves = _moves(library_id, scope)
 
     code = case(
         (Action.status != ActionStatus.PROPOSED.value, Blocked.NO_LONGER_CURRENT.value),
+        # A move rests on none of what follows, so no later branch may judge it.
+        (
+            Action.type == ActionType.MOVE_FILE.value,
+            case(
+                (
+                    or_(
+                        moves.c.action_id.is_(None),
+                        target.state != present,
+                        target.current_revision_id.is_distinct_from(Action.target_revision_id),
+                        target_revision.observed_at > moves.c.based_at,
+                    ),
+                    Blocked.MOVE_FILE_CHANGED.value,
+                ),
+                (moves.c.template, Blocked.TEMPLATE_CHANGED.value),
+                (moves.c.tags, Blocked.TAGS_CHANGED.value),
+                (moves.c.removed, Blocked.MAY_BE_REMOVED.value),
+                (moves.c.places, Blocked.PLACES_CHANGED.value),
+                (moves.c.taken, Blocked.DESTINATION_TAKEN.value),
+            ),
+        ),
         (
             or_(
                 target.state != present,
@@ -564,6 +888,7 @@ def validity(library_id: UUID, action_ids: Any | None = None) -> Subquery:
         .join(counterpart_revision, counterpart_revision.id == Action.counterpart_revision_id)
         .outerjoin(moved_source, moved_source.c.action_id == Action.id)
         .outerjoin(old_rules, old_rules.c.action_id == Action.id)
+        .outerjoin(moves, moves.c.action_id == Action.id)
         .outerjoin(renamed, renamed.c.action_id == Action.id)
         .outerjoin(unaccepted, unaccepted.c.action_id == Action.id)
         .outerjoin(target_change, target_change.c.file_id == Action.target_file_id)

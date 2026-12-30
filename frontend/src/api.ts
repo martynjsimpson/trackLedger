@@ -76,7 +76,7 @@ export interface Overview {
 
 /** The page, and its filters, that lists exactly what a workspace figure counted. */
 export interface WorkspaceTarget {
-  page: 'catalogue' | 'duplicates' | 'proposals' | 'batch' | 'jobs';
+  page: 'catalogue' | 'duplicates' | 'proposals' | 'batch' | 'jobs' | 'naming';
   filters: Record<string, string | boolean>;
 }
 
@@ -1341,9 +1341,9 @@ const artistPath = ({ provider, artist_id }: ArtistRef) =>
 // Simulation and proposal review (releases 0.4 and 0.4.1)
 // ---------------------------------------------------------------------------
 
-export type ActionType = 'quarantine_file' | 'set_tag_fields' | 'set_artwork';
+export type ActionType = 'quarantine_file' | 'set_tag_fields' | 'set_artwork' | 'move_file';
 export type EvidenceClass = 'bytes' | 'payload' | 'decoded' | 'owner_confirmed' | 'rule_accepted'
-  | 'metadata_match' | 'owner_typed' | 'credit_format' | 'artist_mapping';
+  | 'metadata_match' | 'owner_typed' | 'credit_format' | 'artist_mapping' | 'path_template';
 export type Confidence = 'proven' | 'confirmed' | 'rule_accepted';
 export type Verdict = 'approved' | 'rejected';
 export type BulkVerb = 'approve' | 'reject' | 'revoke';
@@ -1379,6 +1379,15 @@ export interface ProposalSummary {
   needs_revalidation: number;
   approval_ended: number;
   waiting: number;
+  /** Moves are counted apart; no figure above includes them (ADR-0095). */
+  moves: {
+    proposed: number;
+    undecided: number;
+    approved: number;
+    rejected: number;
+    lapsed: number;
+    approval_ended: number;
+  };
 }
 
 export interface ProposalDecision {
@@ -1671,12 +1680,38 @@ export interface PreviewFile {
 
 export interface PathClash {
   position: number;
-  kind: 'same_destination' | 'occupied' | 'folder_spelling' | 'file_and_folder';
+  kind: 'same_destination' | 'occupied' | 'folder_spelling' | 'file_and_folder' | 'swap';
   differs_by: 'nothing' | 'case' | 'unicode';
   place: string;
   message: string;
   member_count: number;
   members: { file_id: string; current_path: string; projected_path: string | null; moves: boolean }[];
+}
+
+/** What planning the matched files of a preview would do. Reading it writes nothing. */
+export interface MovePlanCheck {
+  preview_id: string;
+  search: string;
+  matched: number;
+  moves: number;
+  already_planned: number;
+  will_end: number;
+  approvals_ending: number;
+  left: {
+    total: number;
+    reasons: CodeCount[];
+    /** The first 50 of them. */
+    files: {
+      file_id: string;
+      current_path: string;
+      projected_path: string | null;
+      code: string;
+      message: string;
+      in_the_way: string | null;
+    }[];
+  };
+  /** Why planning would be refused as things stand. */
+  problems: { code: string; message: string }[];
 }
 
 export class ApiError extends Error {
@@ -1900,6 +1935,14 @@ export const api = {
       `/naming/previews/${id}/clashes${query(filter)}`,
     ),
 
+  movePlanCheck: (id: string, search: string) =>
+    request<MovePlanCheck>(`/naming/previews/${id}/plan${query({ search })}`),
+  planMoves: (id: string, body: { search: string; expected_count: number; expected_left: number }) =>
+    request<{ job_id: string; state: string }>(`/naming/previews/${id}/plan`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
   session: () => request<{ authenticated: boolean; username?: string }>('/auth/session'),
   login: (username: string, password: string) =>
     request<{ authenticated: boolean; username: string }>('/auth/login', {
@@ -1940,7 +1983,10 @@ export const api = {
 
   jobActivity: (query: string) => request<{total: number; jobs: JobActivity[]}>(`/job-activity?${query}`),
   jobs: () => request<{ jobs: Job[] }>('/jobs'),
-  job: (id: string) => request<Job & { events: { event: string; at: string }[] }>(`/jobs/${id}`),
+  job: (id: string) =>
+    request<Job & { events: { event: string; at: string; detail?: Record<string, unknown> | null }[] }>(
+      `/jobs/${id}`,
+    ),
   cancelJob: (id: string) =>
     request<{ job_id: string; state: string }>(`/jobs/${id}/cancel`, { method: 'POST' }),
   retryJob: (id: string) =>

@@ -8,10 +8,10 @@ finished (ADR-0032). No size or storage figure is computed or returned.
 from __future__ import annotations
 
 import uuid
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, Final
 
 from fastapi import APIRouter, HTTPException, Query, status
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import and_, case, func, literal, or_, select, text
 from sqlalchemy.orm import aliased
 
 from trackledger.api.admission import refuse_if_busy
@@ -27,7 +27,7 @@ from trackledger.persistence.analysis import (
     PairDecision,
     ReviewDecision,
 )
-from trackledger.persistence.catalogue import File, FileState, FileTags, ScanRun
+from trackledger.persistence.catalogue import File, FileState, FileTags
 from trackledger.persistence.enrichment import MetadataDecision, MetadataRule
 from trackledger.persistence.library import resolve_library
 from trackledger.persistence.models import Job, JobKind, JobState
@@ -69,12 +69,12 @@ from trackledger.planning.decisions import (
 )
 from trackledger.planning.evaluate import EVALUATOR_VERSION
 from trackledger.planning.policies import current_policies
+from trackledger.planning.previews import scan_changes
 from trackledger.planning.stages import Stage
 from trackledger.planning.validity import BLOCKED_MEANING, PROPOSES, Blocked, validity
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from datetime import datetime
 
     from sqlalchemy.orm import Session
 
@@ -434,18 +434,18 @@ def _written_as(
 
 
 def _rows(
-    session: Session, library_id: uuid.UUID, actions: Sequence[Action]
+    session: Session,
+    library_id: uuid.UUID,
+    actions: Sequence[Action],
+    folders: projection.FolderWaits | None = None,
 ) -> list[dict[str, Any]]:
     """List rows for a page of proposals, with a fixed number of queries."""
     ids = [a.id for a in actions]
     if not ids:
         return []
-    predecessor_ids = set(
-        session.scalars(
-            select(ActionDependency.predecessor_id).where(ActionDependency.successor_id.in_(ids))
-        )
-    )
     favour_hash_joins(session)
+    folders = folders or projection.folder_waits(session, library_id)
+    predecessor_ids = set(projection.with_predecessors(session, library_id, ids, folders))
     members = conflict_members(library_id)
     conflicts: dict[uuid.UUID, int] = dict(
         session.execute(
@@ -459,9 +459,8 @@ def _rows(
     waiting: dict[uuid.UUID, int] = {}
     if predecessor_ids:
         # Scoped by a list: a subquery here plans as nested loops over everything.
-        waits = projection.waiting_counts(
-            projection.judged(library_id, conflicted_predecessors, list(predecessor_ids)), ids
-        )
+        source = projection.judged(library_id, conflicted_predecessors, list(predecessor_ids))
+        waits = projection.waiting_counts(session, library_id, source, ids, folders)
         waiting = dict(session.execute(select(waits.c.action_id, waits.c.count)).all())
     dependencies = dict(
         session.execute(
@@ -489,6 +488,10 @@ def _rows(
     if rejected:
         pairs = opposing_pairs(library_id, rejected, with_rejected=True).subquery()
         opposed.update(session.scalars(select(pairs.c.action_id)))
+    checked = validity(library_id, ids)
+    blocked: dict[uuid.UUID, str | None] = dict(
+        session.execute(select(checked.c.action_id, checked.c.code)).all()
+    )
     # Everything from here looks up this page's ids only.
     favour_hash_joins(session, on=False)
     files = _file_refs(
@@ -496,10 +499,6 @@ def _rows(
     )
     by_rule = _by_rule(session, library_id, actions)
     written = _written_as(session, actions, files)
-    checked = validity(library_id, ids)
-    blocked: dict[uuid.UUID, str | None] = dict(
-        session.execute(select(checked.c.action_id, checked.c.code)).all()
-    )
     stale_approvals = {
         a.id
         for a in actions
@@ -654,6 +653,7 @@ _TYPE_LABEL = {
     ActionType.QUARANTINE_FILE.value: "Quarantine",
     ActionType.SET_TAG_FIELDS.value: "Change tags",
     ActionType.SET_ARTWORK.value: "Add artwork",
+    ActionType.MOVE_FILE.value: "Move or rename",
 }
 _EVIDENCE_LABEL = {
     EvidenceClass.BYTES.value: "Identical bytes",
@@ -665,6 +665,7 @@ _EVIDENCE_LABEL = {
     EvidenceClass.OWNER_TYPED.value: "Typed by you",
     EvidenceClass.CREDIT_FORMAT.value: "Tidied credit",
     EvidenceClass.ARTIST_MAPPING.value: "Artist name you chose",
+    EvidenceClass.PATH_TEMPLATE.value: "Your naming template",
 }
 _STATUS_LABEL = {
     "undecided": "Undecided",
@@ -682,6 +683,7 @@ _GROUP_LABELS: dict[str, dict[str, str]] = {
         "artwork": "Artwork",
         "release": "Release details",
         "credit": "Tidied credit",
+        "path": "Folder and file name",
     },
 }
 
@@ -794,16 +796,6 @@ def group_actions(
     return {"group_by": group_by, "groups": groups}
 
 
-def scan_changes(library_id: uuid.UUID, since: datetime) -> tuple[Any, ...]:
-    """A scan that changed the catalogue and has not finished before ``since``."""
-    changed = (
-        ScanRun.files_added + ScanRun.files_updated + ScanRun.files_missing + ScanRun.files_promoted
-    )
-    # A scan with no finish may have been killed: its counts are saved as it goes.
-    unfinished_or_later = or_(ScanRun.finished_at.is_(None), ScanRun.finished_at > since)
-    return ScanRun.library_id == library_id, unfinished_or_later, changed > 0
-
-
 def inputs_changed(session: Session, library_id: uuid.UUID, run: SimulationRun) -> list[str]:
     """What has moved since ``run`` started, so its proposals may be behind."""
     since = run.started_at
@@ -876,17 +868,19 @@ def action_summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
     library = current_library(session)
     favour_hash_joins(session)
     proposed = ActionStatus.PROPOSED.value
+    # Every figure leaves moves out but the ones under ``moves`` (ADR-0095).
+    not_move = Action.type != ActionType.MOVE_FILE.value
     by_status = dict(
         session.execute(
             select(Action.status, func.count())
-            .where(Action.library_id == library.id)
+            .where(Action.library_id == library.id, not_move)
             .group_by(Action.status)
         ).all()
     )
     by_type = dict(
         session.execute(
             select(Action.type, func.count())
-            .where(Action.library_id == library.id, Action.status == proposed)
+            .where(Action.library_id == library.id, Action.status == proposed, not_move)
             .group_by(Action.type)
         ).all()
     )
@@ -899,17 +893,28 @@ def action_summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
         .order_by(SimulationRun.started_at.desc())
         .limit(1)
     )
-    by_verdict = dict(
-        session.execute(
-            select(ActionDecision.verdict, func.count())
+    verdict_counts = {
+        (moves, verdict): count
+        for moves, verdict, count in session.execute(
+            select((~not_move).label("moves"), ActionDecision.verdict, func.count())
             .join(Action, Action.id == ActionDecision.action_id)
             .where(
                 Action.library_id == library.id,
                 Action.status == proposed,
                 ActionDecision.revoked_at.is_(None),
             )
-            .group_by(ActionDecision.verdict)
-        ).all()
+            .group_by(text("1"), ActionDecision.verdict)
+        )
+    }
+    by_verdict = {v.value: verdict_counts.get((False, v.value), 0) for v in Verdict}
+    move_verdicts = {v.value: verdict_counts.get((True, v.value), 0) for v in Verdict}
+    moves_proposed = (
+        session.scalar(
+            select(func.count())
+            .select_from(Action)
+            .where(Action.library_id == library.id, Action.status == proposed, ~not_move)
+        )
+        or 0
     )
     conflicted = conflicted_ids(session, library.id)
     contested = session.scalar(
@@ -922,22 +927,40 @@ def action_summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
         )
     )
     source = projection.judged(library.id, conflicted)
-    waits = projection.waiting_counts(source)
-    needs_revalidation, waiting = session.execute(
+    waits = projection.waiting_counts(session, library.id, source)
+    other = source.c.type != ActionType.MOVE_FILE.value
+    lapsed = and_(source.c.approved, source.c.code.is_not(None))
+    needs_revalidation, waiting, moves_lapsed = session.execute(
         select(
-            func.count().filter(source.c.approved, source.c.code.is_not(None)),
-            func.count().filter(source.c.approved, waits.c.count.is_not(None)),
+            func.count().filter(other, lapsed),
+            func.count().filter(other, source.c.approved, waits.c.count.is_not(None)),
+            func.count().filter(~other, lapsed),
         )
         .select_from(source)
         .outerjoin(waits, waits.c.action_id == source.c.action_id)
     ).one()
+    ended = approval_ended_ids(session, library.id)
+    moves_ended = (
+        session.scalar(
+            select(func.count()).select_from(Action).where(is_one_of(Action.id, ended), ~not_move)
+        )
+        or 0
+    )
     return {
         "needs_revalidation": needs_revalidation,
-        "approval_ended": len(approval_ended_ids(session, library.id)),
+        "approval_ended": len(ended) - moves_ended,
         "waiting": waiting,
         "by_decision": {
             "undecided": by_status.get(proposed, 0) - sum(by_verdict.values()),
-            **{v.value: by_verdict.get(v.value, 0) for v in Verdict},
+            **by_verdict,
+        },
+        "moves": {
+            "proposed": moves_proposed,
+            "undecided": moves_proposed - sum(move_verdicts.values()),
+            "approved": move_verdicts[Verdict.APPROVED.value],
+            "rejected": move_verdicts[Verdict.REJECTED.value],
+            "lapsed": moves_lapsed,
+            "approval_ended": moves_ended,
         },
         "contested": contested or 0,
         "by_type": {t.value: by_type.get(t.value, 0) for t in ActionType},
@@ -948,7 +971,7 @@ def action_summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
         "conflicting_proposals": len(conflicted),
         "files_affected": session.scalar(
             select(func.count(func.distinct(Action.target_file_id))).where(
-                Action.library_id == library.id, Action.status == proposed
+                Action.library_id == library.id, Action.status == proposed, not_move
             )
         )
         or 0,
@@ -958,71 +981,100 @@ def action_summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
     }
 
 
+#: The most moves a folder's respelling lists under one of them.
+_FOLDER_WAITS_LISTED: Final = 50
+
+
 def _related(
-    session: Session, library_id: uuid.UUID, action_id: uuid.UUID
+    session: Session,
+    library_id: uuid.UUID,
+    action_id: uuid.UUID,
+    folders: projection.FolderWaits,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """``(predecessors, successors)``, each with its status, decision and whether it applies.
 
-    ``applies`` is about the approved state.
+    ``applies`` is about the approved state, and is false for one that itself waits.
     """
-    found = []
-    for mine, theirs in (
-        (ActionDependency.successor_id, ActionDependency.predecessor_id),
-        (ActionDependency.predecessor_id, ActionDependency.successor_id),
-    ):
-        other = aliased(Action)
-        found.append(
-            [
-                {
-                    "id": str(row.id),
-                    "type": row.type,
-                    "facet": row.facet,
-                    "status": row.status,
-                    "reason": row.reason,
-                    "changes": row.changes,
-                    "target_path": row.relative_path,
-                }
-                for row in session.execute(
-                    select(
-                        other.id,
-                        other.type,
-                        other.facet,
-                        other.status,
-                        other.changes,
-                        ActionDependency.reason,
-                        File.relative_path,
-                    )
-                    .select_from(ActionDependency)
-                    .join(other, other.id == theirs)
-                    .join(File, File.id == other.target_file_id)
-                    .where(
-                        mine == action_id,
-                        other.library_id == library_id,
-                        other.status != ActionStatus.DRAFT.value,
-                    )
-                    .order_by(File.relative_path, other.facet, other.id)
+    other = aliased(Action)
+    described = (other.id, other.type, other.facet, other.status, other.changes)
+    found = [
+        list(
+            session.execute(
+                select(*described, ActionDependency.reason, File.relative_path)
+                .select_from(ActionDependency)
+                .join(other, other.id == theirs)
+                .join(File, File.id == other.target_file_id)
+                .where(
+                    mine == action_id,
+                    other.library_id == library_id,
+                    other.status != ActionStatus.DRAFT.value,
                 )
-            ]
+                .order_by(File.relative_path, other.facet, other.id)
+            )
         )
-    ids = [uuid.UUID(entry["id"]) for entries in found for entry in entries]
-    if ids:
-        verdicts = {i: d.verdict for i, d in _active_decisions(session, ids).items()}
-        members = conflict_members(library_id)
-        conflicted = set(
-            session.scalars(select(members.c.action_id).where(members.c.action_id.in_(ids)))
+        for mine, theirs in (
+            (ActionDependency.successor_id, ActionDependency.predecessor_id),
+            (ActionDependency.predecessor_id, ActionDependency.successor_id),
         )
-        checked = validity(library_id, ids)
-        valid = set(session.scalars(select(checked.c.action_id).where(checked.c.code.is_(None))))
-        for entries in found:
-            for entry in entries:
-                other_id = uuid.UUID(entry["id"])
-                entry["decision"] = verdicts.get(other_id)
-                entry["applies"] = (
-                    verdicts.get(other_id) == Verdict.APPROVED.value
-                    and other_id in valid
-                    and other_id not in conflicted
-                )
-    return found[0], found[1]
+    ]
+    mates = {m for group in folders.needs.get(action_id, ()) for m in folders.members[group]}
+    mates -= {action_id, *(row.id for row in found[0])}
+    ids = [row.id for rows in found for row in rows]
+    if not ids and not mates:
+        return [], []
+
+    every = [*ids, *mates]
+    favour_hash_joins(session)
+    closure = list({*every, *projection.with_predecessors(session, library_id, every, folders)})
+    members = conflict_members(library_id)
+    conflicted = set(
+        session.scalars(select(members.c.action_id).where(is_one_of(members.c.action_id, closure)))
+    )
+    source = projection.judged(library_id, list(conflicted), closure)
+    # Only whether each waits: counting for a whole folder is quadratic.
+    waits = projection.waiting_counts(session, library_id, source, folders=folders)
+    ready = set(
+        session.scalars(
+            select(source.c.action_id)
+            .outerjoin(waits, waits.c.action_id == source.c.action_id)
+            .where(projection.applies(source, projection.View.APPROVED), waits.c.count.is_(None))
+        )
+    )
+    behind = list(mates - ready)
+    if behind:
+        found[0] += session.execute(
+            select(
+                *described,
+                literal("same_folder_spelling").label("reason"),
+                File.relative_path,
+            )
+            .join(File, File.id == other.target_file_id)
+            .where(is_one_of(other.id, behind))
+            .order_by(File.relative_path, other.id)
+            .limit(_FOLDER_WAITS_LISTED)
+        ).all()
+    verdicts = {
+        i: d.verdict
+        for i, d in _active_decisions(session, [row.id for rows in found for row in rows]).items()
+    }
+    predecessors, successors = (
+        [
+            {
+                "id": str(row.id),
+                "type": row.type,
+                "facet": row.facet,
+                "status": row.status,
+                "reason": row.reason,
+                "changes": row.changes,
+                "target_path": row.relative_path,
+                "decision": verdicts.get(row.id),
+                "applies": row.id in ready,
+            }
+            for row in rows
+        ]
+        for rows in found
+    )
+    return predecessors, successors
 
 
 def competing_entries(
@@ -1126,9 +1178,10 @@ def get_action(action_id: uuid.UUID, session: SessionDep, _owner: OwnerDep) -> d
         or action.status == ActionStatus.DRAFT.value
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such proposal.")
-    predecessors, successors = _related(session, library.id, action.id)
+    folders = projection.folder_waits(session, library.id)
+    predecessors, successors = _related(session, library.id, action.id, folders)
     history, previous = _history(session, action)
-    row = _rows(session, library.id, [action])[0]
+    row = _rows(session, library.id, [action], folders)[0]
     # `_rows` leaves nested loops on, and the conflict listing reads every proposal.
     favour_hash_joins(session)
     return {

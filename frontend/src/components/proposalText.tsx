@@ -10,6 +10,7 @@ export const TYPE_LABEL: Record<ActionType, string> = {
   quarantine_file: 'Set a copy aside',
   set_tag_fields: 'Change tags',
   set_artwork: 'Add artwork',
+  move_file: 'Move or rename',
 };
 
 export const EVIDENCE_LABEL: Record<EvidenceClass, string> = {
@@ -22,6 +23,7 @@ export const EVIDENCE_LABEL: Record<EvidenceClass, string> = {
   owner_typed: 'Typed by you',
   credit_format: 'Tidied credit',
   artist_mapping: 'Artist name you chose',
+  path_template: 'Your naming template',
 };
 
 export const CONFIDENCE_LABEL: Record<Confidence, string> = {
@@ -33,7 +35,7 @@ export const CONFIDENCE_LABEL: Record<Confidence, string> = {
 export const CONFIDENCE_CLASSES: Record<Confidence, EvidenceClass[]> = {
   proven: ['bytes', 'payload', 'decoded'],
   confirmed: ['owner_confirmed', 'metadata_match', 'owner_typed', 'artist_mapping'],
-  rule_accepted: ['rule_accepted', 'credit_format'],
+  rule_accepted: ['rule_accepted', 'credit_format', 'path_template'],
 };
 
 const REVOKE_REASON: Record<string, string> = {
@@ -47,6 +49,7 @@ const REVOKE_REASON: Record<string, string> = {
 export function fieldLabel(field: string): string {
   if (field === 'state') return 'File';
   if (field === 'release') return 'Release details';
+  if (field === 'path') return 'Folder and file name';
   const words = field.replaceAll('_', ' ');
   return words.charAt(0).toUpperCase() + words.slice(1);
 }

@@ -33,6 +33,7 @@ __all__ = [
     "TemplateError",
     "clashes",
     "field_values",
+    "swaps",
 ]
 
 #: The version of the rendering. A change to how a pattern renders needs a new one.
@@ -546,7 +547,7 @@ class Template:
 class Clash:
     """Names that cannot coexist. ``members`` are ``(file, final path, moves)``."""
 
-    kind: str  # same_destination | occupied | folder_spelling | file_and_folder
+    kind: str  # same_destination | occupied | folder_spelling | file_and_folder | swap
     differs_by: str  # nothing | unicode | case
     place: str
     members: list[tuple[Any, str, bool]]
@@ -603,3 +604,70 @@ def clashes(
     for clash in found:
         clash.members.sort(key=lambda m: (m[2], m[1], str(m[0])))
     return sorted(found, key=lambda c: (c.kind, c.place, c.differs_by))
+
+
+def swaps(moving: dict[Any, str], current: dict[Any, str]) -> list[Clash]:
+    """Files whose moves wait for each other in a ring, which no order can carry out.
+
+    ``moving`` is each file's new path and ``current`` its present one. A file
+    whose new name differs from its own only in case or Unicode form does not
+    wait for itself.
+    """
+    holders: dict[str, list[Any]] = defaultdict(list)
+    for ident in moving:
+        holders[normalise_path(current[ident])].append(ident)
+    waits = {
+        ident: [h for h in holders.get(normalise_path(path), ()) if h != ident]
+        for ident, path in moving.items()
+    }
+    ring = _on_a_ring({ident: held for ident, held in waits.items() if held})
+    links: dict[Any, list[Any]] = defaultdict(list)
+    for ident, held in ring.items():
+        for other in held:
+            links[ident].append(other)
+            links[other].append(ident)
+    groups: list[Clash] = []
+    seen: set[Any] = set()
+    for start in ring:
+        if start in seen:
+            continue
+        seen.add(start)
+        group = [start]
+        for ident in group:
+            for other in links[ident]:
+                if other not in seen:
+                    seen.add(other)
+                    group.append(other)
+        members = sorted(((i, moving[i], True) for i in group), key=lambda m: (m[1], str(m[0])))
+        groups.append(Clash("swap", "nothing", members[0][1], members))
+    return sorted(groups, key=lambda c: c.place)
+
+
+def _on_a_ring(waits: dict[Any, list[Any]]) -> dict[Any, list[Any]]:
+    """``waits`` cut down to what is on a ring, or between two.
+
+    Peels off the files nothing waits for, then turns what is left round to peel
+    off those that wait for nothing, and turns it back.
+    """
+    for _direction in range(2):
+        waited: dict[Any, list[Any]] = defaultdict(list)
+        left = dict.fromkeys(waits, 0)
+        for ident, held in waits.items():
+            for other in held:
+                if other in waits:
+                    left[other] += 1
+                    waited[other].append(ident)
+        queue = [ident for ident, count in left.items() if not count]
+        for ident in queue:
+            for other in waits[ident]:
+                if other in left:
+                    left[other] -= 1
+                    if not left[other]:
+                        queue.append(other)
+        gone = set(queue)
+        waits = {
+            ident: [o for o in waited[ident] if o not in gone]
+            for ident in waits
+            if ident not in gone
+        }
+    return waits

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Alert, Badge, Button, Card, Checkbox, Group, Loader, NativeSelect, Pagination, Progress,
   Stack, Table, Text, Title, UnstyledButton,
@@ -90,18 +90,23 @@ const attentionQuery = (attention: Attention | '') => {
 /** The filters another page asked this one to open with. */
 function startingFilters(initial: WorkspaceTarget['filters']): Filters {
   const stage = String(initial.stage ?? '');
+  const kind = String(initial.type ?? '');
+  const from: Filters = Object.hasOwn(TYPE_LABEL, kind)
+    ? { ...UNFILTERED, type: kind as ActionType }
+    : UNFILTERED;
   if (Object.hasOwn(ATTENTION_LABEL, stage)) {
     const attention = stage as Attention;
-    return { ...UNFILTERED, attention, status: ATTENTION_STATUS[attention] };
+    return { ...from, attention, status: ATTENTION_STATUS[attention] };
   }
   if (String(initial.has_conflict) === 'true') {
-    return { ...UNFILTERED, status: 'approved', conflict: 'true' };
+    return { ...from, status: 'approved', conflict: 'true' };
   }
-  return UNFILTERED;
+  return from;
 }
 
 const FACETS = [
   'state', 'release', 'artwork', 'credit', 'artist', 'title', 'genre', 'bpm', 'musical_key', 'comment',
+  'path',
 ];
 
 const facetLabel = (value: string) => {
@@ -168,13 +173,16 @@ export function ProposalsPage({
     queryKey: ['jobs'],
     queryFn: api.jobs,
     refetchInterval: 2000,
-    select: (data) => data.jobs.filter((job) => job.kind === 'policy_simulation'),
+    select: (data) =>
+      data.jobs.filter((job) => ['policy_simulation', 'move_planning'].includes(job.kind)),
   });
-  const running = jobs.data?.find((job) => !isTerminal(job.state));
+  const running = jobs.data?.find(
+    (job) => job.kind === 'policy_simulation' && !isTerminal(job.state),
+  );
   const refresh = () => {
     for (const key of DATA_KEYS) void client.invalidateQueries({ queryKey: [key] });
   };
-  // A simulation starting or finishing changes everything on this page.
+  // A simulation or a move planning starting or finishing changes everything on this page.
   const signature = jobs.data?.map((job) => `${job.job_id}:${job.state}`).join() ?? '';
   useEffect(() => {
     for (const key of DATA_KEYS) void client.invalidateQueries({ queryKey: [key] });
@@ -198,6 +206,8 @@ export function ProposalsPage({
   const data = summary.data;
   const lastRun = latest.data?.simulations[0];
   const simulated = !!data?.last_run;
+  const moves = data?.moves.proposed ?? 0;
+  const approved = data ? data.by_decision.approved + data.moves.approved : 0;
   const busy = start.isPending || running !== undefined;
   const failure = summary.error ?? latest.error ?? start.error ?? cancel.error;
 
@@ -241,10 +251,10 @@ export function ProposalsPage({
         </Alert>
       )}
 
-      {data && data.by_decision.approved > 0 && onOpenBatch && (
+      {approved > 0 && onOpenBatch && (
         <Group gap="xs">
           <Text size="sm">
-            {data.by_decision.approved.toLocaleString()} approved. Next, review and confirm them in
+            {approved.toLocaleString()} approved. Next, review and confirm them in
             a batch.
           </Text>
           <Button size="compact-sm" variant="light" onClick={onOpenBatch}>
@@ -270,7 +280,7 @@ export function ProposalsPage({
         </Card>
       )}
 
-      {data && simulated && (
+      {data && (simulated || moves > 0) && (
         <Review
           summary={data}
           busy={busy}
@@ -329,13 +339,39 @@ function Running({
   );
 }
 
+/** Moves are planned in Naming and listed apart from everything a simulation proposes. */
+function Moves({
+  moves,
+  onShowMoves,
+}: {
+  moves: ProposalSummary['moves'];
+  onShowMoves: () => void;
+}) {
+  if (moves.proposed === 0) {
+    return <Text size="sm">No moves are planned. Plan them in Naming.</Text>;
+  }
+  return (
+    <Group gap="xs">
+      <Text size="sm">
+        Moves are listed separately: {moves.proposed.toLocaleString()} planned,{' '}
+        {moves.approved.toLocaleString()} approved.
+      </Text>
+      <Button size="compact-sm" variant="light" onClick={onShowMoves}>
+        Show moves
+      </Button>
+    </Group>
+  );
+}
+
 function RunSummary({
   summary,
   onShowConflicts,
+  onShowMoves,
   onOpenNaming,
 }: {
   summary: ProposalSummary;
   onShowConflicts: () => void;
+  onShowMoves: () => void;
   onOpenNaming?: () => void;
 }) {
   const run = summary.last_run;
@@ -353,9 +389,7 @@ function RunSummary({
           {summary.files_affected.toLocaleString()} files. {by.approved.toLocaleString()} approved,{' '}
           {by.rejected.toLocaleString()} rejected, {by.undecided.toLocaleString()} undecided.
         </Text>
-        <Text size="sm" c="dimmed">
-          No moves or renames are proposed yet: every file stays where it is.
-        </Text>
+        <Moves moves={summary.moves} onShowMoves={onShowMoves} />
         {onOpenNaming && (
           <Button size="compact-sm" variant="subtle" onClick={onOpenNaming}>
             See how files would be named in Naming
@@ -445,10 +479,14 @@ function Review({
     });
     setPage(1);
   };
-  const showOnly = (attention: Attention) => {
-    change({ ...UNFILTERED, attention });
+  const listTop = useRef<HTMLDivElement>(null);
+  /** For the buttons above the list: they are a screen or more away from what they change. */
+  const show = (next: Partial<Filters>) => {
+    change({ ...UNFILTERED, ...next });
     setGroupBy('');
+    listTop.current?.scrollIntoView?.({ block: 'start' });
   };
+  const showOnly = (attention: Attention) => show({ attention });
   const filtered = JSON.stringify(filters) !== JSON.stringify(UNFILTERED);
 
   const list = useQuery({
@@ -499,6 +537,9 @@ function Review({
   };
 
   const lapsed = summary.needs_revalidation;
+  const lapsedMoves = summary.moves.lapsed;
+  // Any status, so that the list matches the number of planned moves beside the button.
+  const showMoves = () => show({ type: 'move_file', status: 'any' });
   const showLapsed = (
     <Button size="compact-sm" variant="default" onClick={() => showOnly('needs_revalidation')}>
       Show which need revalidation
@@ -569,18 +610,44 @@ function Review({
         </Alert>
       )}
 
-      <RunSummary
-        summary={summary}
-        onOpenNaming={onOpenNaming}
-        onShowConflicts={() => {
-          change({ ...UNFILTERED, conflict: 'true' });
-          setGroupBy('');
-        }}
-      />
+      {lapsedMoves > 0 && (
+        <Alert
+          color="yellow"
+          title={
+            lapsedMoves === 1
+              ? '1 approved move no longer counts'
+              : `${lapsedMoves.toLocaleString()} approved moves no longer count`
+          }
+        >
+          <Stack gap="xs" align="flex-start">
+            <Text size="sm">
+              Something they rest on has changed. Preview and plan again: an approval counts again
+              if the move is the same.
+            </Text>
+            {onOpenNaming && (
+              <Button size="compact-sm" onClick={onOpenNaming}>
+                Go to Naming
+              </Button>
+            )}
+          </Stack>
+        </Alert>
+      )}
 
-      <WhatWouldChange onOpenCatalogue={onOpenCatalogue} />
+      {summary.last_run ? (
+        <>
+          <RunSummary
+            summary={summary}
+            onOpenNaming={onOpenNaming}
+            onShowMoves={showMoves}
+            onShowConflicts={() => show({ conflict: 'true' })}
+          />
+          <WhatWouldChange onOpenCatalogue={onOpenCatalogue} />
+        </>
+      ) : (
+        <Moves moves={summary.moves} onShowMoves={showMoves} />
+      )}
 
-      <Group gap="sm" align="flex-end">
+      <Group gap="sm" align="flex-end" ref={listTop} style={{ scrollMarginTop: 72 }}>
         <NativeSelect
           label="Status"
           value={filters.status}
@@ -591,7 +658,7 @@ function Review({
           label="Kind of change"
           value={filters.type}
           onChange={(e) => change({ type: e.currentTarget.value as ActionType | '' })}
-          data={options(TYPE_LABEL, 'All kinds')}
+          data={options(TYPE_LABEL, 'All except moves')}
         />
         <NativeSelect
           label="Evidence"
@@ -784,7 +851,10 @@ function Review({
               )}
               {list.data.actions.length === 0 && (
                 <Text p="lg" c="dimmed" ta="center" size="sm">
-                  {summary.by_status.proposed === 0 && summary.by_status.stale === 0
+                  {summary.last_run &&
+                  filters.type !== 'move_file' &&
+                  summary.by_status.proposed === 0 &&
+                  summary.by_status.stale === 0
                     ? 'The last simulation found nothing to propose.'
                     : 'No proposals match.'}
                 </Text>
@@ -820,6 +890,7 @@ function Review({
           setOpen(null);
           onSimulate();
         }}
+        onOpenNaming={onOpenNaming}
       />
     </>
   );
@@ -913,8 +984,10 @@ function WhatWouldChange({
 /** Chooses a scope and asks the server for the exact list it covers. */
 function Bulk({ filters, onChanged }: { filters: Filters; onChanged: () => void }) {
   const every = Object.keys(EVIDENCE_LABEL) as EvidenceClass[];
+  // A move has one kind of evidence, and nothing else has it.
   const allowed = every.filter(
     (value) =>
+      (value === 'path_template') === (filters.type === 'move_file') &&
       (filters.evidence === '' || filters.evidence === value) &&
       (filters.confidence === '' || CONFIDENCE_CLASSES[filters.confidence].includes(value)),
   );

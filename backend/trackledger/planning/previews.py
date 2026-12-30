@@ -10,28 +10,38 @@ from itertools import batched
 from typing import TYPE_CHECKING, Any, Final
 from uuid import uuid4
 
-from sqlalchemy import delete, func, insert, select
+from sqlalchemy import delete, func, insert, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
 
-from trackledger.persistence.catalogue import File, FileKind, FileState
+from trackledger.persistence.analysis import (
+    AnalysisRun,
+    DeclinedValue,
+    InheritanceSuggestion,
+    PairDecision,
+    ReviewDecision,
+)
+from trackledger.persistence.catalogue import File, FileKind, FileState, ScanRun
 from trackledger.persistence.planning import (
     Action,
     ActionDecision,
     ActionStatus,
+    ActionType,
     PathPreview,
     PathPreviewClash,
     PathPreviewItem,
     PathStatus,
     PolicyKind,
+    SimulationRun,
     Verdict,
 )
 from trackledger.planning import projection
 from trackledger.planning.canonical import digest
-from trackledger.planning.naming import Template, clashes
+from trackledger.planning.naming import Template, clashes, swaps
 from trackledger.planning.policies import current_policies
 from trackledger.planning.projection import TAG_FIELDS
 
 if TYPE_CHECKING:
+    from datetime import datetime
     from uuid import UUID
 
     from sqlalchemy.orm import Session
@@ -42,10 +52,13 @@ __all__ = [
     "CLASH_MEANING",
     "MAX_TRACKS",
     "PreviewRefusedError",
+    "changed_since",
     "create_preview",
     "latest_preview",
     "prune_path_previews",
     "reserved_places",
+    "scan_changes",
+    "search_condition",
 ]
 
 MAX_TRACKS: Final = 200_000
@@ -60,6 +73,16 @@ CLASH_MEANING: Final = {
         "systems treat them as one folder."
     ),
     "file_and_folder": "A file and a folder would have the same name.",
+    "swap": ("These tracks would take each other's names, so none of them can go first."),
+}
+
+_CHANGES: Final = {
+    "scan": "A scan has changed the library since.",
+    "analysis": "Duplicates have been analysed again since.",
+    "reviews": "You have made decisions about duplicates since.",
+    "approvals": "You have made decisions about proposals since.",
+    "simulation": "A simulation has run since.",
+    "reserved_places": "The quarantine folder or the excluded folders have changed since.",
 }
 
 _REFUSALS: Final = {
@@ -141,7 +164,7 @@ def create_preview(session: Session, library: Library, rules: dict[str, Any]) ->
         staying.append((file_id, path))
         other_files += state != FileState.QUARANTINED.value
 
-    found = clashes(moving.items(), staying)
+    found = clashes(moving.items(), staying) + swaps(moving, current)
     blocked = {ident for clash in found for ident, _, moves in clash.members if moves}
 
     preview_id = uuid4()
@@ -235,6 +258,7 @@ def _what_was_used(session: Session, library_id: UUID, applied: Any) -> dict[str
         .where(
             Action.library_id == library_id,
             Action.status == ActionStatus.PROPOSED.value,
+            Action.type != ActionType.MOVE_FILE.value,
             ActionDecision.revoked_at.is_(None),
             ActionDecision.verdict == Verdict.APPROVED.value,
         )
@@ -245,6 +269,65 @@ def _what_was_used(session: Session, library_id: UUID, applied: Any) -> dict[str
         "files_with_approved_changes": with_changes,
         "approvals_not_counted": (approved or 0) - (counted or 0),
     }
+
+
+def search_condition(search: str) -> Any:
+    """The preview items a path search matches."""
+    return or_(
+        PathPreviewItem.current_path.icontains(search, autoescape=True),
+        PathPreviewItem.projected_path.icontains(search, autoescape=True),
+    )
+
+
+def scan_changes(library_id: UUID, since: datetime) -> tuple[Any, ...]:
+    """A scan that changed the catalogue and has not finished before ``since``."""
+    changed = (
+        ScanRun.files_added + ScanRun.files_updated + ScanRun.files_missing + ScanRun.files_promoted
+    )
+    # A scan with no finish may have been killed: its counts are saved as it goes.
+    unfinished_or_later = or_(ScanRun.finished_at.is_(None), ScanRun.finished_at > since)
+    return ScanRun.library_id == library_id, unfinished_or_later, changed > 0
+
+
+def changed_since(session: Session, library: Library, preview: PathPreview) -> list[dict[str, str]]:
+    """What a preview rests on that has moved since it was taken."""
+    library_id, since = library.id, preview.created_at
+
+    def any_row(*conditions: Any) -> bool:
+        return bool(session.scalar(select(select(1).where(*conditions).exists())))
+
+    changed = {
+        "scan": any_row(*scan_changes(library_id, since)),
+        "analysis": any_row(AnalysisRun.library_id == library_id, AnalysisRun.finished_at > since),
+        "reviews": any_row(
+            ReviewDecision.library_id == library_id,
+            or_(ReviewDecision.decided_at > since, ReviewDecision.revoked_at > since),
+        )
+        or any_row(
+            PairDecision.library_id == library_id,
+            or_(PairDecision.decided_at > since, PairDecision.revoked_at > since),
+        )
+        or any_row(
+            InheritanceSuggestion.library_id == library_id,
+            InheritanceSuggestion.decided_at > since,
+        )
+        or any_row(
+            DeclinedValue.library_id == library_id,
+            or_(DeclinedValue.decided_at > since, DeclinedValue.revoked_at > since),
+        ),
+        # A decision about a move changes no path, so it leaves a preview current.
+        "approvals": any_row(
+            ActionDecision.library_id == library_id,
+            ActionDecision.action_id == Action.id,
+            Action.type != ActionType.MOVE_FILE.value,
+            or_(ActionDecision.decided_at > since, ActionDecision.revoked_at > since),
+        ),
+        "simulation": any_row(
+            SimulationRun.library_id == library_id, SimulationRun.finished_at > since
+        ),
+        "reserved_places": preview.basis["reserved_places"] != reserved_places(library),
+    }
+    return [{"code": code, "message": _CHANGES[code]} for code, now in changed.items() if now]
 
 
 def latest_preview(session: Session, library_id: UUID) -> PathPreview | None:

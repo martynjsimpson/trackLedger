@@ -767,6 +767,8 @@ def _publish(
     unseen = (
         Action.library_id == library_id,
         Action.status == proposed,
+        # Moves are planned from a preview, never by a run (ADR-0052).
+        Action.type != ActionType.MOVE_FILE.value,
         Action.last_run_id.is_distinct_from(run_id),
     )
     replacement = aliased(Action)
@@ -821,7 +823,11 @@ def _publish(
         session.scalar(
             select(func.count())
             .select_from(Action)
-            .where(Action.library_id == library_id, Action.status == proposed)
+            .where(
+                Action.library_id == library_id,
+                Action.status == proposed,
+                Action.type != ActionType.MOVE_FILE.value,
+            )
         )
         or 0
     )

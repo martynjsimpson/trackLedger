@@ -1,7 +1,7 @@
 # Active Release
 
-Version: 0.5.7
-Branch: release/trackledger-0.5.7
+Version: 0.5.8
+Branch: release/trackledger-0.5.8
 Status: ready-for-release
 
 <!--
@@ -60,35 +60,21 @@ Section skeleton for a proposed release:
 
 ## Release goal
 
-Make a "no" last. Once the owner declines a value for a track, no copy may offer that same value again, whatever changes around it. Also correct text that no longer matches the product.
+Let the owner plan where their files should go and approve it. The naming preview becomes proposals that can be reviewed, approved and put in a batch. Nothing is moved.
 
 ## Selected work items
 
-### WORK-076 — Saying no to a tag value covers every copy that offers it
-Source: REQ-046
+### WORK-060 — Plan and approve moves from a path preview
+Source: REQ-008
 Type: feature | Priority: medium | Status: done
-Full criteria in backlog.yml.
-
-### WORK-080 — Correct statements that no longer match the product
-Source: v0.5.6
-Type: docs | Priority: medium | Status: done
-Overview, API notes and README. Full criteria in backlog.yml.
-
-### WORK-043 — Correct ADR-0028's false claim that the catalogue table already scrolls horizontally
-Source: v0.3.11
-Type: docs | Priority: medium | Status: done
-Full criteria in backlog.yml.
-
-### WORK-059 — Correct three small untruths in the development tooling
-Source: v0.4.3
-Type: maintenance | Priority: low | Status: done
 Full criteria in backlog.yml.
 
 ## Decisions
 
-- A decline covers the value from any copy, accepting that a better copy offering the same value later stays hidden. Decided by the owner on 2026-12-29.
-- A decline limits only what copies offer. MusicBrainz matches and typed values are unaffected.
-- Version 0.5.7: the work belongs to the 0.5 milestone.
+- Planning runs as a background job, for an exact stored count, and approves nothing.
+- A file that may be removed is left out of a plan. A move rejected before stays rejected.
+- Moves are counted and listed apart from other proposals.
+- Version 0.5.8: it completes earlier organisation work, and no new roadmap phase starts.
 
 ## Decisions needed
 
@@ -96,21 +82,20 @@ None.
 
 ## Out of scope
 
-- Declining a value for every track at once.
+- Moving any file (0.7), including how a change of capitals only is carried out.
+- Companion files such as cover.jpg, and emptied folders.
 
 ## Required agents
 
-- principal-architect - how a decline is identified and kept; ADR-0028
-- backend-developer - declines, simulation and the API
-- frontend-developer - showing and taking back declines; Overview text
-- devops-engineer - WORK-059
-- product-manager - README
+- principal-architect - design, ADR-0052 amended and ADR-0093 to 0095
+- backend-developer - planning, validity, batches and the API
+- frontend-developer - Naming, Proposals, Batch and Overview
 - test-engineer - tests, and an audit against the criteria
 
 ## Verification bar
 
-- WORK-076: every criterion holds, including after the copy, the kept file or the keeper changes. Declines and approvals made on 0.5.6 survive the upgrade.
-- WORK-080, WORK-043, WORK-059: the text matches the code.
+- WORK-060: every criterion holds, including a clash that appears after planning. A simulation leaves every move alone, and planning leaves every other approval alone.
+- Approvals made on 0.5.7 survive the upgrade.
 - Used in a browser on the container stack; make verify passes and source files are unchanged.
 
 ## Blockers

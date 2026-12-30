@@ -68,11 +68,9 @@ WAITING: Final = "waiting"
 #: Why an approval is not ready, or a frozen operation no longer holds. In
 #: precedence order.
 REASON_MEANING: Final[dict[str, str]] = {
-    APPROVAL_ENDED: (
-        "This approval was withdrawn, or a simulation ended it, after the batch was put together."
-    ),
+    APPROVAL_ENDED: "This approval was withdrawn or ended after the batch was put together.",
     **{code.value: message for code, message in BLOCKED_MEANING.items()},
-    WAITING: "Something is to be taken from this copy first, and that is not settled.",
+    WAITING: "Another change has to go first, and that one is not settled.",
 }
 
 REFUSAL_MEANING: Final[dict[str, str]] = {
@@ -99,11 +97,12 @@ _MANIFEST_FORMAT: Final = 1
 _BATCH: Final = cast("Table", Batch.__table__)
 _BATCH_ACTION: Final = cast("Table", BatchAction.__table__)
 
-#: Edits come before the removals that depend on them; 1 is reserved for moves.
+#: Edits come before the removals that depend on them, and both before moves.
 _PHASE: Final[dict[str, int]] = {
     ActionType.SET_TAG_FIELDS.value: 0,
     ActionType.SET_ARTWORK.value: 0,
-    ActionType.QUARANTINE_FILE.value: 2,
+    ActionType.QUARANTINE_FILE.value: 1,
+    ActionType.MOVE_FILE.value: 2,
 }
 
 
@@ -181,7 +180,7 @@ def standing(session: Session, library_id: UUID) -> list[Standing]:
     """Every approved current proposal in the library."""
     favour_hash_joins(session)
     source = judged(library_id, conflicted_ids(session, library_id))
-    waits = waiting_counts(source)
+    waits = waiting_counts(session, library_id, source)
     rows = session.execute(
         select(
             source.c.action_id,
@@ -265,6 +264,32 @@ def _stored_hash(session: Session, batch: Batch) -> str:
     return _manifest_hash(batch.id, batch.library_id, (tuple(row) for row in rows))
 
 
+def _depths(session: Session, moves: list[UUID]) -> dict[UUID, int]:
+    """How many moves must come before each move, along its longest chain."""
+    after: dict[UUID, list[UUID]] = {}
+    left: Counter[UUID] = Counter()
+    for successor, predecessor in session.execute(
+        select(ActionDependency.successor_id, ActionDependency.predecessor_id).where(
+            is_one_of(ActionDependency.successor_id, moves),
+            is_one_of(ActionDependency.predecessor_id, moves),
+        )
+    ):
+        after.setdefault(predecessor, []).append(successor)
+        left[successor] += 1
+    depth = dict.fromkeys((move for move in moves if not left[move]), 0)
+    queue = list(depth)
+    for ident in queue:
+        for successor in after.get(ident, ()):
+            left[successor] -= 1
+            if not left[successor]:
+                # The last predecessor taken off the queue is the deepest.
+                depth[successor] = depth[ident] + 1
+                queue.append(successor)
+    if len(depth) != len(moves):
+        raise RuntimeError("Some moves wait for each other; nothing was written.")
+    return depth
+
+
 def _operations(session: Session, ids: list[UUID]) -> list[tuple[UUID, dict[str, Any]]]:
     """``(action_id, operation)`` for ``ids``, in the order to be carried out."""
     target, counterpart = File.__table__.alias("target"), File.__table__.alias("counterpart")
@@ -296,7 +321,10 @@ def _operations(session: Session, ids: list[UUID]) -> list[tuple[UUID, dict[str,
         .join(counterpart_revision, counterpart_revision.c.id == Action.counterpart_revision_id)
         .where(is_one_of(Action.id, ids))
     ).all()
-    ordered = sorted(rows, key=lambda r: (_PHASE[r.type], r.target_path, r.facet, r.id))
+    depth = _depths(session, [r.id for r in rows if r.type == ActionType.MOVE_FILE.value])
+    ordered = sorted(
+        rows, key=lambda r: (_PHASE[r.type], depth.get(r.id, 0), r.target_path, r.facet, r.id)
+    )
     return [
         (
             r.id,

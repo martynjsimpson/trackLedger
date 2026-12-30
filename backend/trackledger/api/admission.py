@@ -16,13 +16,20 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
-__all__ = ["LIBRARY_OPERATIONS", "busy_operations", "pending_job", "refuse_if_busy"]
+__all__ = [
+    "LIBRARY_OPERATIONS",
+    "admission_lock",
+    "busy_operations",
+    "pending_job",
+    "refuse_if_busy",
+]
 
 #: Job kinds that reserve a library when they run, and what the owner calls them.
 LIBRARY_OPERATIONS: dict[str, str] = {
     JobKind.LIBRARY_SCAN.value: "A scan",
     JobKind.DUPLICATE_ANALYSIS.value: "An analysis",
     JobKind.POLICY_SIMULATION.value: "A simulation",
+    JobKind.MOVE_PLANNING.value: "Move planning",
 }
 
 
@@ -59,6 +66,17 @@ def busy_operations(session: Session, library_id: UUID) -> frozenset[str]:
     return frozenset(busy)
 
 
+def admission_lock(session: Session, library_id: UUID) -> None:
+    """Serialise requests that queue work on a library, until the transaction ends."""
+    # Advisory because the API role may not lock the library row. Its own key,
+    # so queuing never waits on the keeper writes `lock_review` serialises.
+    session.execute(
+        select(
+            func.pg_advisory_xact_lock(func.hashtextextended(f"library-operation:{library_id}", 0))
+        )
+    )
+
+
 def refuse_if_busy(session: Session, library_id: UUID, kind: str) -> None:
     """Raise 409 unless a job of ``kind`` may be queued for ``library_id`` now.
 
@@ -67,13 +85,7 @@ def refuse_if_busy(session: Session, library_id: UUID, kind: str) -> None:
     an idle library. Read-only on the reservation, which the API may not write
     (ADR-0019).
     """
-    # Advisory because the API role may not lock the library row. Its own key,
-    # so queuing never waits on the keeper writes `lock_review` serialises.
-    session.execute(
-        select(
-            func.pg_advisory_xact_lock(func.hashtextextended(f"library-operation:{library_id}", 0))
-        )
-    )
+    admission_lock(session, library_id)
 
     held = reservations.blocking_operation(session, library_id)
     if held is not None:

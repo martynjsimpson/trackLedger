@@ -545,41 +545,6 @@ items:
   # an omission.
   # -------------------------------------------------------------------------
 
-  - id: WORK-043
-    source_request: null
-    source_release: v0.3.11
-    title: Correct ADR-0028's false claim that the catalogue table already scrolls horizontally
-    type: docs
-    capability: Catalogue
-    status: ready
-    priority: medium
-    confidence: high
-    summary: >-
-      docs/adr/0028 states the catalogue table "already scrolls horizontally there" at 390 pixels
-      and reasons from that premise to the conclusion that growing a badge inside an
-      already-scrolling table is not a new failure. The premise is false: the table has no scroll
-      container and its state badge column cannot be reached at 390 at all, which WORK-042 fixes.
-      The claim sits at line 74 after the ADR rewrite of 2026-12-07, which moved it from line 94
-      and left it unchanged - so the rewrite is not a fix and the correction is still outstanding.
-      To the ADR's credit, the same paragraph tells the implementer to measure rather than take
-      the arithmetic as verification, which is how this was found.
-      Whether to correct the record in place or supersede it is principal-architect's call, not
-      this item's. Runs after WORK-042 so the record states the resolved position rather than
-      predicting it.
-    acceptance:
-      - ADR-0028 no longer asserts that the catalogue table scrolls horizontally at 390 pixels when it did not. The reasoning that rested on that premise is re-stated against what was actually true.
-      - The correction records that the premise was false when written, rather than quietly reading as though it had always said the new thing. An ADR is a record of what was decided, so a silent edit costs more than the error.
-      - Whether this is an in-place correction or a superseding record is decided and the reason stated. If superseded, docs/adr/README.md's index line is updated for both records and states the decision rather than only the title.
-      - No test. This is a document, and CONTRIBUTING.md's "What earns a test" has nothing to assert here.
-      - Per CONTRIBUTING.md's definition of done, documentation matches the code - which here means it matches the code as WORK-042 leaves it.
-    remaining: Whole item; nothing built.
-    dependencies: [WORK-042]
-    suggested_agents: [principal-architect]
-    evidence: >-
-      docs/work/active-release.md 0.3.11 deferred item on the catalogue table scroll container;
-      docs/adr/0028-the-theme-is-a-shared-module-and-overrides-are-bounded.md line 74
-    done_in: []
-
   - id: WORK-045
     source_request: null
     source_release: v0.3.11
@@ -697,31 +662,6 @@ items:
   # Found by 0.4.3
   # -------------------------------------------------------------------------
 
-  - id: WORK-059
-    source_request: null
-    source_release: v0.4.3
-    title: Correct three small untruths in the development tooling
-    type: maintenance
-    capability: Developer tooling
-    status: ready
-    priority: low
-    confidence: high
-    summary: >-
-      The Makefile and compose.dev.yaml both read DEV_DB_PORT, so exporting it moves both databases to
-      one port. The Makefile help for dev-db-stop, dev-db-shell, dev-db-reset and migrate says
-      "development database" but acts on the disposable test one. In .env.example,
-      TRACKLEDGER_MEDIA_CONCURRENCY and TRACKLEDGER_PEAKS_* sit under "Local development only" although
-      they are ordinary settings.
-    acceptance:
-      - Exporting one variable can no longer put the development and test databases on one port.
-      - The help text names the database each target acts on, and the settings sit in the right section.
-      - make verify passes.
-    remaining: Whole item; nothing built.
-    dependencies: []
-    suggested_agents: [devops-engineer]
-    evidence: 0.4.3 release finding
-    done_in: []
-
   # -------------------------------------------------------------------------
   # Split from WORK-014 when 0.4.5 was planned
   # -------------------------------------------------------------------------
@@ -760,32 +700,6 @@ items:
   # 0.5 Metadata (REQ-009), refined once WORK-018 reported. Intended order:
   # 064-066, 067-068, 069-070, 071, 072, 073, 074.
   # -------------------------------------------------------------------------
-
-  - id: WORK-076
-    source_request: REQ-046
-    source_release: null
-    title: Saying no to a tag value covers every copy that offers it
-    type: feature
-    capability: Duplicate review
-    status: ready
-    priority: medium
-    confidence: medium
-    summary: >-
-      Declining a value for a track is remembered for the value, not for the copy it came from, so
-      the same question is not asked again.
-    acceptance:
-      - After a decline, the same value is not suggested or proposed for that track from any other copy, or after the copy it came from changes. This includes artwork.
-      - A different value for the same field is still suggested.
-      - The answer also holds when the kept file's own revision changes, and when another copy becomes the keeper.
-      - The Duplicates page shows what was declined, and the owner can take it back.
-      - Declines made before the upgrade are kept and gain the same reach.
-      - Choosing a MusicBrainz match or typing the value by hand still works; a decline limits only what copies offer.
-      - make verify passes and no music file changes.
-    remaining: Whole item. Within one simulation a declined value is already refused from any copy, while both files are unchanged.
-    dependencies: []
-    suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
-    evidence: backend/trackledger/analysis/inheritance.py, backend/trackledger/planning/evaluate.py; docs/PRD.md DUP-08; ADR-0033
-    done_in: []
 
   # -------------------------------------------------------------------------
   # 0.6 Enrichment (REQ-010), refined at 0.5.5 closeout.
@@ -871,27 +785,3 @@ items:
   # Found by 0.5.6
   # -------------------------------------------------------------------------
 
-  - id: WORK-080
-    source_request: null
-    source_release: v0.5.6
-    title: Correct statements that no longer match the product
-    type: docs
-    capability: Overview
-    status: ready
-    priority: medium
-    confidence: high
-    summary: >-
-      The Overview still says that this release does not look up missing tags, which it has done since
-      0.5.0. The note after answering a copy's suggestion, and the API's own description, still speak of
-      releases 0.3 and 0.1. In the README, the TRACKLEDGER_VERSION examples say 0.2.5 and the 0.3 rows of
-      the roadmap are out of date.
-    acceptance:
-      - The Overview names only what the running release really cannot do.
-      - No text shown to the owner names an old release as the current one.
-      - The README's version examples and roadmap rows match what has shipped, and its rows are in order.
-      - make verify passes.
-    remaining: Whole item; nothing built.
-    dependencies: []
-    suggested_agents: [backend-developer, frontend-developer, product-manager]
-    evidence: 0.5.6 browser check and README review
-    done_in: []

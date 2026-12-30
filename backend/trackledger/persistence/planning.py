@@ -26,6 +26,7 @@ from sqlalchemy import (
     Uuid,
     text,
 )
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
 from trackledger.persistence.base import Base, JsonDict, utcnow_column
@@ -34,6 +35,7 @@ __all__ = [
     "Action",
     "ActionBasis",
     "ActionDependency",
+    "ActionMove",
     "ActionPolicy",
     "ActionStatus",
     "ActionType",
@@ -92,6 +94,8 @@ class ActionType(StrEnum):
     QUARANTINE_FILE = "quarantine_file"
     SET_TAG_FIELDS = "set_tag_fields"
     SET_ARTWORK = "set_artwork"
+    #: Planned from a path preview, never by the simulation (ADR-0052).
+    MOVE_FILE = "move_file"
 
 
 class ActionStatus(StrEnum):
@@ -126,6 +130,8 @@ class EvidenceClass(StrEnum):
     CREDIT_FORMAT = "credit_format"
     #: An artist's name the owner chose (ADR-0078).
     ARTIST_MAPPING = "artist_mapping"
+    #: The owner's saved naming template.
+    PATH_TEMPLATE = "path_template"
 
 
 class Verdict(StrEnum):
@@ -320,6 +326,31 @@ class ActionPolicy(Base):
     policy_id: Mapped[UUID] = mapped_column(
         ForeignKey("policy.id", deferrable=True, initially="DEFERRED"), primary_key=True
     )
+
+
+class ActionMove(Base):
+    """What a move rests on, apart from the proposal itself (ADR-0094)."""
+
+    __tablename__ = "action_move"
+    __table_args__ = (
+        CheckConstraint(
+            "cardinality(folders) = cardinality(folder_keys)", name="folders_match_keys"
+        ),
+        {"comment": "What a move rests on. Rewritten when the same move is planned again."},
+    )
+
+    action_id: Mapped[UUID] = mapped_column(
+        ForeignKey("action.id", ondelete="CASCADE"), primary_key=True
+    )
+    #: When the preview it was planned from was taken.
+    based_at: Mapped[datetime] = mapped_column(nullable=False)
+    #: The new path as ``normalise_path`` gives it, and every folder above it.
+    place_key: Mapped[str] = mapped_column(String(4096), nullable=False)
+    folder_keys: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False)
+    #: The same folders as spelled.
+    folders: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False)
+    #: The library's reserved places at planning.
+    reserved: Mapped[dict[str, Any]] = mapped_column(JsonDict, nullable=False)
 
 
 class ActionDependency(Base):

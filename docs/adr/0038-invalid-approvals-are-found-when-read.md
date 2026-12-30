@@ -1,6 +1,6 @@
 # 0038. An approval's validity is judged when read, and simulating again is the revalidation
 
-**Status:** Accepted
+**Status:** Accepted — extended by [0093](0093-what-is-in-a-moves-way-is-worked-out-when-read.md)
 **Date:** 2026-12-27
 **Deviates from specification:** No — extends [ADR-0033](0033-owner-decisions-are-a-log-beside-the-proposal.md);
 PLAN-06

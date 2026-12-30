@@ -101,6 +101,8 @@ EXPECTED_TABLES = {
     # 0.5.4: one name for each artist (ADR-0076, ADR-0077).
     "track_artist",
     "artist_mapping",
+    # 0.5.8: what a planned move rests on (ADR-0094).
+    "action_move",
 }
 
 
@@ -145,7 +147,8 @@ class TestReleaseScope:
     def test_defines_only_the_expected_job_kinds(self) -> None:
         """0.2 adds library_scan, 0.3 duplicate_analysis. Beyond these is later work.
 
-        0.5 adds metadata_lookup. No ``execute_batch``: that is 0.7, and a job
+        0.5 adds metadata_lookup, and 0.5.8 move_planning, which writes proposals only.
+        No ``execute_batch``: that is 0.7, and a job
         kind is the most visible way it would arrive early.
         """
         assert {kind.value for kind in JobKind} == {
@@ -155,6 +158,7 @@ class TestReleaseScope:
             "duplicate_analysis",
             "policy_simulation",
             "metadata_lookup",
+            "move_planning",
         }
 
     def test_no_column_references_music_file_mutation(self) -> None:

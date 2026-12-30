@@ -37,7 +37,8 @@ export function NamingPage(props: Props) {
         </Text>
       </Stack>
       <Alert color="blue">
-        This is a preview. TrackLedger has not renamed or moved anything, and cannot do so yet.
+        TrackLedger has not renamed or moved anything, and cannot do so yet. You can plan moves here
+        and approve them in Proposals.
       </Alert>
       {saved.isPending && <Loader size="sm" aria-label="Loading the template" />}
       {saved.error && (
@@ -298,6 +299,7 @@ function Workbench({ saved, draft, onDraft, onOpenProposals, onOpenDuplicates, o
         {latest.data && (
           <NamingPreview
             preview={latest.data}
+            savedVersion={saved.version}
             earlierPattern={!sameTemplate(latest.data.template, template)}
             onPreviewAgain={preview}
             cannotPreview={notReady}

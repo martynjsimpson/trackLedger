@@ -2134,7 +2134,9 @@ def _counting_approvals(session: Session, library_id: uuid.UUID) -> list[uuid.UU
         return []
     source = projection.judged(library_id, conflicted_ids(session, library_id), approved)
     applying = projection.applies(source, projection.View.APPROVED)
-    return list(session.scalars(select(source.c.action_id).where(applying)))
+    # A move changes a path, which no tag problem is about.
+    tags_only = source.c.type != ActionType.MOVE_FILE.value
+    return list(session.scalars(select(source.c.action_id).where(applying, tags_only)))
 
 
 def _once_approved(approvals: list[uuid.UUID], query: Any) -> tuple[Any, Any]:
