@@ -168,7 +168,7 @@ The PostgreSQL directory needs no `chown`: the database image manages its own ow
 | -------------------- | ----------------------------------------------- |
 | Name                 | `trackledger`                                   |
 | Repository URL       | `https://github.com/martynjsimpson/trackLedger` |
-| Repository reference | `refs/tags/v0.6.2`                              |
+| Repository reference | `refs/tags/v0.6.3`                              |
 | Compose path         | `docker-compose.yml`                            |
 | Automatic updates    | **Disabled**                                    |
 
@@ -180,7 +180,7 @@ In the stack's **Environment variables** section. Copy-and-paste-ready — adjus
 
 ```
 GHCR_OWNER=martynjsimpson
-TRACKLEDGER_VERSION=0.6.2
+TRACKLEDGER_VERSION=0.6.3
 BIND_ADDRESS=192.168.1.10
 WEB_PORT=8080
 MUSIC_PATH=/volume1/music
@@ -203,7 +203,7 @@ PGID=100
 | `TRACKLEDGER_OWNER_PASSWORD`            | Your login password. Over plain HTTP, also see the upgrade notes                |
 | `PUID` / `PGID`                         | The values from `id -u` and `id -g` in step 1                                   |
 
-`TRACKLEDGER_VERSION` must match the Git tag without the `v`. Tag `v0.6.2` → `TRACKLEDGER_VERSION=0.6.2`.
+`TRACKLEDGER_VERSION` must match the Git tag without the `v`. Tag `v0.6.3` → `TRACKLEDGER_VERSION=0.6.3`.
 
 Then **Deploy the stack**.
 
@@ -244,7 +244,7 @@ Every setting comes from the environment, so one image serves development, CI an
 | Variable                     | Purpose                                                                     | Example                                |
 | ---------------------------- | --------------------------------------------------------------------------- | -------------------------------------- |
 | `GHCR_OWNER`                 | Registry namespace holding the published images                             | `martynjsimpson`                       |
-| `TRACKLEDGER_VERSION`        | Image tag to deploy, without the leading `v`                                | `0.6.2`                                |
+| `TRACKLEDGER_VERSION`        | Image tag to deploy, without the leading `v`                                | `0.6.3`                                |
 | `BIND_ADDRESS`               | Host address the web interface binds to. No default, deliberately           | `192.168.1.10`                         |
 | `MUSIC_PATH`                 | Absolute host path to your music. **Mounted read-only**                     | `/volume1/music`                       |
 | `DB_DATA_PATH`               | Absolute host path for PostgreSQL data                                      | `/volume1/docker/trackledger/postgres` |
@@ -464,8 +464,8 @@ changes a file: carrying a batch out arrives in 0.7.
 
 ### Looking tracks up
 
-**Metadata** asks [MusicBrainz](https://musicbrainz.org) about your tracks. It is off until you turn it on, and
-the page says exactly what is sent: artist, title and approximate duration, or an identifier already in the
+**Metadata** asks [MusicBrainz](https://musicbrainz.org) about your tracks. It is off until you turn it on in
+**Settings**, which says exactly what is sent: artist, title and approximate duration, or an identifier already in the
 file. Never audio, file names or folders. [`docs/PROVIDERS.md`](docs/PROVIDERS.md) has the terms.
 
 MusicBrainz allows one question a second, so 20,000 different tracks take about six hours. A lookup carries on
@@ -499,21 +499,21 @@ two **different** keys, both from acoustid.org once you have signed in:
 3. In the Portainer stack environment, set `TRACKLEDGER_ACOUSTID_APP_KEY` to the application key and
    `TRACKLEDGER_ACOUSTID_USER_KEY` to the user key.
 4. Redeploy the stack.
-5. Turn AcoustID on from the **Metadata** page.
+5. Turn AcoustID on in **Settings**.
 
 Run the duplicate analysis first: the fingerprints it stores are what is sent, so a track it has not analysed
 cannot be identified by sound. Each request carries a fingerprint of the sound, the track's length and your two
 keys, never audio, tags, file names or folders. Lookups are tied to your AcoustID account.
 [`docs/PROVIDERS.md`](docs/PROVIDERS.md#acoustid) has the details.
 
-If AcoustID refuses a key, the **Metadata** page shows a red notice saying what it refused and when, and the
+If AcoustID refuses a key, **Settings** and the **Metadata** page show a red notice saying what it refused and when, and the
 affected tracks say they were not identified by sound. Check the setting, redeploy, then look the tracks up
 again. MusicBrainz lookups still work, and so does everything else: nothing depends on AcoustID.
 
 ### Front covers
 
 TrackLedger can ask the [Cover Art Archive](https://coverartarchive.org/) for the front cover of a release you have
-chosen. Turn it on from the **Metadata** page; it needs no key. It is asked only for that exact release, never
+chosen. Turn it on in **Settings**; it needs no key. It is asked only for that exact release, never
 another edition, and only the release's MusicBrainz ID is sent. A track with no chosen release gets no cover, so
 choose its album first.
 
@@ -531,7 +531,7 @@ values such as "Track 01", damaged text, impossible numbers, values that disagre
 and names spelled several ways. An unusual value alone is not a problem.
 
 It proposes featured artists as `(feat. Name)` in the title, then the version in parentheses. Anything unclear is
-listed instead. You can turn this off on the same tab. These proposals count towards
+listed instead. You can turn this off in **Settings**, under Credit tidying. These proposals count towards
 `TRACKLEDGER_SIMULATION_MAX_PROPOSALS`.
 
 ### One name for each artist
@@ -650,7 +650,7 @@ responses.
 3. Tag and push:
 
 ```bash
-git tag v0.6.2 && git push origin v0.6.2
+git tag v0.6.3 && git push origin v0.6.3
 ```
 
 The release workflow then runs, in this order:
@@ -749,8 +749,8 @@ automatically** — that is deliberate.
 1. Read the release notes for anything about migrations or breaking changes.
 2. **Back up the database** (see below). Migrations are forward-only.
 3. In Portainer, edit the stack:
-   - Change the **Repository reference** to the new tag, e.g. `refs/tags/v0.6.2`.
-   - Change `TRACKLEDGER_VERSION` to match, e.g. `0.6.2`.
+   - Change the **Repository reference** to the new tag, e.g. `refs/tags/v0.6.3`.
+   - Change `TRACKLEDGER_VERSION` to match, e.g. `0.6.3`.
    - Both must change together. The status page warns if the images end up mismatched.
 4. Tick **Re-pull image** and redeploy.
 5. Verify the status page is green and the version shown is the one you deployed.
@@ -923,7 +923,7 @@ definition of done. Security issues: [`SECURITY.md`](SECURITY.md).
 
 From release 0.3 the **backend image contains programs TrackLedger runs as separate processes**:
 FFmpeg (Debian's build, effectively GPL-3.0-or-later) for decoding audio, Chromaprint (Expat/MIT) for acoustic
-fingerprinting and, from release 0.6.2, keyfinder-cli 1.2.0 with libKeyFinder 2.2.6 (GPL-3.0-or-later) for musical
+fingerprinting and, from release 0.6.1, keyfinder-cli 1.2.0 with libKeyFinder 2.2.6 (GPL-3.0-or-later) for musical
 key. TrackLedger does not link against any of them — it passes arguments and data and reads their output — so its own code remains Apache-2.0 and the image is an aggregate of independent
 programs. `NOTICE` records the exact versions, their terms and where their source is obtained, and each
 release carries an SBOM listing every installed package. keyfinder-cli and libKeyFinder are compiled by us from

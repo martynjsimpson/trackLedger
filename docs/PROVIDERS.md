@@ -10,7 +10,7 @@ Terms last checked: MusicBrainz 2026-12-28, AcoustID 2026-12-29, Cover Art Archi
 An open music encyclopaedia run by the MetaBrainz Foundation. TrackLedger asks it which
 recording a track is, and which album that recording came from.
 
-**Off until you turn it on.** Nothing is sent until you turn MusicBrainz on from the Metadata page. You can turn it
+**Off until you turn it on.** Nothing is sent until you turn MusicBrainz on in Settings and start a lookup. You can turn it
 off again there; the next request is not made. What was already found is kept.
 
 ### What is sent
@@ -68,7 +68,7 @@ No account or key is needed.
 A free service that recognises a recording by how it sounds. TrackLedger uses it for tracks whose tags are too poor to
 search with. It answers with MusicBrainz recording IDs only; everything shown about them comes from MusicBrainz.
 
-**Not set up until you add two keys, and then off until you turn it on.** It has its own switch on the Metadata page.
+**Not set up until you add two keys, and then off until you turn it on.** It has its own switch in Settings.
 TrackLedger ships no key. AcoustID is used only while MusicBrainz is on too.
 
 ### Keys
@@ -124,7 +124,7 @@ with AcoustID.
 A collection of album covers run by MusicBrainz and the Internet Archive. TrackLedger asks it for the front cover of a
 release you have settled.
 
-**Off until you turn it on.** It has its own switch on the Metadata page. Turning it off stops the next request; covers
+**Off until you turn it on.** It has its own switch in Settings. Turning it off stops the next request; covers
 already found are kept.
 
 ### What is sent
