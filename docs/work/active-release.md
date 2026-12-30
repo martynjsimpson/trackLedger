@@ -60,7 +60,7 @@ Section skeleton for a proposed release:
 
 ## Release goal
 
-Point out signs of poor audio: files that may be clipped, and lossless files that may have been made from a lossy one. Signs to check, never a score.
+Point out signs of poor audio: files that may be clipped, and where the high sound of a lossless file stops. Signs to check, never a score.
 
 ## Selected work items
 
@@ -71,7 +71,7 @@ Full criteria in backlog.yml.
 
 ## Decisions
 
-- A lossy source needs two signs together. Anything less is "could not tell".
+- No file is said to come from a lossy source. The audit showed the planned sign accused genuine mixes, and no other rule tried was safe. WORK-078's criteria were narrowed to match, and REQ-049 holds the question.
 - Nothing that recommends, chooses or proposes reads these.
 - They use the 0.6.1 job, table and page.
 
@@ -83,6 +83,7 @@ None.
 
 - Any score, ranking or comparison of bitrates.
 - Sorting or filtering by bandwidth.
+- Saying that a file was made from an MP3 or AAC (REQ-049).
 
 ## Required agents
 

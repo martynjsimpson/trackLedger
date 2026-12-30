@@ -562,10 +562,10 @@ ask, and shows three things with the measurement behind each:
 
 - **Bandwidth:** the highest sound found in the file.
 - **Clipping:** peaks that look cut off.
-- **Signs of a lossy source,** for lossless files only: signs that a FLAC, say, was made from an MP3.
+- **Where the high sound stops,** for lossless files only.
 
-These are signs to check, not facts. "Nothing found" does not prove that a file is genuine, because many converted
-files show no sign. They never change which copy TrackLedger suggests, and there is no quality score.
+These are signs to check, not facts. An early stop can mean that a FLAC was made from an MP3, but some genuine
+recordings and mixes look the same, so TrackLedger does not claim it. They never change which copy TrackLedger suggests, and there is no quality score.
 
 ### Many tracks at once
 

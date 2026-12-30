@@ -5,7 +5,7 @@
 **Deviates from specification:** No — AUD-02. Extends
 [ADR-0104](0104-every-measurement-of-the-audio-is-one-kind-of-record-kept-for-the-audio.md)
 
-**Decision:** Bandwidth, clipping and signs of a lossy source are three separate readings, each shown with its
+**Decision:** Bandwidth, clipping and where the high sound stops are three separate readings, each shown with its
 measurement, method and version. Nothing combines them, and no rule, keeper recommendation, proposal or bulk action
 reads them.
 A person can still filter the catalogue by a sign and act on the files they see; that is their choice, not ours.

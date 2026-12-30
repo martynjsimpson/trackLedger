@@ -652,11 +652,12 @@ items:
     priority: medium
     confidence: medium
     summary: >-
-      Measures how much of the frequency range a file really uses, whether it clips, and whether a
-      lossless file looks as if it was made from a lossy one. Hints for a person, never a verdict.
+      Measures how much of the frequency range a file really uses, whether it clips, and where the high
+      sound of a lossless file stops. Hints for a person, never a verdict.
     acceptance:
-      - Each analysed file can show its bandwidth, its clipping, and a suspected-transcode hint for lossless files, each with the measurement behind it, the method and its version.
+      - Each analysed file can show its bandwidth, its clipping, and for lossless files where the high sound stops, each with the measurement behind it, the method and its version.
       - Every hint is worded as a sign to check, not a fact. There is no combined score and no comparison of bitrate between codecs.
+      - No file is said to come from a lossy source. Narrowed during 0.6.2, because no rule tried kept from accusing genuine files. REQ-049 holds the rest.
       - Quiet, short, mono, old or naturally dull recordings are not called suspect on bandwidth alone. When the evidence does not settle it, the answer is unknown.
       - Not analysed, unavailable, failed and nothing found are shown as four different things, with coverage, on the Overview and in the catalogue filter.
       - The hints do not change which copy is recommended as the keeper. They are shown beside the copies in duplicate review.
