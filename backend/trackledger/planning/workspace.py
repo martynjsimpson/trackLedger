@@ -96,6 +96,80 @@ def _analyse(reason: str, count: int | None = None) -> NextStep:
     return NextStep("analyse", "Check for duplicates", reason, count, Target("duplicates"))
 
 
+def _replan_moves(facts: Facts) -> NextStep | None:
+    if count := facts.moves_lapsed:
+        return NextStep(
+            "replan_moves",
+            _n(count, "Plan {n} move again", "Plan {n} moves again"),
+            _n(
+                count,
+                "Something it rests on has changed.",
+                "Something they rest on has changed.",
+            ),
+            count,
+            Target("naming"),
+        )
+    return None
+
+
+def _approve_moves(facts: Facts) -> NextStep | None:
+    if count := facts.moves_ready:
+        return NextStep(
+            "approve_moves",
+            _n(count, "Review {n} planned move", "Review {n} planned moves"),
+            _n(count, "Nothing stands in its way.", "Nothing stands in their way."),
+            count,
+            Target("proposals", {"stage": Stage.READY_TO_APPROVE.value, "type": "move_file"}),
+        )
+    return None
+
+
+def _batch(facts: Facts) -> NextStep | None:
+    """Put a batch together, or deal with the one that is open."""
+    if (count := facts.approved_ready + facts.moves_approved_ready) and facts.open_batch is None:
+        return NextStep(
+            "batch",
+            _n(
+                count,
+                "Put together a batch of {n} approved change",
+                "Put together a batch of {n} approved changes",
+            ),
+            _n(
+                count,
+                "It is approved, and nothing is holding it up.",
+                "They are approved, and nothing is holding them up.",
+            ),
+            count,
+            Target("batch"),
+        )
+    size = facts.batch_operations
+    if facts.open_batch == "draft":
+        return NextStep(
+            "confirm_batch",
+            "Review your draft batch",
+            _n(
+                size,
+                "You put together a batch of {n} change and have not confirmed it.",
+                "You put together a batch of {n} changes and have not confirmed it.",
+            ),
+            size,
+            Target("batch"),
+        )
+    if facts.open_batch == "confirmed":
+        return NextStep(
+            "nothing",
+            "Nothing more to do for now",
+            _n(
+                size,
+                "Your batch of {n} change is confirmed.",
+                "Your batch of {n} changes is confirmed.",
+            )
+            + " TrackLedger cannot carry out changes yet.",
+            size,
+        )
+    return None
+
+
 def next_step(facts: Facts) -> NextStep:
     for kind, name in (
         ("scan", "scan"),
@@ -148,6 +222,11 @@ def next_step(facts: Facts) -> NextStep:
         return NextStep("simulate", title, reason, count, Target("proposals"))
 
     if not facts.simulated:
+        # Moves come from a preview, so there can be some before any simulation.
+        if facts.moves_lapsed or facts.moves_ready or facts.moves_approved_ready:
+            step = _replan_moves(facts) or _approve_moves(facts) or _batch(facts)
+            if step is not None:
+                return step
         return simulate(
             "Run a simulation",
             "The library has been checked, but no changes have been proposed yet. "
@@ -243,67 +322,8 @@ def next_step(facts: Facts) -> NextStep:
             ),
             count,
         )
-    if count := facts.moves_lapsed:
-        return NextStep(
-            "replan_moves",
-            _n(count, "Plan {n} move again", "Plan {n} moves again"),
-            _n(
-                count,
-                "Something it rests on has changed.",
-                "Something they rest on has changed.",
-            ),
-            count,
-            Target("naming"),
-        )
-    if count := facts.moves_ready:
-        return NextStep(
-            "approve_moves",
-            _n(count, "Review {n} planned move", "Review {n} planned moves"),
-            _n(count, "Nothing stands in its way.", "Nothing stands in their way."),
-            count,
-            Target("proposals", {"stage": Stage.READY_TO_APPROVE.value, "type": "move_file"}),
-        )
-    if (count := facts.approved_ready + facts.moves_approved_ready) and facts.open_batch is None:
-        return NextStep(
-            "batch",
-            _n(
-                count,
-                "Put together a batch of {n} approved change",
-                "Put together a batch of {n} approved changes",
-            ),
-            _n(
-                count,
-                "It is approved, and nothing is holding it up.",
-                "They are approved, and nothing is holding them up.",
-            ),
-            count,
-            Target("batch"),
-        )
-    size = facts.batch_operations
-    if facts.open_batch == "draft":
-        return NextStep(
-            "confirm_batch",
-            "Review your draft batch",
-            _n(
-                size,
-                "You put together a batch of {n} change and have not confirmed it.",
-                "You put together a batch of {n} changes and have not confirmed it.",
-            ),
-            size,
-            Target("batch"),
-        )
-    if facts.open_batch == "confirmed":
-        return NextStep(
-            "nothing",
-            "Nothing more to do for now",
-            _n(
-                size,
-                "Your batch of {n} change is confirmed.",
-                "Your batch of {n} changes is confirmed.",
-            )
-            + " TrackLedger cannot carry out changes yet.",
-            size,
-        )
+    if step := _replan_moves(facts) or _approve_moves(facts) or _batch(facts):
+        return step
     return NextStep(
         "nothing",
         "Nothing more to do for now",

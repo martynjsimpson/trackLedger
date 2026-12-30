@@ -432,7 +432,10 @@ class TestPlanning:
         assert {p for p, s in states.items() if s == "clash"} == {f"{n}.mp3" for n in "abcdew"}
         assert [g["member_count"] for g in kinds["clashes"]] == [2, 3]
         left = {f["current_path"]: f["code"] for f in found["left"]["files"]}
-        assert left == dict.fromkeys((f"{n}.mp3" for n in "abcdew"), "clash")
+        # Each says what kind of clash the preview found: b and w both want a's name.
+        assert left == dict.fromkeys((f"{n}.mp3" for n in "acde"), "swap") | dict.fromkeys(
+            ("b.mp3", "w.mp3"), "same_destination"
+        )
         assert found["moves"] == 1
 
     def test_behind_after_anything_it_rests_on_changes_but_not_after_approving_a_move(
@@ -636,6 +639,230 @@ class TestPlanning:
         assert k.standing()["abba/1.mp3"] == (None, "approved")
         k.decide("abba/2.mp3", "rejected")
         assert k.standing()["abba/1.mp3"] == ("destination_taken", "approved")
+
+
+class TestWhatThePlanReadsBesideThePreview:
+    def test_a_file_that_may_be_removed_is_left_where_it_is(self, k: Moves) -> None:
+        keeper = k.add("in/keeper.mp3", artist="A", title="Kept", album="L")
+        copy = k.add("in/copy.mp3", artist="A", title="Copy")
+        k.catalogue.group(keeper, copy)
+        k.catalogue.run()
+        k.save()
+        k.preview()
+
+        found = k.check()
+        k.plan()
+
+        assert [(f["current_path"], f["code"]) for f in found["left"]["files"]] == [
+            ("in/copy.mp3", "may_be_removed")
+        ]
+        assert list(k.rows()) == ["in/keeper.mp3"]
+
+    def test_a_filtered_plan_waits_for_a_planned_move_outside_the_filter(self, k: Moves) -> None:
+        k.add("1.mp3", title="2")
+        k.add("2.mp3", title="3")
+        k.save()
+        k.preview()
+        k.plan("3")
+
+        k.plan("1.mp3")
+        k.approve("1.mp3", "2.mp3")
+
+        assert k.operations() == [("move_file", "2.mp3", []), ("move_file", "1.mp3", [1])]
+
+    def test_the_job_refuses_a_preview_that_fell_behind_while_it_was_queued(self, k: Moves) -> None:
+        k.add("a.mp3", title="one")
+        k.save()
+        k.preview()
+        queued = k.request("", 1, 0).json()
+        k.save(BY_TITLE | {"track_digits": 3})
+
+        job = k.run_job(queued["job_id"])
+
+        refusal = moves.REFUSAL_MEANING["template_not_saved"]
+        assert (job["state"], job["error"]) == ("failed", refusal)
+        assert k.moves_written() == 0
+
+
+def respelled(k: Moves, *names: str) -> None:
+    """Files in ``music/``, planned into ``Music/``."""
+    for name in names:
+        k.add(f"music/{name}.mp3", artist="Music", title=f"{name}2")
+    k.save(custom("{artist}", "{title}"))
+    k.preview()
+    k.plan()
+
+
+class TestAFolderBeingRespelled:
+    def test_one_approved_alone_waits_for_the_rest_of_the_folder(self, k: Moves) -> None:
+        respelled(k, "a", "b", "c")
+        k.approve("music/a.mp3")
+
+        row = k.rows()["music/a.mp3"]
+        detail = get(k.client, f"/actions/{row['id']}")
+        ready = get(k.client, "/batches/readiness")
+
+        assert (row["blocked"], row["waiting_count"], detail["waiting_count"]) == (None, 2, 2)
+        assert [(p["target_path"], p["reason"], p["applies"]) for p in detail["predecessors"]] == [
+            ("music/b.mp3", "same_folder_spelling", False),
+            ("music/c.mp3", "same_folder_spelling", False),
+        ]
+        assert (ready["ready"]["operations"], ready["left_out"]["total"]) == (0, 1)
+        assert list(k.rows(stage="held_up")) == ["music/a.mp3"]
+        assert list(k.rows(waiting=True)) == ["music/a.mp3"]
+        assert k.client.post(f"{API}/batches").status_code == 409
+
+    def test_a_folder_approved_in_full_waits_for_nothing(self, k: Moves) -> None:
+        respelled(k, "a", "b", "c")
+
+        # One at a time and then in bulk: neither is refused for the others.
+        k.approve("music/a.mp3")
+        bulk = k.bulk()
+        post(
+            k.client,
+            f"/actions/decisions/previews/{bulk['id']}/confirm",
+            {"expected_count": bulk["eligible"]},
+        )
+
+        assert bulk["eligible"] == 2
+        assert [row["waiting_count"] for row in k.rows().values()] == [0, 0, 0]
+        assert list(k.rows(stage="approved_ready")) == [f"music/{n}.mp3" for n in "abc"]
+        assert [op[2] for op in k.operations()] == [[], [], []]
+
+    def test_an_open_batch_notices_a_folder_mate_losing_its_approval(self, k: Moves) -> None:
+        respelled(k, "a", "b")
+        k.approve("music/a.mp3", "music/b.mp3")
+        batch = assemble(k.client)
+
+        k.revoke(k.rows()["music/b.mp3"]["id"])
+        confirmed = confirm(k.client, batch)
+
+        assert (confirmed.status_code, confirmed.json()["code"]) == (409, "batch_changed")
+        changes = confirmed.json()["changes"]["items"]
+        assert {(c["target_path"], c["code"]) for c in changes} >= {
+            ("music/a.mp3", "waiting"),
+            ("music/b.mp3", "approval_ended"),
+        }
+
+    def test_a_copy_in_the_old_folder_that_is_being_removed_counts_as_leaving(
+        self, k: Moves
+    ) -> None:
+        keeper = k.add("in/T.mp3", artist="Music", title="T", album="L")
+        duplicate = k.add("music/T.mp3", artist="Music", title="T")
+        k.catalogue.group(keeper, duplicate)
+        k.catalogue.run()
+        removal = f"/actions/{k.catalogue.current()['state']}/decision"
+        post(k.client, removal, {"verdict": "approved"})
+        k.save(custom("{artist}", "{title}"))
+        k.preview()
+        k.plan()
+        k.approve("in/T.mp3")
+        assert k.rows()["in/T.mp3"]["waiting_count"] == 0
+
+        post(k.client, removal + "/revoke")
+
+        assert k.rows()["in/T.mp3"]["waiting_count"] == 1
+
+
+def test_a_waiting_predecessor_does_not_apply(k: Moves) -> None:
+    planned(k, **{"1": "2", "2": "3", "3": "4"})
+    k.approve("1.mp3", "2.mp3")
+
+    detail = get(k.client, f"/actions/{k.rows()['1.mp3']['id']}")
+
+    assert detail["waiting_count"] == 1
+    assert [(p["target_path"], p["applies"]) for p in detail["predecessors"]] == [("2.mp3", False)]
+
+
+@pytest.mark.parametrize("changed", ["template", "reserved_places"])
+def test_a_setting_saved_while_planning_runs_shows_on_the_moves(
+    k: Moves, monkeypatch: pytest.MonkeyPatch, changed: str
+) -> None:
+    k.add("a.mp3", title="one", artist="X")
+    k.save()
+    k.preview()
+    queued = k.request("", 1, 0).json()
+    work_out = moves.work_out
+
+    def racing(*args: Any) -> Any:
+        found = work_out(*args)
+        if changed == "template":
+            k.save(custom("{artist}", "{title}"))
+        else:
+            with k.catalogue.factory.begin() as session:
+                session.execute(update(Library).values(exclusions=["elsewhere"]))
+        return found
+
+    monkeypatch.setattr(moves, "work_out", racing)
+
+    assert k.run_job(queued["job_id"])["state"] == "succeeded"
+
+    code = "template_changed" if changed == "template" else "places_changed"
+    assert k.standing()["a.mp3"] == (code, None)
+
+
+@pytest.mark.parametrize("gone", [True, False], ids=["file_missing", "already_at_its_name"])
+def test_planning_can_end_moves_when_there_is_nothing_to_plan(k: Moves, gone: bool) -> None:
+    file, revision = k.add("a.mp3", title="one")
+    k.add("z.mp3", title="z")
+    k.save()
+    k.preview()
+    k.plan()
+    k.approve("a.mp3")
+    with k.catalogue.factory.begin() as session:
+        if gone:
+            session.execute(update(File).where(File.id == file).values(state="missing"))
+    if not gone:
+        k.catalogue.retag(revision, title="a")
+        k.save(BY_TITLE | {"track_digits": 3})
+    k.preview()
+
+    found = k.check()
+    detail = k.plan()
+
+    assert (found["moves"], found["will_end"], found["problems"]) == (0, 1, [])
+    assert (detail["planned"], detail["ended"], detail["approvals_ended"]) == (0, 1, 1)
+    assert k.rows() == {}
+
+
+def test_a_move_held_by_a_possible_removal_is_not_offered_for_planning_again(
+    k: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    told: list[Facts] = []
+
+    def note(facts: Facts) -> Any:
+        told.append(facts)
+        return next_step(facts)
+
+    monkeypatch.setattr(workspace_routes, "next_step", note)
+    keeper = k.add("in/keeper.mp3", artist="A", title="Kept", album="L")
+    copy = k.add("in/copy.mp3", artist="A", title="Copy")
+    k.save()
+    k.preview()
+    k.plan()
+
+    k.catalogue.group(keeper, copy)
+    k.catalogue.run()
+    get(k.client, "/workspace")
+
+    assert k.standing()["in/copy.mp3"] == ("may_be_removed", None)
+    assert told[-1].moves_lapsed == 0
+
+
+@pytest.mark.parametrize(
+    ("moves_facts", "key"),
+    [
+        ({"moves_ready": 1}, "approve_moves"),
+        ({"moves_approved_ready": 1}, "batch"),
+        ({"moves_lapsed": 1}, "replan_moves"),
+        ({"moves_approved_ready": 1, "open_batch": "draft"}, "confirm_batch"),
+        ({}, "simulate"),
+    ],
+)
+def test_moves_are_offered_before_a_first_simulation(moves_facts: dict[str, Any], key: str) -> None:
+    facts = Facts(scan_completed=True, eligible_files=1, analysed=True, **moves_facts)
+
+    assert next_step(facts).key == key
 
 
 class TestCountedApart:

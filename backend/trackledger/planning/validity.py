@@ -22,6 +22,8 @@ from sqlalchemy import (
     Text,
     Uuid,
     and_,
+    any_,
+    bindparam,
     case,
     cast,
     exists,
@@ -488,7 +490,7 @@ def _renamed_since(library_id: UUID, scope: list[Any]) -> Any:
     return select(changed.c.action_id).distinct().cte()
 
 
-def _not_rejected(action_id: Any) -> Any:
+def not_rejected(action_id: Any) -> Any:
     return ~exists().where(
         ActionDecision.action_id == action_id,
         ActionDecision.revoked_at.is_(None),
@@ -528,7 +530,7 @@ def _moves(library_id: UUID, scope: list[Any]) -> Any:
             Action.library_id == library_id,
             Action.type == move,
             Action.status == proposed,
-            _not_rejected(Action.id),
+            not_rejected(Action.id),
             any_move,
         )
         .cte()
@@ -541,7 +543,7 @@ def _moves(library_id: UUID, scope: list[Any]) -> Any:
             Action.library_id == library_id,
             Action.type.in_((move, removal)),
             Action.status == proposed,
-            _not_rejected(Action.id),
+            not_rejected(Action.id),
             any_move,
         )
         .cte()
@@ -738,6 +740,15 @@ def reserved_now(library_id: UUID) -> Any:
     )
 
 
+def in_scope(column: Any, action_ids: Any) -> Any:
+    """``column`` among ``action_ids``: one array parameter for a list, however long."""
+    if isinstance(action_ids, (list, set, tuple)):
+        return column == any_(
+            bindparam(None, list(action_ids), type_=ARRAY(Uuid(as_uuid=True)), unique=True)
+        )
+    return column.in_(action_ids)
+
+
 def validity(library_id: UUID, action_ids: Any | None = None) -> Subquery:
     """``(action_id, code)`` for published proposals; ``code`` is NULL when approvable.
 
@@ -746,7 +757,7 @@ def validity(library_id: UUID, action_ids: Any | None = None) -> Subquery:
     """
     scope = [Action.library_id == library_id, Action.status != ActionStatus.DRAFT.value]
     if action_ids is not None:
-        scope.append(Action.id.in_(action_ids))
+        scope.append(in_scope(Action.id, action_ids))
 
     # Every copy a tag or artwork proposal drew from, not only its counterpart.
     source = func.jsonb_each_text(Action.evidence["source_revisions"]).table_valued("key", "value")

@@ -40,6 +40,7 @@ from trackledger.planning.conflicts import (
     is_one_of,
     opposing_pairs,
 )
+from trackledger.planning.projection import folder_waits
 from trackledger.planning.projection import waiting as waiting_on
 from trackledger.planning.stages import Stage, stage_ids
 from trackledger.planning.validity import BLOCKED_MEANING, Blocked, validity
@@ -210,7 +211,7 @@ def approval_ended_ids(session: Session, library_id: UUID) -> list[UUID]:
 
 def waiting_ids(session: Session, library_id: UUID) -> list[UUID]:
     """Current approvals that wait on another decision."""
-    waits = waiting_on(library_id, conflicted_ids(session, library_id))
+    waits = waiting_on(session, library_id, conflicted_ids(session, library_id))
     return list(
         session.scalars(
             select(Action.id)
@@ -226,7 +227,21 @@ def waiting_ids(session: Session, library_id: UUID) -> list[UUID]:
 def dependents_flagged(session: Session, library_id: UUID, predecessors: Any) -> list[UUID]:
     """Current approvals now waiting on a proposal in ``predecessors``."""
     successor, predecessor = aliased(Action), aliased(Action)
-    return list(
+    through_folders: list[UUID] = []
+    folders = folder_waits(session, library_id)
+    if folders.members:
+        named = set(session.scalars(select(Action.id).where(Action.id.in_(predecessors))))
+        behind = {group for group, ids in folders.members.items() if named.intersection(ids)}
+        waiting = [m for m, needed in folders.needs.items() if behind.intersection(needed)]
+        through_folders = list(
+            session.scalars(
+                select(Action.id).where(
+                    is_one_of(Action.id, list(set(waiting) - named)),
+                    _active(Action.id, Verdict.APPROVED),
+                )
+            )
+        )
+    found = set(
         session.scalars(
             select(successor.id)
             .join(ActionDependency, ActionDependency.successor_id == successor.id)
@@ -239,10 +254,9 @@ def dependents_flagged(session: Session, library_id: UUID, predecessors: Any) ->
                 _active(successor.id, Verdict.APPROVED),
                 ~_active(predecessor.id, Verdict.REJECTED),
             )
-            .distinct()
-            .order_by(successor.id)
         )
     )
+    return sorted(found.union(through_folders))
 
 
 def filter_conditions(

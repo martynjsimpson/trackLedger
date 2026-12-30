@@ -8,10 +8,10 @@ finished (ADR-0032). No size or storage figure is computed or returned.
 from __future__ import annotations
 
 import uuid
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, Final
 
 from fastapi import APIRouter, HTTPException, Query, status
-from sqlalchemy import and_, case, func, or_, select, text
+from sqlalchemy import and_, case, func, literal, or_, select, text
 from sqlalchemy.orm import aliased
 
 from trackledger.api.admission import refuse_if_busy
@@ -434,14 +434,18 @@ def _written_as(
 
 
 def _rows(
-    session: Session, library_id: uuid.UUID, actions: Sequence[Action]
+    session: Session,
+    library_id: uuid.UUID,
+    actions: Sequence[Action],
+    folders: projection.FolderWaits | None = None,
 ) -> list[dict[str, Any]]:
     """List rows for a page of proposals, with a fixed number of queries."""
     ids = [a.id for a in actions]
     if not ids:
         return []
     favour_hash_joins(session)
-    predecessor_ids = set(projection.with_predecessors(session, ids))
+    folders = folders or projection.folder_waits(session, library_id)
+    predecessor_ids = set(projection.with_predecessors(session, library_id, ids, folders))
     members = conflict_members(library_id)
     conflicts: dict[uuid.UUID, int] = dict(
         session.execute(
@@ -455,9 +459,8 @@ def _rows(
     waiting: dict[uuid.UUID, int] = {}
     if predecessor_ids:
         # Scoped by a list: a subquery here plans as nested loops over everything.
-        waits = projection.waiting_counts(
-            projection.judged(library_id, conflicted_predecessors, list(predecessor_ids)), ids
-        )
+        source = projection.judged(library_id, conflicted_predecessors, list(predecessor_ids))
+        waits = projection.waiting_counts(session, library_id, source, ids, folders)
         waiting = dict(session.execute(select(waits.c.action_id, waits.c.count)).all())
     dependencies = dict(
         session.execute(
@@ -924,7 +927,7 @@ def action_summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
         )
     )
     source = projection.judged(library.id, conflicted)
-    waits = projection.waiting_counts(source)
+    waits = projection.waiting_counts(session, library.id, source)
     other = source.c.type != ActionType.MOVE_FILE.value
     lapsed = and_(source.c.approved, source.c.code.is_not(None))
     needs_revalidation, waiting, moves_lapsed = session.execute(
@@ -978,72 +981,100 @@ def action_summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
     }
 
 
+#: The most moves a folder's respelling lists under one of them.
+_FOLDER_WAITS_LISTED: Final = 50
+
+
 def _related(
-    session: Session, library_id: uuid.UUID, action_id: uuid.UUID
+    session: Session,
+    library_id: uuid.UUID,
+    action_id: uuid.UUID,
+    folders: projection.FolderWaits,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """``(predecessors, successors)``, each with its status, decision and whether it applies.
 
-    ``applies`` is about the approved state.
+    ``applies`` is about the approved state, and is false for one that itself waits.
     """
-    found = []
-    for mine, theirs in (
-        (ActionDependency.successor_id, ActionDependency.predecessor_id),
-        (ActionDependency.predecessor_id, ActionDependency.successor_id),
-    ):
-        other = aliased(Action)
-        found.append(
-            [
-                {
-                    "id": str(row.id),
-                    "type": row.type,
-                    "facet": row.facet,
-                    "status": row.status,
-                    "reason": row.reason,
-                    "changes": row.changes,
-                    "target_path": row.relative_path,
-                }
-                for row in session.execute(
-                    select(
-                        other.id,
-                        other.type,
-                        other.facet,
-                        other.status,
-                        other.changes,
-                        ActionDependency.reason,
-                        File.relative_path,
-                    )
-                    .select_from(ActionDependency)
-                    .join(other, other.id == theirs)
-                    .join(File, File.id == other.target_file_id)
-                    .where(
-                        mine == action_id,
-                        other.library_id == library_id,
-                        other.status != ActionStatus.DRAFT.value,
-                    )
-                    .order_by(File.relative_path, other.facet, other.id)
+    other = aliased(Action)
+    described = (other.id, other.type, other.facet, other.status, other.changes)
+    found = [
+        list(
+            session.execute(
+                select(*described, ActionDependency.reason, File.relative_path)
+                .select_from(ActionDependency)
+                .join(other, other.id == theirs)
+                .join(File, File.id == other.target_file_id)
+                .where(
+                    mine == action_id,
+                    other.library_id == library_id,
+                    other.status != ActionStatus.DRAFT.value,
                 )
-            ]
+                .order_by(File.relative_path, other.facet, other.id)
+            )
         )
-    ids = [uuid.UUID(entry["id"]) for entries in found for entry in entries]
-    if ids:
-        verdicts = {i: d.verdict for i, d in _active_decisions(session, ids).items()}
-        members = conflict_members(library_id)
-        conflicted = set(
-            session.scalars(select(members.c.action_id).where(members.c.action_id.in_(ids)))
+        for mine, theirs in (
+            (ActionDependency.successor_id, ActionDependency.predecessor_id),
+            (ActionDependency.predecessor_id, ActionDependency.successor_id),
         )
-        favour_hash_joins(session)
-        checked = validity(library_id, ids)
-        valid = set(session.scalars(select(checked.c.action_id).where(checked.c.code.is_(None))))
-        for entries in found:
-            for entry in entries:
-                other_id = uuid.UUID(entry["id"])
-                entry["decision"] = verdicts.get(other_id)
-                entry["applies"] = (
-                    verdicts.get(other_id) == Verdict.APPROVED.value
-                    and other_id in valid
-                    and other_id not in conflicted
-                )
-    return found[0], found[1]
+    ]
+    mates = {m for group in folders.needs.get(action_id, ()) for m in folders.members[group]}
+    mates -= {action_id, *(row.id for row in found[0])}
+    ids = [row.id for rows in found for row in rows]
+    if not ids and not mates:
+        return [], []
+
+    every = [*ids, *mates]
+    favour_hash_joins(session)
+    closure = list({*every, *projection.with_predecessors(session, library_id, every, folders)})
+    members = conflict_members(library_id)
+    conflicted = set(
+        session.scalars(select(members.c.action_id).where(is_one_of(members.c.action_id, closure)))
+    )
+    source = projection.judged(library_id, list(conflicted), closure)
+    # Only whether each waits: counting for a whole folder is quadratic.
+    waits = projection.waiting_counts(session, library_id, source, folders=folders)
+    ready = set(
+        session.scalars(
+            select(source.c.action_id)
+            .outerjoin(waits, waits.c.action_id == source.c.action_id)
+            .where(projection.applies(source, projection.View.APPROVED), waits.c.count.is_(None))
+        )
+    )
+    behind = list(mates - ready)
+    if behind:
+        found[0] += session.execute(
+            select(
+                *described,
+                literal("same_folder_spelling").label("reason"),
+                File.relative_path,
+            )
+            .join(File, File.id == other.target_file_id)
+            .where(is_one_of(other.id, behind))
+            .order_by(File.relative_path, other.id)
+            .limit(_FOLDER_WAITS_LISTED)
+        ).all()
+    verdicts = {
+        i: d.verdict
+        for i, d in _active_decisions(session, [row.id for rows in found for row in rows]).items()
+    }
+    predecessors, successors = (
+        [
+            {
+                "id": str(row.id),
+                "type": row.type,
+                "facet": row.facet,
+                "status": row.status,
+                "reason": row.reason,
+                "changes": row.changes,
+                "target_path": row.relative_path,
+                "decision": verdicts.get(row.id),
+                "applies": row.id in ready,
+            }
+            for row in rows
+        ]
+        for rows in found
+    )
+    return predecessors, successors
 
 
 def competing_entries(
@@ -1147,9 +1178,10 @@ def get_action(action_id: uuid.UUID, session: SessionDep, _owner: OwnerDep) -> d
         or action.status == ActionStatus.DRAFT.value
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such proposal.")
-    predecessors, successors = _related(session, library.id, action.id)
+    folders = projection.folder_waits(session, library.id)
+    predecessors, successors = _related(session, library.id, action.id, folders)
     history, previous = _history(session, action)
-    row = _rows(session, library.id, [action])[0]
+    row = _rows(session, library.id, [action], folders)[0]
     # `_rows` leaves nested loops on, and the conflict listing reads every proposal.
     favour_hash_joins(session)
     return {

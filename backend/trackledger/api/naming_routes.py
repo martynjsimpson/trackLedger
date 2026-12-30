@@ -320,7 +320,7 @@ def check_plan(
     favour_hash_joins(session)
     found = _plan_problems(session, library, preview)
     planned = moves.work_out(session, library.id, preview, search or None)
-    if not planned.moves:
+    if not planned.moves and not planned.ending:
         found.append("nothing_to_plan")
     return {
         "preview_id": str(preview.id),
@@ -371,7 +371,7 @@ def start_planning(
         planned = moves.work_out(session, library.id, preview, body.search or None)
         if (len(planned.moves), len(planned.left)) != (body.expected_count, body.expected_left):
             found = ["count_changed"]
-        elif not planned.moves:
+        elif not planned.moves and not planned.ending:
             found = ["nothing_to_plan"]
     if found:
         session.rollback()

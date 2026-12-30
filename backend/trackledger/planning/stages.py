@@ -52,7 +52,7 @@ def stage_ids(session: Session, library_id: UUID, stage: Stage) -> list[UUID]:
     """Every current proposal at ``stage``."""
     favour_hash_joins(session)
     source = judged(library_id, conflicted_ids(session, library_id))
-    waits = waiting_counts(source)
+    waits = waiting_counts(session, library_id, source)
     return list(
         session.scalars(
             select(source.c.action_id)

@@ -10,6 +10,11 @@
 and every other current move that has not been rejected. The move does not count while anything else holds that
 name, or a file or folder name too close to it, unless a current change the move waits for will clear it.
 
+A move into a folder name that some present file still uses in another spelling is valid but waits until every
+such file's own move or removal is approved, valid and itself ready. Readiness is the largest set of approved,
+valid proposals in which every member's needs are met within the set, so the files of one folder never
+deadlock each other. This is worked out when read and is not stored as dependencies.
+
 **Forced-by:** A scan, a rejection or a withdrawn rejection can put something in the way of a move after it was
 planned, and none of them touches the move.
 
@@ -20,6 +25,7 @@ planned, and none of them touches the move.
   and a missed one would allow the approval.
 - Reporting it as a conflict between proposals — one late collision would stop every other approved change from
   going into a batch, and a file in the way is not a proposal the owner can reject.
+- Storing the files of a respelled folder as dependencies of each other — a batch's order allows no loops.
 - A unique constraint on destinations — it cannot see files, folders, or names that differ in capitals.
 
 **Consequences:** Judging one move costs about as much as judging all of them, so nothing may check moves one by

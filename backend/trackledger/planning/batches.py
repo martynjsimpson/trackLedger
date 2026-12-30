@@ -180,7 +180,7 @@ def standing(session: Session, library_id: UUID) -> list[Standing]:
     """Every approved current proposal in the library."""
     favour_hash_joins(session)
     source = judged(library_id, conflicted_ids(session, library_id))
-    waits = waiting_counts(source)
+    waits = waiting_counts(session, library_id, source)
     rows = session.execute(
         select(
             source.c.action_id,

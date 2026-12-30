@@ -807,7 +807,7 @@ def projection_counts(session: Session, library_id: uuid.UUID) -> Row[Any]:
         counted = counted.outerjoin(changed, changed.c.file_id == File.id)
     metrics = counted.subquery()
 
-    waits = projection.waiting_counts(source)
+    waits = projection.waiting_counts(session, library_id, source)
     stale = source.c.code.is_not(None)
     wanted = and_(~move, ~source.c.rejected)
     held_approval = and_(~move, source.c.approved)
@@ -832,7 +832,10 @@ def projection_counts(session: Session, library_id: uuid.UUID) -> Row[Any]:
                 for stage in Stage
             ),
             func.count().filter(move).label("moves"),
-            func.count().filter(move, ~source.c.rejected, stale).label("moves_out_of_date"),
+            # Planning again would only end one whose file may be removed.
+            func.count()
+            .filter(move, ~source.c.rejected, source.c.code != Blocked.MAY_BE_REMOVED.value)
+            .label("moves_out_of_date"),
             *(
                 func.count()
                 .filter(move, stage_of(source, waits) == stage.value)
@@ -909,7 +912,7 @@ def project_file(file_id: uuid.UUID, session: SessionDep, _owner: OwnerDep) -> d
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such file.")
     file, revision, tags = row
     source = projection.judged_for_files(session, file.library_id, [file.id])
-    waits = projection.waiting_counts(source)
+    waits = projection.waiting_counts(session, file.library_id, source)
     proposals = session.execute(
         select(source, Action.target_file_id, waits.c.count.label("waiting"))
         .join(Action, Action.id == source.c.action_id)

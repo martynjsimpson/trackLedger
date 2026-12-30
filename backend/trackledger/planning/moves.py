@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from itertools import batched
 from typing import TYPE_CHECKING, Any, Final
-from uuid import uuid5
+from uuid import UUID, uuid5
 
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -31,8 +31,10 @@ from trackledger.persistence.planning import (
     ActionType,
     EvidenceClass,
     PathPreview,
+    PathPreviewClash,
     PathPreviewItem,
     PathStatus,
+    Policy,
     PolicyKind,
     StaleReason,
     Verdict,
@@ -46,8 +48,6 @@ from trackledger.planning.proposal import ACTION_NAMESPACE
 from trackledger.planning.validity import reserved_now
 
 if TYPE_CHECKING:
-    from uuid import UUID
-
     from sqlalchemy.orm import Session
 
     from trackledger.persistence.catalogue import Library
@@ -162,12 +162,35 @@ def _folders(path: str) -> list[str]:
 
 def problems(session: Session, library: Library, preview: PathPreview) -> list[str]:
     """Why moves may not be planned from ``preview`` at all."""
+    saved = current_policies(session, library.id).get(PolicyKind.PATH_NAMING)
+    return _problems(session, library, preview, saved)
+
+
+def _problems(
+    session: Session, library: Library, preview: PathPreview, saved: Policy | None
+) -> list[str]:
     found = []
     if previews.changed_since(session, library, preview):
         found.append("preview_out_of_date")
-    saved = current_policies(session, library.id).get(PolicyKind.PATH_NAMING)
     if saved is None or saved.rules_hash != digest(preview.template):
         found.append("template_not_saved")
+    return found
+
+
+def _clash_kinds(session: Session, preview: PathPreview) -> dict[UUID, str]:
+    """The kind of clash each file is in, from the members the preview kept.
+
+    A large group keeps only some of its members; the rest stay plain ``clash``.
+    """
+    found: dict[UUID, str] = {}
+    for kind, members in session.execute(
+        select(PathPreviewClash.kind, PathPreviewClash.members)
+        .where(PathPreviewClash.preview_id == preview.id)
+        .order_by(PathPreviewClash.position)
+    ):
+        for member in members:
+            if member["moves"]:
+                found.setdefault(UUID(member["file_id"]), kind)
     return found
 
 
@@ -191,7 +214,9 @@ def work_out(
         .order_by(PathPreviewItem.position)
     ).all()
     items = {row.file_id: row for row in rows}
-    left = {row.file_id: Left("clash") for row in rows if row.status == PathStatus.CLASH.value}
+    clashing = [row.file_id for row in rows if row.status == PathStatus.CLASH.value]
+    kinds = _clash_kinds(session, preview) if clashing else {}
+    left = {file_id: Left(kinds.get(file_id, "clash")) for file_id in clashing}
     moving: dict[UUID, str] = {
         row.file_id: row.projected_path for row in rows if row.status == PathStatus.MOVES.value
     }
@@ -377,18 +402,22 @@ def plan(
         PlanRefusedError: The preview has fallen behind, or a count differs.
     """
     lock_review(session, library.id)
-    found = problems(session, library, preview)
-    if found:
+    # Read once, and what is checked is what gets written: a template or folder
+    # setting saved while this runs then shows on the moves as a change.
+    reserved = session.scalar(select(reserved_now(library.id)))
+    saved = current_policies(session, library.id).get(PolicyKind.PATH_NAMING)
+    found = _problems(session, library, preview, saved)
+    if saved is None or found:
         raise PlanRefusedError(found[0])
     planned = work_out(session, library.id, preview, search)
     if (len(planned.moves), len(planned.left)) != (expected_count, expected_left):
         raise PlanRefusedError("count_changed")
-    if not planned.moves:
+    if not planned.moves and not planned.ending:
         raise PlanRefusedError("nothing_to_plan")
 
     now = utc_now()
     approvals_ended = _end(session, library.id, planned, now)
-    _write(session, library.id, preview, planned, now)
+    _write(session, library.id, preview, planned, saved, reserved, now)
     return {
         "planned": len(planned.moves),
         "kept": planned.already_planned,
@@ -432,11 +461,15 @@ def _end(session: Session, library_id: UUID, planned: Planned, now: Any) -> int:
 
 
 def _write(
-    session: Session, library_id: UUID, preview: PathPreview, planned: Planned, now: Any
+    session: Session,
+    library_id: UUID,
+    preview: PathPreview,
+    planned: Planned,
+    policy: Policy,
+    reserved: Any,
+    now: Any,
 ) -> None:
     """Upsert each move and replace everything it rests on."""
-    policy = current_policies(session, library_id)[PolicyKind.PATH_NAMING]
-    reserved = session.scalar(select(reserved_now(library_id)))
     ids = list(planned.ids.values())
     session.execute(delete(ActionPolicy).where(is_one_of(ActionPolicy.action_id, ids)))
     session.execute(delete(ActionDependency).where(is_one_of(ActionDependency.successor_id, ids)))
