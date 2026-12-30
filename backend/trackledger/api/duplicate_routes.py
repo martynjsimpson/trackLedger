@@ -59,6 +59,7 @@ from trackledger.api.job_table import shown_error
 from trackledger.jobs.queue import enqueue
 from trackledger.jobs.recording_review import pair_rows, rule_for, rule_preview
 from trackledger.logging import get_logger
+from trackledger.measurement.states import quality_of
 from trackledger.media.resolution import playable
 from trackledger.persistence.analysis import (
     DeclinedValue,
@@ -311,6 +312,7 @@ def _member_detail(session: Session, library_id: uuid.UUID, group_key: str) -> l
         evidence.setdefault(row.revision_id, []).append(_evidence_payload(row))
 
     state = group_state(session, library_id, group_key)
+    quality = quality_of(session, revision_ids)
     return [
         {
             "file_id": str(candidate.file_id),
@@ -335,6 +337,7 @@ def _member_detail(session: Session, library_id: uuid.UUID, group_key: str) -> l
             "tags": dict(candidate.tags),
             "artwork": artwork.get(candidate.revision_id, []),
             "evidence": evidence.get(candidate.revision_id, []),
+            "quality": quality.get(candidate.revision_id),
             "disposition": state.dispositions.get(candidate.file_id),
             "decision_is_stale": candidate.file_id in state.stale_files,
         }
@@ -998,17 +1001,25 @@ def list_pairs(
     )
     # Lookups of a few ids from here, where a nested loop is right.
     favour_hash_joins(session, on=False)
+    quality = quality_of(
+        session, [side for edge in edges for side in (edge.revision_a_id, edge.revision_b_id)]
+    )
 
     return {
         "total": total,
         "page": page,
         "page_size": page_size,
         "pages": (total + page_size - 1) // page_size if total else 0,
-        "pairs": [_pair_row(session, edge, library) for edge in edges],
+        "pairs": [_pair_row(session, edge, library, quality) for edge in edges],
     }
 
 
-def _pair_row(session: Session, edge: DuplicateEdge, library: Library) -> dict[str, Any]:
+def _pair_row(
+    session: Session,
+    edge: DuplicateEdge,
+    library: Library,
+    quality: dict[uuid.UUID, dict[str, Any]],
+) -> dict[str, Any]:
     sides = {
         revision.id: {
             "file_id": str(file.id),
@@ -1029,6 +1040,7 @@ def _pair_row(session: Session, edge: DuplicateEdge, library: Library) -> dict[s
             "artist": artist,
             "title": title,
             "album": album,
+            "quality": quality.get(revision.id),
         }
         for file, revision, artist, title, album in session.execute(
             select(File, FileRevision, FileTags.artist, FileTags.title, FileTags.album)

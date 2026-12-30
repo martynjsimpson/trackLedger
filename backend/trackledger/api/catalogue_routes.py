@@ -37,6 +37,7 @@ from trackledger.api.deps import OwnerDep, SessionDep
 from trackledger.api.job_table import shown_error
 from trackledger.catalogue.formats import SUPPORTED_FORMATS, AudioCodec, Container
 from trackledger.logging import get_logger
+from trackledger.measurement import states
 from trackledger.media.resolution import playable
 from trackledger.persistence.analysis import EvidenceMechanism, FileEvidence
 from trackledger.persistence.catalogue import (
@@ -324,6 +325,7 @@ class SelectionRequest(BaseModel):
     album: str | None = None
     format: str | None = None
     codec: str | None = None
+    quality: str | None = None
     view: View = View.OBSERVED
 
 
@@ -400,6 +402,7 @@ def _apply_filters(
     album: str | None = None,
     file_format: str | None = None,
     codec: str | None = None,
+    quality: str | None = None,
     columns: Columns = OBSERVED,
 ) -> Any:
     """Apply the shared filters to any catalogue query.
@@ -460,6 +463,15 @@ def _apply_filters(
                 ),
             )
         query = query.where(FileRevision.audio_codec == codec)
+
+    if quality:
+        measure, _, reading = quality.partition(":")
+        if measure not in states.FILTERED_QUALITY or reading not in states.QUALITY_STATES:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Unknown audio sign filter '{quality}'.",
+            )
+        query = query.where(states.has_quality(measure, reading))
 
     # Exact-value filters, matched on the same normalised column the browse
     # view groups by, so the count on a browse row and the number of files its
@@ -613,6 +625,7 @@ def list_files(
     album: Annotated[str | None, Query(max_length=512)] = None,
     file_format: Annotated[str | None, Query(alias="format", max_length=16)] = None,
     codec: Annotated[str | None, Query(max_length=16)] = None,
+    quality: Annotated[str | None, Query(max_length=32)] = None,
     sort: Annotated[str, Query(max_length=32)] = "path",
     direction: Annotated[str, Query(pattern="^(asc|desc)$")] = "asc",
     page: Annotated[int, Query(ge=1)] = 1,
@@ -650,6 +663,7 @@ def list_files(
         album=album,
         file_format=file_format,
         codec=codec,
+        quality=quality,
     )
 
     total = session.execute(select(func.count()).select_from(query.subquery())).scalar_one()
@@ -700,6 +714,7 @@ def selection_query(session: Session, body: SelectionRequest) -> tuple[Any, Any]
             album=body.album,
             file_format=body.format,
             codec=body.codec,
+            quality=body.quality,
         )
         .join(FileRevision, File.current_revision_id == FileRevision.id, isouter=True)
         .join(FileTags, FileTags.revision_id == FileRevision.id, isouter=True)
@@ -753,6 +768,9 @@ def get_file(file_id: uuid.UUID, session: SessionDep, _owner: OwnerDep) -> dict[
     detail["tag_versions"] = list(tags.tag_versions) if tags else []
     detail["artwork"] = _artwork_for(session, revision)
     detail["revisions"] = _revision_history(session, file)
+    detail["quality"] = (
+        None if revision is None else states.quality_of(session, [revision.id]).get(revision.id)
+    )
     return detail
 
 

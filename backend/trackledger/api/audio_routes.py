@@ -1,7 +1,7 @@
-"""Tempo and key measured from the audio: figures, the tracks, and starting a run.
+"""What is measured from the audio: figures, the tracks, and starting a run.
 
-Every count comes from :func:`~trackledger.measurement.states.readings`, which the
-list and the job read too.
+Every count comes from :mod:`~trackledger.measurement.states`, which the lists and
+the job read too.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from trackledger.api.deps import OwnerDep, SessionDep, SettingsDep
 from trackledger.api.metadata_routes import file_rows, refused, search_terms, searched
 from trackledger.api.planning_routes import current_library
 from trackledger.jobs.queue import enqueue
-from trackledger.measurement import states
+from trackledger.measurement import quality, states
 from trackledger.measurement.job import NO_DECODER
 from trackledger.measurement.tempo_key import KEYS, relative
 from trackledger.persistence.catalogue import File, FileTags
@@ -51,7 +51,7 @@ _State = Literal["not_measured", "clear", "check", "unknown", "failed", "unavail
 class MeasurementRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    what: Literal["missing", "tagged"]
+    what: Literal["missing", "tagged", "quality", "all"]
     retry_failed: bool = False
 
 
@@ -78,10 +78,16 @@ def _tracks(session: Session, source: Any, *where: Any) -> int:
     return session.scalar(query) or 0
 
 
-def _seconds_each(session: Session, library_id: uuid.UUID) -> float | None:
+def _seconds_each(
+    session: Session, library_id: uuid.UUID, measures: dict[str, Any]
+) -> float | None:
     latest = (
         select(func.max(AudioAnalysis.took_ms).label("took_ms"))
-        .where(AudioAnalysis.library_id == library_id, AudioAnalysis.took_ms.is_not(None))
+        .where(
+            AudioAnalysis.library_id == library_id,
+            AudioAnalysis.measure.in_(measures),
+            AudioAnalysis.took_ms.is_not(None),
+        )
         .group_by(AudioAnalysis.revision_id)
         .order_by(func.max(AudioAnalysis.measured_at).desc())
         .limit(_TIMED_FROM)
@@ -161,7 +167,7 @@ def _comparison(session: Session, library_id: uuid.UUID, key_available: bool) ->
 @audio_router.get("/audio/summary")
 def audio_summary(session: SessionDep, settings: SettingsDep, _owner: OwnerDep) -> dict[str, Any]:
     library = current_library(session)
-    _decoder, key_available, programs = _programs(settings)
+    decoder, key_available, programs = _programs(settings)
     favour_hash_joins(session)
     source = states.readings(library.id)
     counts = dict.fromkeys(states.STATES, 0)
@@ -177,7 +183,12 @@ def audio_summary(session: SessionDep, settings: SettingsDep, _owner: OwnerDep) 
         source,
         states.to_do(source, key_available=key_available, retry_failed=False),
     )
-    each = _seconds_each(session, library.id)
+    each = _seconds_each(session, library.id, states.FIELDS)
+    checks = states.quality_readings(library.id)
+    to_check = _tracks(
+        session, checks, states.to_do(checks, key_available=key_available, retry_failed=False)
+    )
+    each_check = _seconds_each(session, library.id, quality.METHODS)
     job = pending_job(session, library.id, JobKind.AUDIO_MEASUREMENT.value)
     return {
         "programs": programs,
@@ -195,6 +206,13 @@ def audio_summary(session: SessionDep, settings: SettingsDep, _owner: OwnerDep) 
             "stage": job.progress_stage,
         },
         "tagged": _comparison(session, library.id, key_available),
+        "quality": {
+            "available": decoder,
+            "detail": None if decoder else NO_DECODER,
+            "to_check": to_check,
+            "seconds": None if each_check is None else round(to_check * each_check),
+            **states.quality_counts(session, library.id),
+        },
     }
 
 
