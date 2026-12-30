@@ -96,7 +96,7 @@ def _to_be_removed(library_id: UUID) -> Any:
 
 
 def readings(library_id: UUID, *, tagged: bool = False) -> CTE:
-    """``(file_id, relative_path, revision_id, measure, state, measured_at)``.
+    """``(file_id, relative_path, revision_id, measure, state, reason, measured_at)``.
 
     One row for each blank field of each track that nothing else has settled, or
     with ``tagged`` for each field that has a value.
@@ -117,6 +117,7 @@ def readings(library_id: UUID, *, tagged: bool = False) -> CTE:
                 File.current_revision_id.label("revision_id"),
                 literal(measure, String).label("measure"),
                 state.label("state"),
+                row.reason,
                 row.measured_at,
             )
             .join(FileRevision, FileRevision.id == File.current_revision_id)
@@ -174,7 +175,11 @@ def to_do(
     again when it carries on after giving way.
     """
     earlier = source.c.measured_at < before if before is not None else source.c.file_id.is_not(None)
-    wanted = [source.c.state == "not_measured"]
+    wanted = [
+        source.c.state == "not_measured",
+        # A scan puts this right, and the reading does not change when it does.
+        and_(source.c.state == "failed", source.c.reason == "not_opened", earlier),
+    ]
     if key_available:
         wanted.append(and_(source.c.state == "unavailable", earlier))
     if retry_failed:

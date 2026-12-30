@@ -26,7 +26,7 @@ from trackledger.enrichment.effective import effective_answers
 from trackledger.enrichment.matching import credit
 from trackledger.enrichment.rules import Rule, active_rules, apply_rules, kept_fields
 from trackledger.logging import get_logger
-from trackledger.measurement.states import current_method
+from trackledger.measurement.states import FIELDS, current_method
 from trackledger.persistence.analysis import (
     DuplicateGroup,
     DuplicateGroupMember,
@@ -893,6 +893,8 @@ def _evaluate_batch(
     actions: list[evaluate.ProposedAction] = []
     held: list[tuple[str, str]] = []
     copies: dict[UUID, set[UUID]] = {}
+    # A copy's value comes before a measured one, offered or not (ADR-0103).
+    theirs_held: dict[UUID, set[str]] = {}
     for unit in load_units(session, library_id, batch) if batch else ():
         outcome = evaluate.evaluate_unit(unit, rules)
         actions += outcome.actions
@@ -903,6 +905,8 @@ def _evaluate_batch(
         for members in evaluate.copy_sets(unit):
             for file_id in members:
                 copies.setdefault(file_id, set()).update(set(members) - {file_id})
+        for file_id, names in evaluate.held_by_copies(unit, FIELDS.values()).items():
+            theirs_held.setdefault(file_id, set()).update(names)
 
     file_ids = [*files, *(file_id for unit in batch for file_id in unit)]
     answers = load_answers(session, library_id, file_ids)
@@ -964,7 +968,11 @@ def _evaluate_batch(
                 measured[track.revision_id],
                 library_id=library_id,
                 policy_id=rules.policy_ids[-1],
-                fields=rules.metadata["recording_fields"],
+                fields=[
+                    name
+                    for name in rules.metadata["recording_fields"]
+                    if name not in theirs_held.get(file_id, ())
+                ],
                 declined=declined.get(track.revision_id, ()),
             )
             if found:

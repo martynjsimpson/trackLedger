@@ -212,8 +212,10 @@ function Running({ job }: { job: NonNullable<AudioSummary['job']> }) {
                 Measuring: {(current ?? 0).toLocaleString()} of {total.toLocaleString()}
               </Text>
             )}
-            {(job.state === 'queued' || job.stage === GAVE_WAY) && (
+            {job.stage === GAVE_WAY ? (
               <Text size="sm">Waiting for other work to finish.</Text>
+            ) : (
+              job.state === 'queued' && <Text size="sm">Waiting to start.</Text>
             )}
           </Stack>
           <Button

@@ -129,11 +129,12 @@ def _compare(measure: str, tag: str, value: str | None) -> str | None:
 
 
 def _comparison(session: Session, library_id: uuid.UUID, key_available: bool) -> dict[str, Any]:
-    source = states.readings(library_id, tagged=True)
-    total = _tracks(session, source)
+    source, sampled = states.within(library_id, "tagged")
+    total = _tracks(session, source, sampled)
     left = _tracks(
         session,
         source,
+        sampled,
         states.to_do(source, key_available=key_available, retry_failed=False),
     )
     counts = {
@@ -148,7 +149,7 @@ def _comparison(session: Session, library_id: uuid.UUID, key_available: bool) ->
             (AudioAnalysis.revision_id == source.c.revision_id)
             & (AudioAnalysis.measure == source.c.measure),
         )
-        .where(source.c.state.not_in(("not_measured", "unavailable")))
+        .where(sampled, source.c.state.not_in(("not_measured", "unavailable")))
     ):
         tag = row.bpm if row.measure == "tempo" else row.musical_key
         outcome = _compare(row.measure, tag, row.value)

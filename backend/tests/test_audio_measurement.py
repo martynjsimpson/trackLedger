@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import shutil
 import stat
+import subprocess
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,10 +27,12 @@ from tests.test_batches import assemble, confirm
 from tests.test_planning_decisions import signed_in
 from tests.test_projected_state import get, post
 from trackledger.analysis.capabilities import clear_capability_cache
+from trackledger.api.job_table import describe_failure
 from trackledger.catalogue.scanner import Scanner
 from trackledger.jobs import queue
 from trackledger.jobs.worker import Worker
 from trackledger.measurement import job as measurement
+from trackledger.measurement import states
 from trackledger.measurement.tempo_key import METHODS
 from trackledger.persistence.catalogue import File, FileRevision, Library, ScanMode
 from trackledger.persistence.measurement import AudioAnalysis
@@ -501,3 +504,158 @@ def test_every_other_source_comes_before_a_measurement(
         declined={("bpm", "120")} if declined else (),
     )
     assert bool(found) is proposed
+
+
+def _readings(audio: Audio) -> list[tuple[str, str, str | None]]:
+    with audio.catalogue.factory() as session:
+        return [
+            (row.relative_path, row.status, row.reason)
+            for row in session.execute(
+                select(File.relative_path, AudioAnalysis.status, AudioAnalysis.reason)
+                .join(AudioAnalysis, AudioAnalysis.revision_id == File.current_revision_id)
+                .where(AudioAnalysis.measure == "tempo")
+                .order_by(File.relative_path)
+            )
+        ]
+
+
+def test_a_music_folder_that_goes_away_fails_the_run_and_marks_no_track(
+    audio: Audio, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    for number in range(3):
+        write(audio.music / f"{number}.flac", _sound(120 + number))
+    audio.scan()
+    real, away = measurement._track, tmp_path / "away"
+    away.mkdir()
+
+    def track(*args: Any) -> None:
+        real(*args)
+        for path in audio.music.iterdir():
+            path.rename(away / path.name)
+
+    monkeypatch.setattr(measurement, "_track", track)
+    job_id = audio.start()
+    assert audio.worker()._run_one()
+    found = get(audio.client, f"/jobs/{job_id}")
+    assert (found["state"], found["error"]) == ("failed", "The music folder cannot be read.")
+    assert [status for _path, status, _reason in _readings(audio)] == ["measured"]
+    monkeypatch.undo()
+    for path in away.iterdir():
+        path.rename(audio.music / path.name)
+
+    # Another filesystem at the same place is refused before anything is read.
+    with audio.catalogue.factory.begin() as session:
+        session.execute(update(Library).values(mount_identity="8:1:ext4"))
+    monkeypatch.setattr("trackledger.analysis.mount.identity_of", lambda _path: "8:2:ext4")
+    job_id = audio.start()
+    assert audio.worker()._run_one()
+    assert get(audio.client, f"/jobs/{job_id}")["state"] == "failed"
+    assert audio.rows() == 2
+    monkeypatch.undo()
+    audio.measure()
+    assert len(_readings(audio)) == 3
+
+
+def test_a_file_that_could_not_be_opened_is_measured_by_an_ordinary_start(audio: Audio) -> None:
+    write(audio.music / "a.flac", _sound())
+    write(audio.music / "b.flac", _sound(100))
+    audio.scan()
+    (audio.music / "a.flac").chmod(0)
+    assert audio.measure()["failed"] == 1
+    assert _readings(audio)[0] == ("a.flac", "failed", "not_opened")
+    assert audio.summary()["to_measure"] == 1
+    (audio.music / "a.flac").chmod(0o600)
+    assert audio.measure()["failed"] == 0
+
+
+def test_the_comparison_keeps_to_its_sample(audio: Audio, monkeypatch: pytest.MonkeyPatch) -> None:
+    for number in range(2):
+        write(audio.music / f"{number}.mp3", _sound(120 + number))
+        _tag(audio.music / f"{number}.mp3", TBPM(encoding=3, text=str(120 + number)))
+    audio.scan()
+    audio.measure("tagged")
+    monkeypatch.setattr(states, "COMPARED_AT_MOST", 1)
+    tagged = audio.summary()["tagged"]
+    assert (tagged["tracks"], tagged["compared"], sum(tagged["tempo"].values())) == (1, 1, 1)
+
+
+def test_a_measuring_job_whose_worker_died_still_stands_in_the_way(audio: Audio) -> None:
+    write(audio.music / "a.flac", _sound())
+    audio.scan()
+    job_id = audio.start()
+    with audio.catalogue.factory.begin() as session:
+        assert queue.claim(session, pool="analysis", worker_id=uuid.uuid4(), lease_seconds=60)
+        session.execute(update(Job).values(lease_expires_at=text("now() - interval '1 hour'")))
+    post(audio.client, "/audio/measurements", {"what": "missing"}, status=409)
+    assert audio.summary()["job"]["job_id"] == job_id
+    with audio.catalogue.factory.begin() as session:
+        assert queue.reap_expired_leases(session) == 1
+    assert get(audio.client, f"/jobs/{job_id}")["state"] == "queued"
+
+
+def test_a_track_of_unknown_length_is_still_refused_past_twenty_minutes(audio: Audio) -> None:
+    write(audio.music / "a.flac", _sound())
+    ffmpeg = shutil.which("ffmpeg")
+    assert ffmpeg
+    subprocess.run(  # noqa: S603 - local ffmpeg with generated input
+        [ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=r=11025:d=1210",
+         str(audio.music / "long.flac")],
+        check=True,
+        timeout=120,
+    )  # fmt: skip
+    audio.scan()
+    with audio.catalogue.factory.begin() as session:
+        session.execute(update(FileRevision).values(duration_seconds=None))
+    audio.measure()
+    assert _readings(audio) == [("a.flac", "measured", None), ("long.flac", "unknown", "too_long")]
+
+
+@pytest.mark.parametrize(
+    ("target", "copies"),
+    [("kept.mp3", ["90", "91", "92", "93", "94", "95"]), ("kept.m4a", ["127.5"]), ("kept.mp3", [])],
+    ids=["more values than are offered", "a value the format cannot hold", "no copy has one"],
+)
+def test_a_value_a_copy_holds_comes_before_a_measured_one(
+    catalogue: Catalogue, target: str, copies: list[str]
+) -> None:
+    kept = catalogue.file(target, artist="A", title="T", album="L")
+    others = [
+        catalogue.file(f"{number}.mp3", artist="A", title="T", bpm=bpm)
+        for number, bpm in enumerate(copies or [None])
+    ]
+    catalogue.group(kept, *others)
+    with catalogue.factory.begin() as session:
+        for _file_id, revision_id in [kept, *others]:
+            session.add(
+                AudioAnalysis(
+                    revision_id=revision_id,
+                    measure="tempo",
+                    library_id=catalogue.library_id,
+                    status="measured",
+                    level="clear",
+                    value="120.00",
+                    algorithm=METHODS["tempo"][0],
+                    version=METHODS["tempo"][1],
+                    detail={},
+                )
+            )
+    catalogue.run()
+    with catalogue.factory() as session:
+        measured = session.scalar(
+            select(func.count()).select_from(Action).where(Action.evidence_class == "measured")
+        )
+    assert bool(measured) is not bool(copies)
+
+
+def test_a_failed_comparison_run_says_what_it_was_doing() -> None:
+    said = describe_failure(
+        job_id=uuid.uuid4(),
+        kind="audio_measurement",
+        error="x",
+        failed_at=None,
+        stage=None,
+        current=None,
+        total=None,
+        what="tagged",
+    )
+    assert said["working_on"] == "tracks that have a BPM or key, compared with your tags"

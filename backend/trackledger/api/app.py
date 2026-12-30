@@ -338,6 +338,7 @@ def _failure_of(job: Job, error: str | None, path: str | None) -> dict[str, Any]
         total=job.progress_total,
         path=path,
         mode=job.payload.get("mode"),
+        what=job.payload.get("what"),
     )
 
 

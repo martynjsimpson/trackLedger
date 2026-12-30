@@ -12,6 +12,7 @@ import subprocess
 import time
 import wave
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 from uuid import UUID
 
@@ -21,6 +22,11 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 
 from trackledger.analysis.capabilities import Capability, capability_report
+from trackledger.analysis.mount import (
+    MountIdentityChangedError,
+    check_mount_identity,
+    identity_of,
+)
 from trackledger.analysis.payload import (
     PayloadUncertainError,
     PayloadUnsupportedError,
@@ -33,6 +39,7 @@ from trackledger.measurement.tempo_key import (
     KEYS,
     METHODS,
     RATE,
+    Key,
     key,
     key_level,
     onsets,
@@ -40,7 +47,7 @@ from trackledger.measurement.tempo_key import (
     tempo_level,
 )
 from trackledger.media.resolution import MediaUnavailable, resolve_library_file
-from trackledger.persistence.catalogue import File, FileRevision, FileState
+from trackledger.persistence.catalogue import File, FileRevision, FileState, Library
 from trackledger.persistence.measurement import AudioAnalysis
 from trackledger.persistence.models import Job
 from trackledger.planning.conflicts import favour_hash_joins
@@ -54,15 +61,18 @@ if TYPE_CHECKING:
     from trackledger.jobs.handlers import JobContext
     from trackledger.media.resolution import ResolvedFile
 
-__all__ = ["NO_DECODER", "STAGE", "make_measurement_handler"]
+__all__ = ["NO_DECODER", "NO_FOLDER", "STAGE", "make_measurement_handler"]
 
 _logger = get_logger(__name__)
 
 STAGE: Final = "Measuring tempo and key"
 NO_DECODER: Final = "FFmpeg is not installed, so tempo and key cannot be measured."
+NO_FOLDER: Final = "The music folder cannot be read."
 
 #: Seconds. Outside these a track is not measured; inside, only the middle is.
 _SHORTEST, _LONGEST, _EXCERPT = 30, 1200, 360
+#: Only whether anything is there is wanted of the audio past the longest length.
+_PROBE_RATE: Final = 1000
 #: The key program's spellings that differ from ours.
 _SPELL: Final = {"Gb": "F#", "Gbm": "F#m", "Abm": "G#m", "Dbm": "C#m"}
 _FRESH: Final = ("measured", "unknown")
@@ -73,6 +83,10 @@ class _FailedError(Exception):
 
 
 class _KeyProgramMissingError(Exception):
+    pass
+
+
+class _TooLongError(Exception):
     pass
 
 
@@ -132,8 +146,35 @@ def _program(
     return process.returncode, out
 
 
-def _decode(run: _Run, source: ResolvedFile, start: float) -> bytes:
-    """Mono 16-bit samples of the part to measure, from the one validated descriptor."""
+def _library_readable(run: _Run) -> bool:
+    """Whether the music folder is still there to be read, and is the one catalogued."""
+    music = Path(run.settings.music_dir)
+    try:
+        with os.scandir(music) as entries:
+            if next(entries, None) is None:
+                return False
+    except OSError:
+        return False
+    with run.factory() as session:
+        recorded = session.scalar(
+            select(Library.mount_identity).where(Library.id == run.library_id)
+        )
+    observed = identity_of(music)
+    # An unknown identity passes, as it does for analysis.
+    return None in (observed, recorded) or observed == recorded
+
+
+def _require_library(run: _Run) -> None:
+    if not _library_readable(run):
+        raise JobFailed(NO_FOLDER, retryable=False)
+
+
+def _decode(run: _Run, source: ResolvedFile, start: float, unbounded: bool) -> bytes:
+    """Mono 16-bit samples of the part to measure, from the one validated descriptor.
+
+    With ``unbounded`` the length is not known, so the same process is also asked for
+    a second of audio past the longest length: any at all means the track is too long.
+    """
     with os.fdopen(os.open(source.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as file:
         found = os.fstat(file.fileno())
         if not os.path.samestat(found, source.stat_result) or (
@@ -150,13 +191,33 @@ def _decode(run: _Run, source: ResolvedFile, start: float) -> bytes:
             "-map", "0:a:0", "-t", str(_EXCERPT), "-ac", "1", "-ar", str(RATE),
             "-f", "s16le", "pipe:1",
         ]  # fmt: skip
+        fds = [file.fileno()]
+        past = None
+        if unbounded:
+            # What it writes is far smaller than a pipe holds, so it is read afterwards.
+            past, write_end = os.pipe()
+            fds.append(write_end)
+            args += [
+                "-map", "0:a:0", "-ss", str(_LONGEST), "-t", "1", "-ac", "1",
+                "-ar", str(_PROBE_RATE), "-f", "s16le", f"pipe:{write_end}",
+            ]  # fmt: skip
         try:
-            code, raw = _program(run, args, pass_fds=(file.fileno(),))
-        except OSError as exc:
-            # Every other track would fail the same way, so none is marked failed.
-            raise JobFailed(NO_DECODER, retryable=False) from exc
+            try:
+                code, raw = _program(run, args, pass_fds=tuple(fds))
+            except OSError as exc:
+                # Every other track would fail the same way, so none is marked failed.
+                raise JobFailed(NO_DECODER, retryable=False) from exc
+            finally:
+                if unbounded:
+                    os.close(write_end)
+            longer = past is not None and bool(os.read(past, 1))
+        finally:
+            if past is not None:
+                os.close(past)
     if code:
         raise _FailedError("not_decoded")
+    if longer:
+        raise _TooLongError
     return raw[: len(raw) // 2 * 2]
 
 
@@ -169,15 +230,19 @@ def _read_tempo(samples: np.ndarray[Any, Any]) -> dict[str, Any]:
     return {"status": "measured", "level": level, "value": f"{found.bpm:.2f}", "detail": detail}
 
 
-def _read_key(run: _Run, raw: bytes, samples: np.ndarray[Any, Any]) -> dict[str, Any]:
+def _wav(raw: bytes) -> bytes:
     sound = io.BytesIO()
     with wave.open(sound, "wb") as out:
         out.setnchannels(1)
         out.setsampwidth(2)
         out.setframerate(RATE)
         out.writeframes(raw)
+    return sound.getvalue()
+
+
+def _read_key(run: _Run, sound: bytes, own: Key | None) -> dict[str, Any]:
     try:
-        code, said = _program(run, [run.settings.keyfinder_path, "pipe:0"], sound.getvalue())
+        code, said = _program(run, [run.settings.keyfinder_path, "pipe:0"], sound)
     except OSError as exc:
         raise _KeyProgramMissingError from exc
     if code:
@@ -187,7 +252,6 @@ def _read_key(run: _Run, raw: bytes, samples: np.ndarray[Any, Any]) -> dict[str,
     found = _SPELL.get(name, name) or None
     if found is not None and found not in KEYS:
         raise _FailedError("key_program_failed")
-    own = key(samples)
     level = key_level(own, found)
     detail: dict[str, Any] = {"program": run.program}
     if own is not None:
@@ -209,28 +273,40 @@ def _measure(
         return found, False
     start = max(0.0, (duration - _EXCERPT) / 2) if duration else 0.0
     try:
-        raw = _decode(run, source, start)
+        raw = _decode(run, source, start, duration is None)
     except _FailedError as exc:
         return found | _all(wanted, "failed", str(exc)), True
-    samples = np.frombuffer(raw, "<i2").astype("f4") / 32768
-    seconds = len(samples) / RATE
+    except _TooLongError:
+        return found | _all(wanted, "unknown", "too_long"), True
+    seconds = len(raw) / 2 / RATE
     if not seconds:
         return found | _all(wanted, "failed", "not_decoded"), True
     if seconds < _SHORTEST:
         return found | _all(wanted, "unknown", "too_short"), True
-    for measure in wanted:
-        run.tick()
-        try:
-            reading = _read_tempo(samples) if measure == "tempo" else _read_key(run, raw, samples)
-        except _KeyProgramMissingError:
-            found |= _all([measure], "unavailable", "no_key_program")
-            continue
-        except _FailedError as exc:
-            reading = {"status": "failed", "reason": str(exc)}
-        reading.setdefault("detail", {}).update(
-            {"from": round(start, 1), "seconds": round(seconds, 1)}
-        )
+    part = {"from": round(start, 1), "seconds": round(seconds, 1)}
+
+    def made(measure: str, reading: dict[str, Any]) -> None:
+        reading.setdefault("detail", {}).update(part)
         found[measure] = reading
+
+    samples = np.frombuffer(raw, "<i2").astype("f4") / 32768
+    run.tick()
+    if "tempo" in wanted:
+        made("tempo", _read_tempo(samples))
+    if "key" not in wanted:
+        return found, True
+    run.tick()
+    own = key(samples)
+    # Nothing but the one copy the key program is given is held while it runs.
+    del samples
+    sound = _wav(raw)
+    del raw
+    try:
+        made("key", _read_key(run, sound, own))
+    except _KeyProgramMissingError:
+        found |= _all(["key"], "unavailable", "no_key_program")
+    except _FailedError as exc:
+        made("key", {"status": "failed", "reason": str(exc)})
     return found, True
 
 
@@ -335,7 +411,8 @@ def _track(run: _Run, file_id: UUID, revision_id: UUID, measures: list[str]) -> 
         return
     try:
         source, duration = resolve()
-    except MediaUnavailable:
+    except (MediaUnavailable, OSError):
+        _require_library(run)
         _save(run, file_id, revision_id, None, _all(measures, "failed", "not_opened"), None)
         return
     if source.revision_id != revision_id:
@@ -370,8 +447,11 @@ def _track(run: _Run, file_id: UUID, revision_id: UUID, measures: list[str]) -> 
         found = _all(measures, "failed", "not_decoded")
     try:
         after, _duration = resolve()
-    except MediaUnavailable:
+    except (MediaUnavailable, OSError):
+        _require_library(run)
         return
+    if any(reading["status"] == "failed" for reading in found.values()):
+        _require_library(run)
     if after.revision_id != revision_id:
         return
     took = round((time.monotonic() - started) * 1000) if decoded else None
@@ -436,6 +516,12 @@ def make_measurement_handler(
             tick=tick,
         )
         context.checkpoint(current=done, total=total, stage=STAGE)
+        try:
+            with factory.begin() as session:
+                check_mount_identity(session, library_id, Path(settings.music_dir))
+        except MountIdentityChangedError as exc:
+            raise JobFailed(NO_FOLDER, retryable=False) from exc
+        _require_library(run)
         for (file_id, revision_id), measures in tracks.items():
             tick()
             if context.others_waiting():

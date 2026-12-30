@@ -60,6 +60,20 @@ it('lists what a card counts, and says why measuring could not start', async () 
   expect(JSON.parse(posted?.body ?? 'null')).toEqual({ what: 'missing', retry_failed: false });
 });
 
+it.each([
+  [null, 'Waiting to start.'],
+  ['Waiting for other work', 'Waiting for other work to finish.'],
+])('says a queued job gave way only when its stage says so (%s)', async (stage, words) => {
+  const job = { job_id: 'j1', state: 'queued', what: 'missing', current: 0, total: 0, stage } as const;
+  mockFetch({
+    [`${API}/audio/summary`]: () => json({ ...summary, job }),
+    [`${API}/audio/tracks`]: () => json({ total: 0, page: 1, pages: 0, files: [] }),
+  });
+  renderWithProviders(<Audio onOpen={() => undefined} />);
+
+  expect(await screen.findByText(words)).toBeTruthy();
+});
+
 const reading = (more: Partial<Reading>): Reading => ({
   state: 'clear', value: '87.50', level: 'clear', reason: null, reason_text: null, from: 0,
   seconds: 200, algorithm: 'tl-tempo', version: '1', program: null, ...more,
