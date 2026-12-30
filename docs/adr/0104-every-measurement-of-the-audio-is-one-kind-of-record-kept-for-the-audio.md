@@ -1,6 +1,6 @@
 # 0104. Every measurement of the audio is one kind of record, and is reused for the same audio
 
-**Status:** Accepted
+**Status:** Accepted — extended by [0108](0108-signs-of-poor-audio-are-shown-and-never-scored-or-used-to-choose-a-copy.md)
 **Date:** 2026-12-30
 **Deviates from specification:** No — carries out `TECHNICAL_ARCHITECTURE.md` §4's `audio_analysis`
 

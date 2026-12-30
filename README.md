@@ -20,7 +20,7 @@ change plan.
 > It works out which files are the same audio, suggests which copy to keep, and turns your decisions into a
 > plan you can review and approve. From 0.5 it can also ask MusicBrainz what a track is, if you turn that on,
 > and, with your own AcoustID keys, identify a track with poor tags by how it sounds. From 0.6 it can find front covers for the releases you have
-> chosen, and measure the tempo and key of tracks that have none.
+> chosen, and measure the tempo and key of tracks that have none, and point out signs of poor audio.
 >
 > **Three formats are read natively:** MP3, FLAC, and M4A containing either AAC or ALAC. Each is read
 > through its own metadata vocabulary — ID3 frames, Vorbis comments, MP4 atoms — and nothing is converted.
@@ -35,7 +35,7 @@ change plan.
 > copy "not wanted" records what you want — it moves nothing, changes nothing and deletes nothing. No release
 > ever permanently deletes music.
 >
-> **Not implemented yet:** hints about audio quality (0.6.2), and any ability to modify files (0.7). See [Roadmap](#roadmap).
+> **Not implemented yet:** any ability to modify files (0.7). See [Roadmap](#roadmap).
 >
 > **Authentication is single-owner**, from credentials you set in the deployment's environment. There is no
 > registration and no password recovery. Deploy on a trusted private network or behind an authenticating
@@ -555,6 +555,18 @@ Nothing is sent anywhere. Start it from the **Audio** tab on **Metadata**.
 
 Keys are written as `Am` or `F#`. Camelot or Open Key is only shown beside them.
 
+### Signs of poor audio
+
+The **Audio** tab can also look for signs that a file does not sound as good as it should. It starts only when you
+ask, and shows three things with the measurement behind each:
+
+- **Bandwidth:** the highest sound found in the file.
+- **Clipping:** peaks that look cut off.
+- **Signs of a lossy source,** for lossless files only: signs that a FLAC, say, was made from an MP3.
+
+These are signs to check, not facts. "Nothing found" does not prove that a file is genuine, because many converted
+files show no sign. They never change which copy TrackLedger suggests, and there is no quality score.
+
 ### Many tracks at once
 
 The **Matches** tab groups tracks by what they need from you. **Accept these matches** shows the exact number and a
@@ -873,7 +885,7 @@ Releases are independently deployable.
 | 0.3.11    | Verification and one fix for simultaneous scans; otherwise no user-facing change                                                                              | ✅ Released                                               |
 | 0.4       | Planning: policy simulation, action queue, projection, approvals                                                                                              | ✅ Released                                               |
 | 0.5       | Metadata: provider adapters, candidates, per-field decisions                                                                                                  | ✅ Released                                               |
-| 0.6       | Enrichment: artwork, BPM and key analysis, quality hints                                                                                                      | Covers, BPM and key done; quality hints next              |
+| 0.6       | Enrichment: artwork, BPM and key analysis, quality hints                                                                                                      | Done                                                      |
 | 0.7       | Execution: backup, quarantine, tag writes, moves, recovery, rollback                                                                                          | Not started                                               |
 | 0.8       | Maintenance: scheduled ingestion, exports, optional AI                                                                                                        | Not started                                               |
 
