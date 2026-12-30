@@ -121,7 +121,9 @@ function Body({
   );
   const waiting = verdict === 'approved' && data.waiting_count > 0;
   const move = data.type === 'move_file';
-  const toNaming = move && data.blocked !== null && MOVE_CODES.includes(data.blocked) && (
+  // Planning again would end a move whose file may be removed, so that one is not sent there.
+  const toNaming = move && data.blocked !== null && data.blocked !== 'may_be_removed' &&
+    MOVE_CODES.includes(data.blocked) && (
     <Button size="compact-sm" onClick={onOpenNaming}>
       Go to Naming
     </Button>
@@ -167,8 +169,9 @@ function Body({
             {move ? (
               <>
                 <Text size="sm">
-                  Your approval is kept. Preview and plan again: it counts again if the move is the
-                  same.
+                  {data.blocked === 'may_be_removed'
+                    ? 'Your approval is kept, and counts again once the removal is rejected.'
+                    : 'Your approval is kept. Preview and plan again: it counts again if the move is the same.'}
                 </Text>
                 {toNaming}
               </>
@@ -197,6 +200,8 @@ function Body({
                 !data.needs_revalidation &&
                 !data.contested &&
                 ' It is still included in the approved view.'}
+              {data.predecessors.some((row) => row.reason === 'same_folder_spelling') &&
+                ' Only the spelling of the folder changes, so all its files have to move together.'}
             </Text>
             {awaited.map((row) => (
               <Group key={row.id} gap="xs" wrap="nowrap" align="flex-start">

@@ -88,9 +88,10 @@ export function PlanMoves({
           <Alert color="teal">
             <Stack gap="xs" align="flex-start">
               <Text size="sm">
-                {count(Number(detail?.planned ?? 0), 'move')} planned.
                 {/* A move planned again keeps the decision it already had. */}
-                {!detail?.kept && ' None is approved yet.'}
+                {detail?.planned === 0
+                  ? `${count(Number(detail.ended ?? 0), 'earlier move')} ended.`
+                  : `${count(Number(detail?.planned ?? 0), 'move')} planned.${detail?.kept ? '' : ' None is approved yet.'}`}
               </Text>
               <Button size="compact-sm" onClick={onOpenProposals}>
                 Go to Proposals
@@ -195,11 +196,16 @@ function Check({
           <Button
             loading={plan.isPending}
             disabled={
-              busy || found.moves === 0 || found.problems.length > 0 || (left > 0 && !agreed)
+              busy ||
+              (found.moves === 0 && found.will_end === 0) ||
+              found.problems.length > 0 ||
+              (left > 0 && !agreed)
             }
             onClick={() => plan.mutate(found)}
           >
-            Plan {count(found.moves, 'move')}
+            {found.moves === 0 && found.will_end > 0
+              ? `End ${count(found.will_end, 'earlier move')}`
+              : `Plan ${count(found.moves, 'move')}`}
           </Button>
         </Stack>
       )}

@@ -110,6 +110,26 @@ it.each([
   expect(screen.queryByRole('button', { name: 'Plan 9 moves' })).toBeNull();
 });
 
+it('can end earlier moves when no file is left to move', async () => {
+  const net = routes({
+    [PLAN]: (request) =>
+      request.method === 'POST'
+        ? json({ job_id: 'j1', state: 'queued' }, 202)
+        : json(check({ moves: 0, will_end: 1, approvals_ending: 1, left: { total: 0, reasons: [], files: [] } })),
+    [`${API}/jobs/j1`]: () =>
+      json(job('succeeded', {
+        events: [{ event: 'succeeded', at: 'x', detail: { planned: 0, kept: 0, ended: 1 } }],
+      })),
+  });
+  renderWithProviders(panel());
+  fireEvent.click(button('Check what can move'));
+  fireEvent.click(await screen.findByRole('button', { name: 'End 1 earlier move' }));
+
+  expect(await screen.findByText('1 earlier move ended.')).toBeTruthy();
+  const sent = net.requests.find((r) => r.method === 'POST');
+  expect(JSON.parse(sent?.body ?? '')).toEqual({ search: '', expected_count: 0, expected_left: 0 });
+});
+
 it('shows why planning would be refused and does not offer it', async () => {
   routes({
     [PLAN]: () =>
@@ -211,8 +231,7 @@ describe('moves in Proposals', () => {
   });
 
   it.each([
-    'move_file_changed', 'template_changed', 'tags_changed', 'may_be_removed', 'places_changed',
-    'destination_taken',
+    'move_file_changed', 'template_changed', 'tags_changed', 'places_changed', 'destination_taken',
   ])('sends a move held back as %s to Naming, never to a simulation', async (code) => {
     const { onOpenNaming } = mount({
       ...move(code, { decision: { verdict: 'approved' }, needs_revalidation: code === 'tags_changed' }),
@@ -225,5 +244,18 @@ describe('moves in Proposals', () => {
 
     expect(onOpenNaming).toHaveBeenCalled();
     expect(drawer.queryByRole('button', { name: 'Simulate again' })).toBeNull();
+  });
+
+  it('does not send a move whose file may be removed to be planned again, which would end it', async () => {
+    mount({
+      ...move('may_be_removed', { decision: { verdict: 'approved' }, needs_revalidation: true }),
+      predecessors: [], successors: [], conflicts: [], decision_history: [], previous_decisions: [],
+    }, { type: 'move_file' });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Review in/one.mp3' }));
+    const drawer = within(await screen.findByRole('dialog'));
+
+    expect(await drawer.findByText(/counts again once the removal is rejected/)).toBeTruthy();
+    expect(drawer.queryByRole('button', { name: 'Go to Naming' })).toBeNull();
   });
 });
