@@ -8,6 +8,7 @@
 **Decision:** Bandwidth, clipping and signs of a lossy source are three separate readings, each shown with its
 measurement, method and version. Nothing combines them, and no rule, keeper recommendation, proposal or bulk action
 reads them.
+A person can still filter the catalogue by a sign and act on the files they see; that is their choice, not ours.
 
 **Forced-by:** AUD-02 says these are not quality scores. A keeper recommendation leads to a copy being removed, and
 the readings are not strong enough evidence for that.
