@@ -48,9 +48,9 @@ re-decode; losing evidence costs an analysis run.
   array type is better than JSON and still worse, because it round-trips through the driver's array
   adaptation element by element where binary is one `memoryview`.
 - *Pool* — the existing analysis pool: it makes "lazy" mean "never". One library operation runs at a time
-  ([ADR-0019](0019-one-library-operation-at-a-time.md)), analysis concurrency defaults to 1, and a duplicate
+  ([ADR-0019](0019-one-library-operation-at-a-time.md)), the analysis worker takes one job at a time, and a duplicate
   analysis over 45,000 files takes hours, so an envelope queued behind one arrives after the owner has
-  stopped listening. Raising the concurrency to let an interactive job jump a batch job is not a fix; it is
+  stopped listening. Adding workers so that an interactive job can jump a batch job is not a fix; it is
   two different latency requirements sharing one knob.
 - *Pool* — generate inline in the API request: a 120-second decode becomes a 120-second HTTP request,
   nothing is restart-safe and nothing is cancellable.
