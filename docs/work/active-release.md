@@ -130,6 +130,9 @@ None.
 - **Remove duplicates and tidy cannot be skipped (ADR-0111).** An owner who means to leave some possible duplicates or
   tag problems alone will be pointed at them until they are settled, though everything else stays open. Needs the
   owner's view after using it.
+- **A bulk accept asks the database several questions per group.** bulk_acceptable and _group_row in the duplicates code
+  already did, and 0.6.3 adds one or two more. Accepting up to 20,000 groups in one request makes many thousands of
+  queries. Not timed on a real library. Reading them together would fix it. Looks like specified work.
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
