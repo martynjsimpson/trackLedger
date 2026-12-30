@@ -2,7 +2,7 @@
 
 Version: 0.5.8
 Branch: release/trackledger-0.5.8
-Status: in-progress
+Status: ready-for-release
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -66,7 +66,7 @@ Let the owner plan where their files should go and approve it. The naming previe
 
 ### WORK-060 — Plan and approve moves from a path preview
 Source: REQ-008
-Type: feature | Priority: medium | Status: ready
+Type: feature | Priority: medium | Status: done
 Full criteria in backlog.yml.
 
 ## Decisions
