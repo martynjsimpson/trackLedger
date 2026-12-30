@@ -167,7 +167,7 @@ The PostgreSQL directory needs no `chown`: the database image manages its own ow
 | -------------------- | ----------------------------------------------- |
 | Name                 | `trackledger`                                   |
 | Repository URL       | `https://github.com/martynjsimpson/trackLedger` |
-| Repository reference | `refs/tags/v0.5.8`                              |
+| Repository reference | `refs/tags/v0.6.0`                              |
 | Compose path         | `docker-compose.yml`                            |
 | Automatic updates    | **Disabled**                                    |
 
@@ -179,7 +179,7 @@ In the stack's **Environment variables** section. Copy-and-paste-ready — adjus
 
 ```
 GHCR_OWNER=martynjsimpson
-TRACKLEDGER_VERSION=0.5.8
+TRACKLEDGER_VERSION=0.6.0
 BIND_ADDRESS=192.168.1.10
 WEB_PORT=8080
 MUSIC_PATH=/volume1/music
@@ -202,7 +202,7 @@ PGID=100
 | `TRACKLEDGER_OWNER_PASSWORD`            | Your login password. Over plain HTTP, also see the upgrade notes                |
 | `PUID` / `PGID`                         | The values from `id -u` and `id -g` in step 1                                   |
 
-`TRACKLEDGER_VERSION` must match the Git tag without the `v`. Tag `v0.5.8` → `TRACKLEDGER_VERSION=0.5.8`.
+`TRACKLEDGER_VERSION` must match the Git tag without the `v`. Tag `v0.6.0` → `TRACKLEDGER_VERSION=0.6.0`.
 
 Then **Deploy the stack**.
 
@@ -243,7 +243,7 @@ Every setting comes from the environment, so one image serves development, CI an
 | Variable                     | Purpose                                                                     | Example                                |
 | ---------------------------- | --------------------------------------------------------------------------- | -------------------------------------- |
 | `GHCR_OWNER`                 | Registry namespace holding the published images                             | `martynjsimpson`                       |
-| `TRACKLEDGER_VERSION`        | Image tag to deploy, without the leading `v`                                | `0.5.8`                                |
+| `TRACKLEDGER_VERSION`        | Image tag to deploy, without the leading `v`                                | `0.6.0`                                |
 | `BIND_ADDRESS`               | Host address the web interface binds to. No default, deliberately           | `192.168.1.10`                         |
 | `MUSIC_PATH`                 | Absolute host path to your music. **Mounted read-only**                     | `/volume1/music`                       |
 | `DB_DATA_PATH`               | Absolute host path for PostgreSQL data                                      | `/volume1/docker/trackledger/postgres` |
@@ -609,7 +609,7 @@ responses.
 3. Tag and push:
 
 ```bash
-git tag v0.5.8 && git push origin v0.5.8
+git tag v0.6.0 && git push origin v0.6.0
 ```
 
 The release workflow then runs, in this order:
@@ -708,8 +708,8 @@ automatically** — that is deliberate.
 1. Read the release notes for anything about migrations or breaking changes.
 2. **Back up the database** (see below). Migrations are forward-only.
 3. In Portainer, edit the stack:
-   - Change the **Repository reference** to the new tag, e.g. `refs/tags/v0.5.8`.
-   - Change `TRACKLEDGER_VERSION` to match, e.g. `0.5.8`.
+   - Change the **Repository reference** to the new tag, e.g. `refs/tags/v0.6.0`.
+   - Change `TRACKLEDGER_VERSION` to match, e.g. `0.6.0`.
    - Both must change together. The status page warns if the images end up mismatched.
 4. Tick **Re-pull image** and redeploy.
 5. Verify the status page is green and the version shown is the one you deployed.
