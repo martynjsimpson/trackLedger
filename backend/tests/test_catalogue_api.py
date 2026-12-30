@@ -933,7 +933,7 @@ class TestArtworkCoverageIsMeasured:
         ).json()["files"]
         assert all(row["state"] != FileState.UNSUPPORTED.value for row in rows)
 
-    def test_retrieving_artwork_is_still_a_later_release(self, mixed_client: Any) -> None:
-        """The new metric must not be mistaken for the 0.6 enrichment stage."""
-        assert "0.6" in (_overview_metrics(mixed_client)["no_artwork"]["detail"] or "")
+    def test_artwork_coverage_is_one_measure_and_not_an_unavailable_stage(
+        self, mixed_client: Any
+    ) -> None:
         assert "missing_artwork" not in _overview_metrics(mixed_client)

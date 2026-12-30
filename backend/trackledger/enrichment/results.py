@@ -61,7 +61,7 @@ from trackledger.persistence.planning import (
     EvidenceClass,
     Verdict,
 )
-from trackledger.planning.conflicts import is_one_of
+from trackledger.planning.conflicts import favour_hash_joins, is_one_of
 from trackledger.planning.rules import RELEASE_FIELDS
 
 if TYPE_CHECKING:
@@ -729,7 +729,9 @@ def album_states(library_id: UUID, *, file_ids: list[UUID] | None = None) -> CTE
 
 
 def album_counts(session: Session, library_id: UUID) -> dict[str, int]:
-    """Tracks in each album state. Call ``favour_hash_joins`` first (ADR-0040)."""
+    """Tracks in each album state."""
+    # Nested loops over the two sets of answers take seconds on a large library (ADR-0040).
+    favour_hash_joins(session)
     source = album_states(library_id)
     grouped = session.execute(select(source.c.state, func.count()).group_by(source.c.state))
     found: dict[str, int] = dict(grouped.all())

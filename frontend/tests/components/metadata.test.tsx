@@ -28,6 +28,10 @@ function summary(
       key: 'acoustid', name: 'AcoustID', enabled: false, changed_at: null, configured: false,
       missing: [], refused: null,
     },
+    covers: {
+      key: 'coverartarchive', name: 'Cover Art Archive', enabled: false, changed_at: null,
+      refused: null,
+    },
     counts: {
       matched: 0, ambiguous: 0, unmatched: 0, accepted: 0, none_right: 0, needs_another_look: 0,
       out_of_date: 0, not_looked_up: 0, ...counts,
@@ -59,6 +63,7 @@ const detail: MetadataDetail = {
   },
   asked: { artist: 'New Artist', title: 'Song', duration_seconds: 200 },
   album: null,
+  cover: null,
   problems: [],
   sound: null,
   candidates: [

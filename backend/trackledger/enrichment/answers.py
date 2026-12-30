@@ -28,6 +28,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 
+from trackledger.analysis.declines import declined_for, same
 from trackledger.analysis.review import lock_review
 from trackledger.catalogue.text import clean, column_limit
 from trackledger.enrichment import results
@@ -38,9 +39,11 @@ from trackledger.enrichment.albums import (
     valid_album,
     values_of,
 )
+from trackledger.enrichment.covers import COVER_PROVIDER, CoverState, cover_states, pictures_of
 from trackledger.enrichment.effective import effective_answers, strength_of
 from trackledger.enrichment.matching import compared, credit
-from trackledger.persistence.catalogue import File, FileTags
+from trackledger.enrichment.pictures import front_of
+from trackledger.persistence.catalogue import Asset, File, FileTags
 from trackledger.persistence.enrichment import (
     MetadataAcceptPreview,
     MetadataAcceptPreviewItem,
@@ -49,11 +52,12 @@ from trackledger.persistence.enrichment import (
     MetadataDecision,
     MetadataManualSearch,
     MetadataResult,
+    ReleaseCover,
 )
 from trackledger.planning import portable
 from trackledger.planning.conflicts import favour_hash_joins, is_one_of
 from trackledger.planning.rules import RELEASE_FIELDS
-from trackledger.providers.musicbrainz import recording_url
+from trackledger.providers.musicbrainz import recording_url, release_url
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -74,17 +78,21 @@ __all__ = [
     "compared",
     "confirm_preview",
     "create_album_preview",
+    "create_cover_preview",
     "create_preview",
     "fits_column",
+    "keep_cover",
     "leave_out",
     "lock",
     "no_match",
     "prune_accept_previews",
     "reject",
+    "remove_cover",
     "settled_fields",
     "still_right",
     "type_value",
     "undo",
+    "use_cover",
 ]
 
 PREVIEW_LIFETIME: Final = timedelta(minutes=30)
@@ -101,6 +109,10 @@ SKIP_MEANING: Final[dict[str, str]] = {
     "suggestion_changed": "This is no longer the suggested album.",
     "rule_accepted": "A rule has accepted this track since the preview.",
     "match_changed": "What is offered for this track has changed since the preview.",
+    "cover_appeared": "The track has a cover now.",
+    "cover_changed": "The cover or the chosen release has changed since the preview.",
+    "copy_offers_cover": "A copy offers a cover for this track.",
+    "cover_declined": "You declined this image for this track.",
 }
 
 _PREVIEW_ITEM: Final = ("file_id", "position", "revision_id", "recording_id")
@@ -165,7 +177,7 @@ def _record(
 ) -> None:
     """Replace the answer in this slot. The same answer again changes nothing."""
     previous = _active(session, file_id, kind, subject)
-    compared_by = ("recording_id", "release_id", "value", "locked", "fields")
+    compared_by = ("recording_id", "release_id", "asset_sha256", "value", "locked", "fields")
     values = dict.fromkeys(compared_by) | {"locked": False, "fields": []} | values
     if previous is not None:
         if previous.revision_id == revision_id and all(
@@ -455,6 +467,26 @@ def still_right(
     _checked_revision(session, library_id, file_id, revision_id)
     decision = _named(session, library_id, file_id, decision_id)
     fields = decision.fields
+    if decision.kind == "cover":
+        if decision.locked:
+            raise AnswerRefusedError("not_confirmable", "That answer cannot be confirmed again.")
+        if decision.asset_sha256 is None:
+            remove_cover(session, library_id, file_id, revision_id)
+        else:
+            # ``use_cover`` checks the release and image; the same release chosen
+            # for another recording is a change too.
+            match = _effective(session, library_id, file_id, "match")
+            if match is None or match.recording_id != decision.recording_id:
+                raise _release_changed()
+            use_cover(
+                session,
+                library_id,
+                file_id,
+                revision_id,
+                decision.release_id,
+                decision.asset_sha256,
+            )
+        return
     if decision.kind == "album":
         _accepted_match(session, library_id, file_id, revision_id, decision.recording_id)
         if decision.release_id is not None:
@@ -475,6 +507,249 @@ def still_right(
         fields=fields,
         snapshot=decision.snapshot,
     )
+
+
+# ---------------------------------------------------------------------------
+# Covers (ADR-0100)
+# ---------------------------------------------------------------------------
+
+
+def _front(session: Session, revision_id: UUID) -> str:
+    pictures, readable = pictures_of(session, [revision_id])[revision_id]
+    return front_of(pictures, readable=readable)[0]
+
+
+def _release_changed() -> AnswerRefusedError:
+    return AnswerRefusedError(
+        "release_changed", "The chosen release has changed. Look at it again."
+    )
+
+
+def _unclear() -> AnswerRefusedError:
+    return AnswerRefusedError(
+        "cover_unclear",
+        "This file has more than one picture that could be its front cover, "
+        "or one that cannot be read. You can only keep what it has.",
+    )
+
+
+def use_cover(
+    session: Session,
+    library_id: UUID,
+    file_id: UUID,
+    revision_id: UUID,
+    release_id: UUID,
+    asset_sha256: str,
+) -> None:
+    """Use the cover found for the chosen release, which the caller saw as these two."""
+    _checked_revision(session, library_id, file_id, revision_id)
+    match = _effective(session, library_id, file_id, "match")
+    album = _effective(session, library_id, file_id, "album")
+    if (
+        match is None
+        or album is None
+        or album.release_id != release_id
+        or not album.revision_id == match.revision_id == revision_id
+        or album.recording_id != match.recording_id
+    ):
+        raise _release_changed()
+    if _front(session, revision_id) == "unclear":
+        raise _unclear()
+    held = session.get(ReleaseCover, (COVER_PROVIDER, release_id), populate_existing=True)
+    if held is None or held.asset_sha256 != asset_sha256:
+        raise AnswerRefusedError(
+            "cover_changed", "This is no longer the cover found for that release."
+        )
+    asset = session.get_one(Asset, asset_sha256)
+    _record(
+        session,
+        library_id,
+        file_id,
+        revision_id,
+        "cover",
+        provider=COVER_PROVIDER,
+        recording_id=match.recording_id,
+        release_id=release_id,
+        asset_sha256=asset_sha256,
+        snapshot={
+            "title": album.snapshot["title"],
+            "credit": album.snapshot["credit"],
+            "url": release_url(release_id),
+            "width": asset.width,
+            "height": asset.height,
+        },
+    )
+
+
+def keep_cover(session: Session, library_id: UUID, file_id: UUID, revision_id: UUID) -> None:
+    _checked_revision(session, library_id, file_id, revision_id)
+    _record(session, library_id, file_id, revision_id, "cover", locked=True)
+
+
+def remove_cover(session: Session, library_id: UUID, file_id: UUID, revision_id: UUID) -> None:
+    _checked_revision(session, library_id, file_id, revision_id)
+    front = _front(session, revision_id)
+    if front == "unclear":
+        raise _unclear()
+    if front != "one":
+        raise AnswerRefusedError("no_cover", "This file has no front cover to remove.")
+    _record(session, library_id, file_id, revision_id, "cover")
+
+
+def _offered_covers(
+    session: Session, library_id: UUID, chosen: list[UUID]
+) -> tuple[dict[UUID, dict[str, Any]], dict[UUID, str]]:
+    """What adding the found cover to ``chosen`` would record now, and why not for the rest."""
+    states = cover_states(library_id, file_ids=chosen)
+    rows = session.execute(
+        select(states).join(File, File.id == states.c.file_id).order_by(File.relative_path, File.id)
+    ).all()
+    declined = declined_for(
+        session, library_id, [r.revision_id for r in rows if r.state == CoverState.READY]
+    )
+    offered: dict[UUID, dict[str, Any]] = {}
+    left_out = dict.fromkeys(set(chosen) - {row.file_id for row in rows}, "cover_changed")
+    for row in rows:
+        image = ("artwork", same("artwork", row.asset_sha256 or ""))
+        if row.state == CoverState.HAS_COVER:
+            left_out[row.file_id] = "cover_appeared"
+        elif row.state == CoverState.COPY_OFFERS:
+            left_out[row.file_id] = "copy_offers_cover"
+        elif row.state != CoverState.READY:
+            left_out[row.file_id] = "cover_changed"
+        elif image in declined.get(row.revision_id, ()):
+            left_out[row.file_id] = "cover_declined"
+        else:
+            offered[row.file_id] = {
+                "file_id": str(row.file_id),
+                "position": len(offered),
+                "revision_id": str(row.revision_id),
+                "recording_id": str(row.recording_id),
+                "release_id": str(row.release_id),
+                "fields": [],
+                "offered": {"asset_sha256": row.asset_sha256},
+            }
+    return offered, left_out
+
+
+def create_cover_preview(
+    session: Session,
+    library_id: UUID,
+    *,
+    files: Select[UUID],
+    filters: dict[str, Any],
+) -> tuple[MetadataAcceptPreview, dict[str, int]]:
+    """Store what adding the found cover to ``files``, all in state ready, would record.
+
+    No existing picture is replaced. Returns the preview and how many tracks
+    were left out, by reason.
+    """
+    lock_review(session, library_id)
+    favour_hash_joins(session)
+    chosen = list(session.scalars(files))
+    offered, skipped = _offered_covers(session, library_id, chosen)
+    left_out: dict[str, int] = {}
+    for code in skipped.values():
+        left_out[code] = left_out.get(code, 0) + 1
+    preview = _store_preview(
+        session,
+        list(offered.values()),
+        (*_PREVIEW_ITEM, "release_id", "fields", "offered"),
+        library_id=library_id,
+        kind="cover",
+        filters=filters,
+        respell=[],
+        matched=len(chosen),
+    )
+    return preview, left_out
+
+
+def _accept_covers(
+    session: Session, library_id: UUID, preview: MetadataAcceptPreview, now: Any
+) -> tuple[int, int]:
+    item = MetadataAcceptPreviewItem
+    rows = session.execute(
+        select(item.file_id, item.recording_id, item.release_id, item.offered).where(
+            item.preview_id == preview.id, ~item.left_out
+        )
+    ).all()
+    offered, left_out = _offered_covers(session, library_id, [row.file_id for row in rows])
+    changed: dict[str, list[UUID]] = {}
+    for row in rows:
+        current = offered.get(row.file_id)
+        code = left_out.get(row.file_id)
+        if current is not None and (
+            current["recording_id"],
+            current["release_id"],
+            current["offered"],
+        ) != (str(row.recording_id), str(row.release_id), row.offered):
+            code = "cover_changed"
+        if code is not None:
+            changed.setdefault(code, []).append(row.file_id)
+    skipped = _skip(
+        session,
+        preview,
+        case(
+            (_changed_file(), "file_changed"),
+            (_answered("cover"), "already_answered"),
+            *((is_one_of(item.file_id, ids), code) for code, ids in changed.items()),
+        ),
+    )
+
+    album = effective_answers(library_id)
+    snapshot = func.jsonb_build_object(
+        literal("title"),
+        album.c.snapshot["title"].astext,
+        literal("credit"),
+        album.c.snapshot["credit"].astext,
+        literal("url"),
+        literal(release_url("")) + cast(item.release_id, String),
+        literal("width"),
+        Asset.width,
+        literal("height"),
+        Asset.height,
+    )
+    asset = item.offered["asset_sha256"].astext
+    inserted = session.execute(
+        insert(MetadataDecision).from_select(
+            [
+                "id",
+                "library_id",
+                "file_id",
+                "revision_id",
+                "kind",
+                "provider",
+                "recording_id",
+                "release_id",
+                "asset_sha256",
+                "snapshot",
+                "source",
+                "preview_id",
+                "decided_at",
+            ],
+            select(
+                func.gen_random_uuid(),
+                literal(library_id, Uuid),
+                item.file_id,
+                item.revision_id,
+                literal("cover"),
+                literal(COVER_PROVIDER),
+                item.recording_id,
+                item.release_id,
+                asset,
+                snapshot,
+                literal("bulk"),
+                item.preview_id,
+                literal(now),
+            )
+            .join(Asset, Asset.sha256 == asset)
+            .join(album, and_(album.c.file_id == item.file_id, album.c.kind == "album"))
+            .where(item.preview_id == preview.id, ~item.left_out, item.skip_reason.is_(None)),
+            include_defaults=False,
+        ),
+        execution_options={"preserve_rowcount": True},
+    )
+    return int(getattr(inserted, "rowcount", 0) or 0), skipped
 
 
 # ---------------------------------------------------------------------------
@@ -991,7 +1266,7 @@ def confirm_preview(
     if not preview.eligible:
         raise AnswerRefusedError("nothing_eligible", "There is nothing to accept.")
 
-    accepted = _accept_albums if preview.kind == "album" else _accept_matches
+    accepted = {"album": _accept_albums, "cover": _accept_covers}.get(preview.kind, _accept_matches)
     applied, skipped = accepted(session, library_id, preview, now)
     if applied + skipped != preview.eligible:
         raise RuntimeError("A bulk acceptance did not account for every item; nothing was written.")

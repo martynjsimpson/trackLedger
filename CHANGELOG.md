@@ -15,6 +15,35 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+## 0.6.0 — Front covers for your chosen releases
+
+TrackLedger can now find the front cover of a release you have chosen, and lets you use it, keep what a file has, or
+remove it. Nothing here changes a file.
+
+### Check before upgrading
+
+- **Back up the database first.** 0.5.8 will not start on it afterwards. Your answers, approvals, proposals and
+  batch are kept.
+
+### Added
+
+- **Covers from the Cover Art Archive**, off until you turn it on from the Metadata page. No key is needed. Only the
+  MusicBrainz ID of a release you have chosen is sent. Covers remain the copyright of their owners.
+- **A Covers tab** showing which tracks have a cover ready, which have none, and what went wrong.
+- **Add covers to many tracks at once**, from an exact count. Only tracks with no picture at all are included.
+- **Use, keep or remove a cover** from the track itself. Each choice becomes a proposal for you to approve.
+
+### Security
+
+- A picture embedded in a music file is shown only if it is a real picture type. Anything else downloads and is not
+  opened by the browser.
+
+### Good to know
+
+- **Try one album first.** This was tested against a stand-in, not the live archive.
+- A track with no chosen release gets no cover. Choose its album first.
+- If you change or withdraw the chosen release, its cover stops counting until you look again.
+
 ## 0.5.8 — Plan where files should go
 
 Turn a naming preview into moves you can review, approve and put in a batch. No file is moved: that comes in 0.7.

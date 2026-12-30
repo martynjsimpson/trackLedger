@@ -36,8 +36,10 @@ from trackledger.analysis.declines import declined_for
 from trackledger.analysis.reservations import acquire, release
 from trackledger.catalogue.scanner import Scanner
 from trackledger.config import load_settings
+from trackledger.enrichment import answers
 from trackledger.enrichment.answers import lock, type_value
 from trackledger.enrichment.results import album_counts
+from trackledger.jobs import queue
 from trackledger.persistence.analysis import (
     DeclinedValue,
     EvidenceMechanism,
@@ -46,9 +48,20 @@ from trackledger.persistence.analysis import (
     InheritanceSuggestion,
     OperationKind,
 )
-from trackledger.persistence.catalogue import File, FileRevision, Library, ScanMode
-from trackledger.persistence.enrichment import MetadataDecision
+from trackledger.persistence.catalogue import (
+    Asset,
+    File,
+    FileRevision,
+    Library,
+    ScanMode,
+)
+from trackledger.persistence.enrichment import (
+    MetadataDecision,
+    MetadataLookupItem,
+    ReleaseCover,
+)
 from trackledger.persistence.library import ensure_library
+from trackledger.persistence.models import Job
 from trackledger.persistence.planning import (
     Action,
     ActionDecision,
@@ -379,6 +392,7 @@ class TestUpgradeFrom051:
             after = tuple(connection.execute(query).one())
         for row in after[0]:
             assert row.pop("release_id") is None
+            assert row.pop("asset_sha256") is None
         assert after == before
         # As ``trackledger migrate`` does after upgrading.
         with catalogue.factory.begin() as session:
@@ -587,3 +601,73 @@ class TestUpgradeFrom056:
         assert counted(catalogue) == approved
         catalogue.run()
         assert counted(catalogue) == approved
+
+
+class TestDowngradeFromCovers:
+    def test_cover_proposals_and_their_batch_go_and_the_other_approvals_stay(
+        self, catalogue: Catalogue, test_database_url: str
+    ) -> None:
+        file_id, revision_id = catalogue.file("a.mp3", artist="A", title="T")
+        release, recording = uuid.uuid4(), uuid.uuid4()
+        about = (catalogue.library_id, file_id, revision_id)
+        with catalogue.factory.begin() as session:
+            session.add(Asset(sha256=IMAGE, size_bytes=1, mime_type="image/jpeg", storage_key="x"))
+            session.flush()
+            session.add(
+                ReleaseCover(
+                    provider="coverartarchive",
+                    release_id=release,
+                    outcome="found",
+                    asset_sha256=IMAGE,
+                )
+            )
+            recorded = {"title": "T", "artist_credit": [], "url": "u"}
+            answers._record(
+                session,
+                *about,
+                "match",
+                provider="musicbrainz",
+                recording_id=recording,
+                snapshot=recorded | {"version": None},
+            )
+            answers._record(
+                session,
+                *about,
+                "album",
+                provider="musicbrainz",
+                recording_id=recording,
+                release_id=release,
+                snapshot={"title": "L", "credit": "A", "reason": None, "recording": recorded},
+            )
+            answers.type_value(session, *about, "genre", "House")
+            answers.use_cover(session, *about, release, IMAGE)
+            runs = {}
+            for question in ("cover", "recording"):
+                runs[question] = uuid.uuid4()
+                payload = {"run_id": str(runs[question]), "question": question}
+                queue.enqueue(session, kind="metadata_lookup", pool="metadata", payload=payload)
+                session.add(
+                    MetadataLookupItem(
+                        run_id=runs[question],
+                        file_id=file_id,
+                        library_id=catalogue.library_id,
+                    )
+                )
+        catalogue.run()
+        approve_everything(catalogue)
+        with catalogue.factory.begin() as session:
+            assemble(session, catalogue.library_id)
+        config = alembic_config(test_database_url)
+
+        alembic_command.downgrade(config, "0021")
+        alembic_command.upgrade(config, "head")
+
+        with catalogue.factory() as session:
+            assert [a.type for a in session.scalars(select(Action))] == ["set_tag_fields"]
+            assert session.scalars(select(Batch)).all() == []
+            kinds = session.scalars(select(MetadataDecision.kind)).all()
+            assert sorted(kinds) == ["album", "field", "match"]
+            assert len(session.scalars(select(ActionDecision)).all()) == 1
+            # A queued cover job would run as a recording lookup on the release before.
+            assert [j.payload["question"] for j in session.scalars(select(Job))] == ["recording"]
+            assert session.scalars(select(MetadataLookupItem.run_id)).all() == [runs["recording"]]

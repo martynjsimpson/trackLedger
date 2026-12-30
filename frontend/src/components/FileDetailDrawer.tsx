@@ -236,7 +236,10 @@ function PlannedChanges({ fileId }: { fileId: string }) {
 }
 
 function Planned({ data }: { data: FileProjection }) {
-  const fieldValue = (field: string, value: string | null) => {
+  const fieldValue = (field: string, value: string | null, observed: string | null) => {
+    // Other pictures may stay when the front cover goes, so it is not called empty.
+    if (field === 'artwork' && observed !== null && value !== observed)
+      return value === null ? 'front cover removed' : 'another front cover';
     if (value === null) return 'empty';
     return field === 'artwork' ? 'has artwork' : value;
   };
@@ -250,7 +253,9 @@ function Planned({ data }: { data: FileProjection }) {
     ...data.fields.map((row) => ({
       field: row.field,
       label: fieldLabel(row.field),
-      values: [row.observed, row.approved, row.all_proposed].map((v) => fieldValue(row.field, v)),
+      values: [row.observed, row.approved, row.all_proposed].map((v) =>
+        fieldValue(row.field, v, row.observed),
+      ),
       changed: !!(row.approved_action_id ?? row.proposed_action_id),
     })),
   ].filter((row) => row.changed);

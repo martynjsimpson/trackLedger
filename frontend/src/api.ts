@@ -213,9 +213,15 @@ export interface SoundProvider extends MetadataProvider {
   refused: { at: string; because: 'application_key' | 'user_key' | 'access' } | null;
 }
 
+/** The Cover Art Archive, which has its own switch. */
+export interface CoverProvider extends MetadataProvider {
+  refused: { at: string; because?: string } | null;
+}
+
 export interface MetadataSummary {
   provider: MetadataProvider;
   sound: SoundProvider;
+  covers: CoverProvider;
   counts: Record<MetadataState, number>;
   /** The pending lookup job, if there is one. */
   lookup: {
@@ -228,12 +234,12 @@ export interface MetadataSummary {
   } | null;
 }
 
-export type LookupQuestion = 'recording' | 'album';
+export type LookupQuestion = 'recording' | 'album' | 'cover';
 
 export type LookupRequest = { question?: LookupQuestion } & (
   | { scope: 'file'; file_id: string }
   | { scope: 'filter'; filter: CatalogueFilter }
-  | { scope: 'state'; state: MetadataState | AlbumState }
+  | { scope: 'state'; state: MetadataState | AlbumState | CoverState }
 );
 
 export interface LookupPreview {
@@ -422,7 +428,9 @@ export type MetadataAnswer =
   | { answer: 'value'; field: TagField; value: string }
   | { answer: 'lock'; field: TagField }
   | { answer: 'album'; release_id: string }
-  | { answer: 'no_album' };
+  | { answer: 'no_album' }
+  | { answer: 'cover'; choice: 'use'; release_id: string; asset_sha256: string }
+  | { answer: 'cover'; choice: 'keep' | 'remove' };
 
 export interface AcceptPreview {
   id: string;
@@ -605,6 +613,98 @@ export interface AlbumPreviewPage {
   }[];
 }
 
+// -- covers (0.6.0) ----------------------------------------------------------
+
+export type CoverState =
+  | 'to_find'
+  | 'ready'
+  | 'not_found'
+  | 'failed'
+  | 'copy_offers'
+  | 'has_cover'
+  | 'answered'
+  | 'needs_another_look';
+
+export interface CoverImageRef {
+  asset_sha256: string;
+  width: number | null;
+  height: number | null;
+}
+
+export interface CoverRelease {
+  id: string;
+  title: string;
+  credit: string | null;
+  url: string;
+}
+
+export interface CoverSummary {
+  counts: Record<CoverState, number>;
+  /** Tracks with no picture and no chosen release, so nothing is looked for. */
+  no_release: number;
+}
+
+export interface CoverRow {
+  file_id: string;
+  revision_id: string;
+  relative_path: string;
+  artist: string | null;
+  title: string | null;
+  state: CoverState;
+  release: CoverRelease | null;
+  /** The image found for the chosen release. */
+  cover: CoverImageRef | null;
+  reason_text: string | null;
+  proposal_id: string | null;
+}
+
+export interface CoverPage {
+  total: number;
+  page: number;
+  pages: number;
+  files: CoverRow[];
+}
+
+export interface CoverDetail {
+  /** Null while no release is chosen. */
+  state: CoverState | null;
+  front: 'none' | 'one' | 'other_only' | 'unclear';
+  pictures: {
+    asset_sha256: string | null;
+    width: number | null;
+    height: number | null;
+    front: boolean;
+  }[];
+  release: CoverRelease | null;
+  sure: string | null;
+  found: (CoverImageRef & { size_bytes: number; fetched_at: string }) | null;
+  reason_text: string | null;
+  answer: {
+    id: string;
+    choice: 'use' | 'keep' | 'remove';
+    current: boolean;
+    /** Why it is not in use; null while it is. */
+    why: 'file_changed' | 'release_changed' | null;
+  } | null;
+  can: { use: boolean; keep: boolean; remove: boolean };
+  proposal_id: string | null;
+}
+
+export interface CoverPreviewPage {
+  total: number;
+  page: number;
+  pages: number;
+  items: {
+    file_id: string;
+    relative_path: string;
+    artist: string | null;
+    title: string | null;
+    release: CoverRelease;
+    cover: CoverImageRef;
+    left_out: boolean;
+  }[];
+}
+
 export interface MetadataDetail {
   revision_id: string | null;
   answers: MetadataAnswers;
@@ -617,6 +717,8 @@ export interface MetadataDetail {
   asked: { artist: string | null; title: string | null; duration_seconds: number | null } | null;
   candidates: MetadataCandidate[];
   album: AlbumDetail | null;
+  /** Null for a file that is missing or not supported audio. */
+  cover: CoverDetail | null;
   problems: MetadataProblem[];
   search?: ManualSearch | null;
   /** How identifying by sound went in the lookup; null when it was not asked. */
@@ -1404,6 +1506,8 @@ export interface ProposalChange {
   field: string;
   before: string | null;
   after: string | null;
+  /** Artwork only: the pictures that stay in the file. */
+  others?: number;
 }
 
 export interface ProposalFile {
@@ -1889,13 +1993,20 @@ export const api = {
     accepted_by?: string;
   }) =>
     request<AlbumPage>(`/metadata/albums${query(filter)}`),
-  previewAccept: (filter: ReviewFilter, respell: MatchField[], kind: 'match' | 'album' = 'match') =>
+  coverSummary: () => request<CoverSummary>('/metadata/covers/summary'),
+  covers: (filter: { state: CoverState; search: string; page: number; page_size: number }) =>
+    request<CoverPage>(`/metadata/covers${query(filter)}`),
+  previewAccept: (
+    filter: ReviewFilter,
+    respell: MatchField[],
+    kind: 'match' | 'album' | 'cover' = 'match',
+  ) =>
     request<AcceptPreview>('/metadata/accept-previews', {
       method: 'POST',
       body: JSON.stringify(
-        kind === 'album'
-          ? { kind, search: filter.search || undefined, accepted_by: filter.accepted_by }
-          : { ...filter, search: filter.search || undefined, respell },
+        kind === 'match'
+          ? { ...filter, search: filter.search || undefined, respell }
+          : { kind, search: filter.search || undefined, accepted_by: filter.accepted_by },
       ),
     }),
   acceptPreviewSample: (id: string, page: number) =>
@@ -1909,6 +2020,8 @@ export const api = {
     request<AcceptPreviewPage>(`/metadata/accept-previews/${id}/items${query({ page })}`),
   albumPreviewItems: (id: string, page: number) =>
     request<AlbumPreviewPage>(`/metadata/accept-previews/${id}/items${query({ page })}`),
+  coverPreviewItems: (id: string, page: number) =>
+    request<CoverPreviewPage>(`/metadata/accept-previews/${id}/items${query({ page })}`),
   confirmAccept: (id: string, expectedCount: number) =>
     request<BulkResult>(`/metadata/accept-previews/${id}/confirm`, {
       method: 'POST',

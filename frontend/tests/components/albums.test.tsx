@@ -21,6 +21,10 @@ const summary: MetadataSummary = {
     key: 'acoustid', name: 'AcoustID', enabled: false, changed_at: null, configured: false,
     missing: [], refused: null,
   },
+  covers: {
+    key: 'coverartarchive', name: 'Cover Art Archive', enabled: false, changed_at: null,
+    refused: null,
+  },
   counts: {
     matched: 0, ambiguous: 0, unmatched: 0, accepted: 5, none_right: 0, needs_another_look: 0,
     out_of_date: 0, not_looked_up: 0,
@@ -73,6 +77,7 @@ function detail(album: Partial<AlbumDetail>, year: string | null = null): Metada
     candidates: [],
     problems: [],
     sound: null,
+    cover: null,
     album: {
       state: 'review', reason_text: null, suggestion: null, alternatives: [], release_count: 0,
       proposal_id: null, answer: null, ...album,

@@ -497,6 +497,35 @@ def test_only_the_api_role_maps_artists_and_only_the_worker_lists_them(
             engine.dispose()
 
 
+def test_only_the_worker_keeps_what_was_found_for_a_cover(
+    catalogue: Catalogue, role_settings: Settings
+) -> None:
+    ensure_roles(catalogue.engine, role_settings)
+    insert = (
+        "INSERT INTO release_cover (provider, release_id, outcome, reason) "
+        "VALUES ('coverartarchive', gen_random_uuid(), 'failed', 'x')"
+    )
+    engine = _connect_as(catalogue.engine, "trackledger_api", API_PASSWORD)
+    try:
+        with engine.connect() as connection:
+            for statement in (
+                insert,
+                "UPDATE release_cover SET reason = 'y'",
+                "DELETE FROM release_cover",
+            ):
+                with pytest.raises(ProgrammingError, match="permission denied"):
+                    connection.execute(text(statement))
+                connection.rollback()
+    finally:
+        engine.dispose()
+    engine = _connect_as(catalogue.engine, "trackledger_worker", WORKER_PASSWORD)
+    try:
+        with engine.begin() as connection:
+            connection.execute(text(insert))
+    finally:
+        engine.dispose()
+
+
 class TestPasswordRotation:
     """Changing a configured password must change the role, not leave the old one valid.
 

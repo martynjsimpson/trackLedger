@@ -1,7 +1,7 @@
 # Active Release
 
-Version: 0.5.8
-Branch: release/trackledger-0.5.8
+Version: 0.6.0
+Branch: release/trackledger-0.6.0
 Status: ready-for-release
 
 <!--
@@ -60,21 +60,31 @@ Section skeleton for a proposed release:
 
 ## Release goal
 
-Let the owner plan where their files should go and approve it. The naming preview becomes proposals that can be reviewed, approved and put in a batch. Nothing is moved.
+Start 0.6 with cover art. The owner can find front covers for releases they have chosen, see where each came from, and use, keep or remove one as an ordinary proposal.
 
 ## Selected work items
 
-### WORK-060 — Plan and approve moves from a path preview
-Source: REQ-008
-Type: feature | Priority: medium | Status: done
+### WORK-077 — Find cover art for a chosen release, and decide what to keep
+Source: REQ-010
+Type: feature | Priority: high | Status: done
+Full criteria in backlog.yml.
+
+### WORK-081 — Serve an embedded picture only as a picture
+Source: v0.5.8
+Type: security | Priority: high | Status: done
+Full criteria in backlog.yml.
+
+### WORK-082 — Keep the Albums view quick when most tracks have a chosen album
+Source: v0.5.8
+Type: improvement | Priority: medium | Status: done
 Full criteria in backlog.yml.
 
 ## Decisions
 
-- Planning runs as a background job, for an exact stored count, and approves nothing.
-- A file that may be removed is left out of a plan. A move rejected before stays rejected.
-- Moves are counted and listed apart from other proposals.
-- Version 0.5.8: it completes earlier organisation work, and no new roadmap phase starts.
+- A cover is looked for only by the exact release chosen for a track. No other edition and no release group.
+- The 500-pixel image is used exactly as received.
+- An existing cover is replaced one track at a time only. Adding many covers takes only tracks that have no picture.
+- Version 0.6.0: the first release of the 0.6 milestone.
 
 ## Decisions needed
 
@@ -82,20 +92,23 @@ None.
 
 ## Out of scope
 
-- Moving any file (0.7), including how a change of capitals only is carried out.
-- Companion files such as cover.jpg, and emptied folders.
+- Covers for tracks with no chosen release.
+- Writing any cover to a file (0.7).
+- BPM, key and quality hints.
 
 ## Required agents
 
-- principal-architect - design, ADR-0052 amended and ADR-0093 to 0095
-- backend-developer - planning, validity, batches and the API
-- frontend-developer - Naming, Proposals, Batch and Overview
+- principal-architect - design, ADR-0096 to 0100
+- backend-developer - the provider, lookup, answers, proposals and API
+- frontend-developer - the switch, the Covers view and the track drawer
+- devops-engineer - the Compose header comment
 - test-engineer - tests, and an audit against the criteria
 
 ## Verification bar
 
-- WORK-060: every criterion holds, including a clash that appears after planning. A simulation leaves every move alone, and planning leaves every other approval alone.
-- Approvals made on 0.5.7 survive the upgrade.
+- WORK-077: every criterion holds against a stand-in archive over HTTPS, including redirects elsewhere, a missing cover, a bad image and an outage.
+- WORK-081 and WORK-082: shown by a test and by a measurement.
+- Approvals made on 0.5.8 survive the upgrade.
 - Used in a browser on the container stack; make verify passes and source files are unchanged.
 
 ## Blockers

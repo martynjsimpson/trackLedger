@@ -46,6 +46,7 @@ export function useAnswering(data: MetadataDetail): Answering {
       Promise.all(
         [
           'metadata-file', 'metadata-files', 'metadata-summary', 'album-summary', 'albums',
+          'cover-summary', 'covers', 'proposals', 'proposal-groups', 'proposal-summary', 'proposal',
           'file-projection', 'metadata-problems', 'metadata-problem-summary', ...REVIEW_KEYS,
         ].map((key) => client.invalidateQueries({ queryKey: [key] })),
       ),

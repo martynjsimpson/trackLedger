@@ -1,15 +1,16 @@
-import { Badge, Stack, Text } from '@mantine/core';
+import { Badge, Group, Stack, Text } from '@mantine/core';
 import {
-  api, type ActionType, type Confidence, type EvidenceClass, type ProposalChange,
+  type ActionType, type Confidence, type EvidenceClass, type ProposalChange,
   type ProposalDecision,
 } from '../api';
+import { CoverImage } from './CoverImage';
 
 /** Plain words for the proposal values the API sends as identifiers. */
 
 export const TYPE_LABEL: Record<ActionType, string> = {
   quarantine_file: 'Set a copy aside',
   set_tag_fields: 'Change tags',
-  set_artwork: 'Add artwork',
+  set_artwork: 'Change artwork',
   move_file: 'Move or rename',
 };
 
@@ -82,18 +83,13 @@ export function ChangeSummary({
     <Stack gap={2}>
       {changes.map((change) =>
         type === 'set_artwork' ? (
-          <Text key={change.field} size="xs" component="div">
-            No artwork →{' '}
-            {change.after && (
-              <img
-                src={api.artworkUrl(change.after)}
-                alt="proposed artwork"
-                width={40}
-                height={40}
-                style={{ borderRadius: 3, objectFit: 'cover', verticalAlign: 'middle' }}
-              />
-            )}
-          </Text>
+          <Group key={change.field} gap={6}>
+            <CoverSide sha={change.before} alt="Front cover in the file now" />
+            <Text size="xs" span>
+              →
+            </Text>
+            <CoverSide sha={change.after} alt="Front cover after this change" />
+          </Group>
         ) : (
           <Text key={change.field} size="xs" style={{ overflowWrap: 'anywhere' }}>
             {fieldLabel(change.field)}: {change.before ?? <i>empty</i>} →{' '}
@@ -107,6 +103,16 @@ export function ChangeSummary({
         ),
       )}
     </Stack>
+  );
+}
+
+function CoverSide({ sha, alt }: { sha: string | null; alt: string }) {
+  return sha ? (
+    <CoverImage sha={sha} alt={alt} size={40} />
+  ) : (
+    <Text size="xs" span>
+      No front cover
+    </Text>
   );
 }
 

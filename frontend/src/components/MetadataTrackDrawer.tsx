@@ -8,6 +8,7 @@ import {
 } from '../api';
 import { filename, formatClock } from '../playback/describe';
 import { AlbumSection } from './AlbumSection';
+import { CoverSection } from './CoverSection';
 import { ProblemText } from './ProblemText';
 import { FileControls } from './FileControls';
 import {
@@ -122,6 +123,19 @@ function Track({
           onFind={
             summary?.provider.enabled
               ? () => setLookup({ scope: 'file', file_id: file.file_id, question: 'album' })
+              : undefined
+          }
+          busy={!!summary?.lookup}
+          onOpenProposals={onOpenProposals}
+        />
+      )}
+      {data.cover && (
+        <CoverSection
+          data={data}
+          cover={data.cover}
+          onFind={
+            summary?.covers.enabled
+              ? () => setLookup({ scope: 'file', file_id: file.file_id, question: 'cover' })
               : undefined
           }
           busy={!!summary?.lookup}

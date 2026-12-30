@@ -1,6 +1,6 @@
 # 0068. A chosen release is one answer and one proposal, applied whole or not at all
 
-**Status:** Accepted
+**Status:** Accepted — extended by [0096](0096-a-cover-comes-only-from-the-exact-chosen-release.md)
 **Date:** 2026-12-28
 **Deviates from specification:** No. Extends
 [ADR-0060](0060-an-answer-makes-its-own-proposal-and-disturbs-no-other.md)

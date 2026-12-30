@@ -33,6 +33,10 @@ _ROWS = """
                 event.detail->>'proposals_current',event.detail->>'conflicts')
                 when j.kind='move_planning' and event.job_id is not null then format('%s moves planned · %s left where they are',
                 event.detail->>'planned',event.detail->>'left')
+                when j.kind='metadata_lookup' and event.detail ? 'covers_found' then format(
+                'Covers found %s, Not found %s',
+                event.detail->>'covers_found',event.detail->>'covers_not_found')
+                || case when event.detail->>'failed' <> '0' then format(', Failed %s',event.detail->>'failed') else '' end
                 when j.kind='metadata_lookup' and event.detail ? 'clear' then format('Clear %s, To review %s, Not found %s',
                 event.detail->>'clear',event.detail->>'review',event.detail->>'unresolved')
                 || case when event.detail->>'failed' <> '0' then format(', Failed %s',event.detail->>'failed') else '' end

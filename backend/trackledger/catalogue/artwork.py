@@ -24,8 +24,10 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 
 from trackledger.logging import get_logger
 from trackledger.persistence.catalogue import Asset
@@ -72,6 +74,10 @@ class ArtworkStore:
         existing = session.get(Asset, image.sha256)
         if existing is not None:
             # Already stored by another file. The common case on a real album.
+            if existing.thumbnail_key is None:
+                # It failed once; a full disk, say, may have been cleared since.
+                self._make_again(existing, image)
+                session.flush()
             return existing
 
         storage_key = _shard_key(_ORIGINALS, image.sha256, _suffix_for(image.mime_type))
@@ -85,21 +91,34 @@ class ArtworkStore:
 
         width, height, thumbnail_key, error = self._make_thumbnail(image)
 
-        asset = Asset(
-            sha256=image.sha256,
-            size_bytes=len(image.data),
-            mime_type=image.mime_type,
-            width=width,
-            height=height,
-            storage_key=storage_key,
-            thumbnail_key=thumbnail_key,
-            thumbnail_error=error,
+        # The scanner and the metadata worker may store the same image at once.
+        session.execute(
+            insert(Asset)
+            .values(
+                sha256=image.sha256,
+                size_bytes=len(image.data),
+                mime_type=image.mime_type,
+                width=width,
+                height=height,
+                storage_key=storage_key,
+                thumbnail_key=thumbnail_key,
+                thumbnail_error=error,
+            )
+            .on_conflict_do_nothing(index_elements=["sha256"])
         )
-        session.add(asset)
-        session.flush()
-        return asset
+        return session.get_one(Asset, image.sha256)
 
     # -- internals ------------------------------------------------------------
+
+    def _make_again(self, asset: Asset, image: ArtworkObservation) -> None:
+        try:
+            self._write(asset.storage_key, image.data)
+        except OSError as exc:
+            _logger.warning("artwork_write_failed", sha256=image.sha256[:12], error=str(exc))
+            return
+        asset.width, asset.height, asset.thumbnail_key, asset.thumbnail_error = (
+            self._make_thumbnail(image)
+        )
 
     def _write(self, key: str, data: bytes) -> bool:
         """Write bytes atomically, so a crash cannot leave a truncated asset."""
@@ -107,9 +126,13 @@ class ArtworkStore:
         target.parent.mkdir(parents=True, exist_ok=True)
         if target.exists():
             return True
-        temporary = target.with_suffix(target.suffix + ".partial")
-        temporary.write_bytes(data)
-        temporary.replace(target)
+        # A name of its own, so that two writers never share a half-written file.
+        temporary = target.with_name(f"{target.name}.{uuid4().hex}.partial")
+        try:
+            temporary.write_bytes(data)
+            temporary.replace(target)
+        finally:
+            temporary.unlink(missing_ok=True)
         return True
 
     def _make_thumbnail(

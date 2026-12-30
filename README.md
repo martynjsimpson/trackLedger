@@ -13,13 +13,14 @@ change plan.
 
 ---
 
-> ## Release 0.5 finds out what your tracks are
+> ## Release 0.6 adds to what your tracks have
 >
 > TrackLedger **reads** your library: it scans it, records every file with its native tags, technical
 > properties and embedded artwork, and gives you a searchable catalogue with an issue-driven overview.
 > It works out which files are the same audio, suggests which copy to keep, and turns your decisions into a
 > plan you can review and approve. From 0.5 it can also ask MusicBrainz what a track is, if you turn that on,
-> and, with your own AcoustID keys, identify a track with poor tags by how it sounds.
+> and, with your own AcoustID keys, identify a track with poor tags by how it sounds. From 0.6 it can find front covers for the releases you have
+> chosen.
 >
 > **Three formats are read natively:** MP3, FLAC, and M4A containing either AAC or ALAC. Each is read
 > through its own metadata vocabulary — ID3 frames, Vorbis comments, MP4 atoms — and nothing is converted.
@@ -34,7 +35,7 @@ change plan.
 > copy "not wanted" records what you want — it moves nothing, changes nothing and deletes nothing. No release
 > ever permanently deletes music.
 >
-> **Not implemented yet:** artwork retrieval and BPM/key analysis (0.6), and any ability to modify files (0.7). See [Roadmap](#roadmap).
+> **Not implemented yet:** BPM and key analysis (later in 0.6), and any ability to modify files (0.7). See [Roadmap](#roadmap).
 >
 > **Authentication is single-owner**, from credentials you set in the deployment's environment. There is no
 > registration and no password recovery. Deploy on a trusted private network or behind an authenticating
@@ -167,7 +168,7 @@ The PostgreSQL directory needs no `chown`: the database image manages its own ow
 | -------------------- | ----------------------------------------------- |
 | Name                 | `trackledger`                                   |
 | Repository URL       | `https://github.com/martynjsimpson/trackLedger` |
-| Repository reference | `refs/tags/v0.5.8`                              |
+| Repository reference | `refs/tags/v0.6.0`                              |
 | Compose path         | `docker-compose.yml`                            |
 | Automatic updates    | **Disabled**                                    |
 
@@ -179,7 +180,7 @@ In the stack's **Environment variables** section. Copy-and-paste-ready — adjus
 
 ```
 GHCR_OWNER=martynjsimpson
-TRACKLEDGER_VERSION=0.5.8
+TRACKLEDGER_VERSION=0.6.0
 BIND_ADDRESS=192.168.1.10
 WEB_PORT=8080
 MUSIC_PATH=/volume1/music
@@ -202,7 +203,7 @@ PGID=100
 | `TRACKLEDGER_OWNER_PASSWORD`            | Your login password. Over plain HTTP, also see the upgrade notes                |
 | `PUID` / `PGID`                         | The values from `id -u` and `id -g` in step 1                                   |
 
-`TRACKLEDGER_VERSION` must match the Git tag without the `v`. Tag `v0.5.8` → `TRACKLEDGER_VERSION=0.5.8`.
+`TRACKLEDGER_VERSION` must match the Git tag without the `v`. Tag `v0.6.0` → `TRACKLEDGER_VERSION=0.6.0`.
 
 Then **Deploy the stack**.
 
@@ -243,7 +244,7 @@ Every setting comes from the environment, so one image serves development, CI an
 | Variable                     | Purpose                                                                     | Example                                |
 | ---------------------------- | --------------------------------------------------------------------------- | -------------------------------------- |
 | `GHCR_OWNER`                 | Registry namespace holding the published images                             | `martynjsimpson`                       |
-| `TRACKLEDGER_VERSION`        | Image tag to deploy, without the leading `v`                                | `0.5.8`                                |
+| `TRACKLEDGER_VERSION`        | Image tag to deploy, without the leading `v`                                | `0.6.0`                                |
 | `BIND_ADDRESS`               | Host address the web interface binds to. No default, deliberately           | `192.168.1.10`                         |
 | `MUSIC_PATH`                 | Absolute host path to your music. **Mounted read-only**                     | `/volume1/music`                       |
 | `DB_DATA_PATH`               | Absolute host path for PostgreSQL data                                      | `/volume1/docker/trackledger/postgres` |
@@ -509,6 +510,20 @@ If AcoustID refuses a key, the **Metadata** page shows a red notice saying what 
 affected tracks say they were not identified by sound. Check the setting, redeploy, then look the tracks up
 again. MusicBrainz lookups still work, and so does everything else: nothing depends on AcoustID.
 
+### Front covers
+
+TrackLedger can ask the [Cover Art Archive](https://coverartarchive.org/) for the front cover of a release you have
+chosen. Turn it on from the **Metadata** page; it needs no key. It is asked only for that exact release, never
+another edition, and only the release's MusicBrainz ID is sent. A track with no chosen release gets no cover, so
+choose its album first.
+
+The **Covers** tab shows what was found. **Add these covers** takes only tracks that have no picture at all. To
+replace, keep or remove a cover a file already has, open the track. Each choice becomes a proposal for you to
+approve.
+
+Covers remain the copyright of their owners. They are stored on your NAS only.
+[`docs/PROVIDERS.md`](docs/PROVIDERS.md#cover-art-archive) has the details.
+
 ### Problems in the tags you have
 
 A simulation also checks your tags, without asking anyone. The **Problems** tab on **Metadata** lists stand-in
@@ -609,7 +624,7 @@ responses.
 3. Tag and push:
 
 ```bash
-git tag v0.5.8 && git push origin v0.5.8
+git tag v0.6.0 && git push origin v0.6.0
 ```
 
 The release workflow then runs, in this order:
@@ -708,8 +723,8 @@ automatically** — that is deliberate.
 1. Read the release notes for anything about migrations or breaking changes.
 2. **Back up the database** (see below). Migrations are forward-only.
 3. In Portainer, edit the stack:
-   - Change the **Repository reference** to the new tag, e.g. `refs/tags/v0.5.8`.
-   - Change `TRACKLEDGER_VERSION` to match, e.g. `0.5.8`.
+   - Change the **Repository reference** to the new tag, e.g. `refs/tags/v0.6.0`.
+   - Change `TRACKLEDGER_VERSION` to match, e.g. `0.6.0`.
    - Both must change together. The status page warns if the images end up mismatched.
 4. Tick **Re-pull image** and redeploy.
 5. Verify the status page is green and the version shown is the one you deployed.
@@ -844,7 +859,7 @@ Releases are independently deployable.
 | 0.3.11    | Verification and one fix for simultaneous scans; otherwise no user-facing change                                                                              | ✅ Released                                               |
 | 0.4       | Planning: policy simulation, action queue, projection, approvals                                                                                              | ✅ Released                                               |
 | 0.5       | Metadata: provider adapters, candidates, per-field decisions                                                                                                  | ✅ Released                                               |
-| 0.6       | Enrichment: artwork, BPM and key analysis, quality hints                                                                                                      | Not started                                               |
+| 0.6       | Enrichment: artwork, BPM and key analysis, quality hints                                                                                                      | In progress: covers in 0.6.0                              |
 | 0.7       | Execution: backup, quarantine, tag writes, moves, recovery, rollback                                                                                          | Not started                                               |
 | 0.8       | Maintenance: scheduled ingestion, exports, optional AI                                                                                                        | Not started                                               |
 

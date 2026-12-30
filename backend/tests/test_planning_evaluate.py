@@ -9,7 +9,7 @@ import pytest
 
 from trackledger.analysis.keeper import KeeperCandidate
 from trackledger.persistence.planning import PolicyKind
-from trackledger.planning.answers import Answers, Match, MatchField
+from trackledger.planning.answers import Answers, Cover, Match, MatchField
 from trackledger.planning.evaluate import (
     Artwork,
     Decision,
@@ -679,3 +679,25 @@ class TestOwnerAnswers:
         result = evaluate_unit(given, rules)
 
         assert ("accepted_suggestion_not_copies", f"file:{fid(stranger)}") in result.held
+
+
+def test_keeping_a_cover_overrules_an_image_accepted_from_a_copy(rules: Rules) -> None:
+    keeper, donor = best(), member("b.mp3", art=(cover("a" * 64),))
+    accepted = Suggestion(*ids(keeper)[0], *ids(donor)[0], "artwork", None, "a" * 64, "accepted")
+    kept = Answers(
+        file_id=fid(keeper),
+        revision_id=keeper.candidate.revision_id,
+        relative_path=keeper.candidate.relative_path,
+        tags={},
+        typed={},
+        locked=frozenset(),
+        match=None,
+        cover=Cover("keep"),
+    )
+
+    result = evaluate_unit(
+        unit(keeper, donor, suggestions=(accepted,), answers={fid(keeper): kept}), rules
+    )
+
+    assert changes(result, "artwork") == []
+    assert "accepted_suggestion_overruled" in held(result)

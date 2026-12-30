@@ -21,6 +21,7 @@ from trackledger.analysis import reservations
 from trackledger.analysis.declines import declined_for
 from trackledger.analysis.keeper import KeeperCandidate
 from trackledger.analysis.review import lock_review, pair_group_key
+from trackledger.enrichment.covers import pictures_of
 from trackledger.enrichment.effective import effective_answers
 from trackledger.enrichment.matching import credit
 from trackledger.enrichment.rules import Rule, active_rules, apply_rules, kept_fields
@@ -65,6 +66,7 @@ from trackledger.persistence.planning import (
 from trackledger.planning import evaluate, findings
 from trackledger.planning.answers import (
     Answers,
+    Cover,
     Match,
     MatchField,
     Release,
@@ -81,6 +83,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session, sessionmaker
 
     from trackledger.config import Settings
+    from trackledger.enrichment.pictures import Picture
 
 __all__ = [
     "ProposalLimitError",
@@ -424,6 +427,7 @@ def load_answers(session: Session, library_id: UUID, file_ids: list[UUID]) -> di
                 decision.provider,
                 decision.recording_id,
                 decision.release_id,
+                decision.asset_sha256,
                 decision.locked,
                 decision.value,
                 decision.fields,
@@ -446,10 +450,18 @@ def load_answers(session: Session, library_id: UUID, file_ids: list[UUID]) -> di
                     # An accepted match can bear on a credit without filling a field.
                     and_(current, decision.kind == "match", decision.recording_id.is_not(None)),
                     and_(current, func.jsonb_array_length(decision.fields) > 0),
+                    # A found cover rests on the release, which may fill no field.
+                    and_(current, decision.kind == "album", decision.release_id.is_not(None)),
+                    and_(current, decision.kind == "cover"),
                 ),
             )
         ):
             found.setdefault(row.file_id, []).append(row)
+
+    covers = {row.file_id: row for rows in found.values() for row in rows if row.kind == "cover"}
+    pictured: dict[UUID, tuple[list[Picture], bool]] = {}
+    for chunk in _chunks(sorted(row.current_revision_id for row in covers.values()), 10_000):
+        pictured |= pictures_of(session, chunk)
 
     answers = {}
     for file_id, rows in found.items():
@@ -481,7 +493,10 @@ def load_answers(session: Session, library_id: UUID, file_ids: list[UUID]) -> di
             relative_path=first.relative_path,
             tags={name: getattr(first, name) for name in _TAGS},
             typed={row.subject: row.value for row in rows if row.value is not None},
-            locked=frozenset(row.subject for row in rows if row.locked),
+            locked=frozenset(row.subject for row in rows if row.locked and row.kind != "cover"),
+            cover=None
+            if file_id not in covers
+            else _cover(covers[file_id], *pictured[first.current_revision_id]),
             match=match,
             release=next(
                 (
@@ -511,6 +526,18 @@ def load_answers(session: Session, library_id: UUID, file_ids: list[UUID]) -> di
             elif file_id in unanswered:
                 del answers[file_id]
     return answers
+
+
+def _cover(row: Any, pictures: list[Picture], readable: bool) -> Cover:
+    choice = "keep" if row.locked else "remove" if row.asset_sha256 is None else "use"
+    return Cover(
+        choice=choice,
+        asset_sha256=row.asset_sha256,
+        release_id=None if row.release_id is None else str(row.release_id),
+        recording_id=None if row.recording_id is None else str(row.recording_id),
+        pictures=tuple(pictures),
+        readable=readable,
+    )
 
 
 def _keep_rules(session: Session, library_id: UUID) -> list[Rule]:
@@ -649,7 +676,11 @@ def _unused_answers(
         _answered(library_id, decision.file_id)
         .where(
             decision.revision_id != File.current_revision_id,
-            or_(decision.value.is_not(None), decision.recording_id.is_not(None)),
+            or_(
+                decision.value.is_not(None),
+                decision.recording_id.is_not(None),
+                and_(decision.kind == "cover", ~decision.locked),
+            ),
             decision.kind != "reject",
         )
         .order_by(decision.file_id)

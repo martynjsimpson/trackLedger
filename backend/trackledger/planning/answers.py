@@ -11,11 +11,12 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
 from itertools import pairwise
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid5
 
 from trackledger.catalogue.text import column_limit
 from trackledger.enrichment.albums import REASON_WORDS, agrees, unchanged
+from trackledger.enrichment.pictures import FRONT, front_of
 from trackledger.persistence.catalogue import FileTags
 from trackledger.persistence.planning import ActionBasis, ActionType, EvidenceClass
 from trackledger.planning import portable
@@ -34,6 +35,7 @@ from trackledger.planning.proposal import ACTION_NAMESPACE, EVALUATOR_VERSION, P
 
 __all__ = [
     "Answers",
+    "Cover",
     "Match",
     "MatchField",
     "Release",
@@ -42,6 +44,9 @@ __all__ = [
     "answer_proposals",
     "tidy",
 ]
+
+if TYPE_CHECKING:
+    from trackledger.enrichment.pictures import Picture
 
 _TIDIED = ("artist", "title")
 _NAMED = ("artist", "title", "album_artist")
@@ -91,6 +96,20 @@ class Release:
 
 
 @dataclass(frozen=True, slots=True)
+class Cover:
+    """The owner's answer about a file's cover (ADR-0100)."""
+
+    #: ``use``, ``keep`` or ``remove``.
+    choice: str
+    asset_sha256: str | None = None
+    release_id: str | None = None
+    recording_id: str | None = None
+    #: The pictures the file has now, and whether all of them could be read.
+    pictures: tuple[Picture, ...] = ()
+    readable: bool = True
+
+
+@dataclass(frozen=True, slots=True)
 class Answers:
     """What counts now of the owner's answers about one file."""
 
@@ -107,6 +126,21 @@ class Answers:
     kept: frozenset[str] = frozenset()
     #: The ID3 versions of its tags, for what they can hold.
     versions: tuple[str, ...] = ()
+    cover: Cover | None = None
+
+    @property
+    def covering(self) -> Cover | None:
+        """The cover answer while it counts: a found cover only for the chosen release."""
+        cover, release = self.cover, self.release
+        if cover is None or cover.choice != "use":
+            return cover
+        if release is None:
+            return None
+        same = (release.release_id, release.recording_id) == (
+            cover.release_id,
+            cover.recording_id,
+        )
+        return cover if same else None
 
 
 def answer_proposals(
@@ -167,7 +201,119 @@ def answer_proposals(
     ]
     if len(fitting) < len(every):
         held.append("does_not_fit_format")
+    # After the check above: a picture is not a tag value.
+    cover = _cover_proposal(answers, library_id, policy_id, already)
+    if cover is not None and being_removed:
+        if "match_on_copy_to_remove" not in held:
+            held.append("match_on_copy_to_remove")
+    elif cover is not None:
+        fitting.append(cover)
     return fitting, held
+
+
+def _cover_proposal(
+    answers: Answers,
+    library_id: UUID,
+    policy_id: UUID,
+    already: Collection[tuple[str, str]],
+) -> ProposedAction | None:
+    """Add, replace or remove the front cover. Other pictures stay."""
+    cover = answers.covering
+    if cover is None or cover.choice == "keep":
+        return None
+    front, picture = front_of(cover.pictures, readable=cover.readable)
+    if front == "unclear" or (cover.choice == "remove" and picture is None):
+        return None
+    after = cover.asset_sha256 if cover.choice == "use" else None
+    if after is not None and (
+        ("artwork", after) in already or any(p.asset_sha256 == after for p in cover.pictures)
+    ):
+        return None
+
+    before = None if picture is None else picture.asset_sha256
+    others = len(cover.pictures) - (picture is not None)
+    replaces = (
+        None
+        if picture is None
+        else {
+            "asset_sha256": picture.asset_sha256,
+            "position": picture.position,
+            "picture_type": picture.picture_type,
+        }
+    )
+    parameters: dict[str, Any] = {
+        "asset_sha256": after,
+        "picture_type": FRONT,
+        "replaces": replaces,
+    }
+    described = _described(answers)
+    evidence: dict[str, Any] = {"target": described, "counterpart": described}
+    answer: dict[str, Any] = {"kind": "cover", "choice": cover.choice}
+    release = answers.release
+    if after is None:
+        evidence_class = EvidenceClass.OWNER_CONFIRMED
+        reasons = [{"code": "removes_cover", "message": "You asked to remove the front cover."}]
+    else:
+        assert release is not None  # noqa: S101
+        evidence_class = EvidenceClass.METADATA_MATCH
+        which = {
+            "provider": release.provider,
+            "recording_id": release.recording_id,
+            "release_id": release.release_id,
+        }
+        parameters |= which | {"cover_provider": "coverartarchive"}
+        answer |= which | {"asset_sha256": after}
+        evidence["match"] = _release_evidence(release)
+        reasons = [
+            {
+                "code": "chosen_release_cover",
+                "message": "The front cover the Cover Art Archive has for your chosen "
+                f"release: {release.title} by {release.credit}.",
+            },
+            {"code": "adds_cover", "message": "The file has no front cover."}
+            if before is None
+            else {"code": "replaces_cover", "message": "Replaces the front cover in the file."},
+        ]
+    if others:
+        reasons.append(
+            {"code": "other_pictures_stay", "message": "Other pictures in the file stay."}
+        )
+    fingerprint = digest(
+        {
+            "revision_id": answers.revision_id,
+            "field": "artwork",
+            "before": before,
+            "answer": answer,
+        }
+    )
+    return _action(
+        answers,
+        library_id,
+        policy_id,
+        facet="artwork",
+        parameters=parameters,
+        changes=[{"field": "artwork", "before": before, "after": after, "others": others}],
+        evidence_class=evidence_class,
+        fingerprint=fingerprint,
+        evidence=evidence,
+        reasons=reasons,
+        action_type=ActionType.SET_ARTWORK,
+    )
+
+
+def _release_evidence(release: Release) -> dict[str, Any]:
+    return {
+        "provider": release.provider,
+        "recording_id": release.recording_id,
+        "title": release.recording_title,
+        "credit": release.recording_credit,
+        "url": release.recording_url,
+        "release": {
+            "release_id": release.release_id,
+            "title": release.title,
+            "url": release.url,
+        },
+    }
 
 
 def _release_proposal(
@@ -228,18 +374,7 @@ def _release_proposal(
     evidence = {
         "target": described,
         "counterpart": described,
-        "match": {
-            "provider": release.provider,
-            "recording_id": release.recording_id,
-            "title": release.recording_title,
-            "credit": release.recording_credit,
-            "url": release.recording_url,
-            "release": {
-                "release_id": release.release_id,
-                "title": release.title,
-                "url": release.url,
-            },
-        },
+        "match": _release_evidence(release),
     }
     fingerprint = digest({"revision_id": answers.revision_id, "before": before, "answer": answer})
     return (
@@ -352,6 +487,7 @@ def _action(
     evidence: dict[str, Any],
     reasons: list[dict[str, str]],
     basis: ActionBasis = ActionBasis.OWNER,
+    action_type: ActionType = ActionType.SET_TAG_FIELDS,
 ) -> ProposedAction:
     policy_ids = () if policy_id is None else (policy_id,)
     action_key = digest(
@@ -359,7 +495,7 @@ def _action(
             "identity": 1,
             "evaluator_version": EVALUATOR_VERSION,
             "library_id": library_id,
-            "type": ActionType.SET_TAG_FIELDS.value,
+            "type": action_type.value,
             "facet": facet,
             "target_file_id": answers.file_id,
             "target_revision_id": answers.revision_id,
@@ -371,7 +507,7 @@ def _action(
     return ProposedAction(
         id=uuid5(ACTION_NAMESPACE, action_key),
         action_key=action_key,
-        type=ActionType.SET_TAG_FIELDS.value,
+        type=action_type.value,
         facet=facet,
         target_file_id=answers.file_id,
         target_revision_id=answers.revision_id,

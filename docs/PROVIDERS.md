@@ -3,7 +3,7 @@
 The outside services TrackLedger can contact, what it sends them, and the terms their data comes under. A provider
 is listed here only once TrackLedger uses it.
 
-Terms last checked: MusicBrainz 2026-12-28, AcoustID 2026-12-29. This is a reading of published pages, not legal advice.
+Terms last checked: MusicBrainz 2026-12-28, AcoustID 2026-12-29, Cover Art Archive 2026-12-30. This is a reading of published pages, not legal advice.
 
 ## MusicBrainz
 
@@ -118,3 +118,38 @@ the lookup carries on without it and the tracks concerned say so. Answers are ke
 
 The free service is for **non-commercial use only**. Anyone using TrackLedger commercially needs their own arrangement
 with AcoustID.
+
+## Cover Art Archive
+
+A collection of album covers run by MusicBrainz and the Internet Archive. TrackLedger asks it for the front cover of a
+release you have settled.
+
+**Off until you turn it on.** It has its own switch on the Metadata page. Turning it off stops the next request; covers
+already found are kept.
+
+### What is sent
+
+Only `coverartarchive.org`, `archive.org` and names ending in `.archive.org` are contacted, over HTTPS, and only while
+a search for covers you started is running. The archive passes each request on to one of its storage servers, so one
+cover usually takes three requests. TrackLedger checks every address first and refuses any other.
+
+| Sent | When |
+|---|---|
+| The MusicBrainz ID of a release you, or one of your rules, chose | Once for each release |
+| TrackLedger's name, version and project address | Every request |
+
+**Never sent:** audio, tags, file names, folder names or paths, or anything about your NAS.
+
+Both organisations see your internet address, and can see which releases were asked about.
+
+### Limits
+
+No limit was in force when last checked ([API page](https://musicbrainz.org/doc/Cover_Art_Archive/API)). TrackLedger
+asks about one release a second at most, so 3,000 releases take about an hour. A cover is asked for once. "Not found" is
+remembered for 14 days unless you change it. Anything that failed is tried again the next time you search.
+
+### Copyright
+
+**Covers remain the copyright of their owners.** The archive gives no licence for them and says to use them at your own
+risk. TrackLedger stores the covers it finds on your NAS for you alone. None is included with TrackLedger or shared by
+it. Whether you may put one in your files is for you to decide.

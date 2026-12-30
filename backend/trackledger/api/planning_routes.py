@@ -652,7 +652,7 @@ def list_actions(
 _TYPE_LABEL = {
     ActionType.QUARANTINE_FILE.value: "Quarantine",
     ActionType.SET_TAG_FIELDS.value: "Change tags",
-    ActionType.SET_ARTWORK.value: "Add artwork",
+    ActionType.SET_ARTWORK.value: "Change artwork",
     ActionType.MOVE_FILE.value: "Move or rename",
 }
 _EVIDENCE_LABEL = {
@@ -827,9 +827,11 @@ def inputs_changed(session: Session, library_id: uuid.UUID, run: SimulationRun) 
         )
         or any_row(
             MetadataDecision.library_id == library_id,
-            # An accepted match can change how a credit is tidied, chosen fields or not.
+            # An accepted match can change how a credit is tidied, chosen fields or not,
+            # and a cover proposal rests on the chosen release.
             or_(
                 PROPOSES,
+                MetadataDecision.kind.in_(("album", "cover")),
                 and_(MetadataDecision.kind == "match", MetadataDecision.recording_id.is_not(None)),
             ),
             or_(MetadataDecision.decided_at > since, MetadataDecision.revoked_at > since),

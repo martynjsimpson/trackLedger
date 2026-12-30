@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type LookupPreview, type LookupRequest } from '../api';
 import { aboutTime, duration } from './metadataText';
 
+const TITLE = { recording: 'Look up on MusicBrainz', album: 'Find albums', cover: 'Find covers' };
+
 /** Says what a lookup would cost before it is started. */
 export function LookupDialog({
   request,
@@ -15,7 +17,7 @@ export function LookupDialog({
     <Modal
       opened={request !== null}
       onClose={onClose}
-      title={request?.question === 'album' ? 'Find albums' : 'Look up on MusicBrainz'}
+      title={TITLE[request?.question ?? 'recording']}
     >
       {request && <Body request={request} onClose={onClose} />}
     </Modal>
@@ -39,6 +41,9 @@ function Body({ request, onClose }: { request: LookupRequest; onClose: () => voi
   });
   const data = preview.data;
   const error = preview.error ?? start.error;
+  const recording = !request.question || request.question === 'recording';
+  // Every track's release may be answered already, and then there is nothing to start.
+  const nothing = !!data && (data.files === 0 || (request.question === 'cover' && data.questions === 0));
 
   return (
     <Stack gap="md">
@@ -49,17 +54,24 @@ function Body({ request, onClose }: { request: LookupRequest; onClose: () => voi
         </Group>
       )}
       {data && data.files > 0 && request.question === 'album' && <AlbumCost cost={data} />}
-      {data && data.files > 0 && request.question !== 'album' && (
+      {data && !nothing && request.question === 'cover' && <CoverCost cost={data} />}
+      {data && data.files > 0 && recording && (
         <Text size="sm">
           {data.files.toLocaleString()} {data.files === 1 ? 'track' : 'tracks'},{' '}
           {aboutTime(data.seconds)}. MusicBrainz allows one question a second, and tracks that ask
           the same question share one. Scans and analyses can run meanwhile.
         </Text>
       )}
-      {data && data.files > 0 && request.question !== 'album' && data.sound && (
+      {data && data.files > 0 && recording && data.sound && (
         <SoundNote unanalysed={data.sound.unanalysed} />
       )}
-      {data && data.files === 0 && <Text size="sm">There is nothing to look up.</Text>}
+      {nothing && (
+        <Text size="sm">
+          {request.question === 'cover'
+            ? 'There are no covers to look for.'
+            : 'There is nothing to look up.'}
+        </Text>
+      )}
       {data && data.skipped > 0 && (
         <Text size="sm" c="dimmed">
           {data.skipped.toLocaleString()} skipped: missing, not a supported audio format, or
@@ -73,7 +85,7 @@ function Body({ request, onClose }: { request: LookupRequest; onClose: () => voi
         </Button>
         <Button
           loading={start.isPending}
-          disabled={!data || data.files === 0}
+          disabled={!data || nothing}
           onClick={() => start.mutate()}
         >
           Start
@@ -97,6 +109,17 @@ function SoundNote({ unanalysed }: { unanalysed: number }) {
         </Text>
       )}
     </>
+  );
+}
+
+function CoverCost({ cost }: { cost: LookupPreview }) {
+  const { files, questions, seconds } = cost;
+  return (
+    <Text size="sm">
+      {files.toLocaleString()} {files === 1 ? 'track' : 'tracks'}, {questions.toLocaleString()}{' '}
+      {questions === 1 ? 'release' : 'releases'} to ask about: at least {duration(seconds)}. Each
+      release is asked about once. You can stop at any time; what is found is kept.
+    </Text>
   );
 }
 

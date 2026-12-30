@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Card, Group, Loader, Progress, Stack, Text, Tabs, Title } from '@mantine/core';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  api, type ArtistRef, type MetadataState, type MetadataSummary, type RuleRef,
+  api, type ArtistRef, type CoverProvider, type MetadataState, type MetadataSummary, type RuleRef,
   type SoundProvider,
 } from '../api';
 import { Albums } from '../components/Albums';
 import { Artists } from '../components/Artists';
+import { Covers } from '../components/Covers';
 import { type MatchFilters, Matches, STARTING_FILTERS } from '../components/Matches';
 import { MetadataTrackDrawer } from '../components/MetadataTrackDrawer';
 import { Problems } from '../components/Problems';
@@ -57,6 +58,8 @@ export function MetadataPage({
       void client.invalidateQueries({ queryKey: ['metadata-file'] });
       void client.invalidateQueries({ queryKey: ['album-summary'] });
       void client.invalidateQueries({ queryKey: ['albums'] });
+      void client.invalidateQueries({ queryKey: ['cover-summary'] });
+      void client.invalidateQueries({ queryKey: ['covers'] });
       void client.invalidateQueries({ queryKey: ['metadata-problems'] });
       void client.invalidateQueries({ queryKey: ['metadata-problem-summary'] });
       void client.invalidateQueries({ queryKey: ['artist-summary'] });
@@ -119,6 +122,14 @@ export function MetadataPage({
           musicBrainzOn={enabled}
           busy={enable.isPending && enable.variables.key === data.sound.key}
           onSet={(value) => enable.mutate({ key: data.sound.key, enabled: value })}
+        />
+      )}
+
+      {data && (
+        <CoverCard
+          covers={data.covers}
+          busy={enable.isPending && enable.variables.key === data.covers.key}
+          onSet={(value) => enable.mutate({ key: data.covers.key, enabled: value })}
         />
       )}
 
@@ -237,6 +248,45 @@ function SoundCard({
   );
 }
 
+function CoverCard({
+  covers,
+  busy,
+  onSet,
+}: {
+  covers: CoverProvider;
+  busy: boolean;
+  onSet: (enabled: boolean) => void;
+}) {
+  return (
+    <Card withBorder radius="md" padding="md" role="group" aria-label="Cover Art Archive">
+      <Stack gap="xs" align="flex-start">
+        <Title order={4}>Cover Art Archive</Title>
+        {covers.refused && (
+          <Alert color="red">
+            The Cover Art Archive refused the request on{' '}
+            {new Date(covers.refused.at).toLocaleString()}. Look the covers up again later.
+          </Alert>
+        )}
+        <Text size="sm">
+          Finds front covers for releases you have chosen. Off until you turn it on. It sends the
+          release&apos;s MusicBrainz ID and TrackLedger&apos;s name, version and project address. The
+          archive also sees your internet address. Nothing about your files is sent.{' '}
+          <b>Covers remain the copyright of their owners.</b> They are stored on your NAS only.
+        </Text>
+        {covers.enabled ? (
+          <Button variant="default" loading={busy} onClick={() => onSet(false)}>
+            Turn off Cover Art Archive
+          </Button>
+        ) : (
+          <Button loading={busy} onClick={() => onSet(true)}>
+            Turn on Cover Art Archive
+          </Button>
+        )}
+      </Stack>
+    </Card>
+  );
+}
+
 function Sections({
   summary,
   looked,
@@ -281,6 +331,7 @@ function Sections({
         <Tabs.List mb="md">
           {looked && <Tabs.Tab value="matches">Matches</Tabs.Tab>}
           {looked && <Tabs.Tab value="albums">Albums</Tabs.Tab>}
+          {looked && <Tabs.Tab value="covers">Covers</Tabs.Tab>}
           {looked && <Tabs.Tab value="artists">Artists</Tabs.Tab>}
           <Tabs.Tab value="problems">Problems</Tabs.Tab>
           {looked && <Tabs.Tab value="rules">Rules</Tabs.Tab>}
@@ -302,6 +353,9 @@ function Sections({
             onOpen={onOpen}
             onOpenProposals={onOpenProposals}
           />
+        </Tabs.Panel>
+        <Tabs.Panel value="covers">
+          <Covers summary={summary} onOpen={onOpen} onOpenProposals={onOpenProposals} />
         </Tabs.Panel>
         <Tabs.Panel value="artists">
           <Artists

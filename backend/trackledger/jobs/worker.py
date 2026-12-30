@@ -60,6 +60,7 @@ from trackledger.planning.batches import prune_discarded
 from trackledger.planning.decisions import prune_previews
 from trackledger.planning.previews import prune_path_previews
 from trackledger.providers.acoustid import AcoustID
+from trackledger.providers.coverart import CoverArtArchive
 from trackledger.providers.gate import prune_cache
 from trackledger.providers.musicbrainz import MusicBrainz
 
@@ -153,6 +154,7 @@ class Worker:
         engine: Engine | None = None,
         provider: Provider | None = None,
         sound_provider: SoundProvider | None = None,
+        cover_provider: CoverArtArchive | None = None,
     ) -> None:
         self.settings = settings
         self.pool = pool
@@ -198,6 +200,7 @@ class Worker:
             settings,
             self._factory,
             provider or MusicBrainz(settings.version),
+            cover_provider or CoverArtArchive(settings.version),
             sound_provider or _acoustid(settings),
         )
         self._handlers["recording_review"] = make_review_handler(settings, self._factory)

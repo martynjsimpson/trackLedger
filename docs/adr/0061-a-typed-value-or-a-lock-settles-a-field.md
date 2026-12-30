@@ -1,6 +1,6 @@
 # 0061. A typed value or a lock settles a field, and a match that disagrees with a copy is a conflict
 
-**Status:** Accepted
+**Status:** Accepted — extended by [0100](0100-an-answer-about-a-cover-settles-the-artwork-and-ends-with-its-release.md)
 **Date:** 2026-12-28
 **Deviates from specification:** No — extends
 [ADR-0031](0031-removal-is-settled-over-identical-audio-and-otherwise-held.md); META-03, META-04

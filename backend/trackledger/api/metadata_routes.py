@@ -13,7 +13,19 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import String, and_, any_, cast, func, insert, literal, or_, select, true
+from sqlalchemy import (
+    String,
+    and_,
+    any_,
+    cast,
+    exists,
+    func,
+    insert,
+    literal,
+    or_,
+    select,
+    true,
+)
 from sqlalchemy.dialects.postgresql import distinct_on
 
 from trackledger.analysis.review import lock_review
@@ -27,6 +39,15 @@ from trackledger.api.catalogue_routes import (
 from trackledger.api.deps import OwnerDep, SessionDep, SettingsDep
 from trackledger.api.planning_routes import current_library, inputs_changed
 from trackledger.enrichment import albums, answers, manual, question, results, rules
+from trackledger.enrichment.covers import (
+    COVER_PROVIDER,
+    CoverState,
+    cover_counts,
+    cover_states,
+    file_cover,
+    reason_text,
+    without_release,
+)
 from trackledger.enrichment.effective import effective_answers
 from trackledger.enrichment.matching import compared, credit
 from trackledger.enrichment.results import AlbumState, Group, State
@@ -34,7 +55,7 @@ from trackledger.enrichment.sound import stored_fingerprints
 from trackledger.jobs import queue
 from trackledger.logging import get_logger
 from trackledger.media.resolution import playable
-from trackledger.persistence.catalogue import File, FileRevision, FileState, FileTags
+from trackledger.persistence.catalogue import Asset, File, FileRevision, FileState, FileTags
 from trackledger.persistence.enrichment import (
     MetadataAcceptPreview,
     MetadataAcceptPreviewItem,
@@ -47,6 +68,7 @@ from trackledger.persistence.enrichment import (
     MetadataRule,
     ProviderConsent,
     ProviderThrottle,
+    ReleaseCover,
 )
 from trackledger.persistence.library import resolve_library
 from trackledger.persistence.models import Job, JobKind
@@ -73,11 +95,12 @@ from trackledger.planning.policies import (
 from trackledger.planning.problems import reason_words, spelling_group
 from trackledger.planning.rules import RELEASE_FIELDS
 from trackledger.providers.acoustid import AcoustID
+from trackledger.providers.coverart import CoverArtArchive
 from trackledger.providers.gate import INTERVAL, is_enabled
 from trackledger.providers.musicbrainz import MusicBrainz, recording_url, release_url
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     from sqlalchemy.orm import Session
 
@@ -99,6 +122,8 @@ _SAMPLE = 24
 #: The album states a run can be asked to take.
 _ASKABLE = (AlbumState.TO_FIND, AlbumState.OUT_OF_DATE, AlbumState.UNRESOLVED)
 _JUDGED = (AlbumState.CLEAR, AlbumState.REVIEW, AlbumState.UNRESOLVED)
+#: The cover states a run can be asked to take.
+_ASKABLE_COVERS = (CoverState.TO_FIND, CoverState.FAILED, CoverState.NOT_FOUND)
 _ProblemKind = Literal["placeholder", "malformed", "conflicting", "spelled", "credit"]
 
 
@@ -111,7 +136,7 @@ class ConsentRequest(_Body):
 
 
 class _Lookup(_Body):
-    question: Literal["recording", "album"] = "recording"
+    question: Literal["recording", "album", "cover"] = "recording"
 
 
 class FileScope(_Lookup):
@@ -123,15 +148,25 @@ class FilterScope(_Lookup):
     scope: Literal["filter"]
     filter: SelectionRequest
 
+    @model_validator(mode="after")
+    def _not_for_covers(self) -> FilterScope:
+        if self.question == "cover":
+            raise ValueError("Covers are asked for one track or one state at a time.")
+        return self
+
 
 class StateScope(_Lookup):
     scope: Literal["state"]
-    state: State | AlbumState
+    state: State | AlbumState | CoverState
 
     @model_validator(mode="after")
     def _state_of_the_question(self) -> StateScope:
-        wanted = [s.value for s in _ASKABLE] if self.question == "album" else list(State)
-        if self.state.value not in wanted:
+        wanted: dict[str, Sequence[str]] = {
+            "recording": [s.value for s in State],
+            "album": [s.value for s in _ASKABLE],
+            "cover": [s.value for s in _ASKABLE_COVERS],
+        }
+        if self.state.value not in wanted[self.question]:
             raise ValueError("That is not a state this question can be asked about.")
         return self
 
@@ -197,8 +232,24 @@ class NoAlbum(_Answer):
     answer: Literal["no_album"]
 
 
+class CoverAnswer(_Answer):
+    """``use`` names the release and image the owner was looking at; nothing else does."""
+
+    answer: Literal["cover"]
+    choice: Literal["use", "keep", "remove"]
+    release_id: uuid.UUID | None = None
+    asset_sha256: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
+
+    @model_validator(mode="after")
+    def _named_for_use_only(self) -> CoverAnswer:
+        named = (self.release_id is not None, self.asset_sha256 is not None)
+        if named != ((True, True) if self.choice == "use" else (False, False)):
+            raise ValueError("Give the release and image to use a cover, and only then.")
+        return self
+
+
 AnswerRequest = Annotated[
-    Accept | Reject | NoneRight | TypedValue | Lock | ChooseAlbum | NoAlbum,
+    Accept | Reject | NoneRight | TypedValue | Lock | ChooseAlbum | NoAlbum | CoverAnswer,
     Field(discriminator="answer"),
 ]
 
@@ -242,7 +293,7 @@ class ReviewQuery(_Filters):
 
 
 class AcceptPreviewRequest(_Filters):
-    kind: Literal["match", "album"] = "match"
+    kind: Literal["match", "album", "cover"] = "match"
     respell: list[_Respelled] = []
 
     @model_validator(mode="after")
@@ -250,6 +301,9 @@ class AcceptPreviewRequest(_Filters):
         matches_only = self.model_fields_set - {"kind", "respell", "search", "accepted_by"}
         if self.kind == "album" and any(getattr(self, name) is not None for name in matches_only):
             raise ValueError("Albums can only be narrowed by search and who accepted.")
+        given = self.model_fields_set - {"kind", "respell", "search"}
+        if self.kind == "cover" and any(getattr(self, name) is not None for name in given):
+            raise ValueError("Covers can only be narrowed by search.")
         return self
 
 
@@ -312,7 +366,9 @@ def _refused(
     )
 
 
-def lookup_refusal(session: Session, library_id: uuid.UUID) -> tuple[str, str] | None:
+def lookup_refusal(
+    session: Session, library_id: uuid.UUID, asked: str = "recording"
+) -> tuple[str, str] | None:
     """Why a lookup may not be queued now, as ``(code, message)``.
 
     Takes a lock that lasts until the caller's transaction ends, so enqueue and
@@ -321,7 +377,10 @@ def lookup_refusal(session: Session, library_id: uuid.UUID) -> tuple[str, str] |
     manual.admission_lock(session, library_id)
     if _lookup_job(session, library_id) is not None:
         return "lookup_running", "A lookup is already running."
-    if not is_enabled(session, _PROVIDER):
+    if asked == "cover":
+        if not is_enabled(session, COVER_PROVIDER):
+            return "provider_off", "The Cover Art Archive is turned off."
+    elif not is_enabled(session, _PROVIDER):
         return "provider_off", "MusicBrainz is turned off."
     return None
 
@@ -372,6 +431,21 @@ def _sound(session: Session, settings: Settings) -> dict[str, Any]:
     }
 
 
+def _covers(session: Session) -> dict[str, Any]:
+    consent = session.get(ProviderConsent, COVER_PROVIDER)
+    throttle = session.get(ProviderThrottle, COVER_PROVIDER)
+    refused = None
+    if throttle is not None and throttle.refused_at is not None:
+        refused = {"at": throttle.refused_at, "because": throttle.refused_for}
+    return {
+        "key": COVER_PROVIDER,
+        "name": CoverArtArchive.name,
+        "enabled": consent is not None and consent.enabled,
+        "changed_at": None if consent is None else consent.changed_at,
+        "refused": refused,
+    }
+
+
 def _running(session: Session, library_id: uuid.UUID) -> dict[str, Any] | None:
     """The lookup now queued or running, if any."""
     job = _lookup_job(session, library_id)
@@ -399,6 +473,7 @@ def summary(session: SessionDep, settings: SettingsDep, _owner: OwnerDep) -> dic
     return {
         "provider": _provider(session),
         "sound": _sound(session, settings),
+        "covers": _covers(session),
         "counts": counted,
         "lookup": lookup,
     }
@@ -414,7 +489,7 @@ def set_consent(
     _owner: OwnerDep,
 ) -> dict[str, Any] | JSONResponse:
     """Turn a provider on or off. Off stops a running lookup at its next request."""
-    if provider not in (_PROVIDER, _SOUND):
+    if provider not in (_PROVIDER, _SOUND, COVER_PROVIDER):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such provider.")
     if provider == _SOUND and body.enabled and settings.acoustid_missing:
         return _refused(request, "sound_not_set_up", "Identifying by sound is not set up.")
@@ -425,6 +500,8 @@ def set_consent(
         consent.enabled = body.enabled
         consent.changed_at = func.now()
     session.commit()
+    if provider == COVER_PROVIDER:
+        return _covers(session)
     return _sound(session, settings) if provider == _SOUND else _provider(session)
 
 
@@ -489,6 +566,48 @@ def _chosen_albums(session: Session, library: Library, body: LookupRequest) -> t
     return chosen, 0 if ids is None else len(ids) - len(eligible)
 
 
+def _chosen_covers(session: Session, library: Library, body: LookupRequest) -> Any:
+    """``(file_id, release_id, held)`` for the scope's tracks; ``held`` needs no request.
+
+    A named track is taken whatever it has, so that its cover can be replaced.
+    """
+    favour_hash_joins(session)
+    if isinstance(body, FileScope):
+        if session.scalar(select(File.id).where(File.id == body.file_id)) is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "No such file.")
+        source = cover_states(library.id, file_ids=[body.file_id])
+    else:
+        source = cover_states(library.id)
+    held = exists().where(
+        ReleaseCover.provider == COVER_PROVIDER,
+        ReleaseCover.release_id == source.c.release_id,
+        or_(ReleaseCover.outcome == "found", ReleaseCover.expires_at > func.now()),
+    )
+    query = select(source.c.file_id, source.c.release_id, held.label("held"))
+    if isinstance(body, StateScope):
+        query = query.where(source.c.state == body.state.value)
+    return query.cte("chosen_covers").prefix_with("MATERIALIZED")
+
+
+def _cover_preview(session: Session, library: Library, body: LookupRequest) -> dict[str, Any]:
+    chosen = _chosen_covers(session, library, body)
+    found = session.execute(
+        select(
+            func.count().label("files"),
+            func.count().filter(chosen.c.held).label("held"),
+            func.count(chosen.c.release_id.distinct()).filter(~chosen.c.held).label("questions"),
+        ).select_from(chosen)
+    ).one()
+    return {
+        "files": found.files,
+        "skipped": 1 - found.files if isinstance(body, FileScope) else 0,
+        "questions": found.questions,
+        "seconds": round(found.questions * INTERVAL),
+        "no_request": found.held,
+        "sound": None,
+    }
+
+
 def _album_preview(
     session: Session, library_id: uuid.UUID, chosen: Any, skipped: int
 ) -> dict[str, Any]:
@@ -528,6 +647,8 @@ def preview_lookup(
 ) -> dict[str, Any]:
     """How many tracks and questions a lookup would be. Sends nothing."""
     library = current_library(session)
+    if body.question == "cover":
+        return _cover_preview(session, library, body)
     chosen, skipped = _chosen(session, library, body)
     if body.question == "album":
         return _album_preview(session, library.id, chosen, skipped)
@@ -582,10 +703,16 @@ def start_lookup(
     body: LookupRequest, request: Request, session: SessionDep, _owner: OwnerDep
 ) -> dict[str, Any] | JSONResponse:
     library = current_library(session)
-    refusal = lookup_refusal(session, library.id)
+    refusal = lookup_refusal(session, library.id, body.question)
     if refusal is not None:
         return _refused(request, *refusal)
-    chosen, _skipped = _chosen(session, library, body)
+    if body.question == "cover":
+        chosen = _chosen_covers(session, library, body)
+        # Tracks whose release is already answered for would give a run nothing to do.
+        if not session.scalar(select(exists().where(~chosen.c.held))):
+            return _refused(request, "nothing_to_look_up", "There are no covers to look for.")
+    else:
+        chosen, _skipped = _chosen(session, library, body)
     run_id = uuid.uuid4()
     session.execute(
         insert(MetadataLookupItem).from_select(
@@ -607,6 +734,8 @@ def start_lookup(
     }
     if body.question == "album":
         payload |= {"question": "album", "states": _album_states_wanted(body)}
+    elif body.question == "cover":
+        payload |= {"question": "cover"}
     job = queue.enqueue(
         session,
         kind=JobKind.METADATA_LOOKUP.value,
@@ -726,9 +855,13 @@ def _terms(search: str | None) -> list[str]:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
 
 
-def _in_state(library_id: uuid.UUID, state: State | AlbumState, terms: list[str]) -> Any:
+def _in_state(
+    library_id: uuid.UUID, state: State | AlbumState | CoverState, terms: list[str]
+) -> Any:
     """The ids of the files in ``state`` that match the search."""
-    if isinstance(state, AlbumState):
+    if isinstance(state, CoverState):
+        source = cover_states(library_id)
+    elif isinstance(state, AlbumState):
         source = results.album_states(library_id)
     else:
         source = results.states(library_id)
@@ -1195,6 +1328,126 @@ def list_albums(
     }
 
 
+def _cover_rows(
+    session: Session, library_id: uuid.UUID, state: CoverState, ids: list[uuid.UUID]
+) -> list[dict[str, Any]]:
+    favour_hash_joins(session)
+    source = cover_states(library_id, file_ids=ids)
+    found = {row.file_id: row for row in session.execute(select(source))}
+    answered = effective_answers(library_id)
+    releases = {
+        row.file_id: row.snapshot
+        for row in session.execute(
+            select(answered.c.file_id, answered.c.snapshot).where(
+                is_one_of(answered.c.file_id, ids), answered.c.kind == "album"
+            )
+        )
+    }
+    favour_hash_joins(session, on=False)
+    shown = {
+        row.id: row
+        for row in session.execute(
+            select(File.id, File.relative_path, FileTags.artist, FileTags.title)
+            .outerjoin(FileTags, FileTags.revision_id == File.current_revision_id)
+            .where(File.id.in_(ids))
+        )
+    }
+    images = {
+        asset.sha256: asset
+        for asset in session.scalars(
+            select(Asset).where(Asset.sha256.in_([row.asset_sha256 for row in found.values()]))
+        )
+    }
+    proposals: dict[uuid.UUID, str] = {}
+    if state in (CoverState.COPY_OFFERS, CoverState.ANSWERED):
+        for file_id, action_id in session.execute(
+            select(Action.target_file_id, Action.id)
+            .outerjoin(
+                ActionDecision,
+                and_(ActionDecision.action_id == Action.id, ActionDecision.revoked_at.is_(None)),
+            )
+            .where(
+                Action.library_id == library_id,
+                Action.status == ActionStatus.PROPOSED.value,
+                Action.type == ActionType.SET_ARTWORK.value,
+                Action.target_file_id.in_(ids),
+                ActionDecision.verdict.is_distinct_from(Verdict.REJECTED.value),
+            )
+            .order_by(Action.id)
+        ):
+            proposals.setdefault(file_id, str(action_id))
+    rows = []
+    for file_id in ids:
+        row, cover, release = shown[file_id], found[file_id], releases[file_id]
+        image = None if cover.asset_sha256 is None else images[cover.asset_sha256]
+        rows.append(
+            {
+                "file_id": str(file_id),
+                "revision_id": str(cover.revision_id),
+                "relative_path": row.relative_path,
+                "artist": row.artist,
+                "title": row.title,
+                "state": state.value,
+                "release": {
+                    "id": str(cover.release_id),
+                    "title": release["title"],
+                    "credit": release["credit"],
+                    "url": release_url(cover.release_id),
+                },
+                "cover": None
+                if image is None
+                else {"asset_sha256": image.sha256, "width": image.width, "height": image.height},
+                "reason_text": reason_text(state, cover.reason),
+                "proposal_id": proposals.get(file_id),
+            }
+        )
+    return rows
+
+
+@metadata_router.get("/metadata/covers/summary")
+def cover_summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
+    library = resolve_library(session)
+    counted = {state.value: 0 for state in CoverState}
+    without = 0
+    if library is not None:
+        counted = cover_counts(session, library.id)
+        without = without_release(session, library.id)
+    return {"counts": counted, "no_release": without}
+
+
+@metadata_router.get("/metadata/covers")
+def list_covers(
+    session: SessionDep,
+    _owner: OwnerDep,
+    state: CoverState,
+    search: Annotated[str | None, Query(max_length=256)] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=_MAX_PAGE_SIZE)] = 50,
+) -> dict[str, Any]:
+    library = resolve_library(session)
+    terms = _terms(search)
+    total, files = 0, []
+    if library is not None:
+        favour_hash_joins(session)
+        query = _in_state(library.id, state, terms)
+        total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
+        ids = list(
+            session.scalars(
+                query.order_by(File.relative_path, File.id)
+                .offset((page - 1) * page_size)
+                .limit(page_size)
+            )
+        )
+        files = _cover_rows(session, library.id, state, ids)
+    return {
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "pages": (total + page_size - 1) // page_size,
+        "files": files,
+    }
+
+
 def _album(
     session: Session,
     library_id: uuid.UUID,
@@ -1262,8 +1515,8 @@ def _answers(
     def described(row: MetadataDecision) -> dict[str, Any]:
         snapshot = row.snapshot
         title = artist = None
-        # An album answer is described by its release.
-        if row.kind == "album":
+        # An album or cover answer is described by its release.
+        if row.kind in ("album", "cover"):
             if snapshot is not None:
                 title, artist = snapshot.get("title"), snapshot.get("credit")
         elif snapshot is not None:
@@ -1286,8 +1539,8 @@ def _answers(
     ).all()
     active: dict[str, Any] = {"match": None, "rejected": [], "fields": {}}
     for row in rows:
-        # An album answer is shown with the album.
-        if row.revoked_at is not None or row.kind == "album":
+        # Album and cover answers are shown with the album and the cover.
+        if row.revoked_at is not None or row.kind in ("album", "cover"):
             continue
         stale = row.revision_id != revision_id
         if row.kind == "match":
@@ -1403,6 +1656,7 @@ def _file_detail(session: Session, library: Library, file_id: uuid.UUID) -> dict
         "history": history,
         "sound": None if result is None else result.sound,
         "album": _album(session, library.id, file_id, revision_id, tags),
+        "cover": file_cover(session, library.id, file_id),
         "problems": problems,
         "search": None
         if search is None
@@ -1598,6 +1852,14 @@ def answer(
                 answers.choose_album(*about, body.release_id)
             case NoAlbum():
                 answers.choose_album(*about, None)
+            case CoverAnswer(choice="keep"):
+                answers.keep_cover(*about)
+            case CoverAnswer(choice="remove"):
+                answers.remove_cover(*about)
+            case CoverAnswer():
+                assert body.release_id is not None  # noqa: S101
+                assert body.asset_sha256 is not None  # noqa: S101
+                answers.use_cover(*about, body.release_id, body.asset_sha256)
 
     return _answered(request, session, library, file_id, write)
 
@@ -1666,6 +1928,12 @@ def create_accept_preview(
         else:
             files = _in_state(library.id, AlbumState.CLEAR, _terms(body.search))
         preview, left_out = answers.create_album_preview(
+            session, library.id, files=files, filters=filters
+        )
+        respelled = {"artist": 0, "title": 0}
+    elif body.kind == "cover":
+        files = _in_state(library.id, CoverState.READY, _terms(body.search))
+        preview, left_out = answers.create_cover_preview(
             session, library.id, files=files, filters=filters
         )
         respelled = {"artist": 0, "title": 0}
@@ -1785,6 +2053,58 @@ def _album_items(
     return listed
 
 
+def _cover_items(
+    session: Session, preview: MetadataAcceptPreview, page: int, page_size: int
+) -> list[dict[str, Any]]:
+    item = MetadataAcceptPreviewItem
+    favour_hash_joins(session)
+    answered = effective_answers(preview.library_id)
+    album = select(answered).where(answered.c.kind == "album").subquery()
+    rows = session.execute(
+        select(
+            item.file_id,
+            item.release_id,
+            item.left_out,
+            File.relative_path,
+            FileTags.artist,
+            FileTags.title,
+            Asset.sha256,
+            Asset.width,
+            Asset.height,
+            album.c.snapshot,
+        )
+        .join(File, File.id == item.file_id)
+        .outerjoin(FileTags, FileTags.revision_id == item.revision_id)
+        .join(Asset, Asset.sha256 == item.offered["asset_sha256"].astext)
+        # A release changed since has no words here; confirming then skips the item.
+        .outerjoin(
+            album,
+            and_(album.c.file_id == item.file_id, album.c.release_id == item.release_id),
+        )
+        .where(item.preview_id == preview.id)
+        .order_by(item.position)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+    return [
+        {
+            "file_id": str(row.file_id),
+            "relative_path": row.relative_path,
+            "artist": row.artist,
+            "title": row.title,
+            "release": {
+                "id": str(row.release_id),
+                "title": None if row.snapshot is None else row.snapshot["title"],
+                "credit": None if row.snapshot is None else row.snapshot["credit"],
+                "url": release_url(row.release_id),
+            },
+            "cover": {"asset_sha256": row.sha256, "width": row.width, "height": row.height},
+            "left_out": row.left_out,
+        }
+        for row in rows
+    ]
+
+
 @metadata_router.get("/metadata/accept-previews/{preview_id}/items")
 def accept_preview_items(
     preview_id: uuid.UUID,
@@ -1798,10 +2118,12 @@ def accept_preview_items(
         return _paged(
             _album_items(session, preview, page, page_size), preview.eligible, page, page_size
         )
+    total = preview.eligible + _preview_counts(session, preview)
+    if preview.kind == "cover":
+        return _paged(_cover_items(session, preview, page, page_size), total, page, page_size)
     item = MetadataAcceptPreviewItem
     ids = select(item.file_id).where(item.preview_id == preview.id).order_by(item.position)
     listed = _match_items(session, preview, ids.offset((page - 1) * page_size).limit(page_size))
-    total = preview.eligible + _preview_counts(session, preview)
     return _paged(listed, total, page, page_size)
 
 
@@ -1871,6 +2193,8 @@ def accept_preview_sample(
     preview = _accept_preview(session, preview_id)
     if preview.kind == "album":
         return _refused(request, "no_sample", "An album preview has no sample.")
+    if preview.kind == "cover":
+        return _refused(request, "no_sample", "A cover preview has no sample.")
     item = MetadataAcceptPreviewItem
 
     def respells(name: str) -> Any:

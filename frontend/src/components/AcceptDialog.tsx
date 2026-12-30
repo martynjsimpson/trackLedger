@@ -7,15 +7,27 @@ import {
   api, wasRefused, type AcceptPreview, type MatchField, type ReleaseField, type ReviewFilter,
 } from '../api';
 import { Counts } from './BulkDecisionModal';
+import { CoverImage, dimensions } from './CoverImage';
 import { REVIEW_KEYS, STRENGTH_LABEL } from './metadataText';
 import { fieldLabel } from './proposalText';
 import { RuleForm } from './RuleForm';
 
-type Kind = 'match' | 'album';
+type Kind = 'match' | 'album' | 'cover';
 
-const counted = (kind: Kind, n: number) => {
-  const [one, many] = kind === 'album' ? ['album', 'albums'] : ['match', 'matches'];
-  return `${n.toLocaleString()} ${n === 1 ? one : many}`;
+const NOUN: Record<Kind, [string, string]> = {
+  match: ['match', 'matches'],
+  album: ['album', 'albums'],
+  cover: ['cover', 'covers'],
+};
+
+const counted = (kind: Kind, n: number) =>
+  `${n.toLocaleString()} ${NOUN[kind][n === 1 ? 0 : 1]}`;
+
+/** Covers are added; matches and albums are accepted. */
+const VERB: Record<Kind, { title: string; act: string; done: string }> = {
+  match: { title: 'Accept matches', act: 'Accept', done: 'Accepted' },
+  album: { title: 'Accept albums', act: 'Accept', done: 'Accepted' },
+  cover: { title: 'Add covers', act: 'Add', done: 'Added' },
 };
 
 /** Accepting many at once: the exact count first, respelling only when ticked. */
@@ -34,7 +46,7 @@ export function AcceptDialog({
     setRuling(false);
     onClose();
   };
-  const title = kind === 'album' ? 'Accept albums' : 'Accept matches';
+  const { title } = VERB[kind];
   return (
     <Modal opened={filter !== null} onClose={close} title={ruling ? 'New rule' : title} size="lg">
       {filter !== null && (
@@ -94,7 +106,8 @@ function Body({
     onSettled: () =>
       Promise.all(
         [
-          'metadata-summary', 'metadata-file', 'album-summary', 'albums', 'metadata-problems',
+          'metadata-summary', 'metadata-file', 'album-summary', 'albums', 'cover-summary',
+          'covers', 'metadata-problems',
           'metadata-problem-summary', ...REVIEW_KEYS,
         ].map((key) => client.invalidateQueries({ queryKey: [key] })),
       ),
@@ -134,7 +147,7 @@ function Body({
       <Stack gap="md">
         <Alert color={result.skipped ? 'yellow' : 'teal'} title="Done">
           <Text size="sm">
-            Accepted {counted(kind, result.applied)}. Skipped {result.skipped.toLocaleString()}.
+            {VERB[kind].done} {counted(kind, result.applied)}. Skipped {result.skipped.toLocaleString()}.
             {!!result.left_out && ` Left out ${result.left_out.toLocaleString()}.`}
           </Text>
           <Counts rows={result.skips} />
@@ -154,11 +167,14 @@ function Body({
   return (
     <Stack gap="md" style={{ overflowWrap: 'anywhere' }}>
       <Text size="sm">
-        {kind === 'album'
-          ? 'Fills in album, album artist, year, track and disc number together. No other value is replaced.'
-          : `This records which recording each track is. Your artist and title stay as they are${
-              respell.length > 0 ? ', except where you tick below' : ''
-            }.`}
+        {kind === 'album' &&
+          'Fills in album, album artist, year, track and disc number together. No other value is replaced.'}
+        {kind === 'cover' &&
+          'Adds a front cover to tracks that have no picture. No existing picture is replaced. Each becomes a proposal for you to approve.'}
+        {kind === 'match' &&
+          `This records which recording each track is. Your artist and title stay as they are${
+            respell.length > 0 ? ', except where you tick below' : ''
+          }.`}
       </Text>
       {data &&
         kind === 'match' &&
@@ -174,7 +190,9 @@ function Body({
       {preview.error && <Alert color="red">{preview.error.message}</Alert>}
       {data && !preview.isPlaceholderData && (
         <>
-          <Text fw={600}>{counted(kind, data.eligible)} will be accepted</Text>
+          <Text fw={600}>
+            {counted(kind, data.eligible)} will be {VERB[kind].done.toLowerCase()}
+          </Text>
           {data.left_out > 0 && (
             <Text size="sm">{data.left_out.toLocaleString()} left out by you.</Text>
           )}
@@ -200,17 +218,17 @@ function Body({
       )}
       {confirm.error && refused && (
         <Alert color="red" title="Nothing was changed">
-          {confirm.error.message} Check the numbers and accept again.
+          {confirm.error.message} Check the numbers and {VERB[kind].act.toLowerCase()} again.
         </Alert>
       )}
       {confirm.error && !refused && (
         // Confirming a preview twice returns the first result, so trying again is safe.
         <Alert color="yellow" title="The outcome is unknown">
-          No answer arrived. Press Accept again to see the result. {confirm.error.message}
+          No answer arrived. Press {VERB[kind].act} again to see the result. {confirm.error.message}
         </Alert>
       )}
       <Text size="xs" c="dimmed">
-        Ambiguous tracks are never included. Nothing here changes a file.
+        {kind !== 'cover' && 'Ambiguous tracks are never included. '}Nothing here changes a file.
       </Text>
       <Group justify="flex-end">
         <Button variant="default" onClick={onClose}>
@@ -222,7 +240,7 @@ function Body({
             disabled={preview.isFetching || leave.isPending || data.eligible === 0}
             onClick={() => confirm.mutate({ id: data.id, count: data.eligible })}
           >
-            Accept {counted(kind, data.eligible)}
+            {VERB[kind].act} {counted(kind, data.eligible)}
           </Button>
         )}
       </Group>
@@ -237,6 +255,29 @@ const changed = (before: string | null, after: string | null) =>
 
 /** A match preview shows a mixed sample first; an album preview only its list. */
 async function sampleRows(kind: Kind, previewId: string, all: boolean, page: number) {
+  if (kind === 'cover') {
+    const found = await api.coverPreviewItems(previewId, page);
+    return {
+      pages: found.pages,
+      rows: found.items.map((row) => ({
+        id: row.file_id,
+        path: row.relative_path,
+        leftOut: row.left_out,
+        changes: (
+          <Group gap="xs" wrap="nowrap">
+            <CoverImage
+              sha={row.cover.asset_sha256}
+              alt={`Front cover of ${row.release.title}`}
+              size={56}
+            />
+            <Text size="xs">
+              {row.release.title}, {dimensions(row.cover)}
+            </Text>
+          </Group>
+        ),
+      })),
+    };
+  }
   if (kind === 'album') {
     const found = await api.albumPreviewItems(previewId, page);
     return {
@@ -309,6 +350,7 @@ function Sample({
   });
   if (error) return <Alert color="red">{error.message}</Alert>;
   if (!data) return <Loader size="sm" />;
+  // Only matches have a mixed sample; a match or a cover can be left out.
   const sample = kind === 'match' && !all;
   return (
     <Stack gap="xs">
@@ -348,7 +390,7 @@ function Sample({
                     {row.path}
                   </Text>
                   <Box opacity={row.leftOut ? 0.5 : 1}>{row.changes}</Box>
-                  {kind === 'match' && (
+                  {kind !== 'album' && (
                     <Button
                       size="compact-xs"
                       variant="default"

@@ -1,8 +1,8 @@
 import { Badge, type MantineColor } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 import {
-  api, type Agreement, type AlbumState, type MetadataFile, type MetadataState, type PairSide,
-  type Release, type ReviewGroup, type Strength,
+  api, type Agreement, type AlbumState, type CoverState, type MetadataFile, type MetadataState,
+  type PairSide, type Release, type ReviewGroup, type Strength,
 } from '../api';
 
 /** Words and formatting shared by everything that shows a lookup result. */
@@ -40,7 +40,7 @@ export const STRENGTH_LABEL: Record<Strength, string> = {
 /** Queries that move whenever an answer, a lookup or a rule does. */
 export const REVIEW_KEYS = [
   'metadata-review-summary', 'metadata-review-files', 'metadata-review-recordings',
-  'metadata-rules',
+  'metadata-rules', 'album-summary', 'albums', 'cover-summary', 'covers',
 ];
 
 /** In the order the Albums tab shows them. */
@@ -56,6 +56,21 @@ export const ALBUM_STATE_LABEL: Record<AlbumState, string> = {
   needs_another_look: 'Needs another look',
   out_of_date: 'Out of date',
 };
+
+/** In the order the Covers tab shows them. */
+export const COVER_STATE_LABEL: Record<CoverState, string> = {
+  to_find: 'To find',
+  ready: 'Ready to add',
+  not_found: 'Not found',
+  failed: 'Could not be fetched',
+  copy_offers: 'A copy offers one',
+  has_cover: 'Has a cover',
+  answered: 'Answered',
+  needs_another_look: 'Needs another look',
+};
+
+export const NO_RELEASE_WORDS =
+  'Choose this track\'s album first. A cover is only looked for once the release is settled.';
 
 export function releaseName(release: Release): string {
   const year = release.offer.year.value;
