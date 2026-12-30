@@ -2,7 +2,7 @@
 
 Version: 0.6.1
 Branch: release/trackledger-0.6.1
-Status: in-progress
+Status: ready-for-release
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
@@ -66,7 +66,7 @@ Fill in missing BPM and musical key. TrackLedger measures both on the NAS, says 
 
 ### WORK-079 — Work out BPM and key from the audio
 Source: REQ-010
-Type: feature | Priority: high | Status: ready
+Type: feature | Priority: high | Status: done
 Full criteria in backlog.yml.
 
 ## Decisions
