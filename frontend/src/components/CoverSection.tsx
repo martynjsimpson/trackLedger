@@ -12,6 +12,9 @@ const CHOICE = {
   remove: 'You chose to remove the cover.',
 };
 
+const RELEASE_CHANGED =
+  'The chosen release has changed since you answered. Your answer is not being used.';
+
 const UNCLEAR =
   'This file has more than one picture that could be its front cover, or one that cannot be read. You can only keep what it has.';
 
@@ -45,8 +48,8 @@ export function CoverSection({
   const shown = front ? [front] : cover.front === 'unclear' ? cover.pictures : [];
   const same = !!found && found.asset_sha256 === front?.asset_sha256;
   const larger = !!found && !!front && !same && area(front) > area(found);
-  const findable =
-    cover.state === 'to_find' || cover.state === 'failed' || cover.state === 'not_found';
+  // A file that has a cover is included: finding another is how it gets replaced.
+  const findable = !!release && !found && cover.front !== 'unclear';
 
   return (
     <Card withBorder radius="md" padding="sm" role="group" aria-label="Cover">
@@ -104,9 +107,9 @@ export function CoverSection({
         {answer && (
           <Stack gap="xs" align="flex-start" role="status">
             <Text size="sm">{CHOICE[answer.choice]}</Text>
-            {!answer.current && <Text size="sm">{CHANGED_SINCE_ANSWER}</Text>}
+            {!answer.current && <Text size="sm">{answer.why === 'release_changed' ? RELEASE_CHANGED : CHANGED_SINCE_ANSWER}</Text>}
             <Group gap="xs">
-              {!answer.current && answer.choice !== 'keep' && (
+              {!answer.current && answer.why !== 'release_changed' && answer.choice !== 'keep' && (
                 <Button
                   size="xs"
                   disabled={answering.busy}

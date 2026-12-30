@@ -160,3 +160,22 @@ it('does not offer the image the file already has', async () => {
   expect(within(section).getByText('Your file already has this image.')).toBeTruthy();
   expect(within(section).queryByRole('button', { name: /with this cover|Use this cover/ })).toBeNull();
 });
+
+it('lets a cover be looked for when the file already has one, so that it can be replaced', async () => {
+  mount(
+    { [`${API}/metadata/files/f1`]: () => json(detail({ state: 'has_cover', found: null })) },
+    'f1',
+  );
+  const section = await screen.findByRole('group', { name: 'Cover' });
+
+  expect(within(section).getByRole('button', { name: 'Find cover' })).toBeTruthy();
+});
+
+it('says that the release changed, and offers no way to keep an answer that rested on it', async () => {
+  const answer = { id: 'a1', choice: 'use', current: false, why: 'release_changed' } as const;
+  mount({ [`${API}/metadata/files/f1`]: () => json(detail({ answer })) }, 'f1');
+  const section = await screen.findByRole('group', { name: 'Cover' });
+
+  expect(within(section).getByText(/The chosen release has changed since you answered/)).toBeTruthy();
+  expect(within(section).queryByRole('button', { name: 'Still right' })).toBeNull();
+});

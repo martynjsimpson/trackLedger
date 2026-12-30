@@ -679,7 +679,13 @@ export interface CoverDetail {
   sure: string | null;
   found: (CoverImageRef & { size_bytes: number; fetched_at: string }) | null;
   reason_text: string | null;
-  answer: { id: string; choice: 'use' | 'keep' | 'remove'; current: boolean } | null;
+  answer: {
+    id: string;
+    choice: 'use' | 'keep' | 'remove';
+    current: boolean;
+    /** Why it is not in use; null while it is. */
+    why: 'file_changed' | 'release_changed' | null;
+  } | null;
   can: { use: boolean; keep: boolean; remove: boolean };
   proposal_id: string | null;
 }
