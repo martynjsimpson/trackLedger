@@ -1646,7 +1646,7 @@ class AnalysisEngine:
                 )
                 raise ReservationLostError(
                     "this run's exclusive hold on the library was reclaimed, so it "
-                    "stopped rather than analyse a library something else may be "
+                    "stopped rather than check a library something else may be "
                     "changing"
                 )
         if self._on_progress is not None:

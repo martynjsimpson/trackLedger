@@ -685,7 +685,7 @@ class TestOverviewIntegration:
         for key in ("duplicate_groups", "duplicate_candidates"):
             assert keys[key]["state"] == "not_analysed"
             assert keys[key]["count"] is None
-            assert "nothing analyses on deployment" in keys[key]["detail"]
+            assert "nothing is checked on deployment" in keys[key]["detail"]
 
 
 def test_review_decisions_are_written_by_the_api_role(

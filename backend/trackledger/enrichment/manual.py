@@ -71,7 +71,7 @@ REASON_WORDS: Final = {
     "unreachable": "MusicBrainz could not be reached.",
     "stopped": "The search was stopped before it was asked.",
     "file_changed": "The file has changed since this search. Search again.",
-    "no_fingerprint": "This track has not been analysed yet. Run an analysis, then try again.",
+    "no_fingerprint": "This track has not been checked for duplicates yet. Check for duplicates, then try again.",
     "sound_nothing": "AcoustID does not know this recording.",
     "sound_off": "Identifying by sound was turned off.",
     "sound_refused": "AcoustID refused the key.",

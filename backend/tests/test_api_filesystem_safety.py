@@ -102,6 +102,7 @@ MUTATING_ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/metadata/artists/{provider}/{artist_id}/mapping/{mapping_id}/undo"): (
         "withdraws a chosen name"
     ),
+    ("PUT", "/workspace/stages/{stage}/skip"): "records a skipped stage; database only",
 }
 
 _STATE_CHANGING = {"POST", "PUT", "PATCH", "DELETE"}

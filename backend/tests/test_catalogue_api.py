@@ -610,7 +610,9 @@ class TestJobControl:
 
         assert response.status_code == expected, response.text
         if expected == 409:
-            assert response.json()["message"].startswith("An analysis is already running")
+            assert response.json()["message"].startswith(
+                "A check for duplicates is already running"
+            )
             assert client.get(f"{API_PREFIX}/jobs").json()["jobs"] == []
 
     def test_a_queued_job_cannot_be_retried(self, client: Any) -> None:

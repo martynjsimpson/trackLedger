@@ -27,7 +27,7 @@ __all__ = [
 #: Job kinds that reserve a library when they run, and what the owner calls them.
 LIBRARY_OPERATIONS: dict[str, str] = {
     JobKind.LIBRARY_SCAN.value: "A scan",
-    JobKind.DUPLICATE_ANALYSIS.value: "An analysis",
+    JobKind.DUPLICATE_ANALYSIS.value: "A check for duplicates",
     JobKind.POLICY_SIMULATION.value: "A simulation",
     JobKind.MOVE_PLANNING.value: "Move planning",
 }
@@ -95,11 +95,11 @@ def refuse_if_busy(session: Session, library_id: UUID, kind: str) -> None:
 
     held = reservations.blocking_operation(session, library_id)
     if held is not None:
-        article = "An" if held.kind == "analysis" else "A"
+        name = "check for duplicates" if held.kind == "analysis" else held.kind
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
-                f"{article} {held.kind} is already running on this library. Wait for it to "
+                f"A {name} is already running on this library. Wait for it to "
                 "finish, or cancel it on the Jobs page."
             ),
         )

@@ -1314,10 +1314,10 @@ def _duplicate_metrics(session: Session) -> list[MetricState]:
                 label=label,
                 state="not_analysed",
                 detail=(
-                    "No duplicate analysis has run yet. Start one from the Duplicates "
-                    "page — nothing analyses on deployment."
+                    "No check for duplicates has run yet. Start one from the Duplicates "
+                    "page — nothing is checked on deployment."
                     if last_run is None
-                    else "No duplicate analysis has finished yet. Start one from the "
+                    else "No check for duplicates has finished yet. Start one from the "
                     "Duplicates page."
                 ),
             )

@@ -84,7 +84,7 @@ REFUSAL_MEANING: Final[dict[str, str]] = {
     "count_changed": "The number of files has changed. Check again.",
     "nothing_to_plan": "None of these files can move.",
     "library_busy": (
-        "A scan, duplicate check or simulation is running. Try again when it finishes."
+        "A scan, check for duplicates or simulation is running. Try again when it finishes."
     ),
     "already_planning": "Moves are already being planned.",
 }

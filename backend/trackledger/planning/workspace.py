@@ -35,7 +35,7 @@ __all__ = [
 #: Why proposals may be behind, by ``inputs_changed`` key.
 CHANGED_WORDS: dict[str, str] = {
     "scan": "a scan found changed files",
-    "analysis": "the library was analysed again",
+    "analysis": "the library was checked for duplicates again",
     "decisions": "you made or withdrew review decisions",
     "policy": "the rules changed",
     "evaluator": "an upgrade changed how proposals are worked out",
@@ -61,7 +61,7 @@ SKIPPABLE: Final = frozenset({"musicbrainz", "acoustid", "covers", "tempo_key"})
 #: ``(operation, the stage it works on, its name)``: the next step waits for these.
 _BUSY: Final = (
     ("scan", "scan", "scan"),
-    ("analysis", "duplicates", "duplicate check"),
+    ("analysis", "duplicates", "check for duplicates"),
     ("simulation", "approve", "simulation"),
 )
 #: Jobs that can take hours, so other work is offered first.
@@ -442,7 +442,7 @@ def _acoustid(facts: Facts) -> _Body:
             )
         },
     )
-    detail = "Needs the duplicate check to have run. Keepers need not have been chosen."
+    detail = "Needs a check for duplicates to have run. Keepers need not have been chosen."
     return _Body(opens, figures, advice, detail)
 
 
@@ -1063,7 +1063,7 @@ def _acoustid_waiting(facts: Facts) -> _Held | None:
             "AcoustID refused your keys. Check them, or skip this stage.",
         )
     if not facts.analysed:
-        return _cannot_act("duplicates", "the duplicate check")
+        return _cannot_act("duplicates", "a check for duplicates")
     if not facts.musicbrainz_on or not facts.looked_up:
         return _cannot_act("musicbrainz", "MusicBrainz to look your tracks up")
     return None
@@ -1080,7 +1080,6 @@ def stages(facts: Facts) -> list[JourneyStage]:
         body = _BODIES[key](facts)
         held = _waiting(key, facts)
         waiting = advice = None
-        opens = body.opens
         if key in facts.skipped:
             state = StageState.SKIPPED
         elif key in busy or key in facts.working:
@@ -1088,8 +1087,6 @@ def stages(facts: Facts) -> list[JourneyStage]:
         elif held is not None:
             state = StageState.WAITING
             waiting, advice = held
-            if advice is not None and advice.opens is not None:
-                opens = advice.opens
         elif body.advice is not None:
             state = StageState.LEFT
             advice = body.advice
@@ -1113,7 +1110,7 @@ def stages(facts: Facts) -> list[JourneyStage]:
                 can_skip=key in SKIPPABLE,
                 waiting_for=waiting,
                 detail=detail,
-                opens=opens,
+                opens=body.opens,
                 figures=figures,
                 advice=None if advice is None else replace(advice, stage=key),
             )

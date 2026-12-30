@@ -740,8 +740,8 @@ def get_group(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=(
-                "No such review group. It may have been rebuilt by a later analysis "
-                "run; reload the list."
+                "No such review group. It may have been rebuilt by a later check "
+                "for duplicates; reload the list."
             ),
         )
 

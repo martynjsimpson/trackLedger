@@ -518,12 +518,13 @@ def test_each_stage_is_reported_from_what_is_stored(catalogue: Catalogue) -> Non
         after = journey(client)
         assert after["scan"]["state"] == after["duplicates"]["state"] == "done"
         assert after["musicbrainz"]["waiting_for"]["what"] == "you to turn on MusicBrainz"
-        assert after["musicbrainz"]["opens"] == {"page": "settings", "filters": {}}
+        assert after["musicbrainz"]["opens"] == {"page": "metadata", "filters": {"tab": "matches"}}
         assert after["acoustid"]["waiting_for"]["what"] == (
             "the settings TRACKLEDGER_ACOUSTID_APP_KEY and TRACKLEDGER_ACOUSTID_USER_KEY"
         )
         step = read(client, "/workspace")["next_step"]
         assert (step["key"], step["stage"]) == ("turn_on", "musicbrainz")
+        assert step["opens"] == {"page": "settings", "filters": {}}
 
 
 @pytest.mark.parametrize(

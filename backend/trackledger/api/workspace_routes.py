@@ -159,7 +159,8 @@ def _file_count(session: Session, predicate: Any) -> int:
     return session.execute(
         select(func.count())
         .select_from(File)
-        .join(FileRevision, File.current_revision_id == FileRevision.id)
+        # Outer, as the catalogue lists: a file left unparsed has no revision.
+        .join(FileRevision, File.current_revision_id == FileRevision.id, isouter=True)
         .where(File.state.in_((FileState.PRESENT.value, FileState.UNSUPPORTED.value)), predicate)
     ).scalar_one()
 

@@ -42,6 +42,20 @@ DONE = Facts(
 PROPOSALS = Target("proposals")
 SETTINGS = Target("settings")
 
+#: Where each stage leads, whatever its state.
+OPENS = {
+    "scan": Target("catalogue"),
+    "duplicates": Target("duplicates"),
+    "musicbrainz": Target("metadata", {"tab": "matches"}),
+    "acoustid": Target("metadata", {"tab": "matches", "sound": "to_ask"}),
+    "tidy": Target("metadata", {"tab": "albums"}),
+    "covers": Target("metadata", {"tab": "covers"}),
+    "tempo_key": Target("metadata", {"tab": "audio"}),
+    "naming": Target("naming"),
+    "approve": Target("proposals"),
+    "batch": Target("batch"),
+}
+
 
 def listed(**changes: Any) -> dict[str, JourneyStage]:
     return {stage.key: stage for stage in stages(replace(DONE, **changes))}
@@ -239,7 +253,7 @@ _ACOUSTID: list[tuple[dict[str, Any], str | None, str, bool]] = [
     ),
     ({"acoustid_on": False}, None, "you to turn on AcoustID", True),
     ({"acoustid_refused": True}, None, "AcoustID to accept your keys", True),
-    ({"analysed": False}, "duplicates", "the duplicate check", False),
+    ({"analysed": False}, "duplicates", "a check for duplicates", False),
     ({"looked_up": False}, "musicbrainz", "MusicBrainz to look your tracks up", False),
 ]
 
@@ -269,7 +283,7 @@ def test_acoustid_needs_the_duplicate_check_but_no_chosen_keepers() -> None:
 
     assert found.state is StageState.LEFT
     assert found.detail is not None
-    assert "duplicate check" in found.detail
+    assert "check for duplicates" in found.detail
     assert "Keepers need not" in found.detail
 
 
@@ -283,14 +297,37 @@ def test_acoustid_needs_the_duplicate_check_but_no_chosen_keepers() -> None:
         {"acoustid_refused": True},
     ],
 )
-def test_what_the_owner_can_turn_on_is_the_next_step_and_opens_settings(
+def test_what_the_owner_can_turn_on_is_the_next_step_and_leads_to_settings(
     changes: dict[str, Any],
 ) -> None:
     advised = step(**changes)
 
     assert (advised.key, advised.opens) == ("turn_on", SETTINGS)
     assert advised.stage is not None
-    assert listed(**changes)[advised.stage].opens == SETTINGS
+    assert listed(**changes)[advised.stage].opens == OPENS[advised.stage]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {},
+        {"scan_completed": False},
+        {"analysed": False, "simulated": False, "previewed": False},
+        {
+            "musicbrainz_on": False,
+            "acoustid_on": False,
+            "covers_on": False,
+            "decoder": False,
+            "open_batch": None,
+        },
+        {"acoustid_missing": ("ACOUSTID_API_KEY",), "covers": {}},
+        {"acoustid_refused": True, "open_batch": "draft"},
+        {"working": frozenset(STAGE_KEYS)},
+        {"skipped": SKIPPABLE},
+    ],
+)
+def test_a_stage_opens_its_own_place_whatever_its_state(changes: dict[str, Any]) -> None:
+    assert {key: stage.opens for key, stage in listed(**changes).items()} == OPENS
 
 
 @pytest.mark.parametrize("key", sorted(SKIPPABLE))
