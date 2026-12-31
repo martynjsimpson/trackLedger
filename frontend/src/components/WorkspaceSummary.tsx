@@ -1,65 +1,20 @@
-import { useEffect, useRef } from 'react';
 import {
   Alert, Button, Card, Group, Loader, SimpleGrid, Stack, Table, Text, Title, UnstyledButton,
 } from '@mantine/core';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  api, type Workspace, type WorkspaceFigure, type WorkspaceMeasure, type WorkspaceTarget,
-} from '../api';
+import type { Workspace, WorkspaceFigure, WorkspaceMeasure, WorkspaceTarget } from '../api';
+import { words } from './figureWords';
+import { type StageActions, Stages } from './Stages';
+import { useWorkspace } from './useWorkspace';
 
 /**
- * Where the clean-up stands and what could be done next. Nothing here gates a
- * page or starts work: every figure and suggestion only opens a list.
+ * The clean-up steps and where things stand. Nothing here gates a page: every
+ * figure and step only opens a list, and only the scan button starts work.
  */
-
-const WORKSPACE_JOBS = [
-  'library_scan', 'duplicate_analysis', 'policy_simulation', 'move_planning',
-  'audio_measurement',
-];
-
-const UNMEASURED: Record<Exclude<WorkspaceMeasure['state'], 'ok'>, string> = {
-  not_analysed: 'Not checked yet',
-  in_progress: 'Working it out…',
-  unavailable: 'Not available yet',
-};
-
-/** A missing count is never shown as 0: not looked at and none found differ. */
-function words({ state, count }: WorkspaceMeasure, unit?: WorkspaceFigure['unit']): string {
-  if (count === null) return state === 'ok' ? 'Not available yet' : UNMEASURED[state];
-  if (state !== 'ok' && state !== 'in_progress') return UNMEASURED[state];
-  const counted = unit ? ` ${unit}${count === 1 ? '' : 's'}` : '';
-  const updating = state === 'in_progress' ? ', updating' : '';
-  return `${count.toLocaleString()}${counted}${updating}`;
-}
 
 type Open = ((target: WorkspaceTarget) => void) | undefined;
 
-export function WorkspaceSummary({ onOpen }: { onOpen?: Open }) {
-  const client = useQueryClient();
-  const { data, error, isFetching } = useQuery({
-    queryKey: ['workspace'],
-    queryFn: api.workspace,
-    // Working the figures out takes seconds on a large library, so there is no timer.
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: false,
-  });
-
-  const jobs = useQuery({
-    queryKey: ['jobs'],
-    queryFn: api.jobs,
-    select: (result) =>
-      result.jobs
-        .filter((job) => WORKSPACE_JOBS.includes(job.kind))
-        .map((job) => `${job.job_id}:${job.state}`)
-        .join(),
-  });
-  const seen = useRef(jobs.data);
-  useEffect(() => {
-    if (seen.current !== undefined && seen.current !== jobs.data) {
-      void client.invalidateQueries({ queryKey: ['workspace'] });
-    }
-    seen.current = jobs.data;
-  }, [jobs.data, client]);
+export function WorkspaceSummary({ onOpen, onScan, scanBusy }: StageActions) {
+  const { data, error, isFetching } = useWorkspace();
 
   return (
     <Stack gap="lg">
@@ -76,7 +31,7 @@ export function WorkspaceSummary({ onOpen }: { onOpen?: Open }) {
       )}
       {data && (
         <>
-          <NextStep workspace={data} onOpen={onOpen} />
+          <Stages workspace={data} onOpen={onOpen} onScan={onScan} scanBusy={scanBusy} />
           <Standing workspace={data} updating={isFetching} onOpen={onOpen} />
           <WhatIsLeft workspace={data} onOpen={onOpen} />
         </>
@@ -90,26 +45,6 @@ function Heading({ children }: { children: string }) {
     <Text size="sm" fw={600} c="dimmed" tt="uppercase">
       {children}
     </Text>
-  );
-}
-
-function NextStep({ workspace, onOpen }: { workspace: Workspace; onOpen: Open }) {
-  const { key, title, reason, opens } = workspace.next_step;
-  return (
-    <Stack gap="xs">
-      <Heading>What to do next</Heading>
-      <Card withBorder radius="md" padding="md">
-        <Stack gap="xs" align="flex-start">
-          <Title order={4}>{title}</Title>
-          <Text size="sm">{reason}</Text>
-          {key === 'scan' && <Text size="sm">Use Scan for changes above.</Text>}
-          {opens && <Button onClick={() => onOpen?.(opens)}>Open</Button>}
-          <Text size="xs" c="dimmed">
-            This is a suggestion. You can do any of this in any order. {workspace.not_available}
-          </Text>
-        </Stack>
-      </Card>
-    </Stack>
   );
 }
 

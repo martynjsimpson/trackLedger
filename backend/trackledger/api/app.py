@@ -295,7 +295,7 @@ def _install_exception_handlers(app: FastAPI) -> None:
                 message=(
                     f"The database took longer than {STATEMENT_TIMEOUT_MS // 1000} seconds, "
                     "so this request was stopped and its changes were discarded. A running "
-                    "scan, analysis or simulation can cause this: check the Jobs page, "
+                    "scan, check for duplicates or simulation can cause this: see the Jobs page, "
                     "then try again."
                 ),
                 correlation_id=correlation,

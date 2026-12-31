@@ -9,8 +9,10 @@ import { ApiError, api } from './api';
 import { LoginPage } from './pages/LoginPage';
 import type { WorkspaceTarget } from './api';
 import type { CatalogueTarget } from './pages/CataloguePage';
+import type { SettingsSection } from './pages/SettingsPage';
 import type { NamingDraft } from './components/namingText';
 import { PageBoundary } from './components/PageBoundary';
+import { NavigationContext, PAGE_NAME, type PageKey } from './components/navigation';
 import { DockedPlayer, PLAYER_FOOTER_HEIGHT } from './components/DockedPlayer';
 import { PlaybackProvider, usePlayback } from './playback/PlaybackProvider';
 
@@ -33,20 +35,27 @@ const SettingsPage = lazy(async () => ({ default: (await import('./pages/Setting
  * does, rather than sitting there disabled. Release 0.3 adds Duplicates.
  */
 
-type Page = 'overview' | 'catalogue' | 'duplicates' | 'proposals' | 'batch' | 'naming' | 'metadata' | 'jobs' | 'settings';
+type Page = PageKey;
 
-const PAGES: { key: Page; label: string; description: string }[] = [
-  { key: 'overview', label: 'Overview', description: 'Issues and scan status' },
-  { key: 'catalogue', label: 'Catalogue', description: 'Browse and filter files' },
-  // Added in 0.3. §8.2 fixes the 0.2 navigation at four items and says the rest
-  // arrives as the functionality does; this is that.
-  { key: 'duplicates', label: 'Duplicates', description: 'Review copies and keepers' },
-  { key: 'proposals', label: 'Proposals', description: 'Approve or reject suggested changes' },
-  { key: 'batch', label: 'Batch', description: 'Review and confirm approved changes' },
-  { key: 'naming', label: 'Naming', description: 'Preview how files would be named' },
-  { key: 'metadata', label: 'Metadata', description: 'Find out what your tracks are' },
-  { key: 'jobs', label: 'Jobs', description: 'Background work and scan history' },
-  { key: 'settings', label: 'Settings', description: 'Library and system status' },
+const DESCRIPTIONS: Record<Page, string> = {
+  overview: 'Where you are and what is next',
+  catalogue: 'Browse and filter files',
+  duplicates: 'Choose which copies to keep',
+  metadata: 'Find out what your tracks are',
+  naming: 'Preview how files would be named',
+  proposals: 'Approve or reject suggested changes',
+  batch: 'Review and confirm approved changes',
+  jobs: 'Background work and scan history',
+  settings: 'Turn things on or off, and system status',
+};
+
+/** The menu, grouped in the order the clean-up runs. */
+const MENU: { heading: string | null; pages: Page[] }[] = [
+  { heading: null, pages: ['overview'] },
+  { heading: 'Library', pages: ['catalogue'] },
+  { heading: 'Clean up', pages: ['duplicates', 'metadata', 'naming'] },
+  { heading: 'Approve', pages: ['proposals', 'batch'] },
+  { heading: 'System', pages: ['jobs', 'settings'] },
 ];
 
 /**
@@ -112,11 +121,16 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
 
   const logout = useMutation({ mutationFn: api.logout, onSuccess: endSession });
 
-  const open = (next: Page, nextFilters: WorkspaceTarget['filters'] = {}) =>
+  const open = useCallback((next: Page, nextFilters: WorkspaceTarget['filters'] = {}) => {
+    // A link well down one page must not land part way down the next.
+    document.documentElement.scrollTop = 0;
     setTarget({ page: next, filters: nextFilters });
+  }, []);
 
   const openCatalogue = (chosen: CatalogueTarget) => open('catalogue', { ...chosen });
   const openMetadata = (fileId: string) => open('metadata', { file: fileId });
+
+  const openSettings = (section: SettingsSection) => open('settings', { section });
 
   const openIssue = (issue: string) => {
     // The Overview's duplicate tiles are not catalogue filters — they are a
@@ -165,83 +179,108 @@ function Shell({ username, refetchSession }: { username: string | undefined; ref
 
       <AppShell.Navbar p="sm">
         <ScrollArea>
-          <Stack gap={2}>
-            {PAGES.map((item) => (
-              <NavLink
-                key={item.key}
-                active={page === item.key}
-                label={item.label}
-                description={item.description}
-                onClick={() => {
-                  // The page already showing keeps what it was opened with.
-                  if (item.key !== page) open(item.key);
-                  // On a phone the menu covers the page.
-                  close();
-                }}
-              />
+          <Stack gap="xs">
+            {MENU.map(({ heading, pages }, index) => (
+              <Stack
+                key={heading ?? 'start'}
+                gap={2}
+                role={heading ? 'group' : undefined}
+                aria-labelledby={heading ? `menu-group-${index}` : undefined}
+              >
+                {heading && (
+                  <Text id={`menu-group-${index}`} size="xs" fw={700} c="dimmed" tt="uppercase" px="sm">
+                    {heading}
+                  </Text>
+                )}
+                {pages.map((key) => (
+                  <NavLink
+                    key={key}
+                    active={page === key}
+                    label={PAGE_NAME[key]}
+                    description={DESCRIPTIONS[key]}
+                    onClick={() => {
+                      // The page already showing keeps what it was opened with.
+                      if (key !== page) open(key);
+                      // On a phone the menu covers the page.
+                      close();
+                    }}
+                  />
+                ))}
+              </Stack>
             ))}
           </Stack>
         </ScrollArea>
       </AppShell.Navbar>
 
       <AppShell.Main>
-        <PageBoundary key={page}>
-          <Suspense fallback={<Loader aria-label="Loading page" />}>
-            {page === 'overview' && (
-              <OverviewPage
-                onOpenFilter={openIssue}
-                onOpen={(chosen) => open(chosen.page, chosen.filters)}
-              />
-            )}
-            {page === 'catalogue' && (
-              <CataloguePage
-                key={JSON.stringify(filters)}
-                initialIssue={(filters as CatalogueTarget).issue}
-                initialView={(filters as CatalogueTarget).view}
-                initialState={(filters as CatalogueTarget).state}
-                initialQuality={(filters as CatalogueTarget).quality}
-                onOpenMetadata={openMetadata}
-              />
-            )}
-            {page === 'duplicates' && <DuplicatesPage initial={filters} />}
-            {page === 'proposals' && (
-              <ProposalsPage
-                onOpenCatalogue={openCatalogue}
-                onOpenBatch={() => open('batch')}
-                onOpenNaming={() => open('naming')}
-                onOpenMetadata={openMetadata}
-                initialFilters={filters}
-              />
-            )}
-            {page === 'batch' && (
-              <BatchPage
-                onOpenProposals={(conflictsOnly) =>
-                  open('proposals', conflictsOnly ? { decision: 'approved', has_conflict: 'true' } : {})
-                }
-              />
-            )}
-            {page === 'naming' && (
-              <NamingPage
-                draft={namingDraft}
-                onDraft={setNamingDraft}
-                onOpenProposals={() => open('proposals')}
-                onOpenDuplicates={() => open('duplicates')}
-                onOpenMetadata={openMetadata}
-              />
-            )}
-            {page === 'metadata' && (
-              <MetadataPage
-                key={JSON.stringify(filters)}
-                initialFile={typeof filters.file === 'string' ? filters.file : null}
-                onOpenProposals={(proposal) => open('proposals', proposal ? { proposal } : {})}
-                onOpenCatalogue={openCatalogue}
-                onOpenNaming={() => open('naming')}
-              />
-            )}
-            {page === 'jobs' && <JobsPage />}
-            {page === 'settings' && <SettingsPage />}
-          </Suspense>
-        </PageBoundary>
+        <NavigationContext.Provider value={open}>
+          <PageBoundary key={page}>
+            <Suspense fallback={<Loader aria-label="Loading page" />}>
+              {page === 'overview' && (
+                <OverviewPage
+                  onOpenFilter={openIssue}
+                  onOpen={(chosen) => open(chosen.page, chosen.filters)}
+                />
+              )}
+              {page === 'catalogue' && (
+                <CataloguePage
+                  key={JSON.stringify(filters)}
+                  initialIssue={(filters as CatalogueTarget).issue}
+                  initialView={(filters as CatalogueTarget).view}
+                  initialState={(filters as CatalogueTarget).state}
+                  initialQuality={(filters as CatalogueTarget).quality}
+                  onOpenMetadata={openMetadata}
+                />
+              )}
+              {page === 'duplicates' && <DuplicatesPage initial={filters} />}
+              {page === 'proposals' && (
+                <ProposalsPage
+                  onOpenCatalogue={openCatalogue}
+                  onOpenBatch={() => open('batch')}
+                  onOpenNaming={() => open('naming')}
+                  onOpenMetadata={openMetadata}
+                  initialFilters={filters}
+                />
+              )}
+              {page === 'batch' && (
+                <BatchPage
+                  onOpenProposals={(conflictsOnly) =>
+                    open('proposals', conflictsOnly ? { decision: 'approved', has_conflict: 'true' } : {})
+                  }
+                />
+              )}
+              {page === 'naming' && (
+                <NamingPage
+                  key={JSON.stringify(filters)}
+                  initial={filters}
+                  draft={namingDraft}
+                  onDraft={setNamingDraft}
+                  onOpenProposals={() => open('proposals')}
+                  onOpenDuplicates={() => open('duplicates')}
+                  onOpenMetadata={openMetadata}
+                />
+              )}
+              {page === 'metadata' && (
+                <MetadataPage
+                  key={JSON.stringify(filters)}
+                  initialFile={typeof filters.file === 'string' ? filters.file : null}
+                  initial={filters}
+                  onOpenProposals={(proposal) => open('proposals', proposal ? { proposal } : {})}
+                  onOpenCatalogue={openCatalogue}
+                  onOpenNaming={() => open('naming')}
+                  onOpenSettings={openSettings}
+                />
+              )}
+              {page === 'jobs' && <JobsPage />}
+              {page === 'settings' && (
+                <SettingsPage
+                  section={filters.section as SettingsSection | undefined}
+                  onOpenProposals={() => open('proposals')}
+                />
+              )}
+            </Suspense>
+          </PageBoundary>
+        </NavigationContext.Provider>
       </AppShell.Main>
 
       <DockedPlayer />

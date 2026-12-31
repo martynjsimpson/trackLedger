@@ -108,7 +108,7 @@ if TYPE_CHECKING:
     from trackledger.config import Settings
     from trackledger.persistence.catalogue import Library
 
-__all__ = ["lookup_refusal", "metadata_router"]
+__all__ = ["lookup_refusal", "metadata_router", "problem_tracks_now", "sound_in_use"]
 
 _logger = get_logger(__name__)
 
@@ -270,6 +270,10 @@ class _Filters(_Body):
     """What review and bulk acceptance can narrow by, all combinable."""
 
     group: Group | None = None
+    #: The lookup state, as ``/metadata/summary`` counts it.
+    state: State | None = None
+    #: ``to_ask``: no settled match, and not yet asked about by sound.
+    sound: Literal["to_ask"] | None = None
     strength: _Strength | None = None
     source: _Source | None = None
     field: _Respelled | None = None
@@ -671,11 +675,12 @@ def preview_lookup(
         "questions": questions,
         "seconds": round(questions * INTERVAL),
         "no_request": 0,
-        "sound": _unanalysed(session, chosen) if _sound_in_use(session, settings) else None,
+        "sound": _unanalysed(session, chosen) if sound_in_use(session, settings) else None,
     }
 
 
-def _sound_in_use(session: Session, settings: Settings) -> bool:
+def sound_in_use(session: Session, settings: Settings) -> bool:
+    """Whether a lookup of recordings also asks by sound."""
     return not settings.acoustid_missing and is_enabled(session, _SOUND)
 
 
@@ -976,11 +981,16 @@ def _reviewed(session: Session, library_id: uuid.UUID, source: Any, filters: _Fi
     for column, value in (
         (source.c["group"], filters.group),
         (source.c.strength, filters.strength),
+        (source.c.state, None if filters.state is None else filters.state.value),
         (source.c.source, filters.source),
         (source.c.recording_id, filters.recording_id),
     ):
         if value is not None:
             query = query.where(column == value)
+    if filters.sound is not None:
+        query = query.outerjoin(MetadataResult, MetadataResult.file_id == File.id).where(
+            results.to_ask_by_sound(source.c.state)
+        )
     if filters.field is not None:
         query = query.where(source.c[f"compared_{filters.field}"] == filters.compared)
     if filters.problem is not None:
@@ -2448,6 +2458,17 @@ def _found(library_id: uuid.UUID, run_id: uuid.UUID | None, *columns: Any) -> An
         )
         .where(problem.library_id == library_id, problem.run_id == run_id)
     )
+
+
+def problem_tracks_now(
+    session: Session, library_id: uuid.UUID, run_id: uuid.UUID
+) -> dict[str, int]:
+    """Tracks with each kind of problem, as ``/metadata/problems`` lists them now."""
+    problem = MetadataProblem
+    tracks = func.count(problem.file_id.distinct())
+    query = _found(library_id, run_id, problem.kind, tracks)
+    rows = session.execute(query.where(problem.action_id.is_(None)).group_by(problem.kind))
+    return dict(rows.all())
 
 
 def _counting_approvals(session: Session, library_id: uuid.UUID) -> list[uuid.UUID]:

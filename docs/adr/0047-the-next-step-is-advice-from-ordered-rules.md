@@ -1,6 +1,6 @@
 # 0047. The next step is advice from an ordered list of rules, and gates nothing
 
-**Status:** Accepted
+**Status:** Superseded by [0111](0111-the-clean-up-is-one-ordered-list-of-stages.md)
 **Date:** 2026-12-27
 **Deviates from specification:** No — carries out PLAN-07
 

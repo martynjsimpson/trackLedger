@@ -1283,15 +1283,15 @@ def _duplicate_metrics(session: Session) -> list[MetricState]:
     file can be in both at once — adding them would count it twice and imply
     two removable copies where there is one.
     """
-    from trackledger.analysis.review import current_candidate_pair
+    from trackledger.analysis.review import current_candidate_pair, waiting_for_decision
     from trackledger.persistence.analysis import (
         AnalysisRun,
         AnalysisStatus,
         DuplicateEdge,
         DuplicateGroup,
         EdgeClassification,
-        ReviewDecision,
     )
+    from trackledger.planning.conflicts import favour_hash_joins
 
     last_run = session.execute(
         select(AnalysisRun).order_by(AnalysisRun.started_at.desc()).limit(1)
@@ -1314,10 +1314,10 @@ def _duplicate_metrics(session: Session) -> list[MetricState]:
                 label=label,
                 state="not_analysed",
                 detail=(
-                    "No duplicate analysis has run yet. Start one from the Duplicates "
-                    "page — nothing analyses on deployment."
+                    "No check for duplicates has run yet. Start one from the Duplicates "
+                    "page — nothing is checked on deployment."
                     if last_run is None
-                    else "No duplicate analysis has finished yet. Start one from the "
+                    else "No check for duplicates has finished yet. Start one from the "
                     "Duplicates page."
                 ),
             )
@@ -1327,14 +1327,26 @@ def _duplicate_metrics(session: Session) -> list[MetricState]:
             )
         ]
 
-    groups = int(session.execute(select(func.count()).select_from(DuplicateGroup)).scalar_one())
-    decided = int(
+    groups = int(
         session.execute(
-            select(func.count(func.distinct(ReviewDecision.group_key))).where(
-                ReviewDecision.revoked_at.is_(None)
+            select(func.count())
+            .select_from(DuplicateGroup)
+            .where(DuplicateGroup.library_id == last_run.library_id)
+        ).scalar_one()
+    )
+    favour_hash_joins(session)
+    waiting = int(
+        session.execute(
+            select(func.count())
+            .select_from(DuplicateGroup)
+            .where(
+                DuplicateGroup.library_id == last_run.library_id,
+                waiting_for_decision(last_run.library_id),
             )
         ).scalar_one()
     )
+    favour_hash_joins(session, on=False)
+    decided = groups - waiting
     candidates = int(
         session.execute(
             select(func.count())

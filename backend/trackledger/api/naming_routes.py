@@ -259,12 +259,15 @@ def preview_files(
     session: SessionDep,
     _owner: OwnerDep,
     state: Annotated[PathStatus | None, Query(alias="status")] = None,
+    planned: Literal["no"] | None = None,
     search: Annotated[str | None, Query(max_length=256)] = None,
     page: _Page = 1,
     page_size: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> dict[str, Any]:
-    _preview(session, preview_id)
+    _library, preview = _preview(session, preview_id)
     conditions: list[Any] = [PathPreviewItem.preview_id == preview_id]
+    if planned is not None:
+        conditions.extend(moves.unplanned(preview))
     if state is not None:
         conditions.append(PathPreviewItem.status == state.value)
     if search:

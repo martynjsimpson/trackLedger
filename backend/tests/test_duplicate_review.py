@@ -298,7 +298,8 @@ class TestLastKeeperProtection:
         File ``b`` is in two groups: with ``a`` by bytes, and with ``c`` by
         payload. Marking ``b`` unwanted while looking at the first group is
         fine there — ``a`` survives — and it empties the second, where ``c`` is
-        already unwanted. The refusal has to name that second group.
+        already unwanted. Nobody has chosen to keep ``a``, so it does not stand
+        for the second group (ADR-0109). The refusal has to name that group.
         """
         session = catalogue["session"]
         a, b, c = (catalogue["files"][name] for name in ("a", "b", "c"))
@@ -325,7 +326,7 @@ class TestLastKeeperProtection:
                 session,
                 catalogue["library"].id,
                 first,
-                {a[0].id: ReviewDisposition.KEEPER, b[0].id: ReviewDisposition.UNWANTED},
+                {b[0].id: ReviewDisposition.UNWANTED},
             )
         named = {conflict["group_key"] for conflict in raised.value.conflicts}
         assert second in named, "the refusal must name the group it would empty"

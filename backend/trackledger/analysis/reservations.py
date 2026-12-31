@@ -79,8 +79,9 @@ class LibraryBusyError(Exception):
         self.kind = kind
         self.job_id = job_id
         detail = f" (job {job_id})" if job_id else ""
+        name = "check for duplicates" if kind == "analysis" else kind
         super().__init__(
-            f"a {kind} is already running on this library{detail}. "
+            f"a {name} is already running on this library{detail}. "
             "Wait for it to finish, or cancel it first."
         )
 

@@ -57,6 +57,7 @@ __all__ = [
     "quality_states",
     "readings",
     "shown",
+    "state_counts",
     "to_do",
     "within",
 ]
@@ -135,6 +136,19 @@ def _to_be_removed(library_id: UUID) -> Any:
 
 def _cte(parts: list[Any]) -> CTE:
     return union_all(*parts).cte("readings").prefix_with("MATERIALIZED")
+
+
+def state_counts(session: Session, library_id: UUID) -> dict[str, int]:
+    """Tracks with a blank BPM or key at each state; one can be at two."""
+    source = readings(library_id)
+    found: dict[str, int] = dict(
+        session.execute(
+            select(source.c.state, func.count(func.distinct(source.c.file_id))).group_by(
+                source.c.state
+            )
+        ).all()
+    )
+    return {state: found.get(state, 0) for state in STATES}
 
 
 def readings(library_id: UUID, *, tagged: bool = False) -> CTE:

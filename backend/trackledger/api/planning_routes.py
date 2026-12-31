@@ -100,7 +100,7 @@ _PATH_PROPOSALS = {
 
 #: Why something was held back, in the words shown beside its count.
 HELD_MEANING: dict[str, str] = {
-    "evidence_out_of_date": "A copy is missing or has changed since it was analysed.",
+    "evidence_out_of_date": "A copy is missing or has changed since duplicates were checked for.",
     "stale_decision": "You decided about an earlier version of one of these files.",
     "marked_distinct": "You marked two of these files as different recordings.",
     "no_valid_file": "None of these copies is playable.",

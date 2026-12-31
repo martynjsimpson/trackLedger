@@ -39,10 +39,17 @@ export function GroupDetailDrawer({
   groupKey: string | null;
   onClose: () => void;
 }) {
+  // A group reached from inside the drawer, shown until the drawer closes.
+  const [followed, setFollowed] = useState<string | null>(null);
+  const shown = followed ?? groupKey;
+  const close = () => {
+    setFollowed(null);
+    onClose();
+  };
   return (
     <Drawer
       opened={groupKey !== null}
-      onClose={onClose}
+      onClose={close}
       position="right"
       size="80rem"
       title={<Text fw={600}>Review group</Text>}
@@ -51,12 +58,20 @@ export function GroupDetailDrawer({
           group is opened. Remounting is the whole mechanism: synchronising
           form state to fetched data in an effect is the version of this that
           cascades renders and drops edits. */}
-      {groupKey !== null && <GroupBody key={groupKey} groupKey={groupKey} />}
+      {groupKey !== null && shown !== null && (
+        <GroupBody key={shown} groupKey={shown} onOpenGroup={setFollowed} />
+      )}
     </Drawer>
   );
 }
 
-function GroupBody({ groupKey }: { groupKey: string }) {
+function GroupBody({
+  groupKey,
+  onOpenGroup,
+}: {
+  groupKey: string;
+  onOpenGroup: (key: string) => void;
+}) {
   const client = useQueryClient();
   /**
    * Only what the owner has changed in this sitting.
@@ -141,6 +156,15 @@ function GroupBody({ groupKey }: { groupKey: string }) {
     setChoice(next);
   };
 
+  const keepCopy = (fileId: string) =>
+    setChoice((current) => {
+      const chosen = { ...recorded, ...current };
+      const hasKeeper = Object.entries(chosen).some(
+        ([id, disposition]) => id !== fileId && disposition === 'keeper',
+      );
+      return { ...current, [fileId]: hasKeeper ? 'retain' : 'keeper' };
+    });
+
   const submit = () => {
     const decisions = Object.entries(effective).map(([file_id, disposition]) => ({
       file_id,
@@ -184,20 +208,25 @@ function GroupBody({ groupKey }: { groupKey: string }) {
             </Alert>
           )}
 
-          <Recommendation data={data} />
-
-          {refusal && (
-            <Alert color="red" title="Nothing was changed">
-              <Stack gap={6}>
-                <Text size="sm">{refusal.message}</Text>
-                {refusal.conflicts?.map((conflict) => (
-                  <Text key={conflict.group_key} size="xs" c="dimmed">
-                    <Code fz="xs">{conflict.group_key}</Code> — {conflict.reason}
-                  </Text>
-                ))}
+          {data.settled_by && (
+            <Alert color="teal" title="Settled by a wider group">
+              <Stack gap="xs" align="flex-start">
+                <Text size="sm">
+                  A wider group holds the same audio, and what you kept there covers these copies.
+                  Nothing more is needed here.
+                </Text>
+                <Button
+                  size="compact-sm"
+                  variant="light"
+                  onClick={() => data.settled_by && onOpenGroup(data.settled_by)}
+                >
+                  Open the wider group
+                </Button>
               </Stack>
             </Alert>
           )}
+
+          <Recommendation data={data} />
 
           <Stack gap="xs">
             <Title order={5}>Compare the copies</Title>
@@ -217,6 +246,17 @@ function GroupBody({ groupKey }: { groupKey: string }) {
               />
             </ScrollArea>
           </Stack>
+
+          {refusal && (
+            <Refusal
+              refusal={refusal}
+              groupKey={groupKey}
+              members={data.members}
+              choice={effective}
+              onKeep={keepCopy}
+              onOpenGroup={onOpenGroup}
+            />
+          )}
 
           <Group gap="sm">
             {recommended && (
@@ -277,12 +317,76 @@ function GroupBody({ groupKey }: { groupKey: string }) {
   );
 }
 
+/** Why nothing was saved, naming the files and which one to keep. */
+function Refusal({
+  refusal,
+  groupKey,
+  members,
+  choice,
+  onKeep,
+  onOpenGroup,
+}: {
+  refusal: ApiError;
+  groupKey: string;
+  members: GroupMember[];
+  choice: Record<string, Disposition>;
+  onKeep: (fileId: string) => void;
+  onOpenGroup: (key: string) => void;
+}) {
+  return (
+    <Alert color="red" title="Nothing was changed" style={{ overflowWrap: 'anywhere' }}>
+      <Stack gap="sm">
+        <Text size="sm">{refusal.message}</Text>
+        {refusal.conflicts?.map((conflict) => {
+          const { keep } = conflict;
+          const here = keep && members.some((member) => member.file_id === keep.file_id);
+          const kept = keep && ['keeper', 'retain'].includes(choice[keep.file_id] ?? '');
+          return (
+            <Stack key={conflict.group_key} gap={4} align="flex-start">
+              <Text size="xs" c="dimmed">
+                <Code fz="xs">{conflict.group_key}</Code> — {conflict.reason}
+              </Text>
+              {conflict.files?.map((file) => (
+                <Text key={file.file_id} size="sm">
+                  {file.path}
+                </Text>
+              ))}
+              {keep && (
+                <Text size="sm" fw={600}>
+                  Keep this one: {keep.path}
+                </Text>
+              )}
+              {keep === null && <Text size="sm">None of these copies can be played.</Text>}
+              {here && !kept && (
+                <Button size="compact-sm" variant="light" onClick={() => onKeep(keep.file_id)}>
+                  Keep that copy
+                </Button>
+              )}
+              {here && kept && <Text size="sm">Now marked to keep. Press Save decisions.</Text>}
+              {conflict.group_key !== groupKey && !here && (
+                <Button
+                  size="compact-sm"
+                  variant="light"
+                  aria-label={`Open group ${conflict.group_key}`}
+                  onClick={() => onOpenGroup(conflict.group_key)}
+                >
+                  Open that group
+                </Button>
+              )}
+            </Stack>
+          );
+        })}
+      </Stack>
+    </Alert>
+  );
+}
+
 function Recommendation({ data }: { data: NonNullable<Awaited<ReturnType<typeof api.duplicateGroup>>> }) {
   const recommendation = data.recommendation;
   if (!recommendation) {
     return (
       <Alert color="gray" title="No keeper suggested yet">
-        Run analysis to get a suggestion, or choose for yourself below.
+        Check for duplicates to get a suggestion, or choose for yourself below.
       </Alert>
     );
   }
@@ -555,7 +659,7 @@ function Evidence({ members }: { members: GroupMember[] }) {
           <Stack gap={4} mt={6} ml="md">
             {member.evidence.length === 0 && (
               <Text fz="xs" c="dimmed">
-                No analysis evidence recorded for this copy yet.
+                The check for duplicates has recorded nothing for this copy yet.
               </Text>
             )}
             {member.evidence.map((item) => (
@@ -711,7 +815,7 @@ function Declined({
       <Title order={5}>What you declined</Title>
       <Text size="xs" c="dimmed">
         These are not suggested for this track again, whichever copy has them. A different value
-        still is. If you take one back, it can be suggested again after the next analysis.
+        still is. If you take one back, it can be suggested again after the next check for duplicates.
       </Text>
       {rows.map((row) => (
         <Card key={row.ids.join()} withBorder radius="sm" padding="xs">

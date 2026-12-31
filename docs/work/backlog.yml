@@ -116,42 +116,6 @@ items:
   # /work-spike.
   # -------------------------------------------------------------------------
 
-  - id: WORK-019
-    source_request: REQ-016
-    source_release: null
-    title: Spike - NAS write, rename and capacity guarantees for the 0.7 execution path
-    type: spike
-    capability: Execution
-    status: ready
-    priority: medium
-    confidence: medium
-    summary: >-
-      Release 0.7 is the first to write to the music library, and its safety requirements assume
-      filesystem behaviour never tested on the target hardware. ADR-0005 and ADR-0007 settled
-      read-only mount verification and access-mode detection; the write path raises separate
-      questions on a Synology NAS over a Docker bind mount - whether same-filesystem renames are
-      genuinely atomic, how the share behaves when PUID and PGID own the files but the share has
-      its own permission model, what an interrupted move leaves behind, whether extended
-      attributes and timestamps survive, how a full volume reports itself, and whether free-space
-      figures are trustworthy enough for the conservative estimates EXEC-13 requires. Also
-      establish the backup capacity a realistic batch needs, given tag writes go via temporary
-      copies and rollback retains backups. The deliverable answers whether the NAS supports the
-      guarantees EXEC-02 through EXEC-13 depend on, and which requirements must change if not.
-    acceptance:
-      - docs/spikes/WORK-019.md exists with populated ## Findings and ## Recommendations sections.
-      - Every test is run against a disposable test share, never the owner's real library. The document states which share was used and confirms the real library was not written to - CONTRIBUTING.md forbids testing write permissions against a real library without exception.
-      - Findings answer, with the method used and the observed result - same-filesystem rename atomicity; behaviour when PUID/PGID ownership and the Synology share permission model disagree; what an interrupted move leaves on disk; whether extended attributes and timestamps survive a move and a copy; how a full volume reports itself to the container; and whether reported free space is accurate enough for a conservative pre-flight estimate.
-      - Findings quantify the backup and temporary-copy capacity a realistic batch requires, separating same-filesystem renames (which EXEC-13 says must not be charged the full file size) from tag rewrites and cross-filesystem copies.
-      - Findings state the Synology DSM version, filesystem type and Docker bind-mount configuration they were measured against, so a later change invalidates them visibly.
-      - Recommendations are numbered R1, R2, ... and state for each of EXEC-02 through EXEC-13 that depends on a filesystem guarantee whether the guarantee holds, and where it does not, what the requirement must become.
-      - Recommendations say what this contributes to the separate explicit owner go/no-go that the 0.7 milestone requires after backup, restore and fault-injection tests.
-      - No code ships and no version is bumped.
-    remaining: Whole investigation. Needs a disposable test share provisioned on the NAS first.
-    dependencies: []
-    suggested_agents: [principal-architect, devops-engineer]
-    evidence: docs/PRD.md §9, §5.6 EXEC-02..EXEC-13; docs/TECHNICAL_ARCHITECTURE.md §12, §13; CONTRIBUTING.md Safety rules
-    done_in: []
-
   - id: WORK-020
     source_request: REQ-017
     source_release: null
@@ -480,7 +444,7 @@ items:
       - A measured before-and-after comparison of the /files response size and response time at a realistic page size is recorded, so the payload cost is a number rather than an expectation. A full-page response carrying the new fields is compared against the same page without them.
       - Each new column renders unavailable, not applicable, not analysed and malformed states distinctly, per PRD CAT-04, rather than as an empty cell. Revision count and first seen are present for every scanned file; metadata format and reader version are not, and the difference is visible.
       - A column the user has not selected costs nothing it did not cost before - whatever route is chosen, displaying none of the new columns leaves the response unchanged from today's.
-      - The column registry's existing compile-time exhaustiveness check still holds: adding a field to the payload type fails tsc, and therefore `make verify`, until the registry declares how to show it. This is the testable form of WORK-023's "offerable without a UI change" criterion, which was not literally satisfiable - a column needs a label, width, formatter, CAT-04 treatment and ADR-0015 codec context, none of it derivable from a payload. Use this wording rather than the original.
+      - The column registry's existing compile-time exhaustiveness check still holds - adding a field to the payload type fails tsc, and therefore `make verify`, until the registry declares how to show it. This is the testable form of WORK-023's "offerable without a UI change" criterion, which was not literally satisfiable - a column needs a label, width, formatter, CAT-04 treatment and ADR-0015 codec context, none of it derivable from a payload. Use this wording rather than the original.
       - Cross-page selection scope, exact counts and pagination are unchanged by the new columns; a test asserts a selection survives selecting one of them.
       - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run, and tests cover the new fields' unavailable-value treatment and the no-cost-when-unselected case.
     remaining: >-
@@ -560,7 +524,7 @@ items:
     acceptance:
       - pk_uuid_column is removed from backend/trackledger/persistence/base.py.
       - Nothing references it. Established by searching the tree rather than assumed, and the search is stated in the commit message.
-      - No migration results, and `alembic check` reports no new upgrade operations - the helper builds a column declaration and is used by no model, so removing it must not change the schema. If it does, stop: something does reference it and the premise of this item is wrong.
+      - No migration results, and `alembic check` reports no new upgrade operations - the helper builds a column declaration and is used by no model, so removing it must not change the schema. If it does, stop - something does reference it and the premise of this item is wrong.
       - No test. CONTRIBUTING.md's "What earns a test" excludes a test for behaviour that no longer exists, and `make verify` already fails on an unresolved reference.
       - Per CONTRIBUTING.md's definition of done, `make verify` passes and was run.
     remaining: Whole item; nothing built.
@@ -624,7 +588,6 @@ items:
   # Found by 0.4.2
   # -------------------------------------------------------------------------
 
-
   # -------------------------------------------------------------------------
   # Found by 0.4.3
   # -------------------------------------------------------------------------
@@ -641,33 +604,6 @@ items:
   # -------------------------------------------------------------------------
   # 0.6 Enrichment (REQ-010), refined at 0.5.5 closeout.
   # -------------------------------------------------------------------------
-
-  - id: WORK-078
-    source_request: REQ-010
-    source_release: null
-    title: Point out signs of poor audio, without scoring it
-    type: feature
-    capability: Audio analysis
-    status: ready
-    priority: medium
-    confidence: medium
-    summary: >-
-      Measures how much of the frequency range a file really uses, whether it clips, and where the high
-      sound of a lossless file stops. Hints for a person, never a verdict.
-    acceptance:
-      - Each analysed file can show its bandwidth, its clipping, and for lossless files where the high sound stops, each with the measurement behind it, the method and its version.
-      - Every hint is worded as a sign to check, not a fact. There is no combined score and no comparison of bitrate between codecs.
-      - No file is said to come from a lossy source. Narrowed during 0.6.2, because no rule tried kept from accusing genuine files. REQ-049 holds the rest.
-      - Quiet, short, mono, old or naturally dull recordings are not called suspect on bandwidth alone. When the evidence does not settle it, the answer is unknown.
-      - Not analysed, unavailable, failed and nothing found are shown as four different things, with coverage, on the Overview and in the catalogue filter.
-      - The hints do not change which copy is recommended as the keeper. They are shown beside the copies in duplicate review.
-      - It runs as a cancellable, resumable job with bounded time, memory and concurrency, and measures again only when the audio or the method changes.
-      - Generated samples prove each hint appears when it should and stays away when it should not. It works on a read-only mount and changes no music file. make verify passes.
-    remaining: Whole item; nothing built.
-    dependencies: []
-    suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
-    evidence: docs/PRD.md §5.4 AUD-02, §5.1 CAT-08; docs/adr/0015, 0016
-    done_in: []
 
   # -------------------------------------------------------------------------
   # Found by 0.5.6
@@ -693,11 +629,473 @@ items:
       - Up to 500 tagged tracks have been compared on the NAS, and the agreement and the time per track are written in ADR-0101 and ADR-0102.
       - It is judged against at least 85% of tempos the same, half or double, and at least 45% of keys exact.
       - It is decided whether to add a preferred tempo range, and whether the limits for a clear value change.
-    remaining: Whole item. Needs 0.6.1 running on the NAS.
+    remaining: Whole item. Needs 0.6.1 or later running on the NAS.
     dependencies: [WORK-079]
     suggested_agents: [principal-architect]
     evidence: docs/spikes/WORK-017.md R8, R9
     done_in: []
     blocked_on: The owner running "Compare with my tags" on the NAS.
     parked_since: v0.6.1
+    reviewed: 1
+
+  # -------------------------------------------------------------------------
+  # Refined after 0.6.2 from the owner's first real use (REQ-050, REQ-052,
+  # REQ-053). REQ-053 is three items: the stages, the Overview that shows
+  # them, and the menu and page guidance.
+  # -------------------------------------------------------------------------
+
+  - id: WORK-084
+    source_request: REQ-052
+    source_release: null
+    title: Accept a duplicate group when the copies it removes have the same audio as the copy it keeps
+    type: bug
+    capability: Duplicate analysis
+    status: ready
+    priority: high
+    confidence: high
+    summary: >-
+      apply_decisions in backend/trackledger/analysis/review.py checks that every group touched by a
+      decision keeps a copy, one group at a time. A byte-identical group is always inside an
+      identical-audio group, so marking both of its copies unwanted is refused even though the
+      wider group's keeper has the same audio. On the owner's library this blocks all 287 waiting
+      groups. ADR-0031 already settles byte, payload and decoded groups together as one set of
+      identical audio, and planning/evaluate.py does so, but the review check was never brought into
+      line. There is a second half. Decisions are stored per group, and evaluate.py never proposes
+      removing a file kept in any group, reporting contradictory_decisions instead. If a smaller
+      group was accepted first, its keeper would still be held after the wider group is accepted,
+      so relaxing the check alone could let the owner accept a group and still see the copy stay.
+      Whether the owner's smaller groups were accepted earlier has not been checked, but it is likely,
+      since only the wider groups are still waiting.
+    acceptance:
+      - Accepting an identical-audio group with a valid keeper, and every other copy marked Not wanted, succeeds when two of those copies are also byte-identical to each other and not to the keeper. A test reproduces that shape and is shown to fail against the code before the change.
+      - The same case succeeds through all three routes - one group in the drawer, the bulk accept request, and the background keeper job in backend/trackledger/jobs/keeper_batch.py.
+      - A smaller group may be left with no copy of its own only when a valid, playable copy outside it, proven to have identical audio by a byte, payload or decoded group, is kept and is not marked Not wanted in any group.
+      - A confirmed pair never supplies that surviving copy and is never treated as identical audio, so the check does not reach through it. A test covers it (ADR-0018, ADR-0031).
+      - Later decisions cannot undo the protection. Marking the surviving copy Not wanted, from any group, is refused if it would leave no valid copy of that audio, and a test covers doing this in a second step.
+      - After the wider group is accepted, the next simulation proposes removing the copies marked Not wanted, including one that was the keeper of the smaller group in an earlier decision. It is not held as contradictory_decisions. A test starts with the smaller group already accepted.
+      - An earlier Keep or Also keep that the owner chose by hand is never replaced by a bulk accept. That group is skipped and the reason names the file. Accepting the wider group by hand does replace it, and the earlier decision stays in the history.
+      - A smaller group wholly settled by the wider one is no longer listed as waiting for a decision, and a bulk accept does not ask about it again.
+      - Where a decision is still refused, the message names the files involved by path and says which one to keep, not only a group code. The drawer shows it and the choice can be changed there.
+      - The surviving-copy rule has one definition, used by apply_decisions and revoke_decision. The existing refusals for an emptied group, an unplayable last copy and a stale decision still hold.
+      - The way an earlier smaller-group decision gives way is settled by principal-architect before implementation and recorded in an ADR or a change to ADR-0031.
+      - make verify passes and was run.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [principal-architect, backend-developer, frontend-developer, test-engineer]
+    evidence: >-
+      docs/work/requests.md REQ-052; docs/PRD.md §5.2 DUP-06, DUP-07; ADR-0018; ADR-0031;
+      backend/trackledger/analysis/review.py apply_decisions; backend/trackledger/planning/evaluate.py
+      _intent, _owner_keepers and _quarantines; frontend/src/components/GroupDetailDrawer.tsx
+    done_in: []
+
+  - id: WORK-085
+    source_request: REQ-050
+    source_release: null
+    title: Put every on/off setting on the Settings page as a switch
+    type: improvement
+    capability: Settings
+    status: ready
+    priority: medium
+    confidence: high
+    summary: >-
+      Four things can be turned on or off today, and none of them on the Settings page. MusicBrainz,
+      AcoustID and the Cover Art Archive are buttons on the Metadata page, and Credit tidying is a
+      switch on its Problems tab. Move all four to Settings. The routes that store them already
+      exist (PUT /metadata/providers/{provider} and PUT /metadata/credit-format), so this is expected
+      to be frontend work only. ADR-0055 still applies - the owner is told what is sent before
+      turning a service on, so that text moves with its switch.
+    acceptance:
+      - Settings shows a switch for MusicBrainz, AcoustID, the Cover Art Archive and Credit tidying, each showing whether it is on. Changing one takes effect without a redeployment and is still in place after a reload.
+      - What each online service is sent, and what is never sent, is visible beside its switch before it is turned on. No wording about what is sent is lost in the move.
+      - AcoustID's switch cannot be turned on while its keys are missing, and the page names the missing settings. When AcoustID is on but MusicBrainz is off, the page says AcoustID is used only while MusicBrainz is on.
+      - Turning Credit tidying off still warns how many approvals will stop counting and asks first.
+      - A failed change shows the error, and the switch shows the stored value.
+      - The Metadata page has no on/off controls. Where a service is off or not set up, it says so in one line with a button that opens Settings. A refused key or request is still shown on the Metadata page as well as on Settings.
+      - The Problems and Rules tabs link to Credit tidying on Settings.
+      - The Settings page and its menu description no longer say there is nothing to change. Values that do come from the deployment are still shown as such.
+      - Tests cover each switch's on, off, not-set-up and failed states where a mistake would not already fail another test. Existing Metadata page tests for the moved controls are moved or removed, and any removal is reported.
+      - make verify passes and was run.
+    remaining: Whole item; nothing built. Entering API keys is REQ-051 and is not part of this.
+    dependencies: []
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: >-
+      docs/work/requests.md REQ-050; docs/PRD.md §6; ADR-0055; ADR-0075; ADR-0089;
+      frontend/src/pages/SettingsPage.tsx; frontend/src/pages/MetadataPage.tsx SoundCard and
+      CoverCard; frontend/src/components/Problems.tsx
+    done_in: []
+
+  - id: WORK-086
+    source_request: REQ-053
+    source_release: null
+    title: Work out the clean-up stages, their state and the next one
+    type: feature
+    capability: Overview
+    status: ready
+    priority: high
+    confidence: medium
+    summary: >-
+      The backend half of the guided journey. /workspace gains an ordered list of stages, each with
+      its state and what is left, and the one next step comes from that same list. Today's rules in
+      backend/trackledger/planning/workspace.py never suggest looking tracks up, AcoustID, albums,
+      covers or naming. The order is - (1) scan; (2) remove duplicates; (3) identify tracks with
+      MusicBrainz, then AcoustID; (4) tidy albums, artist names and problems; (5) covers, and tempo
+      and key; (6) name and folder; (7) approve proposals; (8) confirm the batch. This is a guide and
+      never a lock, as PLAN-07 requires.
+    acceptance:
+      - /workspace returns the stages in the order given in the summary. MusicBrainz, AcoustID, covers, and tempo and key are each reported and skipped separately.
+      - Each stage is exactly one of done, something left, working now, waiting for something, or skipped. A waiting stage names what it waits for. A stage that has never been looked at is not reported as done or as 0 left.
+      - Every count is the total of the list the stage opens, as ADR-0046 requires, and carries its unit. Counts in different units are never added together.
+      - Each stage says which page, tab and filters it opens.
+      - AcoustID says that it needs the duplicate check to have run, and does not require keepers to have been chosen. A service that is off waits to be turned on in Settings; AcoustID without keys says which settings are missing.
+      - The remove duplicates stage counts possible duplicates to compare and groups with no clear best copy. Groups that have a suggested keeper are shown apart and do not keep the stage open, because the simulation already proposes removals from them where the rules allow it.
+      - Where answers or decisions are newer than the last simulation, the approve stage says a simulation is needed first. Stages that read a simulation, such as problems, say so when none has run.
+      - The next step is the first stage in order that is not done, not skipped and not waiting on something the owner cannot act on. The stages and the next step come from one definition and cannot disagree. A running job that may change the answer still leads to waiting, with everything else still open.
+      - MusicBrainz, AcoustID, covers, and tempo and key can each be skipped and un-skipped. The choice survives a restart and is the same from another browser. Skipping changes no answer, proposal or setting. No other stage can be skipped.
+      - No request is refused because of a stage's state. A test covers this through the API.
+      - The order, the state of each stage and the next step are tested as a pure function without a database, covering each stage's done, left, waiting and skipped cases.
+      - The time to load /workspace with 50,000 files is measured before and after and recorded. If it is more than one second slower, principal-architect decides what to do before release.
+      - ADR-0047 is replaced or refined to record the new order, what can be skipped and where the choice is stored. Any migration runs up, down and up again with no drift.
+      - make verify passes and was run.
+    remaining: Whole item; nothing built. Where the skipped choice is stored is principal-architect's decision and comes first.
+    dependencies: []
+    suggested_agents: [principal-architect, backend-developer, test-engineer]
+    evidence: >-
+      docs/work/requests.md REQ-053; docs/PRD.md §5.5 PLAN-07, PLAN-08; ADR-0046; ADR-0047;
+      backend/trackledger/planning/workspace.py; backend/trackledger/api/workspace_routes.py; the
+      existing summary routes in metadata_routes.py and audio_routes.py
+    done_in: []
+
+  - id: WORK-087
+    source_request: REQ-053
+    source_release: null
+    title: Show the clean-up stages in order on the Overview, with one button to continue
+    type: feature
+    capability: Overview
+    status: ready
+    priority: high
+    confidence: high
+    summary: >-
+      The Overview shows the stages from WORK-086 as an ordered list, in place of the "What to do
+      next" card, so the owner can see where they are, what is left and what comes next.
+    acceptance:
+      - The stages appear in order near the top of the Overview, each with its name and its state in words, not colour alone. A stage with work left says how much; a waiting stage says what it waits for.
+      - There is exactly one main button to continue, and it opens the next step the backend chose. The page does not work out the next step itself. Where the next step is a scan, the button starts Scan for changes.
+      - Any stage can be opened at any time, whatever its state, and lands on the right page, tab and filters. This includes the Metadata page's Matches, Albums, Covers, Artists, Audio and Problems tabs, which cannot be opened directly today.
+      - Stages that can be skipped have Skip, and skipped ones have a way to bring them back. A skipped stage says Skipped and does not look like unfinished work.
+      - The list updates when a job that affects it finishes, including metadata lookups, without leaving the page.
+      - While the stages load, or if they fail to load, the rest of the Overview still works and the failure is shown.
+      - The existing "Where things stand" and "What is left" sections remain. The old "What to do next" card is gone, so there are not two suggestions.
+      - It is usable by keyboard and at phone width; checked in a browser at 375 and 1280 pixels wide, and the result recorded.
+      - Tests cover continue, opening a stage that is waiting, skipping and bringing back, and the failed-to-load state.
+      - make verify passes and was run.
+    remaining: Whole item; nothing built.
+    dependencies: [WORK-086]
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: >-
+      docs/work/requests.md REQ-053 part 1 and 4; frontend/src/pages/OverviewPage.tsx;
+      frontend/src/components/WorkspaceSummary.tsx; frontend/src/pages/MetadataPage.tsx;
+      frontend/src/App.tsx
+    done_in: []
+
+  - id: WORK-088
+    source_request: REQ-053
+    source_release: null
+    title: Group the menu in clean-up order, and say on each page what it is for and what comes next
+    type: improvement
+    capability: Navigation
+    status: ready
+    priority: high
+    confidence: high
+    summary: >-
+      The menu lists nine pages in no stated order, and no page leads to the next. Group the menu to
+      follow the stages, and give each page a short introduction.
+    acceptance:
+      - The menu shows Overview first, then Library (Catalogue), Clean up (Duplicates, Metadata, Naming), Approve (Proposals, Batch) and System (Jobs, Settings), with visible group headings that a screen reader announces.
+      - Every page can still be opened from the menu at any time. None is hidden, disabled or locked.
+      - Duplicates, Metadata, Naming, Proposals and Batch each say at the top, in one or two sentences, what the page is for and what it needs first, and have a button to the page that usually comes next. Catalogue, Jobs and Settings say only what they are for.
+      - What a page needs first reflects the real state from WORK-086. If the need is already met, the page does not keep asking for it.
+      - Metadata says what each of its tabs is for, and that AcoustID needs the duplicate check to have run but not the keepers to have been chosen.
+      - The pages, the menu and the Overview use the same name for the same thing.
+      - The introduction does not push the page's main content off the first screen at 1280 by 800, checked in a browser and recorded.
+      - Tests cover that a page's stated need disappears once met and that the next button opens the right page. No test restates the menu's list of labels.
+      - make verify passes and was run.
+    remaining: Whole item; nothing built.
+    dependencies: [WORK-086]
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: docs/work/requests.md REQ-053 parts 2 and 3; docs/PRD.md §6; frontend/src/App.tsx PAGES
+    done_in: []
+
+  - id: WORK-089
+    source_request: REQ-044
+    source_release: null
+    title: Remove the analysis concurrency setting that does nothing
+    type: chore
+    capability: Settings
+    status: ready
+    priority: low
+    confidence: high
+    summary: >-
+      TRACKLEDGER_ANALYSIS_CONCURRENCY is documented and accepted, but no code acts on it and
+      Compose does not pass it to any container. Remove it rather than build a limit nobody has
+      asked for. A real limit can be added later if WORK-025 shows one is needed.
+    acceptance:
+      - analysis_concurrency is gone from backend/trackledger/config.py, including the settings summary it is reported in, and the entry is gone from .env.example along with a heading left empty by it.
+      - The exception for it in NOT_PASSED in backend/tests/test_compose_safety.py is removed.
+      - A deployment that still sets the variable starts normally. This is already how unknown settings are treated (extra="ignore"), so no new test is needed.
+      - Outside docs/archive, docs/work and the changelog, a search finds no other mention.
+      - Analysis behaves exactly as before.
+      - make verify passes and was run.
+    remaining: Whole item; nothing built.
+    dependencies: []
+    suggested_agents: [backend-developer, devops-engineer, test-engineer]
+    evidence: docs/work/requests.md REQ-044; backend/trackledger/config.py; .env.example; backend/tests/test_compose_safety.py
+    done_in: []
+
+  # -------------------------------------------------------------------------
+  # From the owner's answers of 2026-12-30 to long-parked requests. Not part
+  # of 0.6.3.
+  # -------------------------------------------------------------------------
+
+  - id: WORK-090
+    source_request: REQ-034
+    source_release: null
+    title: Stop a second test run with a clear message instead of corrupting the first
+    type: improvement
+    capability: Test harness
+    status: ready
+    priority: medium
+    confidence: high
+    summary: "backend/tests resets the public schema (_reset_schema in conftest.py), so two runs against one database break each other with unrelated errors. The owner chose the cheapest fix: the second run stops and says why. A database for each run was considered and not chosen."
+    acceptance:
+      - "A second run that would use a test database already in use by another run stops before it resets anything, with a message saying another test run is using that database."
+      - "The first run is unaffected and finishes normally. Checked by running two at once, and the result recorded."
+      - "A run that crashed or was killed does not block the next one, and nothing has to be cleaned up by hand."
+      - "Runs against different databases do not block each other. Runs that need no database are not blocked."
+      - "CI behaves as before."
+      - "make verify passes and was run."
+    remaining: "Whole item; nothing built."
+    dependencies: []
+    suggested_agents: [test-engineer]
+    evidence: "docs/work/requests.md REQ-034; backend/tests/conftest.py _reset_schema"
+    done_in: []
+
+  - id: WORK-091
+    source_request: REQ-038
+    source_release: null
+    title: Add automated browser tests, starting with the guided journey
+    type: improvement
+    capability: Test harness
+    status: ready
+    priority: medium
+    confidence: medium
+    summary: "TECHNICAL_ARCHITECTURE.md section 11 specifies a Playwright journey that was never built, so layout and whole-journey behaviour is checked by hand each release. Build the layer, beginning with the stages shipped by WORK-086 to WORK-088. Carrying out changes to files is not part of it, because the product cannot do that yet."
+    acceptance:
+      - "principal-architect approves the new dependency and where it runs before it is added, as CONTRIBUTING.md requires."
+      - "One browser test signs in, scans a synthetic library, follows the stages on the Overview, and gets as far as an approved proposal. It writes nothing to the library."
+      - "One browser test checks layout that jsdom cannot: status badges are not cut off and the menu can be used, at 375 and 1280 pixels wide."
+      - "The tests run in CI and with one documented make command, use only fixtures from this repository, and contact no outside service."
+      - "A failure leaves a screenshot or trace that can be opened from the CI run."
+      - "The time added to CI is recorded."
+      - "TECHNICAL_ARCHITECTURE.md section 11 says which part of the journey is now built."
+      - "make verify passes and was run."
+    remaining: "Whole item; nothing built."
+    dependencies: [WORK-086, WORK-087, WORK-088]
+    suggested_agents: [principal-architect, test-engineer, devops-engineer]
+    evidence: "docs/work/requests.md REQ-038; docs/TECHNICAL_ARCHITECTURE.md section 11"
+    done_in: []
+
+  - id: WORK-092
+    source_request: REQ-041
+    source_release: null
+    title: Remove "(Released)" from the changelog headings
+    type: chore
+    capability: Documentation
+    status: ready
+    priority: low
+    confidence: high
+    summary: "Five headings, 0.3.5 to 0.3.9, carry the marker and no later one does. The git tag is the record of what shipped."
+    acceptance:
+      - "No heading in CHANGELOG.md contains (Released)."
+      - "Nothing else in those five entries changes."
+      - "No rule about the marker is added anywhere."
+      - "make verify passes and was run."
+    remaining: "Whole item; nothing built. No agent owns CHANGELOG.md, so the release coordinator may make this edit."
+    dependencies: []
+    suggested_agents: [principal-architect]
+    evidence: "docs/work/requests.md REQ-041; CHANGELOG.md"
+    done_in: []
+
+  - id: WORK-093
+    source_request: REQ-042
+    source_release: null
+    title: Keep the version in package-lock.json in step with the release
+    type: maintenance
+    capability: Release
+    status: blocked
+    priority: low
+    confidence: high
+    summary: "frontend/package-lock.json records the version twice and has said 0.3.9 since 0.3.10 shipped. Bring it into the set of files kept in step with VERSION."
+    acceptance:
+      - "Both version fields in frontend/package-lock.json match VERSION. They are changed with npm, not by hand, and no dependency version changes."
+      - "The version check in .github/workflows/release.yml also compares the lockfile and fails if it disagrees."
+      - "CONTRIBUTING.md lists the lockfile wherever it lists the files that carry the version."
+      - "make verify passes and was run."
+    remaining: "Whole item; nothing built."
+    dependencies: []
+    suggested_agents: [frontend-developer, devops-engineer, principal-architect]
+    evidence: "docs/work/requests.md REQ-042; frontend/package-lock.json; .github/workflows/release.yml"
+    done_in: []
+    blocked_on: "The owner adding frontend/package-lock.json to version.mirrors with /work-init --repair. Without it, the stricter check would refuse the next release."
+    parked_since: v0.6.2
     reviewed: 0
+
+  - id: WORK-094
+    source_request: REQ-043
+    source_release: null
+    title: Remove the "Degraded" status that nothing can report
+    type: chore
+    capability: System status
+    status: ready
+    priority: low
+    confidence: high
+    summary: "The status page defines a degraded state that no check ever returns. Remove it until there is a real case for it."
+    acceptance:
+      - "The degraded state is gone from backend/trackledger/api/status.py, the CheckState type in frontend/src/api.ts and StateBadge.tsx."
+      - "The status page still says which part has failed or is unknown, and failed still outranks unknown, which outranks OK."
+      - "Text that promises a degraded state, including the docstring in status.py, says what the page really does."
+      - "Tests that only covered the degraded state are removed and reported. Tests that used it as one example among several keep their other cases."
+      - "make verify passes and was run."
+    remaining: "Whole item; nothing built."
+    dependencies: []
+    suggested_agents: [backend-developer, frontend-developer, test-engineer]
+    evidence: "docs/work/requests.md REQ-043; backend/trackledger/api/status.py; frontend/src/components/StateBadge.tsx"
+    done_in: []
+
+  - id: WORK-095
+    source_request: REQ-045
+    source_release: null
+    title: Require tests for bug fixes and safety rules to be shown failing first
+    type: docs
+    capability: Test harness
+    status: ready
+    priority: medium
+    confidence: high
+    summary: "Three tests passed for a long time while unable to see the failure they were named for. The owner chose a rule for the cases that matter most, not for every test."
+    acceptance:
+      - "CONTRIBUTING.md, under What earns a test, says that a test for a bug fix or a safety rule must be shown to fail without the change, and that this is recorded in the release's verification."
+      - "It says what counts as a safety rule here: protecting the last copy, never writing to the library, keeping secrets out of output, and who may approve or confirm."
+      - "It says plainly that other tests do not need this."
+      - "The definition of done points to the rule."
+      - "make verify passes and was run."
+    remaining: "Whole item; nothing built."
+    dependencies: []
+    suggested_agents: [principal-architect]
+    evidence: "docs/work/requests.md REQ-045; CONTRIBUTING.md"
+    done_in: []
+
+  - id: WORK-096
+    source_request: REQ-049
+    source_release: null
+    title: Filter the catalogue for lossless files whose high sound stops early
+    type: feature
+    capability: Catalogue
+    status: ready
+    priority: low
+    confidence: medium
+    summary: "0.6.2 measures where the high sound of a lossless file stops, but the catalogue can filter only on whether that check found something. Let the owner list files where it stops below a chosen frequency. It reports a measurement and never a cause (ADR-0107)."
+    acceptance:
+      - "The catalogue can be filtered to lossless files whose measured high sound stops below a frequency chosen from a short fixed list. The list is chosen from what the measurement can tell apart, and the choice is recorded."
+      - "The filter combines with the others, and its count matches the list, including when a selection covers every page."
+      - "Files not yet checked, or that could not be measured, are not listed as stopping early, and the page says that only checked files are included."
+      - "Nothing in the filter or its results says or suggests that a file came from an MP3 or other lossy source."
+      - "The filter does not affect which copy is suggested as the keeper (ADR-0108)."
+      - "A test covers the boundary frequency and the not-checked case."
+      - "make verify passes and was run."
+    remaining: "Whole item; nothing built."
+    dependencies: []
+    suggested_agents: [backend-developer, frontend-developer, test-engineer]
+    evidence: "docs/work/requests.md REQ-049; ADR-0107; ADR-0108; frontend/src/components/qualityText.ts"
+    done_in: []
+
+  - id: WORK-097
+    source_request: REQ-051
+    source_release: null
+    title: Store provider API keys that the owner enters, without ever giving them back
+    type: feature
+    capability: Settings
+    status: ready
+    priority: medium
+    confidence: medium
+    summary: "Both AcoustID keys come from environment settings today (ADR-0089). The owner now wants them entered on the Settings page and accepts that they will be in the database and its backups. This is the backend half."
+    acceptance:
+      - "A new ADR replaces ADR-0089 before implementation. It records the owner's decision of 2026-12-30, how the keys are protected in the database, and which database roles can read or write them."
+      - "Only a signed-in owner's request can save, replace or remove a key. The metadata worker can read the keys it needs and cannot change them. Services that do not need them cannot read them."
+      - "No response, log, error, job record or export contains a saved key, whole or in part. The API says only whether each key is set and when it changed. A test covers this and is shown to fail first."
+      - "Saving, replacing or removing a key takes effect at the next lookup, without a restart or redeployment."
+      - "With either key missing, AcoustID counts as not set up and cannot be turned on. Removing a key while it is on stops further requests to AcoustID."
+      - "A deployment that already has both keys in its environment still works after upgrading, without entering them again. Afterwards there is one source for the keys, not two that can disagree."
+      - "The environment settings are removed from .env.example and docker-compose.yml, or clearly marked as used only for that first upgrade."
+      - "The upgrade notes say that database backups now contain the keys."
+      - "Any migration runs up, down and up again with no drift."
+      - "make verify passes and was run."
+    remaining: "Whole item; nothing built."
+    dependencies: []
+    suggested_agents: [principal-architect, backend-developer, devops-engineer, test-engineer]
+    evidence: "docs/work/requests.md REQ-051; ADR-0055; ADR-0089; backend/trackledger/config.py; backend/trackledger/jobs/worker.py; backend/trackledger/persistence/roles.py"
+    done_in: []
+
+  - id: WORK-098
+    source_request: REQ-051
+    source_release: null
+    title: Enter, replace and remove API keys on the Settings page
+    type: feature
+    capability: Settings
+    status: ready
+    priority: medium
+    confidence: high
+    summary: "The Settings half of REQ-051. Both AcoustID keys are entered beside AcoustID's switch from WORK-085."
+    acceptance:
+      - "Settings has a field for each AcoustID key beside its switch, with a link to where each key is obtained."
+      - "A saved key is never shown again. The page says it is set and when, and offers Replace and Remove. Remove asks first."
+      - "Once both keys are saved, AcoustID can be turned on straight away, without a redeployment."
+      - "If AcoustID refuses a key, the page says which one and offers to replace it. No message anywhere still tells the owner to change a deployment setting for it."
+      - "The page says the keys are kept in TrackLedger's database and its backups."
+      - "The browser is not invited to save the key as a password, and the key is cleared from the form after saving."
+      - "Tests cover saving, replacing, removing and a refused key."
+      - "make verify passes and was run."
+    remaining: "Whole item; nothing built."
+    dependencies: [WORK-085, WORK-097]
+    suggested_agents: [frontend-developer, test-engineer]
+    evidence: "docs/work/requests.md REQ-051; frontend/src/pages/SettingsPage.tsx"
+    done_in: []
+
+  - id: WORK-099
+    source_request: REQ-054
+    source_release: null
+    title: Leave system files such as .DS_Store out of the catalogue
+    type: bug
+    capability: Catalogue
+    status: ready
+    priority: medium
+    confidence: high
+    summary: >-
+      walk_library in backend/trackledger/catalogue/traversal.py has a list of names that are always
+      skipped, and .DS_Store is on it, but the list is only checked for directories. .DS_Store is a
+      file, so every one is catalogued as an "other" file. Skip a short, fixed list of files that
+      operating systems create and that never hold anything of the owner's.
+    acceptance:
+      - A scan does not catalogue files named .DS_Store, Thumbs.db, ehthumbs.db or desktop.ini, in any mix of capitals, or macOS companion files whose name starts with "._" (including names such as "._Song.mp3").
+      - A name that only looks similar is still catalogued, for example "DS_Store.mp3" or a track whose name starts with a single dot or underscore.
+      - Nothing else is ignored. Other files the catalogue cannot read, such as .bak, .cpr, .plist and .dat, are still listed, as PRD section 2 and CAT-02 require.
+      - Skipped files are recorded as skipped with a reason, and the scan's counts still add up to the files seen.
+      - After the next completed scan, system files catalogued by an earlier version no longer appear in any list or count. They are not reported as missing or as a change to the library.
+      - A scan that stops part way or cannot read a folder does not remove entries for files it did not reach.
+      - Nothing on disk is changed or deleted.
+      - Tests cover the skipped names, a similar name that is kept, and the clean-up of entries from an earlier version. The first is shown to fail against the code before the change.
+      - The upgrade notes say that total file counts will fall after the next scan, and why.
+      - make verify passes and was run.
+    remaining: Whole item; nothing built. If removing old entries needs a migration or a new file state, principal-architect decides how first.
+    dependencies: []
+    suggested_agents: [principal-architect, backend-developer, test-engineer]
+    evidence: docs/work/requests.md REQ-054; docs/PRD.md §5.1 CAT-02; backend/trackledger/catalogue/traversal.py ALWAYS_PRUNED and walk_library
+    done_in: []

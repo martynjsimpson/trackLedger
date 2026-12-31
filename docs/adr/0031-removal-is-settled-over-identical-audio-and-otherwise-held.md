@@ -1,6 +1,7 @@
 # 0031. Removal is settled once over identical audio, and anything uncertain is held or shown as a conflict
 
-**Status:** Accepted — extended by [0036](0036-release-details-merge-only-with-a-shared-album.md), [0061](0061-a-typed-value-or-a-lock-settles-a-field.md)
+**Status:** Accepted — extended by [0036](0036-release-details-merge-only-with-a-shared-album.md), [0061](0061-a-typed-value-or-a-lock-settles-a-field.md),
+[0109](0109-a-smaller-group-may-rely-on-a-kept-copy-with-the-same-audio.md), refined by [0110](0110-the-newest-decision-by-hand-about-a-copy-counts-in-every-group.md)
 **Date:** 2026-12-27
 **Deviates from specification:** No — implements DUP-05 to DUP-08 and PLAN-02
 

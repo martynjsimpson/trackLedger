@@ -78,7 +78,7 @@ CLASH_MEANING: Final = {
 
 _CHANGES: Final = {
     "scan": "A scan has changed the library since.",
-    "analysis": "Duplicates have been analysed again since.",
+    "analysis": "Duplicates have been checked for again since.",
     "reviews": "You have made decisions about duplicates since.",
     "approvals": "You have made decisions about proposals since.",
     "simulation": "A simulation has run since.",

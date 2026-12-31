@@ -19,6 +19,7 @@ import { useMetadataSummary } from '../components/metadataText';
 import { SIGN_FILTER_OPTIONS, signFilterLabel } from '../components/qualityText';
 import { COLUMNS, MINIMUM_COLUMN, SORT_OPTIONS, type CatalogueColumnId } from '../catalogueColumns';
 import { useCatalogueColumns } from '../preferences';
+import { PageIntro } from '../components/PageIntro';
 
 /**
  * The catalogue workspace.
@@ -223,6 +224,7 @@ export function CataloguePage({
         <Title order={2}>Catalogue</Title>
         {(isFetching || browse.isFetching) && <Loader size="xs" aria-label="Loading" />}
       </Group>
+      <PageIntro page="catalogue" />
 
       <Group gap="sm" align="flex-end">
         <SegmentedControl

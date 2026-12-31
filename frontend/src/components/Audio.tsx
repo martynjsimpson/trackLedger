@@ -21,13 +21,16 @@ import { useAudioSummary } from './useAudioSummary';
 export function Audio({
   onOpen,
   onOpenCatalogue,
+  initialState = '',
 }: {
   onOpen: (fileId: string) => void;
   onOpenCatalogue?: (target: CatalogueTarget) => void;
+  /** The list another page asked for. */
+  initialState?: string;
 }) {
   return (
     <Stack gap="xl">
-      <TempoAndKey onOpen={onOpen} />
+      <TempoAndKey onOpen={onOpen} initialState={initialState} />
       <PoorAudio onOpenCatalogue={onOpenCatalogue} />
     </Stack>
   );
@@ -49,7 +52,13 @@ const NOTATION: [KeyNotation, string][] = [
 
 const tracks = (count: number) => `${count.toLocaleString()} ${count === 1 ? 'track' : 'tracks'}`;
 
-function TempoAndKey({ onOpen }: { onOpen: (fileId: string) => void }) {
+function TempoAndKey({
+  onOpen,
+  initialState,
+}: {
+  onOpen: (fileId: string) => void;
+  initialState: string;
+}) {
   const client = useQueryClient();
   const summary = useAudioSummary();
   const data = summary.data;
@@ -78,9 +87,9 @@ function TempoAndKey({ onOpen }: { onOpen: (fileId: string) => void }) {
   });
   const [notation, setNotation] = useKeyNotation();
   // A card pressed again starts its list afresh, so the list holds what the card counts.
-  const [picked, setPicked] = useState<{ state: MeasureState | ''; times: number }>({
-    state: '',
-    times: 0,
+  const [picked, setPicked] = useState<{ state: MeasureState | ''; times: number }>(() => {
+    const asked = STATES.find((key) => key === initialState);
+    return { state: asked ?? '', times: asked ? 1 : 0 };
   });
   const pick = (state: MeasureState | '') => setPicked((now) => ({ state, times: now.times + 1 }));
 

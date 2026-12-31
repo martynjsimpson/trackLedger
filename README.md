@@ -168,7 +168,7 @@ The PostgreSQL directory needs no `chown`: the database image manages its own ow
 | -------------------- | ----------------------------------------------- |
 | Name                 | `trackledger`                                   |
 | Repository URL       | `https://github.com/martynjsimpson/trackLedger` |
-| Repository reference | `refs/tags/v0.6.2`                              |
+| Repository reference | `refs/tags/v0.6.3`                              |
 | Compose path         | `docker-compose.yml`                            |
 | Automatic updates    | **Disabled**                                    |
 
@@ -180,7 +180,7 @@ In the stack's **Environment variables** section. Copy-and-paste-ready — adjus
 
 ```
 GHCR_OWNER=martynjsimpson
-TRACKLEDGER_VERSION=0.6.2
+TRACKLEDGER_VERSION=0.6.3
 BIND_ADDRESS=192.168.1.10
 WEB_PORT=8080
 MUSIC_PATH=/volume1/music
@@ -203,7 +203,7 @@ PGID=100
 | `TRACKLEDGER_OWNER_PASSWORD`            | Your login password. Over plain HTTP, also see the upgrade notes                |
 | `PUID` / `PGID`                         | The values from `id -u` and `id -g` in step 1                                   |
 
-`TRACKLEDGER_VERSION` must match the Git tag without the `v`. Tag `v0.6.2` → `TRACKLEDGER_VERSION=0.6.2`.
+`TRACKLEDGER_VERSION` must match the Git tag without the `v`. Tag `v0.6.3` → `TRACKLEDGER_VERSION=0.6.3`.
 
 Then **Deploy the stack**.
 
@@ -244,7 +244,7 @@ Every setting comes from the environment, so one image serves development, CI an
 | Variable                     | Purpose                                                                     | Example                                |
 | ---------------------------- | --------------------------------------------------------------------------- | -------------------------------------- |
 | `GHCR_OWNER`                 | Registry namespace holding the published images                             | `martynjsimpson`                       |
-| `TRACKLEDGER_VERSION`        | Image tag to deploy, without the leading `v`                                | `0.6.2`                                |
+| `TRACKLEDGER_VERSION`        | Image tag to deploy, without the leading `v`                                | `0.6.3`                                |
 | `BIND_ADDRESS`               | Host address the web interface binds to. No default, deliberately           | `192.168.1.10`                         |
 | `MUSIC_PATH`                 | Absolute host path to your music. **Mounted read-only**                     | `/volume1/music`                       |
 | `DB_DATA_PATH`               | Absolute host path for PostgreSQL data                                      | `/volume1/docker/trackledger/postgres` |
@@ -333,7 +333,15 @@ could not read.
 
 ### The Overview
 
-Issue-driven: each count is a link that opens the catalogue filtered to exactly those files, using the same
+**Clean-up, step by step** lists the clean-up in order: scan, remove duplicates, identify tracks, tidy albums,
+artist names and problems, covers, tempo and key, name and folder, approve proposals, confirm the batch. Each step
+says whether it is done, has something left, is working, or is waiting, and what for. **Continue** opens the next
+one. It is a guide, not a lock: every page and step stays open whatever it says.
+
+MusicBrainz, AcoustID, covers, and tempo and key can be skipped and brought back. That is remembered with your
+library, and skipping changes no answer, proposal or setting. The menu follows the same order.
+
+Below that, the page is issue-driven: each count is a link that opens the catalogue filtered to exactly those files, using the same
 definition the count came from. Counts distinguish four things:
 
 | Shown                 | Means                                           |
@@ -384,13 +392,13 @@ the review drawer while you compare copies.
 
 ### Finding duplicates
 
-Analysis is **separate from scanning** and you start it yourself. A scan records what is on disk; analysis
-works out what the recordings mean. Nothing analyses on deployment, and a scan and an analysis can never run
-at the same time.
+The check for duplicates is **separate from scanning** and you start it yourself. A scan records what is on disk;
+the check works out which recordings are the same. Nothing is checked on deployment, and the two can never run at
+the same time.
 
-Open **Duplicates** and press _Analyse_. The first run on a large library is slow — it reads every file twice
+Open **Duplicates** and press _Check for duplicates_. The first run on a large library is slow — it reads every file twice
 over, once to hash its encoded audio and once to fingerprint it. Every run after that is incremental: only
-new and changed files are examined, so re-running after adding a few albums takes seconds. _Full reanalysis_
+new and changed files are examined, so re-running after adding a few albums takes seconds. _Check everything again_
 recomputes everything from scratch, and is the answer to not trusting what is stored.
 
 #### What the evidence means
@@ -413,7 +421,7 @@ Under **Candidates → Automatic recording matches**, enable audio matches, matc
 audio, or both. Choose similarity, coverage, duration and leading/trailing silence limits. **Verify
 candidate audio** measures the current backlog. **Preview rules** shows how many pairs qualify and how
 many would return to review. **Apply rules to this library** records qualifying verdicts and enables
-the same checks after future duplicate analyses. Manual verdicts take precedence.
+the same rules after future checks for duplicates. Manual verdicts take precedence.
 
 **Needs review** shows unresolved pairs. A full-track check compares short audio windows through both
 fades. Extra near-digital silence can qualify within the configured allowance. A changed mix ending
@@ -445,8 +453,15 @@ Keeper, also keep, or not wanted — recorded against the exact version of the f
 changes afterwards, the decision is flagged for another look rather than silently applied or silently
 dropped. Withdrawn decisions are kept, not erased.
 
-TrackLedger will **refuse** any set of decisions that would leave a group with no copy, including a group
-you are not currently looking at, and tells you which one. A file is often in several groups at once.
+A file is often in several groups at once, because one group can hold copies that are the same byte for byte and
+a wider one copies with the same audio. TrackLedger looks at them together:
+
+- **A copy you keep covers every copy proven to have the same audio.** Accepting the wider group is enough; a
+  smaller group inside it is then marked as settled. A pair you confirmed by ear does not count as proof.
+- **Your newest answer replaces earlier ones** about the same files in those groups. The earlier ones stay in the
+  history. A bulk accept never replaces an answer you gave by hand: it skips that group and names the file.
+- **It refuses anything that would leave no playable copy,** names the files, and says which to keep. That includes
+  withdrawing a Keep another group relies on.
 
 #### Metadata the keeper is missing
 
@@ -464,8 +479,8 @@ changes a file: carrying a batch out arrives in 0.7.
 
 ### Looking tracks up
 
-**Metadata** asks [MusicBrainz](https://musicbrainz.org) about your tracks. It is off until you turn it on, and
-the page says exactly what is sent: artist, title and approximate duration, or an identifier already in the
+**Metadata** asks [MusicBrainz](https://musicbrainz.org) about your tracks. It is off until you turn it on in
+**Settings**, which says exactly what is sent: artist, title and approximate duration, or an identifier already in the
 file. Never audio, file names or folders. [`docs/PROVIDERS.md`](docs/PROVIDERS.md) has the terms.
 
 MusicBrainz allows one question a second, so 20,000 different tracks take about six hours. A lookup carries on
@@ -499,21 +514,21 @@ two **different** keys, both from acoustid.org once you have signed in:
 3. In the Portainer stack environment, set `TRACKLEDGER_ACOUSTID_APP_KEY` to the application key and
    `TRACKLEDGER_ACOUSTID_USER_KEY` to the user key.
 4. Redeploy the stack.
-5. Turn AcoustID on from the **Metadata** page.
+5. Turn AcoustID on in **Settings**.
 
-Run the duplicate analysis first: the fingerprints it stores are what is sent, so a track it has not analysed
+Check for duplicates first: the fingerprints that stores are what is sent, so a track not yet checked
 cannot be identified by sound. Each request carries a fingerprint of the sound, the track's length and your two
 keys, never audio, tags, file names or folders. Lookups are tied to your AcoustID account.
 [`docs/PROVIDERS.md`](docs/PROVIDERS.md#acoustid) has the details.
 
-If AcoustID refuses a key, the **Metadata** page shows a red notice saying what it refused and when, and the
+If AcoustID refuses a key, **Settings** and the **Metadata** page show a red notice saying what it refused and when, and the
 affected tracks say they were not identified by sound. Check the setting, redeploy, then look the tracks up
 again. MusicBrainz lookups still work, and so does everything else: nothing depends on AcoustID.
 
 ### Front covers
 
 TrackLedger can ask the [Cover Art Archive](https://coverartarchive.org/) for the front cover of a release you have
-chosen. Turn it on from the **Metadata** page; it needs no key. It is asked only for that exact release, never
+chosen. Turn it on in **Settings**; it needs no key. It is asked only for that exact release, never
 another edition, and only the release's MusicBrainz ID is sent. A track with no chosen release gets no cover, so
 choose its album first.
 
@@ -531,7 +546,7 @@ values such as "Track 01", damaged text, impossible numbers, values that disagre
 and names spelled several ways. An unusual value alone is not a problem.
 
 It proposes featured artists as `(feat. Name)` in the title, then the version in parentheses. Anything unclear is
-listed instead. You can turn this off on the same tab. These proposals count towards
+listed instead. You can turn this off in **Settings**, under Credit tidying. These proposals count towards
 `TRACKLEDGER_SIMULATION_MAX_PROPOSALS`.
 
 ### One name for each artist
@@ -650,7 +665,7 @@ responses.
 3. Tag and push:
 
 ```bash
-git tag v0.6.2 && git push origin v0.6.2
+git tag v0.6.3 && git push origin v0.6.3
 ```
 
 The release workflow then runs, in this order:
@@ -749,8 +764,8 @@ automatically** — that is deliberate.
 1. Read the release notes for anything about migrations or breaking changes.
 2. **Back up the database** (see below). Migrations are forward-only.
 3. In Portainer, edit the stack:
-   - Change the **Repository reference** to the new tag, e.g. `refs/tags/v0.6.2`.
-   - Change `TRACKLEDGER_VERSION` to match, e.g. `0.6.2`.
+   - Change the **Repository reference** to the new tag, e.g. `refs/tags/v0.6.3`.
+   - Change `TRACKLEDGER_VERSION` to match, e.g. `0.6.3`.
    - Both must change together. The status page warns if the images end up mismatched.
 4. Tick **Re-pull image** and redeploy.
 5. Verify the status page is green and the version shown is the one you deployed.
@@ -923,7 +938,7 @@ definition of done. Security issues: [`SECURITY.md`](SECURITY.md).
 
 From release 0.3 the **backend image contains programs TrackLedger runs as separate processes**:
 FFmpeg (Debian's build, effectively GPL-3.0-or-later) for decoding audio, Chromaprint (Expat/MIT) for acoustic
-fingerprinting and, from release 0.6.2, keyfinder-cli 1.2.0 with libKeyFinder 2.2.6 (GPL-3.0-or-later) for musical
+fingerprinting and, from release 0.6.1, keyfinder-cli 1.2.0 with libKeyFinder 2.2.6 (GPL-3.0-or-later) for musical
 key. TrackLedger does not link against any of them — it passes arguments and data and reads their output — so its own code remains Apache-2.0 and the image is an aggregate of independent
 programs. `NOTICE` records the exact versions, their terms and where their source is obtained, and each
 release carries an SBOM listing every installed package. keyfinder-cli and libKeyFinder are compiled by us from

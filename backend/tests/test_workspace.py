@@ -19,7 +19,7 @@ from trackledger.persistence.analysis import (
     KeeperRecommendation,
 )
 from trackledger.persistence.base import utc_now
-from trackledger.persistence.catalogue import File, FileRevision, ScanRun
+from trackledger.persistence.catalogue import File, FileKind, FileRevision, ScanRun
 from trackledger.persistence.measurement import AudioAnalysis
 from trackledger.persistence.models import Job
 from trackledger.persistence.planning import Action, ActionDecision, Policy, Verdict
@@ -88,7 +88,8 @@ def analysed(catalogue: Catalogue, status: str = "completed", skip: str = "") ->
         )
         if status != "completed":
             return
-        for file in session.scalars(select(File).where(File.relative_path != skip)):
+        read_files = File.current_revision_id.is_not(None)
+        for file in session.scalars(select(File).where(File.relative_path != skip, read_files)):
             for mechanism in ("decoded", "fingerprint", "text"):
                 session.add(
                     FileEvidence(
@@ -130,6 +131,25 @@ def candidate(catalogue: Catalogue, *names: str) -> None:
                     classification=classification,
                     score=0.9,
                     evidence={},
+                )
+            )
+
+
+def unread_files(catalogue: Catalogue) -> None:
+    """Files a scan lists and never reads, so they have no revision; one has since gone."""
+    with catalogue.factory.begin() as session:
+        for path, state, kind in (
+            ("notes.txt", "unsupported", FileKind.ANCILLARY),
+            ("Album/take.wav", "unsupported", FileKind.AUDIO_UNSUPPORTED),
+            ("gone.txt", "missing", FileKind.ANCILLARY),
+        ):
+            session.add(
+                File(
+                    library_id=catalogue.library_id,
+                    relative_path=path,
+                    normalised_path=path.casefold(),
+                    state=state,
+                    kind=kind.value,
                 )
             )
 
@@ -183,6 +203,7 @@ def mixed_library(catalogue: Catalogue) -> None:
             update(File).where(File.relative_path == "c/copy.mp3").values(state="missing")
         )
     candidate(catalogue, "p/1.mp3", "p/2.mp3")
+    unread_files(catalogue)
     broken = catalogue.file("broken.mp3")[1]
     with catalogue.factory.begin() as session:
         session.execute(

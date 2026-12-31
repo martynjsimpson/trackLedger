@@ -29,7 +29,10 @@ export function NamingPreview({
   onOpenProposals,
   onOpenDuplicates,
   onOpenMetadata,
+  initial,
 }: {
+  /** The tracks another page asked to see. */
+  initial?: { status?: string | boolean; planned?: string | boolean };
   preview: PathPreview;
   savedVersion: number;
   /** The template being edited is not the one this preview used. */
@@ -116,6 +119,8 @@ export function NamingPreview({
         onOpenFile={setOpen}
         savedVersion={savedVersion}
         onOpenProposals={onOpenProposals}
+        initialStatus={String(initial?.status ?? '')}
+        initialUnplanned={initial?.planned === 'no'}
       />
       <FileDetailDrawer fileId={open} onClose={() => setOpen(null)} onOpenMetadata={onOpenMetadata} />
     </Stack>
@@ -232,27 +237,51 @@ function Files({
   onOpenFile,
   savedVersion,
   onOpenProposals,
+  initialStatus,
+  initialUnplanned,
 }: {
   preview: PathPreview;
   onOpenFile: (id: string) => void;
   savedVersion: number;
   onOpenProposals: () => void;
+  initialStatus: string;
+  initialUnplanned: boolean;
 }) {
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState(initialStatus in STATUS_WORDS ? initialStatus : '');
+  const [unplanned, setUnplanned] = useState(initialUnplanned);
   const [search, setSearch] = useState('');
   const [term] = useDebouncedValue(search, 250);
   const [page, setPage] = useState(1);
   const list = useQuery({
-    queryKey: ['naming-files', preview.id, status, term, page],
-    queryFn: () => api.previewFiles(preview.id, { status, search: term, page, page_size: 50 }),
+    queryKey: ['naming-files', preview.id, status, term, page, unplanned],
+    queryFn: () => api.previewFiles(preview.id, {
+      status, planned: unplanned ? 'no' : undefined, search: term, page, page_size: 50,
+    }),
     // Keep the rows while paging only: under another filter they would be mislabelled.
     placeholderData: (previous, query) =>
-      query?.queryKey[2] === status && query.queryKey[3] === term ? previous : undefined,
+      query?.queryKey[2] === status && query.queryKey[3] === term && query.queryKey[5] === unplanned
+        ? previous
+        : undefined,
   });
 
   return (
     <Stack gap="sm">
       <Title order={4}>Tracks</Title>
+      {unplanned && (
+        <Group gap="xs">
+          <Text size="sm">Showing only: tracks with no move planned</Text>
+          <Button
+            size="compact-xs"
+            variant="default"
+            onClick={() => {
+              setUnplanned(false);
+              setPage(1);
+            }}
+          >
+            All of these
+          </Button>
+        </Group>
+      )}
       <Group gap="sm" align="flex-end">
         <NativeSelect
           size="xs"

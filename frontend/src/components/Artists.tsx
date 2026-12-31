@@ -24,7 +24,10 @@ export function Artists({
   onArtist,
   onOpen,
   onOpenProposals,
+  initialState = '',
 }: {
+  /** The list another page asked for. */
+  initialState?: string;
   summary: MetadataSummary;
   artist: ArtistRef | null;
   onArtist: (artist: ArtistRef | null) => void;
@@ -32,7 +35,10 @@ export function Artists({
   onOpenProposals?: () => void;
 }) {
   // Held here so that coming back from an artist returns to the same list.
-  const [state, setState] = useState<ArtistState>('several_spellings');
+  const [state, setState] = useState<ArtistState>(
+    () => (Object.keys(STATES) as ArtistState[]).find((key) => key === initialState)
+      ?? 'several_spellings',
+  );
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const counts = useQuery({ queryKey: ['artist-summary'], queryFn: api.artistSummary });

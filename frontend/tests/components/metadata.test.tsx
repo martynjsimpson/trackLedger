@@ -112,24 +112,6 @@ function mount(ui: ReactElement, state: MetadataSummary, routes: Record<string, 
   return { ...net, sent };
 }
 
-it('says what is sent before turning lookups on, then turns them on', async () => {
-  const state = summary(false);
-  const net = mount(<MetadataPage />, state, {
-    [`${API}/metadata/providers/musicbrainz`]: () => {
-      state.provider.enabled = true;
-      return json(state.provider);
-    },
-  });
-
-  expect(await screen.findByText(/Sent to musicbrainz\.org/)).toBeTruthy();
-  expect(screen.getByText(/Never sent/)).toBeTruthy();
-  expect(net.requests.every((r) => r.method === 'GET')).toBe(true);
-  fireEvent.click(screen.getByRole('button', { name: 'Turn on MusicBrainz' }));
-
-  expect(await screen.findByRole('button', { name: 'Turn off MusicBrainz' })).toBeTruthy();
-  expect(net.sent('PUT', '/metadata/providers/musicbrainz')[0]?.body).toBe('{"enabled":true}');
-});
-
 it('opens the list behind each count and says answers change no file', async () => {
   const net = mount(<MetadataPage />, summary(true, { ambiguous: 4 }));
   expect(await screen.findByText(/Nothing here changes a file/)).toBeTruthy();
@@ -373,58 +355,11 @@ function withSound(enabled: boolean, sound: Partial<MetadataSummary['sound']>) {
   return state;
 }
 
-const soundCard = () => screen.findByRole('group', { name: 'Identify tracks by how they sound' });
-
-it.each([
-  [
-    'not set up', true,
-    { missing: ['TRACKLEDGER_ACOUSTID_APP_KEY', 'TRACKLEDGER_ACOUSTID_USER_KEY'] },
-    [/not set up.*TRACKLEDGER_ACOUSTID_APP_KEY and TRACKLEDGER_ACOUSTID_USER_KEY\./], null,
-  ],
-  [
-    'off', true, { configured: true },
-    [/Sent to acoustid\.org/, /Never sent/, 'Lookups are tied to your AcoustID account.'],
-    'Turn on AcoustID',
-  ],
-  [
-    'on while MusicBrainz is off', false, SOUND_ON,
-    ['Used only while MusicBrainz is on.'], 'Turn off AcoustID',
-  ],
-  [
-    'refused', true,
-    { ...SOUND_ON, refused: { at: '2026-12-28T09:00:00Z', because: 'user_key' as const } },
-    [/AcoustID refused the user key on .*MusicBrainz lookups still work\./], 'Turn off AcoustID',
-  ],
-])('shows the sound card when %s', async (_, musicBrainz, sound, texts, button) => {
-  mount(<MetadataPage />, withSound(musicBrainz, sound));
-
-  const card = await soundCard();
-  for (const text of texts) expect(card.textContent).toMatch(text);
-  expect(within(card).queryAllByRole('button').map((b) => b.textContent))
-    .toEqual(button ? [button] : []);
-});
-
-it('turns identifying by sound on with its own switch', async () => {
-  const state = withSound(true, { configured: true });
-  const net = mount(<MetadataPage />, state, {
-    [`${API}/metadata/providers/acoustid`]: () => {
-      state.sound.enabled = true;
-      return json(state.sound);
-    },
-  });
-
-  fireEvent.click(await screen.findByRole('button', { name: 'Turn on AcoustID' }));
-
-  expect(await screen.findByRole('button', { name: 'Turn off AcoustID' })).toBeTruthy();
-  expect(net.sent('PUT', '/metadata/providers/acoustid')[0]?.body).toBe('{"enabled":true}');
-  expect(net.sent('PUT', '/metadata/providers/musicbrainz')).toHaveLength(0);
-});
-
 it.each([
   [null, null],
   [{ unanalysed: 0 }, null],
-  [{ unanalysed: 1 }, '1 track has not been analysed, so it cannot'],
-  [{ unanalysed: 3 }, '3 tracks have not been analysed, so they cannot'],
+  [{ unanalysed: 1 }, '1 track has not been checked for duplicates, so it cannot'],
+  [{ unanalysed: 3 }, '3 tracks have not been checked for duplicates, so they cannot'],
 ])('says before a lookup what sound will add: %j', async (sound, unanalysed) => {
   mount(<MetadataPage />, withSound(true, SOUND_ON), {
     [`${API}/metadata/lookups/preview`]: () =>
@@ -436,7 +371,7 @@ it.each([
   await within(dialog).findByText(/7 tracks, about/);
   expect(dialog.textContent?.includes('identified by sound, which takes longer')).toBe(!!sound);
   if (unanalysed) expect(dialog.textContent).toContain(unanalysed);
-  else expect(dialog.textContent).not.toContain('analysed');
+  else expect(dialog.textContent).not.toContain('checked for duplicates');
 });
 
 function openTrack(shown: MetadataDetail, sound: Partial<MetadataSummary['sound']> = SOUND_ON) {

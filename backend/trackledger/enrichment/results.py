@@ -81,6 +81,7 @@ __all__ = [
     "album_states",
     "approvals",
     "counts",
+    "counts_and_to_ask",
     "drop_item",
     "holding",
     "needs_request",
@@ -89,6 +90,7 @@ __all__ = [
     "save",
     "save_album",
     "states",
+    "to_ask_by_sound",
 ]
 
 #: A release list at or over these is taken to be cut short (ADR-0065).
@@ -499,6 +501,33 @@ def counts(session: Session, library_id: UUID) -> dict[str, int]:
     grouped = session.execute(select(source.c.state, func.count()).group_by(source.c.state))
     found: dict[str, int] = dict(grouped.all())
     return {state.value: found.get(state.value, 0) for state in State}
+
+
+def to_ask_by_sound(state: Any) -> Any:
+    """Whether a track at ``state`` has still to be asked about by sound.
+
+    Join :class:`MetadataResult` to the file. No match by sound, or no fingerprint
+    to send, is an answer; a refusal or an outage is not.
+    """
+    result = MetadataResult
+    return and_(
+        state.in_((State.UNMATCHED.value, State.AMBIGUOUS.value)),
+        result.file_id.is_not(None),
+        or_(result.sound.is_(None), result.sound.in_(("refused", "unavailable"))),
+    )
+
+
+def counts_and_to_ask(session: Session, library_id: UUID) -> tuple[dict[str, int], int]:
+    """:func:`counts`, and how many of those tracks :func:`to_ask_by_sound` takes."""
+    source = states(library_id)
+    asking = func.count().filter(to_ask_by_sound(source.c.state))
+    rows = session.execute(
+        select(source.c.state, func.count(), asking)
+        .outerjoin(MetadataResult, MetadataResult.file_id == source.c.file_id)
+        .group_by(source.c.state)
+    ).all()
+    found = {row[0]: row[1] for row in rows}
+    return {state.value: found.get(state.value, 0) for state in State}, sum(row[2] for row in rows)
 
 
 def save(

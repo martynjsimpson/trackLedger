@@ -165,7 +165,7 @@ def check_mount_identity(
         raise MountIdentityChangedError(
             f"the music mount's identity is now {observed}, but this library was "
             f"catalogued against {recorded}. Every stored path would resolve against a "
-            "different filesystem, so analysis has stopped rather than attribute "
+            "different filesystem, so the check for duplicates has stopped rather than attribute "
             "evidence from one collection to another's catalogue. If the mount was "
             "changed deliberately, run a full verification scan to re-observe the "
             "library; if it was not, restore the original mount and redeploy."

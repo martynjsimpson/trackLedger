@@ -71,7 +71,7 @@ _ROWS = """
 #: Job kind to (name, what a job of that kind works on).
 _TASKS = {
     "library_scan": ("Library scan", "the whole library"),
-    "duplicate_analysis": ("Duplicate analysis", "the whole library"),
+    "duplicate_analysis": ("Check for duplicates", "the whole library"),
     "policy_simulation": ("Policy simulation", "the whole library"),
     "move_planning": ("Plan moves", "the previewed tracks"),
     "metadata_lookup": ("Metadata lookup", "the chosen tracks"),

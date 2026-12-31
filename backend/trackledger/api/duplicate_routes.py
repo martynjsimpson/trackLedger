@@ -52,6 +52,8 @@ from trackledger.analysis.review import (
     pair_group_key,
     recommend_for_pair,
     recommendation_for,
+    settling_groups,
+    waiting_for_decision,
 )
 from trackledger.analysis.review import revoke_decision as revoke
 from trackledger.api.deps import OwnerDep, SessionDep, SettingsDep
@@ -374,6 +376,7 @@ def _group_row(
     group: DuplicateGroup,
     recommendation: KeeperRecommendation | None,
     keeper_path: str | None,
+    settled_by: str | None,
 ) -> dict[str, Any]:
     state = group_state(session, library_id, group.group_key)
     return {
@@ -403,7 +406,8 @@ def _group_row(
         ),
         "decided_members": len(state.dispositions),
         "stale_decisions": len(state.stale_files),
-        "needs_review": not state.dispositions,
+        "needs_review": not state.dispositions and settled_by is None,
+        "settled_by": settled_by,
     }
 
 
@@ -525,15 +529,15 @@ def summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
         ).all()
     )
 
-    decided_group_keys = int(
+    total_groups = sum(groups_by_relation.values())
+    favour_hash_joins(session)
+    awaiting = int(
         session.execute(
-            select(func.count(func.distinct(ReviewDecision.group_key))).where(
-                ReviewDecision.library_id == library.id,
-                ReviewDecision.revoked_at.is_(None),
-            )
+            select(func.count())
+            .select_from(DuplicateGroup)
+            .where(DuplicateGroup.library_id == library.id, waiting_for_decision(library.id))
         ).scalar_one()
     )
-    total_groups = sum(groups_by_relation.values())
 
     return {
         "groups": {
@@ -542,8 +546,8 @@ def summary(session: SessionDep, _owner: OwnerDep) -> dict[str, Any]:
                 relation.value: groups_by_relation.get(relation.value, 0)
                 for relation in GroupRelation
             },
-            "reviewed": decided_group_keys,
-            "awaiting_review": max(total_groups - decided_group_keys, 0),
+            "reviewed": total_groups - awaiting,
+            "awaiting_review": awaiting,
         },
         "candidate_pairs": {
             "total": sum(pairs_by_classification.values()),
@@ -606,14 +610,10 @@ def group_query(
         query = query.where(DuplicateGroup.member_count >= min_members)
 
     if decision_status:
-        decided = select(ReviewDecision.group_key).where(
-            ReviewDecision.library_id == library_id,
-            ReviewDecision.revoked_at.is_(None),
-        )
         if decision_status == "undecided":
-            query = query.where(DuplicateGroup.group_key.notin_(decided))
+            query = query.where(waiting_for_decision(library_id))
         elif decision_status == "decided":
-            query = query.where(DuplicateGroup.group_key.in_(decided))
+            query = query.where(~waiting_for_decision(library_id))
         else:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -667,6 +667,8 @@ def list_groups(
         recommendation=recommendation,
         min_members=min_members,
     )
+    if decision_status:
+        favour_hash_joins(session)
     total = int(session.execute(select(func.count()).select_from(query.subquery())).scalar_one())
     ordering = column.desc() if direction == "desc" else column.asc()
     groups = (
@@ -678,8 +680,11 @@ def list_groups(
         .scalars()
         .all()
     )
+    if decision_status:
+        favour_hash_joins(session, on=False)
 
     keys = [group.group_key for group in groups]
+    settled = settling_groups(session, library.id, keys)
     recommendations: dict[str, tuple[KeeperRecommendation, str | None]] = {}
     if keys:
         recommendations = {
@@ -694,17 +699,26 @@ def list_groups(
             )
         }
 
+    rows: list[dict[str, Any]] = []
+    for group in groups:
+        recommended, keeper_path = recommendations.get(group.group_key, (None, None))
+        rows.append(
+            _group_row(
+                session,
+                library.id,
+                group,
+                recommended,
+                keeper_path,
+                settled.get(group.group_key),
+            )
+        )
+
     return {
         "total": total,
         "page": page,
         "page_size": page_size,
         "pages": (total + page_size - 1) // page_size if total else 0,
-        "groups": [
-            _group_row(
-                session, library.id, group, *recommendations.get(group.group_key, (None, None))
-            )
-            for group in groups
-        ],
+        "groups": rows,
     }
 
 
@@ -726,8 +740,8 @@ def get_group(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=(
-                "No such review group. It may have been rebuilt by a later analysis "
-                "run; reload the list."
+                "No such review group. It may have been rebuilt by a later check "
+                "for duplicates; reload the list."
             ),
         )
 
@@ -803,6 +817,7 @@ def get_group(
             }
         ),
         "member_count": len(members),
+        "settled_by": settling_groups(session, library.id, [key]).get(key),
         "members": members,
         "recommendation": (
             None
@@ -1177,6 +1192,7 @@ def create_selection(
         recommendation=body.recommendation,
         min_members=body.min_members,
     )
+    favour_hash_joins(session)
     keys = list(
         session.execute(
             query.with_only_columns(DuplicateGroup.group_key)
@@ -1262,7 +1278,9 @@ def bulk_accept_keepers(
 
     applied: list[str] = []
     failures: list[dict[str, Any]] = list(exceptions)
-    for entry in preview:
+    # Widest first, so that a group a wider one settles is skipped rather than
+    # applied over it.
+    for entry in sorted(preview, key=lambda entry: (-entry["members"], entry["group_key"])):
         wanted = {
             uuid.UUID(entry["keeper_file_id"]): ReviewDisposition.KEEPER,
             **{
@@ -1488,10 +1506,18 @@ def preview_keepers(
     batch = KeeperBatch(library_id=library.id, total=0)
     session.add(batch)
     session.flush()
+    favour_hash_joins(session)
+    waiting = list(
+        session.scalars(
+            select(DuplicateGroup.group_key).where(
+                DuplicateGroup.library_id == library.id, waiting_for_decision(library.id)
+            )
+        )
+    )
     rows = session.execute(
         text("""
       WITH eligible AS (
-        SELECT g.group_key,k.recommended_file_id,
+        SELECT g.group_key,g.member_count,k.recommended_file_id,
                jsonb_object_agg(m.file_id::text,m.revision_id::text) AS members
         FROM duplicate_group g
         JOIN keeper_recommendation k USING (library_id,group_key)
@@ -1500,17 +1526,21 @@ def preview_keepers(
         WHERE g.library_id=:library AND (:relation='' OR g.relation=:relation)
           AND g.relation IN ('bytes','payload','decoded')
           AND k.outcome='recommended' AND k.recommended_file_id IS NOT NULL
-          AND NOT EXISTS (SELECT 1 FROM review_decision d WHERE d.library_id=g.library_id
-                          AND d.group_key=g.group_key AND d.revoked_at IS NULL)
-        GROUP BY g.group_key,k.recommended_file_id
+          AND g.group_key = ANY(:waiting)
+        GROUP BY g.group_key,g.member_count,k.recommended_file_id
         HAVING bool_and(f.current_revision_id IS NOT DISTINCT FROM m.revision_id)
           AND bool_or(m.file_id=k.recommended_file_id)
       )
       INSERT INTO keeper_batch_item (batch_id,position,group_key,keeper_id,members)
-      SELECT :batch,row_number() OVER (ORDER BY group_key)-1,group_key,recommended_file_id,members FROM eligible
+      SELECT :batch,row_number() OVER (ORDER BY member_count DESC,group_key)-1,group_key,recommended_file_id,members FROM eligible
       RETURNING position
     """),
-        {"batch": batch.id, "library": library.id, "relation": body.relation or ""},
+        {
+            "batch": batch.id,
+            "library": library.id,
+            "relation": body.relation or "",
+            "waiting": waiting,
+        },
     )
     batch.total = len(rows.all())
     sample = list(

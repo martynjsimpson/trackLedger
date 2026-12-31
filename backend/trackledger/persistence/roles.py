@@ -104,6 +104,8 @@ _API_WRITE_GRANTS: dict[str, str] = {
     "metadata_manual_search": "INSERT, UPDATE (status, reason, answered_at)",
     # The names the owner chose for artists (ADR-0077).
     "artist_mapping": "INSERT, UPDATE (revoked_at, revoke_reason)",
+    # Which clean-up stages the owner has skipped (ADR-0112).
+    "workspace_skip": "INSERT, UPDATE (skipped, changed_at)",
 }
 
 
@@ -263,6 +265,12 @@ def ensure_roles(engine: Engine, settings: Settings) -> dict[str, str]:
         if _table_exists(connection, "artist_mapping"):
             connection.execute(
                 text(f"REVOKE INSERT, UPDATE, DELETE ON artist_mapping FROM {worker_ident}")
+            )
+
+        # Only the owner skips a stage (ADR-0112).
+        if _table_exists(connection, "workspace_skip"):
+            connection.execute(
+                text(f"REVOKE INSERT, UPDATE, DELETE ON workspace_skip FROM {worker_ident}")
             )
 
         # --- Future tables --------------------------------------------------

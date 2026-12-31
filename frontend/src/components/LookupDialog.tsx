@@ -59,7 +59,7 @@ function Body({ request, onClose }: { request: LookupRequest; onClose: () => voi
         <Text size="sm">
           {data.files.toLocaleString()} {data.files === 1 ? 'track' : 'tracks'},{' '}
           {aboutTime(data.seconds)}. MusicBrainz allows one question a second, and tracks that ask
-          the same question share one. Scans and analyses can run meanwhile.
+          the same question share one. Scans and checks for duplicates can run meanwhile.
         </Text>
       )}
       {data && data.files > 0 && recording && data.sound && (
@@ -104,8 +104,8 @@ function SoundNote({ unanalysed }: { unanalysed: number }) {
       {unanalysed > 0 && (
         <Text size="sm">
           {unanalysed === 1
-            ? '1 track has not been analysed, so it cannot be identified by sound.'
-            : `${unanalysed.toLocaleString()} tracks have not been analysed, so they cannot be identified by sound.`}
+            ? '1 track has not been checked for duplicates, so it cannot be identified by sound.'
+            : `${unanalysed.toLocaleString()} tracks have not been checked for duplicates, so they cannot be identified by sound.`}
         </Text>
       )}
     </>

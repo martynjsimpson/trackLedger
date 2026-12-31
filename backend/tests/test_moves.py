@@ -45,7 +45,13 @@ from trackledger.persistence.planning import (
 )
 from trackledger.persistence.schema import alembic_config, current_revision, expected_head
 from trackledger.planning import moves
-from trackledger.planning.workspace import Facts, next_step
+from trackledger.planning.workspace import (
+    SKIPPABLE,
+    Facts,
+    JourneyStage,
+    next_step,
+    stages,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -830,9 +836,9 @@ def test_a_move_held_by_a_possible_removal_is_not_offered_for_planning_again(
 ) -> None:
     told: list[Facts] = []
 
-    def note(facts: Facts) -> Any:
+    def note(listed: list[JourneyStage], facts: Facts) -> Any:
         told.append(facts)
-        return next_step(facts)
+        return next_step(listed, facts)
 
     monkeypatch.setattr(workspace_routes, "next_step", note)
     keeper = k.add("in/keeper.mp3", artist="A", title="Kept", album="L")
@@ -849,20 +855,43 @@ def test_a_move_held_by_a_possible_removal_is_not_offered_for_planning_again(
     assert told[-1].moves_lapsed == 0
 
 
+def moves_only(**facts: Any) -> Facts:
+    """A library with a duplicate check and a preview, and only the stages for moves in play."""
+    return Facts(
+        scan_completed=True,
+        eligible_files=1,
+        analysed=True,
+        previewed=True,
+        skipped=SKIPPABLE,
+        **facts,
+    )
+
+
 @pytest.mark.parametrize(
-    ("moves_facts", "key"),
+    ("moves_facts", "approving", "batching"),
     [
-        ({"moves_ready": 1}, "approve_moves"),
-        ({"moves_approved_ready": 1}, "batch"),
-        ({"moves_lapsed": 1}, "replan_moves"),
-        ({"moves_approved_ready": 1, "open_batch": "draft"}, "confirm_batch"),
-        ({}, "simulate"),
+        ({"moves_ready": 1}, "approve_moves", None),
+        ({"moves_approved_ready": 1}, "simulate", "batch"),
+        ({"moves_lapsed": 1}, "replan_moves", None),
+        ({"moves_approved_ready": 1, "open_batch": "draft"}, "simulate", "confirm_batch"),
+        ({}, "simulate", None),
     ],
 )
-def test_moves_are_offered_before_a_first_simulation(moves_facts: dict[str, Any], key: str) -> None:
-    facts = Facts(scan_completed=True, eligible_files=1, analysed=True, **moves_facts)
+def test_moves_are_offered_before_a_first_simulation(
+    moves_facts: dict[str, Any], approving: str, batching: str | None
+) -> None:
+    facts = moves_only(**moves_facts)
 
-    assert next_step(facts).key == key
+    listed = stages(facts)
+    advice = {stage.key: stage.advice for stage in listed}
+
+    assert (approve := advice["approve"]) is not None
+    assert approve.key == approving
+    batch = advice["batch"]
+    assert (None if batch is None else batch.key) == batching
+    # Artists and tag problems are not known without one, and that stage is earlier.
+    step = next_step(listed, facts)
+    assert (step.key, step.stage) == ("simulate", "tidy")
 
 
 class TestCountedApart:
@@ -974,9 +1003,9 @@ class TestCountedApart:
     ) -> None:
         told: list[Facts] = []
 
-        def note(facts: Facts) -> Any:
+        def note(listed: list[JourneyStage], facts: Facts) -> Any:
             told.append(facts)
-            return next_step(facts)
+            return next_step(listed, facts)
 
         monkeypatch.setattr(workspace_routes, "next_step", note)
         planned(k, a="one", b="two")
@@ -1008,11 +1037,9 @@ class TestCountedApart:
     ],
 )
 def test_the_next_step_offers_the_moves(moves_facts: dict[str, Any], key: str, title: str) -> None:
-    facts = Facts(
-        scan_completed=True, eligible_files=1, analysed=True, simulated=True, **moves_facts
-    )
+    facts = moves_only(simulated=True, **moves_facts)
 
-    step = next_step(facts)
+    step = next_step(stages(facts), facts)
 
     assert (step.key, step.title) == (key, title)
 

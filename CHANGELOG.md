@@ -15,6 +15,47 @@ invented history reads exactly like a real one.
 
 ## Unreleased
 
+## 0.6.3 — A clean-up you can follow from start to finish
+
+The Overview now shows the whole clean-up as steps in order, says what is left in each, and has one button to continue.
+Nothing here changes a file.
+
+### Check before upgrading
+
+- **Back up the database first.** 0.6.2 will not start on it afterwards. Your answers, approvals, proposals and
+  batch are kept.
+- You can remove `TRACKLEDGER_ANALYSIS_CONCURRENCY` from your stack if you set it. It never did anything, and is now
+  ignored.
+
+### Added
+
+- **Clean-up steps on the Overview,** from the first scan to a confirmed batch. **Continue** takes you to the next one.
+  They are a guide: you can still open any page and do things in any order.
+- **Skip** for MusicBrainz, AcoustID, Covers, and Tempo and key. TrackLedger remembers it, and you can bring a step
+  back at any time.
+- Each page says what it is for, what it is waiting for and what comes next.
+
+### Changed
+
+- **The menu follows the clean-up order,** in four groups: Library, Clean up, Approve and System.
+- **MusicBrainz, AcoustID, the Cover Art Archive and Credit tidying are switched on and off in Settings,** beside the
+  text about what each service is sent.
+- "Analyse" on the Duplicates page is now **Check for duplicates**, and "Full reanalysis" is **Check everything again**.
+- Your newest choice by hand about a copy replaces your earlier ones in overlapping identical-audio groups. Accepting
+  many groups at once never replaces a choice you made by hand.
+
+### Fixed
+
+- **Some duplicate groups could not be accepted.** TrackLedger looked at each overlapping group alone and refused
+  removals that a wider group made safe. A refusal now names the files and says which copy to keep.
+- A copy you kept in a smaller group is no longer held back after you mark it Not wanted in the wider one.
+
+### Good to know
+
+- The Overview takes a little longer to load, because it works out every step. With 50,000 made-up files on a Mac it
+  took about 2.6 seconds, against 1.9 before. This was not measured on a NAS.
+- The Duplicates page does not show new results when a check finishes. Reopen or reload it.
+
 ## 0.6.2 — Signs of poor audio
 
 TrackLedger can now look for signs that a file does not sound as good as it should. They are signs to check, not

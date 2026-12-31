@@ -170,14 +170,7 @@ def audio_summary(session: SessionDep, settings: SettingsDep, _owner: OwnerDep) 
     decoder, key_available, programs = _programs(settings)
     favour_hash_joins(session)
     source = states.readings(library.id)
-    counts = dict.fromkeys(states.STATES, 0)
-    counts.update(
-        session.execute(
-            select(source.c.state, func.count(func.distinct(source.c.file_id))).group_by(
-                source.c.state
-            )
-        ).all()
-    )
+    counts = states.state_counts(session, library.id)
     to_measure = _tracks(
         session,
         source,

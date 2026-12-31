@@ -160,3 +160,24 @@ it('shows a preview that was finished although its reply was lost', async () => 
   expect(await screen.findByText('Blocking: 1 clash')).toBeTruthy();
   expect(screen.queryByText('No new preview')).toBeNull();
 });
+
+it('opens the preview list on the status another page asked for', async () => {
+  const net = mockFetch({
+    [`${API}/naming/template`]: () => json(saved),
+    [`${API}/naming/previews/latest`]: () => json(preview),
+    [`${API}/naming/previews/p1/files`]: () => json({ files: [], total: 0, page: 1, pages: 0 }),
+  });
+  renderWithProviders(
+    <NamingPage
+      initial={{ status: 'clash' }}
+      draft={null}
+      onDraft={() => undefined}
+      onOpenProposals={() => undefined}
+      onOpenDuplicates={() => undefined}
+    />,
+  );
+
+  await waitFor(() =>
+    expect(net.requests.some((r) => r.url.includes('/naming/previews/p1/files?status=clash'))).toBe(true),
+  );
+});

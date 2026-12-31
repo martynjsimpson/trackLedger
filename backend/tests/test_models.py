@@ -107,6 +107,8 @@ EXPECTED_TABLES = {
     "action_move",
     # 0.6.0: the cover found for a release (ADR-0099).
     "release_cover",
+    # 0.6.3: the clean-up stages the owner has skipped (ADR-0112).
+    "workspace_skip",
 }
 
 

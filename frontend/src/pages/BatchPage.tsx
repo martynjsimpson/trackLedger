@@ -5,6 +5,7 @@ import { api, wasRefused, type BatchReadiness } from '../api';
 import { count, KindCounts, UnknownOutcome } from '../components/batchText';
 import { OpenBatch } from '../components/OpenBatch';
 import { DecisionBadge, fieldLabel, TYPE_LABEL } from '../components/proposalText';
+import { PageIntro } from '../components/PageIntro';
 
 export function BatchPage({
   onOpenProposals,
@@ -19,9 +20,7 @@ export function BatchPage({
     <Stack gap="lg">
       <Stack gap={2}>
         <Title order={2}>Batch</Title>
-        <Text size="sm" c="dimmed">
-          Review and confirm approved changes.
-        </Text>
+        <PageIntro page="batch" />
       </Stack>
       <Alert color="blue">
         TrackLedger cannot carry out changes yet. Confirming records your decision and changes no

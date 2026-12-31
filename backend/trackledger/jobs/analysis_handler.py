@@ -112,7 +112,7 @@ def make_analysis_handler(settings: Settings, factory: sessionmaker[Session]) ->
 
         if result.status is AnalysisStatus.FAILED:
             raise RuntimeError(
-                f"Analysis failed: {'; '.join(result.errors) or 'no detail recorded'}"
+                f"Check for duplicates failed: {'; '.join(result.errors) or 'no detail recorded'}"
             )
 
         from trackledger.jobs.queue import enqueue

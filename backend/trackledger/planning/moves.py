@@ -13,7 +13,7 @@ from itertools import batched
 from typing import TYPE_CHECKING, Any, Final
 from uuid import UUID, uuid5
 
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import delete, exists, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from trackledger.analysis.review import lock_review
@@ -61,6 +61,7 @@ __all__ = [
     "Planned",
     "plan",
     "problems",
+    "unplanned",
     "work_out",
 ]
 
@@ -83,7 +84,7 @@ REFUSAL_MEANING: Final[dict[str, str]] = {
     "count_changed": "The number of files has changed. Check again.",
     "nothing_to_plan": "None of these files can move.",
     "library_busy": (
-        "A scan, duplicate check or simulation is running. Try again when it finishes."
+        "A scan, check for duplicates or simulation is running. Try again when it finishes."
     ),
     "already_planning": "Moves are already being planned.",
 }
@@ -158,6 +159,50 @@ def _identity(library_id: UUID, item: Any) -> str:
 def _folders(path: str) -> list[str]:
     parts = path.split("/")[:-1]
     return ["/".join(parts[:n]) for n in range(1, len(parts) + 1)]
+
+
+def unplanned(preview: PathPreview) -> tuple[Any, ...]:
+    """Conditions on a preview's items: a track that would move and is waiting to be planned.
+
+    Not one with a current move planned from this preview or a later one, nor one
+    :func:`work_out` would leave because it may be removed or the move was rejected.
+    """
+    item = PathPreviewItem
+    of_file = (
+        Action.library_id == preview.library_id,
+        Action.target_file_id == item.file_id,
+    )
+    move = Action.type == ActionType.MOVE_FILE.value
+    current = Action.status == ActionStatus.PROPOSED.value
+    rejected = exists().where(
+        ActionDecision.action_id == Action.id,
+        ActionDecision.revoked_at.is_(None),
+        ActionDecision.verdict == Verdict.REJECTED.value,
+    )
+    planned = exists().where(
+        *of_file,
+        move,
+        current,
+        ActionMove.action_id == Action.id,
+        ActionMove.based_at >= preview.created_at,
+    )
+    refused = exists().where(
+        *of_file,
+        move,
+        Action.parameters["from"].astext == item.current_path,
+        Action.parameters["to"].astext == item.projected_path,
+        rejected,
+    )
+    may_go = exists().where(
+        *of_file, Action.type == ActionType.QUARANTINE_FILE.value, current, ~rejected
+    )
+    return (
+        item.preview_id == preview.id,
+        item.status == PathStatus.MOVES.value,
+        ~planned,
+        ~refused,
+        ~may_go,
+    )
 
 
 def problems(session: Session, library: Library, preview: PathPreview) -> list[str]:
