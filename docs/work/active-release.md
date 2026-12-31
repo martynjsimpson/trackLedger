@@ -137,6 +137,12 @@ None.
   list until it is reopened or reloaded. DuplicatesPage.tsx watches the running job but reloads nothing when it ends. Seen
   in a browser during 0.6.3; the code is unchanged since 0.6.2. It matters more now that Continue leads there. Looks like
   specified work for frontend-developer.
+- **`make verify` takes about 30 minutes because it runs the backend tests one at a time.** 2,729 tests took 29 minutes 35
+  seconds on the owner's Mac on 2026-12-30, with the test process using about 20% of one core. CI had the same problem and
+  now uses scripts/test-backend-in-parts.py, which runs four parts side by side, each with its own database: its last run took
+  15 minutes against 20 to 30 before. The Makefile's verify-backend target could use the same script. Expected, not timed: 10
+  to 15 minutes. It needs more Docker disk space while it runs, and the shared-roles item above should be fixed first or
+  with it. The owner asked for this to be planned. Looks like specified work for devops-engineer.
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
