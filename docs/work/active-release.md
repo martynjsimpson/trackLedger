@@ -2,7 +2,7 @@
 
 Version: 0.6.3
 Branch: release/trackledger-0.6.3
-Status: in-progress
+Status: testing
 
 ## Release goal
 
