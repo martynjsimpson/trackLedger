@@ -143,6 +143,10 @@ None.
   15 minutes against 20 to 30 before. The Makefile's verify-backend target could use the same script. Expected, not timed: 10
   to 15 minutes. It needs more Docker disk space while it runs, and the shared-roles item above should be fixed first or
   with it. The owner asked for this to be planned. Looks like specified work for devops-engineer.
+- **The smoke test stops on a stack where a wider duplicate group has already been decided.** scripts/smoke-test.sh withdraws
+  earlier decisions on the matching-files group only, and since 0.6.3 a wider group's answers settle it, so the bulk preview
+  has nothing to apply. A new stack passes, and so does running it twice, so CI and the release are not affected. It would
+  stop `make smoke` on a development stack that has been used by hand. Looks like specified work for devops-engineer.
 
 <!--
 The single current delivery scope. Written by /work-plan, executed by /work-release (or
