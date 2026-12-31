@@ -2,7 +2,7 @@
 
 Version: 0.6.3
 Branch: release/trackledger-0.6.3
-Status: testing
+Status: ready-for-release
 
 ## Release goal
 
@@ -18,45 +18,45 @@ Full acceptance criteria are in `backlog.yml`.
 
 ### WORK-084 — Accept a duplicate group when the copies it removes have the same audio as the copy it keeps
 Source: REQ-052
-Type: bug | Priority: high | Status: ready
+Type: bug | Priority: high | Status: done
 The review check looks at each overlapping group alone, so it refuses removals the wider group makes safe. Bring
 it into line with ADR-0031, and make sure a copy kept earlier in a smaller group is not then held back from removal.
 
 ### WORK-085 — Put every on/off setting on the Settings page as a switch
 Source: REQ-050
-Type: improvement | Priority: medium | Status: ready
+Type: improvement | Priority: medium | Status: done
 Moves MusicBrainz, AcoustID, the Cover Art Archive and Credit tidying to Settings, with the text about what each
 service is sent. The routes already exist, so frontend work only is expected.
 
 ### WORK-086 — Work out the clean-up stages, their state and the next one
 Source: REQ-053
-Type: feature | Priority: high | Status: ready
+Type: feature | Priority: high | Status: done
 The backend returns the ordered stages, what is left in each and the one next step, from one definition. Some
 stages can be skipped, and that choice is remembered.
 
 ### WORK-087 — Show the clean-up stages in order on the Overview, with one button to continue
 Source: REQ-053
-Type: feature | Priority: high | Status: ready
+Type: feature | Priority: high | Status: done
 Replaces the "What to do next" card. Needs WORK-086.
 
 ### WORK-088 — Group the menu in clean-up order, and say on each page what it is for and what comes next
 Source: REQ-053
-Type: improvement | Priority: high | Status: ready
+Type: improvement | Priority: high | Status: done
 Menu groups are Library, Clean up, Approve and System, with a short introduction on each page. Needs WORK-086.
 
 ### WORK-089 — Remove the analysis concurrency setting that does nothing
 Source: REQ-044
-Type: chore | Priority: low | Status: ready
+Type: chore | Priority: low | Status: done
 Removes the setting from the configuration, `.env.example` and the test exception for it.
 
 ### WORK-045 — Move the shared API test fixtures into conftest.py and drop the F811 suppression
 Source: v0.3.11
-Type: refactor | Priority: low | Status: ready
+Type: refactor | Priority: low | Status: done
 A move only. No test changes its meaning.
 
 ### WORK-046 — Delete the dead pk_uuid_column helper
 Source: v0.3.11
-Type: chore | Priority: low | Status: ready
+Type: chore | Priority: low | Status: done
 A deletion only. No migration may result.
 
 ## Decisions
